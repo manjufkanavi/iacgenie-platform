@@ -15,6 +15,24 @@ iacgenie-platform/
 
 ## Quick Start
 
+### Local development (Mac / Linux workstation)
+
+```bash
+# Create the dev env file from the template (first run only)
+cp infra/docker-compose/environments/dev/.env.example \
+   infra/docker-compose/environments/dev/.env
+
+# Boot the full dev stack, health-check it, and seed dummy data
+./platform/run_local.sh up
+./platform/run_local.sh verify
+./scripts/seed-dev-data.sh
+```
+
+See `platform/docs/DEV-STACK.md` for the full guide (services, ports, seeding,
+troubleshooting).
+
+### Server deployment
+
 ```bash
 # Deploy full stack
 ./scripts/deploy.sh
