@@ -21,9 +21,11 @@ tsbuildinfo
 .DS_Store
 Thumbs.db
 
-# Environment
+# Environment (never commit real env files; templates are .env.example)
 .env
-.env.*.local
+.env.local
+.env.*
+!.env.example
 *.env
 *.env.prod
 *.env.staging
@@ -62,8 +64,8 @@ app.ini
 realm-export.json
 vault_key
 
-# Docker override
-docker-compose.override.yml
+# NOTE: environments/<env>/docker-compose.override.yml files are canonical
+# and tracked; do not ignore them here.
 
 # Test artifacts
 __tests__

@@ -1,0 +1,204 @@
+# =============================================================================
+# IaCGenie Platform — DEV environment override
+# =============================================================================
+# Layers on top of docker-compose.base.yml:
+#   docker compose \
+#     -f docker-compose.base.yml \
+#     -f environments/dev/docker-compose.override.yml \
+#     --env-file environments/dev/.env up -d
+#
+# Dev conventions:
+#   - Everything on localhost (no public hostnames, no TLS assumptions)
+#   - Mutable image tags (latest) for rapid iteration
+#   - Relaxed resource limits so the stack fits on a dev workstation
+# =============================================================================
+
+x-dev-defaults: &dev-defaults
+  restart: unless-stopped
+
+services:
+  # ---------------- Data layer (dev/local) ----------------
+  postgres:
+    environment:
+      APP_ENV: development
+    deploy:
+      resources:
+        limits:
+          cpus: '0.75'
+          memory: 2g
+
+  redis:
+    deploy:
+      resources:
+        limits:
+          cpus: '0.25'
+          memory: 512m
+
+  minio:
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 4g
+
+  # ---------------- Secrets/identity (dev) ----------------
+  openbao:
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 1g
+
+  keycloak:
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 2g
+
+  # ---------------- Application apps (dev) ----------------
+  lightserp-api:
+    environment:
+      APP_ENV: development
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 512m
+
+  lightserp-webui:
+    deploy:
+      resources:
+        limits:
+          cpus: '0.25'
+          memory: 512m
+
+  iacgenie-backend:
+    environment:
+      APP_ENV: development
+      LOG_LEVEL: debug
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 512m
+
+  iacgenie-frontend:
+    deploy:
+      resources:
+        limits:
+          cpus: '0.25'
+          memory: 512m
+
+  # ---------------- Search & messaging (dev) ----------------
+  searxng:
+    deploy:
+      resources:
+        limits:
+          cpus: '0.25'
+          memory: 512m
+
+  nsqd:
+    deploy:
+      resources:
+        limits:
+          cpus: '0.25'
+          memory: 256m
+
+  pagezen:
+    deploy:
+      resources:
+        limits:
+          cpus: '0.25'
+          memory: 256m
+
+  pagegen:
+    deploy:
+      resources:
+        limits:
+          cpus: '0.25'
+          memory: 512m
+
+  # ---------------- Resume platform (dev) ----------------
+  resume-api:
+    environment:
+      APP_ENV: development
+    deploy:
+      resources:
+        limits:
+          memory: 512m
+          cpus: "0.5"
+
+  n8n:
+    environment:
+      - GENERIC_TIMEZONE=${GENERIC_TIMEZONE:-UTC}
+      - TZ=${GENERIC_TIMEZONE:-UTC}
+    deploy:
+      resources:
+        limits:
+          memory: 1g
+          cpus: "1.0"
+
+  # ---------------- Security / edge (dev) ----------------
+  clamav:
+    deploy:
+      resources:
+        limits:
+          memory: 512m
+          cpus: "0.25"
+
+  crowdsec:
+    deploy:
+      resources:
+        limits:
+          memory: 512m
+          cpus: "0.25"
+
+  auth-wrapper:
+    deploy:
+      resources:
+        limits:
+          memory: 256m
+          cpus: "0.25"
+
+  # ---------------- Monitoring (dev) ----------------
+  prometheus:
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+          cpus: "1.0"
+
+  alertmanager:
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+          cpus: "0.25"
+
+  grafana:
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+          cpus: "0.5"
+
+  loki:
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+
+  promtail:
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+          cpus: "0.25"
+
+  node-exporter:
+    deploy:
+      resources:
+        limits:
+          memory: 32M
+          cpus: "0.1"

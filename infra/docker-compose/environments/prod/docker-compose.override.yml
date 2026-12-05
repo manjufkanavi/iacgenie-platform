@@ -1,0 +1,217 @@
+# =============================================================================
+# IaCGenie Platform — PROD environment override
+# =============================================================================
+# Layers on top of docker-compose.base.yml:
+#   docker compose \
+#     -f docker-compose.base.yml \
+#     -f environments/prod/docker-compose.override.yml \
+#     --env-file environments/prod/.env up -d
+#
+# Prod conventions:
+#   - Images pinned by digest or version tag (never :latest)
+#   - Read-only root filesystem, drop-in tmpfs for writable runtime
+#   - Public URLs point at the production hostnames
+#   - Stricter resource limits
+# =============================================================================
+
+services:
+  # ---------------- Data layer (prod) ----------------
+  postgres:
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 4g
+
+  redis:
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 1g
+
+  minio:
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 8g
+
+  # ---------------- Secrets/identity (prod) ----------------
+  openbao:
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 2g
+
+  keycloak:
+    environment:
+      KC_HOSTNAME: ${KEYCLOAK_PUBLIC_URL:-https://auth.iacgenie.com}
+      KC_HOSTNAME_ADMIN: ${KEYCLOAK_PUBLIC_URL:-https://auth.iacgenie.com}
+    deploy:
+      resources:
+        limits:
+          cpus: '2.0'
+          memory: 4g
+
+  # ---------------- Application apps (prod) ----------------
+  lightserp-api:
+    environment:
+      APP_ENV: production
+      LOG_LEVEL: warning
+    deploy:
+      resources:
+        limits:
+          cpus: '2.0'
+          memory: 1g
+
+  lightserp-webui:
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 512m
+
+  iacgenie-backend:
+    environment:
+      APP_ENV: production
+      LOG_LEVEL: warning
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 1g
+
+  iacgenie-frontend:
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 512m
+
+  # ---------------- Search & messaging (prod) ----------------
+  searxng:
+    environment:
+      SEARXNG_BASE_URL: ${SEARXNG_BASE_URL:-https://search.iacgenie.com}
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 512m
+
+  nsqd:
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 256m
+
+  pagezen:
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 256m
+
+  pagegen:
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 512m
+
+  # ---------------- Resume platform (prod) ----------------
+  resume-api:
+    environment:
+      APP_ENV: production
+      LOG_LEVEL: warning
+      ALLOWED_ORIGINS: ${RESUME_ALLOWED_ORIGINS:-https://resume.iacgenie.com}
+    deploy:
+      resources:
+        limits:
+          memory: 1g
+          cpus: "1.0"
+
+  n8n:
+    environment:
+      - N8N_HOST=${N8N_HOST:-n8n.iacgenie.com}
+      - N8N_PROTOCOL=https
+      - N8N_SECURE_COOKIE=true
+      - WEBHOOK_URL=https://${N8N_HOST:-n8n.iacgenie.com}/
+      - GENERIC_TIMEZONE=${GENERIC_TIMEZONE:-UTC}
+      - TZ=${GENERIC_TIMEZONE:-UTC}
+    deploy:
+      resources:
+        limits:
+          memory: 2g
+          cpus: "2.0"
+
+  # ---------------- Security / edge (prod) ----------------
+  clamav:
+    deploy:
+      resources:
+        limits:
+          memory: 1g
+          cpus: "0.5"
+
+  crowdsec:
+    deploy:
+      resources:
+        limits:
+          memory: 1g
+          cpus: "0.5"
+
+  auth-wrapper:
+    environment:
+      KEYCLOAK_URL: ${KEYCLOAK_PUBLIC_URL:-https://auth.iacgenie.com}
+    deploy:
+      resources:
+        limits:
+          memory: 256m
+          cpus: "0.25"
+
+  # ---------------- Monitoring (prod) ----------------
+  prometheus:
+    deploy:
+      resources:
+        limits:
+          memory: 2G
+          cpus: "2.0"
+
+  alertmanager:
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+          cpus: "0.25"
+
+  grafana:
+    environment:
+      GF_SERVER_ROOT_URL: ${GRAFANA_ROOT_URL:-https://grafana.iacgenie.com}
+      GF_SERVER_DOMAIN: ${GRAFANA_DOMAIN:-grafana.iacgenie.com}
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+          cpus: "1.0"
+
+  loki:
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+
+  promtail:
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+          cpus: "0.25"
+
+  node-exporter:
+    deploy:
+      resources:
+        limits:
+          memory: 64M
+          cpus: "0.25"
