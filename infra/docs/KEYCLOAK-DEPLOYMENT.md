@@ -45,7 +45,7 @@ Keycloak 26.0 provides IAM/SSO for the iacgenie platform with multi-tenant realm
 
 ```bash
 cd /Users/manjunathkanavi/iacgenie-platform/infra/ansible
-ansible-playbook -i hosts.ini site.yml --limit=192.168.0.118
+ansible-playbook -i inventory/prod.ini site.yml --limit=192.168.0.118
 ```
 
 This will:
@@ -203,7 +203,7 @@ docker compose up -d keycloak
 
 ```bash
 # Via Ansible
-ansible-playbook -i hosts.ini site.yml --limit=192.168.0.118 --tags=keycloak_realm
+ansible-playbook -i inventory/prod.ini site.yml --limit=192.168.0.118 --tags=keycloak_realm
 
 # Or manually
 bash /home/mkanavi/scripts/keycloak-provision.sh

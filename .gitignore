@@ -26,6 +26,8 @@ Thumbs.db
 .env.local
 .env.*
 !.env.example
+!*.env.example
+!*.env.test
 *.env
 *.env.prod
 *.env.staging

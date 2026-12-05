@@ -469,9 +469,12 @@ infra/ansible/
 ├── ansible.cfg              # Vault: ./.vault_key, Inventory: ./inventory/hosts.ini
 ├── .vault_key               # Vault password file
 ├── inventory/
-│   ├── hosts.ini            # Single VM: 192.168.0.118 (user: mkanavi)
+│   ├── dev.ini              # localhost / workstation dev target
+│   ├── prod.ini              # Single VM: 192.168.0.118 (user: mkanavi)
 │   └── group_vars/
-│       └── all.yml          # ENCRYPTED — vault key failed to decrypt
+│       ├── all.yml          # shared, non-secret vars
+│       ├── dev.yml          # dev overrides (relaxed limits, AUTH_PROVIDER=local)
+│       └── prod.yml          # prod overrides (VM paths, full limits, AUTH_PROVIDER=keycloak)
 ├── roles/
 │   ├── common/              # System hardening, SSH, UFW, fail2ban, users
 │   ├── docker/              # Docker CE + Compose plugin install

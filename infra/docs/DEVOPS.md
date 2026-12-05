@@ -22,9 +22,12 @@ iacgenie-platform/
 │   │   ├── playbook.yml
 │   │   ├── site.yml
 │   │   ├── inventory/
-│   │   │   ├── hosts.yml
+│   │   │   ├── dev.ini              # localhost / workstation dev target
+│   │   │   ├── prod.ini           # VM: 192.168.0.118
 │   │   │   └── group_vars/
-│   │   │       └── all.yml
+│   │   │       ├── all.yml
+│   │   │       ├── dev.yml
+│   │   │       └── prod.yml
 │   │   └── roles/
 │   │       ├── bootstrap/
 │   │       ├── nginx/
@@ -111,16 +114,13 @@ roles/<name>/
 ```
 
 ### Ansible Inventory
-```yaml
-# infra/ansible/inventory/hosts.yml
-all:
-  children:
-    iacgenie-vm:
-      hosts:
-        192.168.0.118:
-          ansible_user: mkanavi
-          ansible_ssh_private_key_file: ~/.ssh/id_ed25519
-          ansible_python_interpreter: /usr/bin/python3
+```ini
+# infra/ansible/inventory/prod.ini  (dev machines use inventory/dev.ini)
+[prod]
+iacgenie-prod ansible_host=192.168.0.118 ansible_user=mkanavi
+# select an environment explicitly with -i:
+#   ansible-playbook -i inventory/prod.ini site.yml
+#   ansible-playbook -i inventory/dev.ini  playbooks/deploy-services.yml
 ```
 
 ---

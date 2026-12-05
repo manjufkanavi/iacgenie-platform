@@ -1,6 +1,10 @@
 # Ansible Infrastructure — Variables Reference
 
-> **IMPORTANT**: `group_vars/all.yml` is ANSIBLE_VAULT encrypted.
+> **IMPORTANT**: `group_vars/` must contain NO plaintext secrets.
+> Shared, non-secret variables live in `group_vars/all.yml`; per-env
+> overrides live in `group_vars/dev.yml` / `group_vars/prod.yml`.
+> All passwords/credentials are sourced from OpenBao at runtime
+> (see `roles/openbao`).
 > This file documents all variables, their purpose, and their OpenBao paths.
 
 ## Variable Categories

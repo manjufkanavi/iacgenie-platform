@@ -1,0 +1,84 @@
+---
+# =============================================================================
+# IaCGenie Platform — PROD group vars (the VM at 192.168.0.118)
+# =============================================================================
+# Non-secret ONLY. Credentials are sourced from OpenBao at runtime
+# (see roles/openbao). NO values in this file may be committed as secrets.
+#
+# Prod conventions:
+#   - Full resource limits (the VM has a defined envelope)
+#   - Version-pinned image tags (never :latest)
+#   - Data under /home/mkanavi/docker/iacgenie/data
+#   - TLS enabled, public URLs point at the homelab domain
+# =============================================================================
+
+ansible_connection: smart
+ansible_python_interpreter: /usr/bin/python3
+
+# -----------------------------------------------------------------------------
+# Environment
+# -----------------------------------------------------------------------------
+ansible_environment: prod
+iacgenie_env_target: prod
+
+# -----------------------------------------------------------------------------
+# Directory layout (all paths derive from this one variable)
+# -----------------------------------------------------------------------------
+iacgenie_home: /home/mkanavi/docker/iacgenie
+iacgenie_data_dir: "{{ iacgenie_home }}/data"
+iacgenie_config_dir: "{{ iacgenie_home }}/config"
+iacgenie_secrets_dir: "{{ iacgenie_home }}/secrets"
+iacgenie_env_file: "{{ iacgenie_config_dir }}/.env"
+
+# Redis data path (roles reference this directly, no default fallback)
+redis_data_dir: "{{ iacgenie_data_dir }}/redis"
+
+# -----------------------------------------------------------------------------
+# Container images — version-pinned only (no :latest)
+# -----------------------------------------------------------------------------
+iacgenie_image_registry: docker.io
+iacgenie_images:
+  postgres: "{{ iacgenie_image_registry }}/library/postgres:15-alpine"
+  redis: "{{ iacgenie_image_registry }}/library/redis:7-alpine"
+  minio: "{{ iacgenie_image_registry }}/minio/minio:RELEASE.2025-04-08T15-41-24"
+  keycloak: "{{ iacgenie_image_registry }}/quay.io/keycloak/keycloak:26.0"
+  gitea: "{{ iacgenie_image_registry }}/gitea/gitea:1.23.4-rootless"
+  openbao: "{{ iacgenie_image_registry }}/openbao/openbao:2.6.0"
+  n8n: "{{ iacgenie_image_registry }}/docker.n8n.io/n8nio/n8n:1.71.3"
+
+# -----------------------------------------------------------------------------
+# Prod resource limits (full envelope)
+# -----------------------------------------------------------------------------
+iacgenie_prod_mem_limit: 8g
+iacgenie_prod_cpu_limit: "4.0"
+
+service_memory_defaults:
+  postgres: "2g"
+  redis: "512m"
+  minio: "1g"
+  keycloak: "1g"
+  gitea: "512m"
+  lightserp: "512m"
+  pagegen: "512m"
+  pagezen: "512m"
+  prometheus: "512m"
+  grafana: "512m"
+  clamav: "512m"
+  crowdsec: "512m"
+  loki: "512m"
+  promtail: "512m"
+
+service_cpu_defaults:
+  minio: "2.0"
+  postgres: "2.0"
+
+# -----------------------------------------------------------------------------
+# TLS (prod: real certificates, strict verification)
+# -----------------------------------------------------------------------------
+iacgenie_tls_insecure_verify_default: false
+iacgenie_tls_termination: terminate
+
+# -----------------------------------------------------------------------------
+# Auth provider — prod uses the homelab SSO (Keycloak)
+# -----------------------------------------------------------------------------
+iacgenie_auth_provider: keycloak

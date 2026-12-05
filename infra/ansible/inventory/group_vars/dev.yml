@@ -1,0 +1,84 @@
+---
+# =============================================================================
+# IaCGenie Platform — DEV group vars (localhost / workstation)
+# =============================================================================
+# Non-secret ONLY. Credentials are sourced from OpenBao at runtime
+# (see roles/openbao). NO values in this file may be committed as secrets.
+#
+# Dev conventions:
+#   - localhost / workstation targets, relaxed limits
+#   - Mutable :latest / development image tags
+#   - Data under ~/docker/iacgenie/data, docker-compose env file under
+#     inventory/group_vars, truncated by .gitignore
+# =============================================================================
+
+ansible_connection: local
+ansible_python_interpreter: "{{ ansible_playbook_python }}"
+
+# -----------------------------------------------------------------------------
+# Environment
+# -----------------------------------------------------------------------------
+ansible_environment: dev
+iacgenie_env_target: dev
+
+# -----------------------------------------------------------------------------
+# Directory layout (all paths derive from this one variable)
+# -----------------------------------------------------------------------------
+iacgenie_home: "{{ lookup('env', 'HOME') }}/.local/share/iacgenie-dev"
+iacgenie_data_dir: "{{ iacgenie_home }}/data"
+iacgenie_config_dir: "{{ iacgenie_home }}/config"
+iacgenie_secrets_dir: "{{ iacgenie_home }}/secrets"
+iacgenie_env_file: "{{ iacgenie_config_dir }}/.env"
+
+# Redis data path (roles reference this directly, no default fallback)
+redis_data_dir: "{{ iacgenie_data_dir }}/redis"
+
+# -----------------------------------------------------------------------------
+# Container images — mutable development tags
+# -----------------------------------------------------------------------------
+iacgenie_image_registry: docker.io
+iacgenie_images:
+  postgres: "{{ iacgenie_image_registry }}/library/postgres:15-alpine"
+  redis: "{{ iacgenie_image_registry }}/library/redis:7-alpine"
+  minio: "{{ iacgenie_image_registry }}/minio/minio:latest"
+  keycloak: "{{ iacgenie_image_registry }}/quay.io/keycloak/keycloak:26.0"
+  gitea: "{{ iacgenie_image_registry }}/gitea/gitea:1.23.4-rootless"
+  openbao: "{{ iacgenie_image_registry }}/openbao/openbao:2.6.0"
+  n8n: "{{ iacgenie_image_registry }}/docker.n8n.io/n8nio/n8n:latest"
+
+# -----------------------------------------------------------------------------
+# Dev resource limits (relaxed, so the stack fits on a laptop)
+# -----------------------------------------------------------------------------
+iacgenie_dev_mem_limit: 2g
+iacgenie_dev_cpu_limit: "1.5"
+
+service_memory_defaults:
+  postgres: "512m"
+  redis: "256m"
+  minio: "256m"
+  keycloak: "512m"
+  gitea: "256m"
+  lightserp: "256m"
+  pagegen: "256m"
+  pagezen: "256m"
+  prometheus: "128m"
+  grafana: "128m"
+  clamav: "256m"
+  crowdsec: "128m"
+  loki: "128m"
+  promtail: "128m"
+
+service_cpu_defaults:
+  minio: "0.5"
+  postgres: "0.5"
+
+# -----------------------------------------------------------------------------
+# TLS (dev: self-signed for localhost)
+# -----------------------------------------------------------------------------
+iacgenie_tls_insecure_verify_default: true
+iacgenie_tls_termination: terminate
+
+# -----------------------------------------------------------------------------
+# Auth provider — dev uses the local auth-wrapper (no SSO enforcement)
+# -----------------------------------------------------------------------------
+iacgenie_auth_provider: local
