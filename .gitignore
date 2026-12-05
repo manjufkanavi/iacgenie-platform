@@ -74,3 +74,6 @@ nyc_output/
 
 # SAST scan output
 artifacts/
+
+# Scratch dirs
+/tmp/
