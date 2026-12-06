@@ -1,11 +1,15 @@
 # =============================================================================
-# IaCGenie Platform — DEV environment override
+# IaCGenie Platform — DEV environment override (CORE platform services only)
 # =============================================================================
 # Layers on top of docker-compose.base.yml:
 #   docker compose \
 #     -f docker-compose.base.yml \
 #     -f environments/dev/docker-compose.override.yml \
 #     --env-file environments/dev/.env up -d
+#
+# Scope: only the services platform/ needs for local development:
+#   postgres, redis, pgbouncer, minio (+client), openbao, keycloak, gitea,
+#   iacgenie-backend, iacgenie-frontend.
 #
 # Dev conventions:
 #   - Everything on localhost (no public hostnames, no TLS assumptions)
@@ -43,6 +47,11 @@ services:
 
   # ---------------- Secrets/identity (dev) ----------------
   openbao:
+    # Base file pins user 100:1000 (VM convention). On a workstation the
+    # bind-mounted data/config dirs are owned by the host user, and macOS
+    # forbids chown-ing them to 100 without root — so run as the host user.
+    # HOST_UID/HOST_GID are exported by platform/run_local.sh.
+    user: "${HOST_UID:-100}:${HOST_GID:-1000}"
     deploy:
       resources:
         limits:
@@ -57,22 +66,6 @@ services:
           memory: 2g
 
   # ---------------- Application apps (dev) ----------------
-  lightserp-api:
-    environment:
-      APP_ENV: development
-    deploy:
-      resources:
-        limits:
-          cpus: '1.0'
-          memory: 512m
-
-  lightserp-webui:
-    deploy:
-      resources:
-        limits:
-          cpus: '0.25'
-          memory: 512m
-
   iacgenie-backend:
     environment:
       APP_ENV: development
@@ -89,116 +82,3 @@ services:
         limits:
           cpus: '0.25'
           memory: 512m
-
-  # ---------------- Search & messaging (dev) ----------------
-  searxng:
-    deploy:
-      resources:
-        limits:
-          cpus: '0.25'
-          memory: 512m
-
-  nsqd:
-    deploy:
-      resources:
-        limits:
-          cpus: '0.25'
-          memory: 256m
-
-  pagezen:
-    deploy:
-      resources:
-        limits:
-          cpus: '0.25'
-          memory: 256m
-
-  pagegen:
-    deploy:
-      resources:
-        limits:
-          cpus: '0.25'
-          memory: 512m
-
-  # ---------------- Resume platform (dev) ----------------
-  resume-api:
-    environment:
-      APP_ENV: development
-    deploy:
-      resources:
-        limits:
-          memory: 512m
-          cpus: "0.5"
-
-  n8n:
-    environment:
-      - GENERIC_TIMEZONE=${GENERIC_TIMEZONE:-UTC}
-      - TZ=${GENERIC_TIMEZONE:-UTC}
-    deploy:
-      resources:
-        limits:
-          memory: 1g
-          cpus: "1.0"
-
-  # ---------------- Security / edge (dev) ----------------
-  clamav:
-    deploy:
-      resources:
-        limits:
-          memory: 512m
-          cpus: "0.25"
-
-  crowdsec:
-    deploy:
-      resources:
-        limits:
-          memory: 512m
-          cpus: "0.25"
-
-  auth-wrapper:
-    deploy:
-      resources:
-        limits:
-          memory: 256m
-          cpus: "0.25"
-
-  # ---------------- Monitoring (dev) ----------------
-  prometheus:
-    deploy:
-      resources:
-        limits:
-          memory: 1G
-          cpus: "1.0"
-
-  alertmanager:
-    deploy:
-      resources:
-        limits:
-          memory: 256M
-          cpus: "0.25"
-
-  grafana:
-    deploy:
-      resources:
-        limits:
-          memory: 512M
-          cpus: "0.5"
-
-  loki:
-    deploy:
-      resources:
-        limits:
-          memory: 512M
-
-  promtail:
-    deploy:
-      resources:
-        limits:
-          memory: 128M
-          cpus: "0.25"
-
-  node-exporter:
-    deploy:
-      resources:
-        limits:
-          memory: 32M
-          cpus: "0.1"

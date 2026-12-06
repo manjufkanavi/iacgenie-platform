@@ -50,6 +50,7 @@ services:
   # =====================
   # Data layer
   # =====================
+  # ==== CORE PLATFORM SERVICES ONLY (trimmed for platform/ local dev) ====
   postgres:
     image: ${POSTGRES_IMAGE:-postgres:15-alpine}
     container_name: iacgenie_postgres
@@ -127,8 +128,52 @@ services:
           cpus: '0.25'
           memory: 512m
 
+  pgbouncer:
+    # NOTE: docker-pgbouncer/pgbouncer does not exist on Docker Hub; the
+    # maintained image is edoburu/pgbouncer (repo: edoburu/docker-pgbouncer).
+    # That image configures itself from DATABASE_URL / LISTEN_PORT / pool
+    # env vars (no config-file mount needed).
+    image: ${PGBOUNCER_IMAGE:-edoburu/pgbouncer:latest}
+    container_name: iacgenie_pgbouncer
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER:?set POSTGRES_USER in environments/<env>/.env}${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in environments/<env>/.env}@postgres:5432/${POSTGRES_DB:-iacgenie}
+      LISTEN_ADDR: "0.0.0.0"
+      LISTEN_PORT: ${PGBOUNCER_PORT:-6432}
+      POOL_MODE: transaction
+      MAX_CLIENT_CONN: 400
+      DEFAULT_POOL_SIZE: 50
+      MIN_POOL_SIZE: 10
+      AUTH_TYPE: md5
+    ports:
+      - "127.0.0.1:${PGBOUNCER_PORT:-6432}:6432"
+    networks:
+      - iacgenie-backend
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - pg_isready -h 127.0.0.1 -p ${PGBOUNCER_PORT:-6432} -U ${POSTGRES_USER:?set POSTGRES_USER in environments/<env>/.env}
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+    <<: *service-defaults
+    tmpfs:
+      - /tmp:noexec,nosuid,size=50m
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 256m
+
   minio:
-    image: ${MINIO_IMAGE:-minio/minio:latest}
+    # NOTE: minio/minio was removed from Docker Hub (Sep 2026) and quay.io
+    # anonymous pulls now 401. pgsty/silo is a maintained MinIO-API-compatible
+    # fork (amd64+arm64) that ships the same server + `mc` client.
+    image: ${MINIO_IMAGE:-pgsty/silo:latest}
     container_name: iacgenie_minio
     restart: unless-stopped
     command: server /data --console-address ":9001"
@@ -165,7 +210,8 @@ services:
           memory: 4g
 
   minio-client:
-    image: ${MINIO_CLIENT_IMAGE:-minio/mc:latest}
+    # pgsty/silo bundles /usr/bin/mc (see minio service note above).
+    image: ${MINIO_CLIENT_IMAGE:-pgsty/silo:latest}
     container_name: iacgenie_minio_client
     restart: "no"
     depends_on:
@@ -192,7 +238,10 @@ services:
     image: ${OPENBAO_IMAGE:-openbao/openbao:2.6.0}
     container_name: iacgenie_openbao
     restart: unless-stopped
-    command: server -config=/openbao/config/openbao-prod.hcl
+    # Dev uses openbao-dev.hcl (binds 0.0.0.0 so peer containers can reach
+    # it); seeded by run_local.sh. Prod uses openbao-prod.hcl (127.0.0.1 only,
+    # TLS terminated at nginx). Override OPENBAO_CONFIG_FILE per environment.
+    command: server -config=/openbao/config/${OPENBAO_CONFIG_FILE:-openbao-dev.hcl}
     user: 100:1000
     environment:
       OPENBAO_ADDR: http://127.0.0.1:8200
@@ -200,6 +249,8 @@ services:
       OPENBAO_UI: 'true'
       OPENBAO_LOG_LEVEL: info
       BAO_SKIP_DROP_ROOT: 'true'
+      # Force the CLI (incl. healthcheck) to speak HTTP, not HTTPS
+      BAO_ADDR: http://127.0.0.1:8200
     volumes:
       - ${IACGENIE_DATA_DIR:-/home/mkanavi/docker/iacgenie/data}/openbao:/openbao/storage
       - ${IACGENIE_CONFIG_DIR:-/home/mkanavi/docker/iacgenie/config}/openbao:/openbao/config
@@ -245,7 +296,9 @@ services:
       - --hostname-strict=false
     environment:
       KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN_USER:?set KEYCLOAK_ADMIN_USER in environments/<env>/.env}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?set KEYCLOAK_ADMIN_PASSWORD in environments/<env>/.env}
       KC_BOOTSTRAP_ADMIN_PASSWORD_FILE: /run/secrets/keycloak_admin_password
+      KC_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD:?set KEYCLOAK_DB_PASSWORD in environments/<env>/.env}
       KC_DB_PASSWORD_FILE: /run/secrets/keycloak_db_password
       KC_DB: postgres
       KC_DB_URL_HOST: postgres
@@ -269,8 +322,11 @@ services:
       - /tmp:noexec,nosuid,size=100m
     healthcheck:
       test:
-        - CMD-SHELL
-        - wget --spider -q -T 2 http://127.0.0.1:8080/health/live || exit 1
+        - CMD
+        - bash
+        - -c
+        - |
+          exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /realms/master HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3 && grep -q 'HTTP/[0-9.]* 200' <&3 || exit 1
       interval: 30s
       timeout: 10s
       retries: 3
@@ -346,228 +402,7 @@ services:
           memory: 1g
 
   # =====================
-  # Application: LightSerp
-  # =====================
-  lightserp-api:
-    image: ${LIGHTSERP_API_IMAGE:-lightserp-lightserp-api:latest}
-    container_name: iacgenie_lightserp_api
-    restart: unless-stopped
-    environment:
-      LOGTIDE_URL: ${LOGTIDE_URL:-}
-      MINIO_ENDPOINT: minio:9000
-      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:?set MINIO_ROOT_USER in environments/<env>/.env}
-      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:?set MINIO_ROOT_PASSWORD in environments/<env>/.env}
-      NSQD_ADDR: nsqd:4150
-      LIGHTSERP_PAGEZEN_API: http://pagezen:8082
-      SEARXNG_URL: http://searxng:8080
-      LIGHTSERP_S3_BASE: ${LIGHTSERP_S3_BUCKET:-iacgenie-lightserp}
-      LIGHTSERP_ALLOW_INSECURE: 'false'
-      REDIS_PASSWORD_FILE: /run/secrets/lightserp_redis_password
-      LIGHTSERP_API_SECRET_FILE: /run/secrets/lightserp_api_secret
-      LIGHTSERP_DATABASE_URL_FILE: /run/secrets/lightserp_database_url
-      LIGHTSERP_KEYCLOAK_CLIENT_SECRET_FILE: /run/secrets/lightserp_keycloak_client_secret
-    ports:
-      - "127.0.0.1:${LIGHTSERP_API_PORT:-8000}:3000"
-    networks:
-      - iacgenie-frontend
-      - iacgenie-backend
-      - iacgenie-messaging
-    depends_on:
-      - minio
-      - nsqd
-      - searxng
-      - openbao
-    secrets:
-      - lightserp_api_secret
-      - lightserp_database_url
-      - lightserp_keycloak_client_secret
-      - lightserp_minio_secret_key
-      - lightserp_redis_password
-    deploy:
-      resources:
-        limits:
-          cpus: '1.0'
-          memory: 512m
-          pids: 100
-    <<: *service-defaults
-    volumes:
-      - ${IACGENIE_CONFIG_DIR:-/home/mkanavi/docker/iacgenie/config}/openbao:/etc/openbao-config:ro
-    entrypoint:
-      - /usr/local/bin/inject-secrets.sh
-      - lightserp-api
-      - --
-    tmpfs:
-      - /tmp:noexec,nosuid,size=100m
-    healthcheck:
-      test:
-        - CMD-SHELL
-        - curl -f http://127.0.0.1:3000/health || exit 1
-      interval: 30s
-      timeout: 10s
-      retries: 3
-      start_period: 15s
-
-  lightserp-webui:
-    image: ${LIGHTSERP_WEBUI_IMAGE:-lightserp-lightserp-webui:latest}
-    container_name: iacgenie_lightserp_webui
-    restart: unless-stopped
-    ports:
-      - "127.0.0.1:${LIGHTSERP_WEBUI_PORT:-3001}:3070"
-    networks:
-      - iacgenie-frontend
-    depends_on:
-      - lightserp-api
-    deploy:
-      resources:
-        limits:
-          cpus: '0.25'
-          memory: 512m
-          pids: 100
-    <<: *service-defaults
-    read_only: true
-    tmpfs:
-      - /tmp:noexec,nosuid,size=50m
-    healthcheck:
-      test:
-        - CMD-SHELL
-        - curl -f http://127.0.0.1:3070/health || exit 1
-      interval: 30s
-      timeout: 10s
-      retries: 3
-      start_period: 15s
-
-  # =====================
-  # Search & messaging
-  # =====================
-  searxng:
-    image: ${SEARXNG_IMAGE:-searxng/searxng:latest}
-    container_name: iacgenie_searxng
-    restart: unless-stopped
-    environment:
-      SEARXNG_SECRET: ${SEARXNG_SECRET:?set SEARXNG_SECRET in environments/<env>/.env}
-      SEARXNG_BASE_URL: ${SEARXNG_BASE_URL:-}
-    ports:
-      - "127.0.0.1:${SEARXNG_PORT:-8082}:8080"
-    networks:
-      - iacgenie-frontend
-    healthcheck:
-      test:
-        - CMD-SHELL
-        - curl -f http://127.0.0.1:8080/health || exit 1
-      interval: 30s
-      timeout: 10s
-      retries: 3
-      start_period: 15s
-    <<: *service-defaults
-    volumes:
-      - ${IACGENIE_DATA_DIR:-/home/mkanavi/docker/iacgenie/data}/searxng:/etc/searxng
-    read_only: true
-    tmpfs:
-      - /tmp:noexec,nosuid,size=50m
-    deploy:
-      resources:
-        limits:
-          cpus: '0.25'
-          memory: 512m
-          pids: 100
-
-  nsqd:
-    image: ${NSQ_IMAGE:-nsqio/nsq:latest}
-    container_name: iacgenie_nsqd
-    restart: unless-stopped
-    command: nsqd --data-path=/nsq/data
-    volumes:
-      - ${IACGENIE_DATA_DIR:-/home/mkanavi/docker/iacgenie/data}/nsqd:/nsq/data
-    ports:
-      - "127.0.0.1:${NSQD_TCP_PORT:-4150}:4150"
-      - "127.0.0.1:${NSQD_HTTP_PORT:-4151}:4151"
-    networks:
-      - iacgenie-messaging
-    healthcheck:
-      test:
-        - CMD-SHELL
-        - curl -f http://127.0.0.1:4151/health || exit 1
-      interval: 30s
-      timeout: 10s
-      retries: 3
-      start_period: 15s
-    <<: *service-defaults
-    read_only: true
-    tmpfs:
-      - /tmp:noexec,nosuid,size=50m
-    deploy:
-      resources:
-        limits:
-          cpus: '0.25'
-          memory: 256m
-          pids: 100
-
-  pagezen:
-    image: ${PAGEZEN_IMAGE:-lightserp-pagezen:latest}
-    container_name: iacgenie_pagezen
-    restart: unless-stopped
-    environment:
-      LIGHTSERP_API_URL: http://lightserp-api:8000
-      LIGHTSERP_API_SECRET: ${LIGHTSERP_API_SECRET:?set LIGHTSERP_API_SECRET in environments/<env>/.env}
-    ports:
-      - "127.0.0.1:${PAGEZEN_PORT:-8081}:8082"
-    networks:
-      - iacgenie-frontend
-    depends_on:
-      - lightserp-api
-    deploy:
-      resources:
-        limits:
-          cpus: '0.25'
-          memory: 256m
-          pids: 100
-    <<: *service-defaults
-    read_only: true
-    tmpfs:
-      - /tmp:noexec,nosuid,size=50m
-    healthcheck:
-      test:
-        - CMD-SHELL
-        - curl -f http://127.0.0.1:8082/health || exit 1
-      interval: 30s
-      timeout: 10s
-      retries: 3
-      start_period: 15s
-
-  pagegen:
-    image: ${PAGEGEN_IMAGE:-lightserp-pagegen:latest}
-    container_name: iacgenie_pagegen
-    restart: unless-stopped
-    environment:
-      LIGHTSERP_API_URL: http://lightserp-api:8000
-      LIGHTSERP_API_SECRET: ${LIGHTSERP_API_SECRET:?set LIGHTSERP_API_SECRET in environments/<env>/.env}
-    ports:
-      - "127.0.0.1:${PAGEGEN_PORT:-3032}:3031"
-    networks:
-      - iacgenie-frontend
-    depends_on:
-      - lightserp-api
-    deploy:
-      resources:
-        limits:
-          cpus: '0.25'
-          memory: 512m
-          pids: 100
-    <<: *service-defaults
-    read_only: true
-    tmpfs:
-      - /tmp:noexec,nosuid,size=50m
-    healthcheck:
-      test:
-        - CMD-SHELL
-        - curl -f http://127.0.0.1:3031/health || exit 1
-      interval: 30s
-      timeout: 10s
-      retries: 3
-      start_period: 15s
-
-  # =====================
-  # IaCGenie platform app
+  # Application: IaCGenie platform
   # =====================
   iacgenie-backend:
     image: ${IACGENIE_BACKEND_IMAGE:-iacgenie-backend:latest}
@@ -576,26 +411,42 @@ services:
     environment:
       APP_ENV: ${APP_ENV:-production}
       LOG_LEVEL: ${LOG_LEVEL:-info}
-      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:?set POSTGRES_USER in environments/<env>/.env}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in environments/<env>/.env}@postgres:5432/${POSTGRES_DB:-iacgenie}
+      # The app image bakes PORT=8010 (platform/backend/.env) because host
+      # :8000 is reserved by the local Splash LLM server. Keep the container
+      # on 8010 and map the host port to it — never collide with Splash.
+      PORT: "8010"
+      # The backend reads granular POSTGRES_*/REDIS_* env vars (see
+      # backend/config/database.py, config/redis.py); the image's baked .env
+      # pins them to 127.0.0.1 for host-mode runs. Override to the compose
+      # service names so the container talks to the stack, not localhost.
+      DATABASE_PROVIDER: postgres
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: "5432"
+      POSTGRES_DATABASE: ${POSTGRES_DB:-iacgenie}
+      POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER in environments/<env>/.env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in environments/<env>/.env}
+      POSTGRES_SSL_MODE: prefer
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD in environments/<env>/.env}
       REDIS_URL: redis://:${REDIS_PASSWORD:?set REDIS_PASSWORD in environments/<env>/.env}@redis:6379/0
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:?set POSTGRES_USER in environments/<env>/.env}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in environments/<env>/.env}@postgres:5432/${POSTGRES_DB:-iacgenie}
       MINIO_ENDPOINT: minio:9000
       MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:?set MINIO_ROOT_USER in environments/<env>/.env}
       MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:?set MINIO_ROOT_PASSWORD in environments/<env>/.env}
-      NSQD_ADDR: nsqd:4150
       OPENBAO_ADDR: http://openbao:8200
       KEYCLOAK_URL: http://keycloak:8080
       KEYCLOAK_REALM: ${KEYCLOAK_REALM:-iacgenie}
       KEYCLOAK_CLIENT_ID: ${KEYCLOAK_CLIENT_ID:-iacgenie-platform}
       JWT_SECRET: ${IACGENIE_JWT_SECRET:?set IACGENIE_JWT_SECRET in environments/<env>/.env}
     ports:
-      - "127.0.0.1:${IACGENIE_BACKEND_PORT:-3003}:8000"
+      - "127.0.0.1:${IACGENIE_BACKEND_PORT:-3003}:8010"
     networks:
       - iacgenie-backend
     depends_on:
       - postgres
       - minio
       - redis
-      - nsqd
       - keycloak
       - openbao
     secrets:
@@ -609,20 +460,27 @@ services:
     <<: *service-defaults
     volumes:
       - ${IACGENIE_CONFIG_DIR:-/home/mkanavi/docker/iacgenie/config}/openbao:/etc/openbao-config:ro
+      # Entrypoint wrapper + injector live in the repo (ansible role files),
+      # not baked into the app image — mount them read-only.
+      - ../../infra/ansible/roles/openbao/files/inject-secrets.sh:/usr/local/bin/inject-secrets.sh:ro
+      - ../../infra/ansible/roles/openbao/files/openbao_injector.py:/usr/local/bin/openbao_injector.py:ro
     entrypoint:
       - /usr/local/bin/inject-secrets.sh
       - iacgenie-backend
       - --
+    command:
+      - python
+      - main.py
     tmpfs:
       - /tmp:noexec,nosuid,size=50m
     healthcheck:
       test:
         - CMD-SHELL
-        - curl -f http://127.0.0.1:8000/health || exit 1
+        - python3 -c "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8010/api/health',timeout=5).status==200 else 1)" || exit 1
       interval: 30s
       timeout: 10s
       retries: 3
-      start_period: 15s
+      start_period: 20s
 
   iacgenie-frontend:
     image: ${IACGENIE_FRONTEND_IMAGE:-iacgenie-frontend:latest}
@@ -631,10 +489,19 @@ services:
     environment:
       NEXT_PUBLIC_API_URL: ${IACGENIE_PUBLIC_API_URL:-}
       NEXT_PUBLIC_PLATFORM_URL: ${IACGENIE_PUBLIC_PLATFORM_URL:-}
+    volumes:
+      # Mount the repo nginx config over the image's stale copy so the /api/
+      # proxy targets the backend's real port (8010) and uses the DNS resolver
+      # (no hard-fail if backend is still booting). Survives image rebuilds.
+      - ../../platform/frontend/nginx.conf:/etc/nginx/conf.d/iacgenie.conf:ro
     ports:
       - "127.0.0.1:${IACGENIE_FRONTEND_PORT:-3002}:80"
     networks:
       - iacgenie-frontend
+      # nginx proxies /api/ to iacgenie-backend:8000 — the backend must be on
+      # a shared network, otherwise nginx fails at startup with
+      # "host not found in upstream".
+      - iacgenie-backend
     deploy:
       resources:
         limits:
@@ -642,9 +509,19 @@ services:
           memory: 512m
           pids: 100
     <<: *service-defaults
-    read_only: true
-    tmpfs:
-      - /tmp:noexec,nosuid,size=50m
+    # NOTE: read_only + cap_drop(ALL) breaks nginx's startup chown of
+    # /var/cache/nginx to the nginx user (uid 101). The frontend is a stateless
+    # static SPA, so we let it use normal writable layers instead of a
+    # hardened read-only rootfs, and restore the caps nginx needs to chown its
+    # cache/run dirs and drop privileges to the nginx user.
+    security_opt:
+      - no-new-privileges:false
+    cap_add:
+      - CHOWN
+      - SETUID
+      - SETGID
+      - FOWNER
+      - DAC_OVERRIDE
     healthcheck:
       test:
         - CMD-SHELL
@@ -654,421 +531,20 @@ services:
       retries: 3
       start_period: 15s
 
-  # =====================
-  # Resume Platform (FastAPI + n8n)
-  # =====================
-  resume-api:
-    image: ${RESUME_API_IMAGE:-iacgenie-resume-api:latest}
-    container_name: iacgenie_resume_api
-    restart: unless-stopped
-    environment:
-      APP_ENV: ${APP_ENV:-production}
-      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:?set POSTGRES_USER in environments/<env>/.env}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in environments/<env>/.env}@postgres:5432/${RESUME_DB:-resume_platform}
-      REDIS_URL: redis://:${REDIS_PASSWORD:?set REDIS_PASSWORD in environments/<env>/.env}@redis:6379/0
-      MINIO_ENDPOINT: minio:9000
-      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:?set MINIO_ROOT_USER in environments/<env>/.env}
-      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:?set MINIO_ROOT_PASSWORD in environments/<env>/.env}
-      KEYCLOAK_URL: http://keycloak:8080
-      KEYCLOAK_REALM: ${KEYCLOAK_REALM:-iacgenie}
-      KEYCLOAK_CLIENT_ID: ${RESUME_KEYCLOAK_CLIENT_ID:-resume-platform}
-      KEYCLOAK_CLIENT_SECRET: ${RESUME_PLATFORM_CLIENT_SECRET:?set RESUME_PLATFORM_CLIENT_SECRET in environments/<env>/.env}
-      AUTH_WRAPPER_URL: http://auth-wrapper:9096
-      OLLAMA_URL: ${OLLAMA_URL:-http://127.0.0.1:11434}
-      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5:0.5b}
-      API_SECRET: ${RESUME_API_SECRET:?set RESUME_API_SECRET in environments/<env>/.env}
-      MAX_FILE_SIZE_MB: '10'
-      ALLOWED_ORIGINS: ${RESUME_ALLOWED_ORIGINS:-}
-    ports:
-      - "127.0.0.1:${RESUME_API_PORT:-3006}:3006"
-    networks:
-      - iacgenie-backend
-    depends_on:
-      - postgres
-      - minio
-      - keycloak
-    <<: *service-defaults
-    tmpfs:
-      - /tmp:noexec,nosuid,size=100m
-    healthcheck:
-      test:
-        - CMD-SHELL
-        - curl -f http://localhost:3006/health || exit 1
-      interval: 30s
-      timeout: 10s
-      retries: 3
-
-  n8n:
-    image: ${N8N_IMAGE:-docker.n8n.io/n8nio/n8n:latest}
-    container_name: iacgenie_n8n
-    restart: unless-stopped
-    environment:
-      - N8N_HOST=${N8N_HOST:-}
-      - N8N_PORT=5678
-      - N8N_PROTOCOL=http
-      - N8N_SECURE_COOKIE=false
-      - DB_TYPE=postgresdb
-      - DB_POSTGRESDB_HOST=postgres
-      - DB_POSTGRESDB_DATABASE=${POSTGRES_DB:-iacgenie}
-      - DB_POSTGRESDB_USER=${POSTGRES_USER:?set POSTGRES_USER in environments/<env>/.env}
-      - DB_POSTGRESDB_PASSWORD=${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in environments/<env>/.env}
-      - DB_POSTGRESDB_PORT=5432
-      - EXECUTIONS_MODE=queue
-      - QUEUE_BULL_REDIS_HOST=redis
-      - QUEUE_BULL_REDIS_PORT=6379
-      - OLLAMA_URL=${OLLAMA_URL:-http://127.0.0.1:11434}
-      - MINIO_ENDPOINT=minio:9000
-      - MINIO_ACCESS_KEY=${MINIO_ROOT_USER:?set MINIO_ROOT_USER in environments/<env>/.env}
-      - MINIO_SECRET_KEY=${MINIO_ROOT_PASSWORD:?set MINIO_ROOT_PASSWORD in environments/<env>/.env}
-      - N8N_API_KEY=${RESUME_API_SECRET:?set RESUME_API_SECRET in environments/<env>/.env}
-    volumes:
-      - ${IACGENIE_DATA_DIR:-/home/mkanavi/docker/iacgenie/data}/n8n:/home/node/.n8n
-    ports:
-      - "127.0.0.1:${N8N_PORT:-3005}:5678"
-    depends_on:
-      - postgres
-      - redis
-      - minio
-    networks:
-      - iacgenie-backend
-    deploy:
-      resources:
-        limits:
-          memory: 1g
-          cpus: "1.0"
-
-  # =====================
-  # Security / edge
-  # =====================
-  clamav:
-    image: ${CLAMAV_IMAGE:-rguziy/clamav-web-client:latest}
-    container_name: iacgenie_clamav
-    restart: unless-stopped
-    ports:
-      - "127.0.0.1:${CLAMAV_PORT:-9092}:80"
-    networks:
-      - iacgenie-frontend
-    deploy:
-      resources:
-        limits:
-          cpus: '0.25'
-          memory: 512m
-          pids: 100
-    <<: *service-defaults
-    read_only: true
-    tmpfs:
-      - /tmp:noexec,nosuid,size=50m
-    healthcheck:
-      test:
-        - CMD-SHELL
-        - curl -f http://127.0.0.1:9092/health || exit 1
-      interval: 30s
-      timeout: 10s
-      retries: 3
-      start_period: 15s
-
-  crowdsec:
-    image: ${CROWDSEC_IMAGE:-crowdsecurity/crowdsec:latest}
-    container_name: iacgenie_crowdsec
-    restart: unless-stopped
-    ports:
-      - "127.0.0.1:${CROWDSEC_PORT:-3033}:8080"
-    volumes:
-      - /var/log:/var/log:ro
-      - ${IACGENIE_DATA_DIR:-/home/mkanavi/docker/iacgenie/data}/crowdsec-db:/var/lib/crowdsec/data
-      - ${IACGENIE_CONFIG_DIR:-/home/mkanavi/docker/iacgenie/config}/crowdsec:/etc/crowdsec
-    networks:
-      - iacgenie-frontend
-    deploy:
-      resources:
-        limits:
-          cpus: '0.25'
-          memory: 512m
-          pids: 100
-    <<: *service-defaults
-    read_only: true
-    tmpfs:
-      - /tmp:noexec,nosuid,size=50m
-
-  auth-wrapper:
-    image: ${AUTH_WRAPPER_IMAGE:-iacgenie/auth-wrapper:v1.4.2}
-    container_name: iacgenie_auth_wrapper
-    restart: unless-stopped
-    environment:
-      PORT: 9096
-      KEYCLOAK_URL: ${KEYCLOAK_PUBLIC_URL:-}
-      KEYCLOAK_REALM: ${KEYCLOAK_REALM:-iacgenie}
-      KEYCLOAK_CLIENT_ID: ${AUTH_WRAPPER_CLIENT_ID:-auth-wrapper}
-      KEYCLOAK_CLIENT_SECRET_FILE: /run/secrets/auth_wrapper_kc_secret
-      SESSION_SECRET_FILE: /run/secrets/auth_wrapper_session_secret
-      SERVICE_NAME: Auth-Wrapper
-      SERVICE_TITLE: IaCGenie Services
-      SERVICE_BACKENDS: clamav:9092,pagegen:3032,crowdsec:3033,searxng:8084,resume:3006,default:9090
-      INSECURE_SKIP_VERIFY: 'false'
-    ports:
-      - "127.0.0.1:${AUTH_WRAPPER_PORT:-9091}:9096"
-    secrets:
-      - auth_wrapper_kc_secret
-      - auth_wrapper_session_secret
-    networks:
-      - iacgenie-frontend
-    <<: *service-defaults
-    read_only: true
-    tmpfs:
-      - /tmp:noexec,nosuid,size=50m
-    healthcheck:
-      test:
-        - CMD-SHELL
-        - curl -f http://127.0.0.1:9096/health || exit 1
-      interval: 30s
-      timeout: 10s
-      retries: 3
-      start_period: 15s
-    deploy:
-      resources:
-        limits:
-          cpus: '0.25'
-          memory: 256m
-          pids: 500
-
-  # =====================
-  # Monitoring stack
-  # =====================
-  prometheus:
-    image: ${PROMETHEUS_IMAGE:-prom/prometheus:v2.53.0}
-    container_name: iacgenie_prometheus
-    restart: unless-stopped
-    user: "0"
-    ports:
-      - "127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"
-    volumes:
-      - ${IACGENIE_DATA_DIR:-/home/mkanavi/docker/iacgenie/data}/prometheus:/prometheus
-      - ${IACGENIE_CONFIG_DIR:-/home/mkanavi/docker/iacgenie/config}/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
-      - ${IACGENIE_CONFIG_DIR:-/home/mkanavi/docker/iacgenie/config}/prometheus/alert_rules.yml:/etc/prometheus/alert_rules.yml:ro
-      - /var/run/docker.sock:/var/run/docker.sock:ro
-    command:
-      - "--config.file=/etc/prometheus/prometheus.yml"
-      - "--storage.tsdb.path=/prometheus"
-      - "--storage.tsdb.retention.time=30d"
-      - "--storage.tsdb.retention.size=10GB"
-      - "--web.enable-lifecycle"
-      - "--web.enable-admin-api"
-    networks:
-      - iacgenie-frontend
-      - iacgenie-messaging
-    <<: *service-defaults
-    deploy:
-      resources:
-        limits:
-          memory: 1G
-          cpus: "1.0"
-    healthcheck:
-      test:
-        - CMD
-        - wget
-        - "--quiet"
-        - "--tries=1"
-        - "--spider"
-        - "http://localhost:9090/-/healthy"
-      interval: 15s
-      timeout: 5s
-      retries: 3
-
-  alertmanager:
-    image: ${ALERTMANAGER_IMAGE:-prom/alertmanager:v0.27.0}
-    container_name: iacgenie_alertmanager
-    restart: unless-stopped
-    ports:
-      - "127.0.0.1:${ALERTMANAGER_PORT:-9093}:9093"
-    volumes:
-      - ${IACGENIE_CONFIG_DIR:-/home/mkanavi/docker/iacgenie/config}/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
-    command:
-      - "--config.file=/etc/alertmanager/alertmanager.yml"
-    networks:
-      - iacgenie-messaging
-    <<: *service-defaults
-    deploy:
-      resources:
-        limits:
-          memory: 256M
-          cpus: "0.25"
-
-  grafana:
-    image: ${GRAFANA_IMAGE:-grafana/grafana:11.2.0}
-    container_name: iacgenie_grafana
-    restart: unless-stopped
-    user: "472"
-    environment:
-      GF_SERVER_ROOT_URL: ${GRAFANA_ROOT_URL:-}
-      GF_SERVER_DOMAIN: ${GRAFANA_DOMAIN:-}
-      GF_AUTH_ANONYMOUS_ENABLED: "false"
-      GF_AUTH_BASIC_ENABLED: "true"
-      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
-      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/grafana_admin_password
-      GF_USERS_ALLOW_SIGN_UP: "false"
-      GF_INSTALL_PLUGINS: grafana-clock-panel
-    ports:
-      - "127.0.0.1:${GRAFANA_PORT:-3004}:3000"
-    volumes:
-      - ${IACGENIE_DATA_DIR:-/home/mkanavi/docker/iacgenie/data}/grafana:/var/lib/grafana
-      - ${IACGENIE_CONFIG_DIR:-/home/mkanavi/docker/iacgenie/config}/grafana/provisioning:/etc/grafana/provisioning:ro
-    networks:
-      - iacgenie-frontend
-    depends_on:
-      - prometheus
-      - loki
-    secrets:
-      - grafana_admin_password
-    <<: *service-defaults
-    deploy:
-      resources:
-        limits:
-          memory: 512M
-          cpus: "0.5"
-    healthcheck:
-      test:
-        - CMD-SHELL
-        - "wget --quiet --tries=1 --spider http://localhost:3000/api/health || exit 1"
-      interval: 30s
-      timeout: 10s
-      retries: 3
-
-  loki:
-    image: ${LOKI_IMAGE:-grafana/loki:2.9.8}
-    container_name: iacgenie_loki
-    restart: unless-stopped
-    ports:
-      - "127.0.0.1:${LOKI_PORT:-3100}:3100"
-    volumes:
-      - ${IACGENIE_DATA_DIR:-/home/mkanavi/docker/iacgenie/data}/loki:/loki
-      - ${IACGENIE_CONFIG_DIR:-/home/mkanavi/docker/iacgenie/config}/loki/config.yml:/etc/loki/config.yml:ro
-    networks:
-      - iacgenie-messaging
-    <<: *service-defaults
-    deploy:
-      resources:
-        limits:
-          memory: 512M
-    healthcheck:
-      test:
-        - CMD
-        - wget
-        - "--quiet"
-        - "--tries=1"
-        - "--spider"
-        - "http://localhost:3100/ready"
-      interval: 15s
-      timeout: 5s
-      retries: 3
-
-  promtail:
-    image: ${PROMTAIL_IMAGE:-grafana/promtail:2.9.8}
-    container_name: iacgenie_promtail
-    restart: unless-stopped
-    volumes:
-      - /var/lib/docker/containers:/var/lib/docker/containers:ro
-      - /var/run/docker.sock:/var/run/docker.sock:ro
-      - /run/log/journal:/run/log/journal:ro
-      - ${IACGENIE_CONFIG_DIR:-/home/mkanavi/docker/iacgenie/config}/promtail/config.yml:/etc/promtail/config.yml:ro
-    command: -config.file=/etc/promtail/config.yml
-    networks:
-      - iacgenie-messaging
-    <<: *service-defaults
-    deploy:
-      resources:
-        limits:
-          memory: 128M
-          cpus: "0.25"
-
-  node-exporter:
-    image: ${NODE_EXPORTER_IMAGE:-prom/node-exporter:v1.7.0}
-    container_name: iacgenie_node_exporter
-    restart: unless-stopped
-    pid: host
-    volumes:
-      - /proc:/host/proc:ro
-      - /sys:/host/sys:ro
-      - /:/rootfs:ro
-    command:
-      - '--path.procfs=/host/proc'
-      - '--path.sysfs=/host/sys'
-      - '--collector.filesystem.mount-points-exclude=^/(sys|proc|dev|host|etc)($$|/)'
-      - '--no-collector.arp'
-      - '--no-collector.btrfs'
-      - '--no-collector.infiniband'
-    ports:
-      - "127.0.0.1:${NODE_EXPORTER_PORT:-9100}:9100"
-    networks:
-      - iacgenie-messaging
-    <<: *service-defaults
-    deploy:
-      resources:
-        limits:
-          memory: 32M
-          cpus: "0.1"
-
-  # =====================
-  # Edge / tunnel
-  # =====================
-  cloudflared:
-    image: ${CLOUDFLARED_IMAGE:-cloudflare/cloudflared:2024.12.0}
-    container_name: iacgenie_cloudflared
-    restart: unless-stopped
-    command:
-      - tunnel
-      - --config
-      - /etc/cloudflared/config.yml
-      - run
-    volumes:
-      - ${IACGENIE_CONFIG_DIR:-/home/mkanavi/docker/iacgenie/config}/cloudflared/config.yml:/etc/cloudflared/config.yml:ro
-      - ${IACGENIE_SECRETS_DIR:-/home/mkanavi/docker/iacgenie/secrets}/cloudflared:/etc/cloudflared/cert:ro
-    <<: *service-defaults
-    cap_add:
-      - NET_BIND_SERVICE
-    read_only: true
-    tmpfs:
-      - /tmp:noexec,nosuid,size=50m
-    deploy:
-      resources:
-        limits:
-          cpus: '0.25'
-          memory: 256m
-    stop_grace_period: 30s
 
 # -----------------------------------------------------------------------------
-# File-based secrets (mounted read-only into services that need them).
-# The secrets directory itself is parameterized via IACGENIE_SECRETS_DIR.
+# Secrets (core platform only)
 # -----------------------------------------------------------------------------
 secrets:
   keycloak_admin_password:
     file: ${IACGENIE_SECRETS_DIR:-/home/mkanavi/docker/iacgenie/secrets}/keycloak_admin_password.txt
   keycloak_db_password:
     file: ${IACGENIE_SECRETS_DIR:-/home/mkanavi/docker/iacgenie/secrets}/keycloak_db_password.txt
-  lightserp_redis_password:
-    file: ${IACGENIE_SECRETS_DIR:-/home/mkanavi/docker/iacgenie/secrets}/lightserp_redis_password.txt
-  lightserp_api_secret:
-    file: ${IACGENIE_SECRETS_DIR:-/home/mkanavi/docker/iacgenie/secrets}/lightserp_api_secret.txt
-  lightserp_database_url:
-    file: ${IACGENIE_SECRETS_DIR:-/home/mkanavi/docker/iacgenie/secrets}/lightserp_database_url.txt
-  lightserp_keycloak_client_secret:
-    file: ${IACGENIE_SECRETS_DIR:-/home/mkanavi/docker/iacgenie/secrets}/lightserp_keycloak_client_secret.txt
-  lightserp_minio_secret_key:
-    file: ${IACGENIE_SECRETS_DIR:-/home/mkanavi/docker/iacgenie/secrets}/lightserp_minio_secret_key.txt
-  auth_wrapper_kc_secret:
-    file: ${IACGENIE_SECRETS_DIR:-/home/mkanavi/docker/iacgenie/secrets}/auth_wrapper_kc_secret.txt
-  auth_wrapper_session_secret:
-    file: ${IACGENIE_SECRETS_DIR:-/home/mkanavi/docker/iacgenie/secrets}/auth_wrapper_session_secret.txt
   iacgenie_jwt_secret:
     file: ${IACGENIE_SECRETS_DIR:-/home/mkanavi/docker/iacgenie/secrets}/iacgenie_jwt_secret.txt
-  grafana_admin_password:
-    file: ${IACGENIE_SECRETS_DIR:-/home/mkanavi/docker/iacgenie/secrets}/grafana_admin_password.txt
 
-# -----------------------------------------------------------------------------
-# Networks
-# -----------------------------------------------------------------------------
 networks:
   iacgenie-frontend:
     driver: bridge
   iacgenie-backend:
-    driver: bridge
-  iacgenie-messaging:
     driver: bridge

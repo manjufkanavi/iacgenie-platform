@@ -1,0 +1,18 @@
+# Alertmanager — local dev configuration
+# Seeded by platform/run_local.sh into ${IACGENIE_CONFIG_DIR}/alertmanager/
+# Dev posture: no external receivers wired (nothing to page at 2 AM on a laptop).
+
+global:
+  resolve_timeout: 5m
+
+route:
+  group_by: ["alertname"]
+  group_wait: 10s
+  group_interval: 5m
+  repeat_interval: 1h
+  receiver: "null"
+
+receivers:
+  - name: "null"
+
+inhibit_rules: []

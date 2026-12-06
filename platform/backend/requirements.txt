@@ -48,7 +48,7 @@ httpx==0.26.0
 openai>=1.27.0
 anthropic==0.25.0
 google-generativeai==0.8.5  # >=0.8 for Python 3.14 compatibility (protobuf metaclass support)
-litellm[proxy]==1.40.0  # Unified LLM gateway with Router, fallback, caching, and metrics
+litellm[proxy]>=1.53.0  # Unified LLM gateway with Router, fallback, caching, and metrics (1.40.0 never existed; >=1.53 resolves cleanly with pydantic 2.12)
 
 # Terraform/OpenTofu
 # hcl2==5.0.0  # Not available on PyPI; remove if HCL parsing is needed

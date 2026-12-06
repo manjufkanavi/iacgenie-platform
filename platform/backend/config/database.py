@@ -24,11 +24,17 @@ SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 
 ENV_FILE_PATH = os.path.join(os.path.dirname(SCRIPT_DIR), ".env")
 
-# Load .env file to ensure environment variables are set before Settings initialization
+# Load .env file to ensure environment variables are set before Settings initialization.
+# override=False so that REAL environment variables (e.g. those injected by
+# Docker Compose in a containerised deployment) always win over the .env file.
+# The .env remains a convenient fallback for bare-metal / host-mode runs where
+# no environment variables are preset. With override=True the stale .env values
+# (e.g. POSTGRES_HOST=127.0.0.1) would clobber the compose-supplied service
+# names and break intra-network connectivity.
 
 from dotenv import load_dotenv
 
-load_dotenv(ENV_FILE_PATH, override=True)
+load_dotenv(ENV_FILE_PATH, override=False)
 
 
 class DatabaseSettings(BaseSettings):

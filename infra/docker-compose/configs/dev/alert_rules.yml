@@ -1,0 +1,6 @@
+# Prometheus alert rules — local dev baseline.
+# Intentionally minimal: one inert group with no alerts so the rule manager
+# loads cleanly. Add real rules under ${IACGENIE_CONFIG_DIR}/prometheus/.
+groups:
+  - name: dev-placeholder
+    rules: []

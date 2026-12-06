@@ -1,0 +1,12 @@
+# Cloudflared — local dev configuration
+# Seeded by platform/run_local.sh into ${IACGENIE_CONFIG_DIR}/cloudflared/
+# Dev posture: no tunnel is actually registered locally; this config exists so
+# the container's bind mount resolves. The tunnel will not connect until real
+# credentials are placed under ${IACGENIE_SECRETS_DIR}/cloudflared/.
+
+tunnel: iacgenie-dev-placeholder
+credentials-file: /etc/cloudflared/cert/placeholder.json
+
+ingress:
+  - hostname: "*"
+    service: http://iacgenie-frontend:80
