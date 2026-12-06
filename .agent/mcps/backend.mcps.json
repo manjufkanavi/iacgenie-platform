@@ -1,0 +1,21 @@
+{
+  "description": "Backend Engineer MCP bundle",
+  "inherits": "shared-tools.json",
+  "servers": [
+    {
+      "name": "postgres-iacgenie",
+      "purpose": "Direct DB inspection/query tuning",
+      "endpoint": "postgresql://iacgenie-postgres:5432/iacgenie"
+    },
+    {
+      "name": "redis-iacgenie",
+      "purpose": "Cache inspection/debugging",
+      "endpoint": "redis://iacgenie-redis:6379"
+    },
+    {
+      "name": "fastapi-docs",
+      "purpose": "Swagger/OpenAPI introspection",
+      "endpoint": "http://localhost:8000/swagger.json"
+    }
+  ]
+}

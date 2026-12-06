@@ -1,0 +1,21 @@
+{
+  "description": "Frontend Engineer + UI Developer MCP bundle",
+  "inherits": "shared-tools.json",
+  "servers": [
+    {
+      "name": "playwright-browser",
+      "purpose": "Visual testing + DOM inspection",
+      "package": "@playwright/mcp"
+    },
+    {
+      "name": "chrome-devtools",
+      "purpose": "Network profiling, Lighthouse audits",
+      "package": "chrome-devtools-mcp"
+    },
+    {
+      "name": "figma",
+      "purpose": "Design spec extraction",
+      "note": "Requires FIGMA_ACCESS_TOKEN"
+    }
+  ]
+}

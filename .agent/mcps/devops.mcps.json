@@ -1,0 +1,26 @@
+{
+  "description": "DevOps Engineer MCP bundle",
+  "inherits": "shared-tools.json",
+  "servers": [
+    {
+      "name": "ssh-newvm",
+      "purpose": "VM access (192.168.0.118)",
+      "note": "SSH key auth, host alias 'newvm'"
+    },
+    {
+      "name": "docker-desktop",
+      "purpose": "Local container management",
+      "protocol": "unix-socket"
+    },
+    {
+      "name": "prometheus-grafana",
+      "purpose": "Metrics querying + dashboard access",
+      "endpoint": "http://localhost:9090"
+    },
+    {
+      "name": "terraform",
+      "purpose": "Plan/apply dry-runs",
+      "binary": "terraform"
+    }
+  ]
+}

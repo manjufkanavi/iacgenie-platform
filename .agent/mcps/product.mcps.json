@@ -1,0 +1,16 @@
+{
+  "description": "Product Manager MCP bundle",
+  "inherits": "shared-tools.json",
+  "servers": [
+    {
+      "name": "github-issues",
+      "purpose": "Issue triage + roadmap tracking",
+      "repo": "manjufkanavi/iacgenie-platform"
+    },
+    {
+      "name": "analytics-viewer",
+      "purpose": "Usage metrics review",
+      "note": "Pluggable - GA/Posthog"
+    }
+  ]
+}

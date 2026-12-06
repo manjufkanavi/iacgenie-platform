@@ -1,0 +1,21 @@
+{
+  "description": "Security Engineer MCP bundle",
+  "inherits": "shared-tools.json",
+  "servers": [
+    {
+      "name": "openbao-vault",
+      "purpose": "Secrets management interface",
+      "cli": "bao kv get/list"
+    },
+    {
+      "name": "jwt-inspector",
+      "purpose": "Token decode/validation",
+      "script": ".agent/tools/jwt_inspect.py"
+    },
+    {
+      "name": "semgrep",
+      "purpose": "SAST scanning",
+      "integration": "uses .sast/ rules in repo"
+    }
+  ]
+}

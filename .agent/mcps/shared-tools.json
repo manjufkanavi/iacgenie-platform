@@ -1,0 +1,21 @@
+{
+  "$schema": "./mcps.schema.json",
+  "description": "Common MCP servers available to ALL roles",
+  "servers": [
+    {
+      "name": "filesystem",
+      "purpose": "Repo file operations",
+      "protocol": "stdio"
+    },
+    {
+      "name": "git",
+      "purpose": "Version control operations",
+      "protocol": "stdio"
+    },
+    {
+      "name": "sequential-thinking",
+      "purpose": "Complex reasoning chains",
+      "protocol": "stdio"
+    }
+  ]
+}

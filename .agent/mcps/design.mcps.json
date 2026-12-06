@@ -1,0 +1,21 @@
+{
+  "description": "UX Designer + UI Developer MCP bundle",
+  "inherits": "shared-tools.json",
+  "servers": [
+    {
+      "name": "figma",
+      "purpose": "Read design specs, export assets",
+      "note": "Requires FIGMA_ACCESS_TOKEN"
+    },
+    {
+      "name": "canvas-mockup",
+      "purpose": "Generate wireframe/mockup previews",
+      "custom": true
+    },
+    {
+      "name": "accessibility-scanner",
+      "purpose": "WCAG contrast/ARIA checks",
+      "custom": true
+    }
+  ]
+}

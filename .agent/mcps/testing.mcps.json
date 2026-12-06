@@ -1,0 +1,21 @@
+{
+  "description": "QA Test Engineer MCP bundle",
+  "inherits": "shared-tools.json",
+  "servers": [
+    {
+      "name": "pytest-runner",
+      "purpose": "Execute + stream test results",
+      "cmd": "cd platform/backend && pytest"
+    },
+    {
+      "name": "vitest-runner",
+      "purpose": "Frontend unit tests",
+      "cmd": "cd platform/frontend && npx vitest"
+    },
+    {
+      "name": "locust-loadtest",
+      "purpose": "Load test orchestration",
+      "note": "Targets staging endpoints"
+    }
+  ]
+}
