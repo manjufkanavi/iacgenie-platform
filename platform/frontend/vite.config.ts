@@ -154,8 +154,12 @@ export default defineConfig(({ mode }) => {
         port: 5173,
         host: true,
         proxy: {
-          '/api': {
-            target: 'http://localhost:8000',
+          // Match only real API paths (/api/...), NOT module files like
+          // /apiClient.ts or /apiKeyService.ts. A bare '/api' key would
+          // prefix-match those source files and proxy them to the backend,
+          // which fails to load them and blanks the page.
+          '/api/': {
+            target: env.VITE_API_BASE_URL || 'http://localhost:8000',
             changeOrigin: true,
             secure: false,
             ws: true,

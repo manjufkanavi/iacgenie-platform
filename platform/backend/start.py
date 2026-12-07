@@ -30,9 +30,19 @@ sys.path.insert(0, str(backend_dir))
 
 os.environ.setdefault("PYTHONPATH", str(backend_dir))
 
+# Load backend/.env so PORT and other settings are available before uvicorn starts
+
+try:
+    from dotenv import load_dotenv
+    load_dotenv(Path(__file__).parent / ".env")
+except ImportError:
+    pass
+
+_server_port = int(os.getenv("PORT", "8000"))
+
 print("🚀 Starting Iacgenie AI Backend...")
 
-print("📍 Server will run on http://0.0.0.0:8000")
+print(f"📍 Server will run on http://0.0.0.0:{_server_port}")
 
 print("🔧 Debug mode: enabled")
 
@@ -58,7 +68,7 @@ if __name__ == "__main__":
     uvicorn.run(
         "main:app",
         host="0.0.0.0",
-        port=8000,
+        port=int(os.getenv("PORT", "8000")),
         reload=True,
         log_level="info",
     )

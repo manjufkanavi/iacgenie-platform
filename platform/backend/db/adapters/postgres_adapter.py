@@ -43,7 +43,7 @@ from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession, async_sess
 
 from sqlalchemy.orm import sessionmaker
 
-from datetime import datetime
+from datetime import datetime, timezone
 
 from config.database import db_settings
 
@@ -3402,8 +3402,26 @@ class PostgreSQLAdapter:
             return None
         from sqlalchemy import insert
 
+        # Coerce ISO-8601 strings to datetime and strip tzinfo so asyncpg
+        # accepts TIMESTAMP WITHOUT TIME ZONE params
+        coerced: Dict[str, Any] = {}
+        for key, value in token_data.items():
+            if isinstance(value, str) and "T" in value and ":" in value:
+                try:
+                    value = datetime.fromisoformat(value)
+                except ValueError:
+                    pass
+            if isinstance(value, datetime) and value.tzinfo is not None:
+                value = value.astimezone(timezone.utc).replace(tzinfo=None)
+            coerced[key] = value
+
+        # Ensure the primary key is always populated
+        coerced.setdefault("id", str(uuid.uuid4()))
+        coerced.setdefault("revoked", False)
+        coerced.setdefault("created_at", datetime.utcnow())
+
         async with AsyncSession(self.async_engine) as session:
-            stmt = insert(self.refresh_tokens_table).values(**token_data)
+            stmt = insert(self.refresh_tokens_table).values(**coerced)
             result = await session.execute(stmt)
             await session.commit()
             return str(result.inserted_primary_key[0])

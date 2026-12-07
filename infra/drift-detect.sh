@@ -15,8 +15,11 @@
 set -euo pipefail
 
 # === Configuration ===
-SSH_USER="mkanavi"
-VM_IP="192.168.0.118"
+SSH_USER="${IACGENIE_SSH_USER:-mkanavi}"
+VM_IP="${IACGENIE_VM_IP:-192.168.0.118}"
+# Identity file for VM SSH. Defaults to the newvm key used by the other
+# deploy scripts; override with IACGENIE_SSH_KEY.
+SSH_KEY="${IACGENIE_SSH_KEY:-$HOME/.ssh/newvm_key}"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 DRIFT_REPORT_FILE="/tmp/drift-report-$(date +%Y%m%d-%H%M%S).txt"
 
@@ -66,8 +69,11 @@ drift_ok() {
 }
 
 # === SSH wrapper ===
+# Uses an explicit identity file so auth works regardless of the user's
+# ~/.ssh/config (the bare "user@ip" form did not pick up newvm_key and
+# silently failed, making every drift check report "no drift").
 run_ssh() {
-    ssh -o ConnectTimeout=10 -o StrictHostKeyChecking=no "$SSH_USER@$VM_IP" "$1" 2>/dev/null
+    ssh -i "$SSH_KEY" -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=no "$SSH_USER@$VM_IP" "$@" 2>/dev/null
 }
 
 # === Check 1: Docker Compose Files ===

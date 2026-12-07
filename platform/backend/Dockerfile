@@ -9,6 +9,12 @@
 # ---- Stage 1: OpenTofu binary ----
 FROM debian:bookworm-slim AS tofu-builder
 
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    curl \
+    unzip \
+    ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
 RUN ARCH=$(uname -m) && \
     case "$ARCH" in \
         x86_64) TOFU_ARCH="amd64";; \
@@ -16,7 +22,7 @@ RUN ARCH=$(uname -m) && \
         *) TOFU_ARCH="amd64";; \
     esac && \
     curl --proto '=https' --tlsv1.2 -fsSL \
-        "https://github.com/opentofu/opentofu/releases/latest/download/tofu_1.12.5_linux_${TOFU_ARCH}.zip" \
+        "https://github.com/opentofu/opentofu/releases/download/v1.12.5/tofu_1.12.5_linux_${TOFU_ARCH}.zip" \
         -o /tmp/tofu.zip && \
     unzip -o /tmp/tofu.zip -d /tmp/ && \
     mv /tmp/tofu /usr/local/bin/tofu && \

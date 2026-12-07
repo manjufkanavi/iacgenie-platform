@@ -14,6 +14,7 @@ import asyncio
 import json
 import uuid
 from datetime import datetime
+import os
 from models.error_classes import ErrorClass
 
 from dotenv import load_dotenv
@@ -1607,4 +1608,4 @@ async def validate_api_key(
 if __name__ == "__main__":
     import uvicorn
 
-    uvicorn.run(app, host="0.0.0.0", port=8000)
+    uvicorn.run(app, host="0.0.0.0", port=int(os.getenv("PORT", "8000")))
