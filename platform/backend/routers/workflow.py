@@ -255,11 +255,16 @@ async def start_session(
                 )
                 if cfg:
                     temp = float(cfg.get("temperature", 70)) / 100.0
+                    _nested_cfg = cfg.get("config") or {}
                     model_config = {
                         "provider": cfg.get("provider", "custom"),
                         "model_name": cfg.get("model", cfg.get("model_name", "")),
                         "api_key": cfg.get("api_key", "dummy"),
-                        "base_url": cfg.get("base_url", "http://127.0.0.1:1234/v1"),
+                        # base_url is nested under metadata.config by get_model_config;
+                        # a top-level-only lookup silently fell back to :1234
+                        "base_url": cfg.get("base_url")
+                        or _nested_cfg.get("base_url")
+                        or "http://127.0.0.1:1234/v1",
                         "max_tokens": cfg.get("max_tokens", 8192),
                         "temperature": temp,
                         "timeout": cfg.get("timeout", 120),
@@ -280,11 +285,16 @@ async def start_session(
                 if configs:
                     cfg = configs[0]
                     temp = float(cfg.get("temperature", 70)) / 100.0
+                    _nested_cfg = cfg.get("config") or {}
                     model_config = {
                         "provider": cfg.get("provider", "custom"),
                         "model_name": cfg.get("model", cfg.get("model_name", "")),
                         "api_key": cfg.get("api_key", "dummy"),
-                        "base_url": cfg.get("base_url", "http://127.0.0.1:1234/v1"),
+                        # base_url is nested under metadata.config by get_model_config;
+                        # a top-level-only lookup silently fell back to :1234
+                        "base_url": cfg.get("base_url")
+                        or _nested_cfg.get("base_url")
+                        or "http://127.0.0.1:1234/v1",
                         "max_tokens": cfg.get("max_tokens", 8192),
                         "temperature": temp,
                         "timeout": cfg.get("timeout", 120),

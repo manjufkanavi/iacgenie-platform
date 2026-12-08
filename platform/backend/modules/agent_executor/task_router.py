@@ -2,6 +2,8 @@
 
 import json
 
+import os
+
 import uuid
 
 from datetime import datetime
@@ -32,6 +34,7 @@ class TaskRouter:
             host=config.REDIS_HOST,
             port=config.REDIS_PORT,
             db=config.REDIS_DB,
+            password=os.getenv("REDIS_PASSWORD") or os.getenv("REDIS_PWD"),
             decode_responses=True,
         )
         # Map agent types to their respective task queues

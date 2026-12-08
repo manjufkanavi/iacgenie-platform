@@ -26,6 +26,88 @@ redis_url = os.getenv("REDIS_URL", "redis://localhost:6379/0")
 
 celery_app = Celery("iacgenie", broker=redis_url, backend=redis_url)
 
+
+def _make_direct_executor():
+    """AgentExecutor stand-in for dev stacks without a queue consumer.
+
+    submit_task() only publishes to Redis; with no resident consumer the
+    orchestrator's CODER task would return instantly with no files. This
+    runs the coder LLM call inline (OpenAI-style POST -> llm_tool endpoint)
+    and reuses the platform's own FILE:-block parser.
+    """
+    from modules.agent_executor.main import AgentExecutor
+
+    ex = AgentExecutor()
+
+    async def _direct_run_agent_task(
+        agent_type, session_id, build_id, iteration=1, context=None
+    ):
+        import os as _os
+
+        import httpx
+        from modules.agent_executor.models import AgentType as _AT
+        from modules.agent_executor.process_pool import _parse_generated_code
+        from modules.agent_executor.tool_injector import ToolInjector
+
+        context = context or {}
+        at = agent_type if isinstance(agent_type, _AT) else _AT(agent_type)
+        tools = await ToolInjector().inject_tools(at)
+        fs_root = (tools.get("filesystem_tool") or {}).get("workspace_root")
+        llm = tools.get("llm_tool") or {}
+        endpoint = llm.get("endpoint", "")
+        if not endpoint.endswith("/chat/completions") and endpoint.endswith("/v1"):
+            endpoint = endpoint + "/chat/completions"
+        system_prompt = (
+            "You are an expert Infrastructure as Code (IaC) engineer. "
+            "Generate fully functional code based on the provided specification. "
+            "IMPORTANT: You MUST format your response exactly like this for every "
+            "file you generate:\n\n"
+            "FILE: <filename>\n<file contents>\n\n"
+            "If you do not prefix each file with 'FILE: <filename>\\n', the system "
+            "will fail to parse your output."
+        )
+        user_prompt = (
+            f"Original Request: {context.get('prompt', '')}\n\n"
+            f"Refined Specification:\n{context.get('refined_spec') or ''}"
+        )
+        payload = {
+            "model": context.get("model") or "default",
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+            "max_tokens": 4000,
+            "temperature": 0.2,
+        }
+        timeout = max(float(llm.get("timeout", 120) or 120), 600.0)
+        async with httpx.AsyncClient() as client:
+            resp = await client.post(endpoint, json=payload, timeout=timeout)
+            resp.raise_for_status()
+            data = resp.json()
+        if data.get("choices"):
+            code = data["choices"][0].get("message", {}).get("content", "") or ""
+        else:
+            code = data.get("text", "")
+        files = _parse_generated_code(code)
+        if not files:
+            raise ValueError("LLM output contained no parsable FILE: blocks")
+        for finfo in files:
+            fp = _os.path.join(fs_root, finfo["name"])
+            d = _os.path.dirname(fp)
+            if d:
+                _os.makedirs(d, exist_ok=True)
+            with open(fp, "w") as fh:
+                fh.write(finfo["content"])
+        logger.info("Direct coder execution produced %d files", len(files))
+        return {
+            "task_id": f"direct-{session_id}",
+            "status": "completed",
+            "result": {"files": files},
+        }
+
+    ex.run_agent_task = _direct_run_agent_task
+    return ex
+
 # Celery settings
 
 celery_app.conf.update(
@@ -141,7 +223,7 @@ def generate_code_as_celery_task(
     from db.db_provider import db_provider as db_provider_singleton
     from modules.agent_executor.main import AgentExecutor
 
-    redis_client = RedisClient(config=WorkflowConfig())
+    redis_client = RedisClient(config=WorkflowConfig.from_env())
     redis_client.connect()
 
     broadcast = EventBroadcastService(
@@ -390,7 +472,7 @@ def generate_code_as_celery_task(
                         )
 
             orchestrator = WorkflowOrchestrator(
-                agent_executor=AgentExecutor(),
+                agent_executor=_make_direct_executor(),
                 event_broadcast=broadcast,
                 finalizer=_celery_finalizer,
             )
@@ -1109,7 +1191,7 @@ try:
                         job_id, {"status": "failed", "error": "worker_shutdown"}
                     )
                     try:
-                        rc = RedisClient(config=WorkflowConfig())
+                        rc = RedisClient(config=WorkflowConfig.from_env())
                         rc.connect()
                         bc = EventBroadcastService(redis_client=rc)
                         bc.broadcast(
@@ -1149,7 +1231,7 @@ try:
             job_id = args[0] if args else None
             if not job_id:
                 return
-            rc = RedisClient(config=WorkflowConfig())
+            rc = RedisClient(config=WorkflowConfig.from_env())
             rc.connect()
             bc = EventBroadcastService(redis_client=rc)
             bc.broadcast(

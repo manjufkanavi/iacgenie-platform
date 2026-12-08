@@ -614,13 +614,13 @@ async def submit_clarify_answer(
         agent = ClarifyAgent()
         await agent.initialize(acs, model_config=model_config)
         try:
-            result = await asyncio.wait_for(agent.execute(), timeout=120)
+            result = await asyncio.wait_for(agent.execute(), timeout=600)
         except asyncio.TimeoutError:
             await db_provider.update_generation_job(
                 request.job_id,
                 {
                     "status": "failed",
-                    "error": "Clarification timed out after 120s",
+                    "error": "Clarification timed out after 600s",
                 },
             )
             raise HTTPException(status_code=504, detail="Clarification timed out")

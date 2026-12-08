@@ -48,6 +48,7 @@ class AgentProcessPool:
             host=config.REDIS_HOST,
             port=config.REDIS_PORT,
             db=config.REDIS_DB,
+            password=os.getenv("REDIS_PASSWORD") or os.getenv("REDIS_PWD"),
             decode_responses=True,
         )
         # Queue mapping

@@ -83,12 +83,11 @@ def trace(
             opentelemetry_context.set_value("operation_name", op_name)
             opentelemetry_context.set_value("function_name", func.__name__)
             # Set up baggage with session and build IDs
-            session_id = kwargs.get("session_id") or (
-                args[0].get("session_id") if args else None
-            )
-            build_id = kwargs.get("build_id") or (
-                args[0].get("build_id") if args else None
-            )
+            # args[0] is `self` for decorated methods — only dicts carry these keys
+            _first = args[0] if args else None
+            _bag = _first if isinstance(_first, dict) else {}
+            session_id = kwargs.get("session_id") or _bag.get("session_id")
+            build_id = kwargs.get("build_id") or _bag.get("build_id")
             if session_id:
                 baggage.set_baggage("session_id", str(session_id))
             if build_id:
