@@ -1125,6 +1125,57 @@ async def approve_review(
 
         job = await db_provider.get_generation_job(session_id)
         if job:
+            # ------------------------------------------------------------------
+            # Persist the human decision ON the generation job (QA VFY-1.7e,
+            # completing QA FINDING A). Nothing recorded that the reviewer said
+            # "GO", so the replayed Celery task restarted the graph at CLARIFY
+            # and re-asked the very same clarification questions forever.
+            # The worker turns metadata["human_review_decision"] == "approved"
+            # into metadata["skip_clarify"]=True (celery_worker.normalize_skip_
+            # clarify) which makes the graph builder route START straight to
+            # "coding".
+            # IMPORTANT: update_generation_job() writes columns WHOLESALE (it
+            # ends in SQLAlchemy .values(**updates)), so this is deliberately a
+            # read-modify-write that preserves every pre-existing metadata key.
+            # ------------------------------------------------------------------
+            import json as _json
+            from datetime import datetime, timezone
+
+            try:
+                raw_metadata = job.get("metadata")
+                if isinstance(raw_metadata, (bytes, bytearray)):
+                    raw_metadata = bytes(raw_metadata).decode("utf-8", "replace")
+                if isinstance(raw_metadata, str):
+                    try:
+                        raw_metadata = _json.loads(raw_metadata)
+                    except Exception:
+                        raw_metadata = None
+                if not isinstance(raw_metadata, dict):
+                    raw_metadata = {}
+
+                merged_metadata = dict(raw_metadata)
+                merged_metadata.update(
+                    {
+                        "human_review_decision": "approved",
+                        "human_review_decided_at": datetime.now(
+                            timezone.utc
+                        ).isoformat(),
+                        "human_review_action": body.action,
+                    }
+                )
+                await db_provider.update_generation_job(
+                    session_id, {"metadata": merged_metadata}
+                )
+            except Exception as metadata_error:
+                # Bookkeeping must NEVER abort the approve: the queued task has
+                # to fire regardless (worst case the workflow simply behaves as
+                # it did before this fix).
+                logger.warning(
+                    "Failed to persist human review decision for session %s: %s",
+                    session_id,
+                    str(metadata_error),
+                )
+
             from celery_worker import generate_code_as_celery_task
 
             generate_code_as_celery_task.delay(

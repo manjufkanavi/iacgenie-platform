@@ -10,7 +10,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import time
 import logging
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from dotenv import load_dotenv
 
@@ -177,6 +177,78 @@ def _make_log_entry(stage: str, status: str, message: str) -> Dict[str, Any]:
 
 
 # ── Core Celery task ──────────────────────────────────────────────
+
+
+def _coerce_metadata_map(raw_metadata: Any) -> Dict[str, Any]:
+    """Coerce a generation-job ``metadata`` column into a plain dict.
+
+    Depending on driver/column history the value arrives as a dict (jsonb), a
+    JSON string, or occasionally junk. Anything unusable collapses to ``{}``
+    so a malformed row can never blow up a resume.
+    """
+    if isinstance(raw_metadata, dict):
+        return raw_metadata
+    if isinstance(raw_metadata, (bytes, bytearray)):
+        try:
+            raw_metadata = bytes(raw_metadata).decode("utf-8", "replace")
+        except Exception:
+            return {}
+    if isinstance(raw_metadata, str):
+        text = raw_metadata.strip()
+        if not text:
+            return {}
+        try:
+            parsed = json.loads(text)
+        except Exception:
+            return {}
+        return parsed if isinstance(parsed, dict) else {}
+    return {}
+
+
+def normalize_skip_clarify(
+    job_record: Optional[Dict[str, Any]],
+) -> Tuple[bool, Optional[Any]]:
+    """Decide whether a resumed run may bypass the CLARIFY gate.
+
+    Two INDEPENDENT triggers set ``skip_clarify=True``:
+
+    * ``refined_spec`` present - a clarified spec already exists (historic
+      behaviour, kept verbatim);
+    * ``metadata["human_review_decision"] == "approved"`` - a human answered the
+      clarification-question gate (QA VFY-1.7e, finishing QA FINDING A). Such
+      sessions pause BEFORE any refined_spec is ever written, so without this
+      trigger the replayed graph routed START -> clarify and re-asked the same
+      questions indefinitely.
+
+    Returns ``(skip_clarify, refined_spec)`` where ``refined_spec`` is decoded
+    from JSON when it is stored as a string. Pure function - trivially testable.
+    """
+    skip_clarify = False
+    refined_spec: Optional[Any] = None
+    if not job_record:
+        return skip_clarify, refined_spec
+
+    refined_spec = job_record.get("refined_spec")
+    if refined_spec:
+        # Parse json string if needed
+        if isinstance(refined_spec, str):
+            try:
+                refined_spec = json.loads(refined_spec)
+            except Exception:
+                pass
+        skip_clarify = True
+
+    metadata = _coerce_metadata_map(job_record.get("metadata"))
+    if metadata.get("human_review_decision") == "approved":
+        skip_clarify = True
+        logger.info(
+            "Skipping CLARIFY for session %s: human_review_decision=approved "
+            "(human_review_decided_at=%s)",
+            job_record.get("id") or job_record.get("job_id") or "<unknown>",
+            metadata.get("human_review_decided_at"),
+        )
+
+    return skip_clarify, refined_spec
 
 
 @celery_app.task(
@@ -537,20 +609,12 @@ def generate_code_as_celery_task(
                 except asyncio.CancelledError:
                     pass
 
-            # Fetch the actual job to preserve refined_spec and skip clarify if already done
+            # Fetch the actual job to preserve refined_spec and skip clarify if
+            # already done - OR if a human already approved the clarify gate
+            # (QA VFY-1.7e: approved sessions must resume into CODING, never
+            # re-enter CLARIFY). Both triggers live in normalize_skip_clarify().
             job_record = await db_provider_singleton.get_generation_job(job_id)
-            skip_clarify = False
-            refined_spec = None
-            if job_record:
-                refined_spec = job_record.get("refined_spec")
-                if refined_spec:
-                    # Parse json string if needed
-                    if isinstance(refined_spec, str):
-                        try:
-                            refined_spec = json.loads(refined_spec)
-                        except Exception:
-                            pass
-                    skip_clarify = True
+            skip_clarify, refined_spec = normalize_skip_clarify(job_record)
 
             hb_task = asyncio.create_task(_heartbeat_loop())
             try:
