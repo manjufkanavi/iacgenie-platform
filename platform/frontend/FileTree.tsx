@@ -53,7 +53,7 @@ const FileTreeItem: React.FC<{
           className="flex items-center w-full text-left py-1.5 px-2 rounded-md hover:bg-gray-100"
         >
           <span className="w-5 h-5 text-gray-500 mr-2">
-            {isOpen ? ICONS.FOLDER_OPEN : ICONS.FOLDER_CLOSED}
+            {isOpen ? <ICONS.FOLDER_OPEN size={16} /> : <ICONS.FOLDER_CLOSED size={16} />}
           </span>
           <span className="text-sm font-medium text-gray-800">{name}</span>
         </button>
@@ -96,7 +96,7 @@ const FileTreeItem: React.FC<{
         }`}
       >
         <span className={`w-5 h-5 mr-2 flex-shrink-0 ${isSelected ? 'text-orange-500' : 'text-slate-400'}`}>
-            {ICONS.FILE_ICON}
+            <ICONS.FILE_ICON size={16} />
         </span>
         <span className="text-sm truncate">{name}</span>
       </button>

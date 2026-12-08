@@ -380,8 +380,9 @@ const GeneratorUI: React.FC = () => {
       console.log('[GeneratorUI] WebSocket has no files, falling back to status endpoint polling...');
 
       // Fallback: poll the status endpoint for generated code with retries
-      const maxRetries = 5;
-      const delayMs = 1500;
+      // (coders can take minutes; 5x1.5s raced ahead of completion)
+      const maxRetries = 60;
+      const delayMs = 3000;
       for (let attempt = 1; attempt <= maxRetries; attempt++) {
         try {
           addLog({ stage: 'finalize', status: 'running', message: `Fetching generated code files via status endpoint (attempt ${attempt}/${maxRetries})...` });
