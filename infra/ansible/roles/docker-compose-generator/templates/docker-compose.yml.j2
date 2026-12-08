@@ -927,6 +927,10 @@ services:
       # VFY-2.2: stage provider downloads/unpacks on the DISK-BACKED workspace
       # volume — the 50m /tmp tmpfs cannot hold the ~650MB AWS provider unpack.
       TMPDIR: /workspace/sandboxes/_tmp
+      # VFY-3.1: simulated-apply feature flag (consumed by VFY-3.2 sim
+      # endpoints) + in-network floci endpoint. Default false; dev opt-in.
+      IACGENIE_SIM_ENABLED: "${IACGENIE_SIM_ENABLED:-false}"
+      FLOCI_ENDPOINT: "${FLOCI_ENDPOINT:-http://iacgenie-floci:4566}"
     ports:
       - "127.0.0.1:3003:8000"
     networks:
@@ -997,6 +1001,10 @@ services:
       TF_PLUGIN_CACHE_DIR: /tf-plugin-cache
       # VFY-2.2: disk-backed staging dir for tofu provider installs (see backend).
       TMPDIR: /workspace/sandboxes/_tmp
+      # VFY-3.1: sim flag + floci endpoint (autonomous pipeline phases may run
+      # simulated applies; same contract as iacgenie-backend).
+      IACGENIE_SIM_ENABLED: "${IACGENIE_SIM_ENABLED:-false}"
+      FLOCI_ENDPOINT: "${FLOCI_ENDPOINT:-http://iacgenie-floci:4566}"
     command: celery -A celery_worker:celery_app worker -Q generations,pipeline_phases -c 2 -l INFO
     networks:
       - iacgenie-backend
@@ -1073,6 +1081,64 @@ services:
           memory: "512m"
           cpus: "0.5"
           pids: 50
+    logging:
+      driver: json-file
+      options:
+        max-size: "100m"
+        max-file: "3"
+
+  # =====================
+  # Floci Local AWS Emulator (simulated-apply substrate) — VFY-3.1
+  # Drop-in LocalStack replacement (github.com/floci-io/floci): real AWS wire
+  # protocols on :4566, no credentials, no cloud contact. Substrate for the
+  # simulated `tofu apply` stage (docs/TOFU_VERIFY_LOOP_PLAN.md §6).
+  # IMAGE PINNING: pinned release tag, never :latest.
+  # Simulation coverage: S3, DynamoDB, SQS, SNS, SSM; EKS/VPC/ELB are NOT
+  # emulated reliably -> those stacks use the plan-only profile.
+  # Dev-only activation: profiles [dev] + COMPOSE_PROFILES=dev in the env
+  # file; dormant on prod/VM deployments by default.
+  # Capabilities: the entrypoint drops root->uid 1001 via GNU
+  # `chroot --userspec`, which needs SYS_CHROOT/SETGID/SETUID (granted below;
+  # cap_drop ALL alone crash-loops the container).
+  # Healthcheck: native image has bash but NO wget/curl/grep — pure-builtin
+  # /dev/tcp probe of the LocalStack-compatible /_localstack/health endpoint.
+  # $$ escapes compose interpolation so $status_line survives verbatim.
+  # =====================
+  iacgenie-floci:
+    image: ${FLOCI_IMAGE:-floci/floci:2.6.0}
+    container_name: iacgenie_floci
+    restart: unless-stopped
+    profiles:
+      - dev
+    environment:
+      # persistent = emulated resources survive container recreation (named
+      # volume iacgenie_floci_data); memory = fully disposable emulator.
+      FLOCI_STORAGE_MODE: ${FLOCI_STORAGE_MODE:-persistent}
+    ports:
+      - "127.0.0.1:${FLOCI_PORT:-4566}:4566"
+    networks:
+      - iacgenie-backend
+    volumes:
+      - iacgenie_floci_data:/app/data
+    cap_drop:
+      - ALL
+    cap_add:
+      - SYS_CHROOT
+      - SETGID
+      - SETUID
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/4566 || exit 1; printf 'GET /_localstack/health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3; IFS= read -r status_line <&3; exec 3<&-; [[ \"$$status_line\" == *\" 200 \"* ]] || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+    deploy:
+      resources:
+        limits:
+          memory: "{{ service_memory_defaults.floci | default('512m') }}"
+          cpus: "{{ service_cpu_defaults.floci | default('0.5') }}"
     logging:
       driver: json-file
       options:
@@ -1171,6 +1237,10 @@ volumes:
   # $TF_PLUGIN_CACHE_DIR (/tf-plugin-cache) — OpenTofu provider plugin cache.
   iacgenie_plugin_cache:
     name: iacgenie_plugin_cache
+  # Floci emulator state (VFY-3.1) — persisted emulated AWS resources so a
+  # simulated apply survives container recreation during its retain window.
+  iacgenie_floci_data:
+    name: iacgenie_floci_data
 
 # =====================
 # Docker Network Segmentation (Phase 10.7)

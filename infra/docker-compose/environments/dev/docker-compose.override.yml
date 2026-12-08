@@ -86,6 +86,17 @@ services:
           cpus: '1.0'
           memory: 1g
 
+  iacgenie-floci:
+    # VFY-3.1: local AWS emulator (simulated-apply substrate). Defined in the
+    # base file with `profiles: [dev]`; activated here via COMPOSE_PROFILES=dev
+    # in the dev .env. Dev gets generous-enough-but-small limits: the native
+    # image idles at ~13 MiB; 512m covers S3/DynamoDB/SQS/SNS/SSM emulation.
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 512m
+
   iacgenie-frontend:
     deploy:
       resources:

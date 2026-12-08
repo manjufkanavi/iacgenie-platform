@@ -6,7 +6,8 @@ The dev stack is scoped to the services `platform/` actually needs:
 
 ```
 postgres · redis · pgbouncer · minio (+bucket-init client) · openbao ·
-keycloak · gitea · iacgenie-backend · iacgenie-celery-worker · iacgenie-frontend
+keycloak · gitea · iacgenie-backend · iacgenie-celery-worker · iacgenie-floci ·
+iacgenie-frontend
 ```
 
 (LightSerp, resume-platform, n8n, monitoring, security scanners and the
@@ -105,6 +106,7 @@ No manual provisioning is needed on a fresh checkout:
 | IaCGenie frontend | `http://127.0.0.1:3002` | nginx SPA; proxies `/api/` → backend |
 | IaCGenie backend | `http://127.0.0.1:3003` | FastAPI; health at **`/api/health`** |
 | IaCGenie celery worker | — (no published ports) | Consumes Redis queues `generations` + `pipeline_phases` (`celery -A celery_worker:celery_app worker -c 2`); shares the workspace/plugin-cache volumes with the backend |
+| Floci (AWS emulator) | `http://127.0.0.1:4566` | Local AWS emulator for **simulated `tofu apply`** (VFY-3.1); dev-profile only — see below |
 
 (Host ports are overridable per environment via the dev `.env`.)
 
@@ -135,6 +137,63 @@ before backend/worker start — Docker creates fresh named volumes `root:root
 0755`, which the non-root app could not otherwise write to. Backend and worker
 `depends_on` it with `service_completed_successfully`. Override its image via
 `ALPINE_IMAGE` (default `alpine:latest`).
+
+### Simulated-apply substrate: Floci AWS emulator (VFY-3.1)
+
+`iacgenie-floci` runs **[Floci](https://github.com/floci-io/floci)** — a free,
+open-source local AWS emulator (drop-in LocalStack replacement) — the substrate
+for the **simulated `tofu apply`** stage described in
+`docs/TOFU_VERIFY_LOOP_PLAN.md` §6. Real AWS wire protocols, no credentials,
+no cloud contact; anything an apply "creates" lives only on your machine.
+
+| Property | Value |
+|----------|-------|
+| Service / container | `iacgenie-floci` / `iacgenie_floci` |
+| Image | `floci/floci:2.6.0` — **pinned release tag** (override via `FLOCI_IMAGE`; never `:latest` in templates) |
+| Endpoint | `127.0.0.1:${FLOCI_PORT:-4566}` (loopback-only) · in-network: `http://iacgenie-floci:4566` (`FLOCI_ENDPOINT`) |
+| Activation | compose `profiles: [dev]` + `COMPOSE_PROFILES=dev` in the dev `.env` — **dormant in prod** deployments |
+| Feature flag | `IACGENIE_SIM_ENABLED` (plumbed into backend + celery worker; default `false`, dev `.env` sets `true`). Gates the backend sim endpoints — consumption lands in VFY-3.2 |
+| Storage | `FLOCI_STORAGE_MODE=persistent` (default here) journals emulated state to `/app/data` on the named volume `iacgenie_floci_data`; verified to survive `--force-recreate`. Set `memory` for a fully disposable emulator |
+| Healthcheck | pure-bash `/dev/tcp` probe of `/_localstack/health` (expects HTTP 200). The native image ships bash but **no** wget/curl/python3/nc/grep, so the probe uses only bash builtins — and `$$` escapes compose interpolation inside the test script |
+| Capabilities | `cap_drop: ALL` + `cap_add: SYS_CHROOT, SETGID, SETUID` — the entrypoint drops root→uid 1001 via GNU `chroot --userspec`; without those caps the container crash-loops (`Operation not permitted`) |
+| Restart | `unless-stopped` |
+
+**Emulation coverage limits** (why the plan defines three simulation profiles):
+
+- ✅ Verified for simulation: **S3, DynamoDB, SQS, SNS, SSM** (plus the rest of
+  the LocalStack-parity API surface floci serves — IAM, SecretsManager-class,
+  API GW, etc.).
+- ❌ Not reliable for simulation: **EKS, VPC, ELB** (and friends). Stacks of
+  that class must use the `plan-only` profile (full-fidelity `tofu plan`, no
+  apply) per `TOFU_VERIFY_LOOP_PLAN.md` §6.
+- ⚠️ Lambda/EC2/RDS "real Docker" emulation needs a docker socket, which is
+  deliberately **not** mounted — expect benign
+  `DockerUnavailableException ... Docker daemon is unreachable` WARNs in
+  `iacgenie_floci` logs. Irrelevant for the S3-class services above.
+
+Credentials: floci accepts **any** access key/secret (the `test`/`test`
+convention). Never point real cloud credentials at it, and never let real
+credentials reach the tofu runner during simulation.
+
+Smoke test (run from the backend container, which bundles the `minio` S3
+client):
+
+```bash
+docker exec -i iacgenie_backend python3 - <<'PY'
+from minio import Minio
+c = Minio("iacgenie-floci:4566", access_key="***", secret_key="***",
+          region="us-east-1", secure=False)
+c.make_bucket("vfy-smoke")                       # CreateBucket
+print([b.name for b in c.list_buckets()])       # ListBuckets
+list(c.list_objects("vfy-smoke"))               # HeadBucket-equivalent
+c.remove_bucket("vfy-smoke")                    # cleanup
+PY
+```
+
+Ansible parity: the service, volume, and flag plumbing are mirrored in
+`infra/ansible/roles/docker-compose-generator/templates/docker-compose.yml.j2`
+(SSOT for deployed infra) with resource defaults `floci` in the role's
+`defaults/main.yml`.
 
 ### Port 8000 is reserved (Splash)
 

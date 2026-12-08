@@ -449,6 +449,13 @@ services:
       # volume — the 50m /tmp tmpfs cannot hold the ~650MB AWS provider unpack
       # (ENOSPC kills `tofu init` provider installs).
       TMPDIR: /workspace/sandboxes/_tmp
+      # VFY-3.1: simulated-apply feature flag. Gates the sim endpoints the
+      # backend exposes (consumed by VFY-3.2). Default false — only dev .env
+      # opts in. FLOCI_ENDPOINT is the in-network address of the floci
+      # emulator (docker DNS name on iacgenie-backend); floci accepts any
+      # credentials (test/test convention), never real cloud keys.
+      IACGENIE_SIM_ENABLED: ${IACGENIE_SIM_ENABLED:-false}
+      FLOCI_ENDPOINT: ${FLOCI_ENDPOINT:-http://iacgenie-floci:4566}
     ports:
       - "127.0.0.1:${IACGENIE_BACKEND_PORT:-3003}:8010"
     networks:
@@ -575,6 +582,10 @@ services:
       TF_PLUGIN_CACHE_DIR: /tf-plugin-cache
       # VFY-2.2: disk-backed staging dir for tofu provider installs (see backend).
       TMPDIR: /workspace/sandboxes/_tmp
+      # VFY-3.1: sim flag + floci endpoint (autonomous pipeline phases may run
+      # simulated applies; same contract as iacgenie-backend).
+      IACGENIE_SIM_ENABLED: ${IACGENIE_SIM_ENABLED:-false}
+      FLOCI_ENDPOINT: ${FLOCI_ENDPOINT:-http://iacgenie-floci:4566}
     networks:
       - iacgenie-backend
     depends_on:
@@ -676,6 +687,75 @@ services:
           memory: 512m
           pids: 50
 
+  iacgenie-floci:
+    # VFY-3.1: Floci — free, open-source local AWS emulator (drop-in
+    # LocalStack replacement; github.com/floci-io/floci). Substrate for the
+    # simulated `tofu apply` stage (docs/TOFU_VERIFY_LOOP_PLAN.md §6): real
+    # AWS wire protocols on :4566, no credentials, no cloud contact.
+    # IMAGE PINNING: pinned release tag, never :latest (prod-template rule).
+    # Coverage for simulation: S3, DynamoDB, SQS, SNS, SSM (verified);
+    # EKS/VPC/ELB stacks are NOT emulated reliably -> plan-only profile.
+    # Dev-only activation: `profiles: [dev]` + COMPOSE_PROFILES=dev in the
+    # dev .env keeps the service dormant in prod deployments.
+    image: ${FLOCI_IMAGE:-floci/floci:2.6.0}
+    container_name: iacgenie_floci
+    restart: unless-stopped
+    profiles:
+      - dev
+    environment:
+      # Persist emulated-resource state under /app/data (named volume) so a
+      # simulated apply survives container recreation during its
+      # retain-N-hours -> auto-destroy lifecycle. Set to `memory` (floci
+      # default) for a fully disposable emulator.
+      FLOCI_STORAGE_MODE: ${FLOCI_STORAGE_MODE:-persistent}
+    volumes:
+      - iacgenie_floci_data:/app/data
+    ports:
+      # Loopback-only exposure — the emulator must never be reachable
+      # off-host (dev workstation convention, same as every other service).
+      - "127.0.0.1:${FLOCI_PORT:-4566}:4566"
+    networks:
+      - iacgenie-backend
+    healthcheck:
+      # The image is a GraalVM native image with bash + a slice of coreutils
+      # only — NO wget/curl/python3/nc and notably NO grep — so the probe uses
+      # pure bash builtins (exec/printf/read/[[ ]]), the /dev/tcp analogue of
+      # the keycloak healthcheck. Probes the LocalStack-compatible
+      # /_localstack/health endpoint (still served by floci for parity).
+      # NOTE: $$ escapes compose interpolation — the shell variable must
+      # survive verbatim into the container ($status_line would be eaten by
+      # compose and expand to "").
+      test:
+        - CMD
+        - bash
+        - -c
+        - |
+          exec 3<>/dev/tcp/127.0.0.1/4566 || exit 1
+          printf 'GET /_localstack/health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3
+          IFS= read -r status_line <&3
+          exec 3<&-
+          [[ "$$status_line" == *" 200 "* ]] || exit 1
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+    <<: *service-defaults
+    # VFY-3.1: the floci entrypoint shells out to GNU `chroot --userspec`
+    # during startup; cap_drop: ALL (service-defaults) strips the caps that
+    # entails and the container crash-loops ("cannot change root directory"
+    # then "failed to set supplemental groups: Operation not permitted").
+    # Grant exactly those caps back (least-privilege fix, same pattern as the
+    # CHOWN/SETUID profiles for volume-writing services).
+    cap_add:
+      - SYS_CHROOT
+      - SETGID
+      - SETUID
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 512m
+
   iacgenie-frontend:
     image: ${IACGENIE_FRONTEND_IMAGE:-iacgenie-frontend:latest}
     container_name: iacgenie_frontend
@@ -749,6 +829,10 @@ volumes:
   # re-downloading providers on every container recreation.
   iacgenie_plugin_cache:
     name: iacgenie_plugin_cache
+  # Floci emulator state (VFY-3.1) — persisted emulated AWS resources so a
+  # simulated apply survives container recreation during its retain window.
+  iacgenie_floci_data:
+    name: iacgenie_floci_data
 
 networks:
   iacgenie-frontend:

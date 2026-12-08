@@ -18,6 +18,7 @@
 #   IaCGenie   127.0.0.1:3002 (frontend) / :3003 (backend API)
 #   Celery worker  (no published ports; consumes Redis queues generations +
 #                  pipeline_phases; shares workspace/plugin-cache volumes)
+#   Floci AWS emulator  127.0.0.1:4566 (dev profile; simulated-apply substrate)
 # =============================================================================
 
 set -euo pipefail
@@ -284,9 +285,10 @@ cmd_verify() {
         "gitea:3000"
         "iacgenie-frontend:3002"
         "iacgenie-backend:3003"
+        "iacgenie-floci:4566"
     )
 
-    for svc in postgres redis pgbouncer minio openbao keycloak gitea iacgenie-backend iacgenie-celery-worker iacgenie-frontend; do
+    for svc in postgres redis pgbouncer minio openbao keycloak gitea iacgenie-backend iacgenie-celery-worker iacgenie-frontend iacgenie-floci; do
         local status
         status="$(compose ps --status running -q "$svc" 2>/dev/null || true)"
         if [[ -z "$status" ]]; then
