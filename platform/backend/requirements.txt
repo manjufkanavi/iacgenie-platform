@@ -16,6 +16,7 @@ asgiref==3.8.1
 # Note: sqlite3 is bundled with Python - no pip package needed
 aiosqlite==0.20.0  # Async SQLite for sqlite_adapter (required by db import chain)
 psycopg2-binary==2.9.11  # PostgreSQL adapter for Python 3.14
+psycopg[binary]>=3.1,<4  # psycopg3 + bundled libpq — required by langgraph-checkpoint-postgres (AsyncPostgresSaver)
 asyncpg==0.31.0  # Async PostgreSQL adapter for db_provider (required by auth chain)
 greenlet==3.3.2  # Required by psycopg2 for async operations on Python 3.14
 hiredis==2.4.0  # Redis async driver (optional, for redis cluster mode)
