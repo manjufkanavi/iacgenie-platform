@@ -79,3 +79,6 @@ artifacts/
 
 # Scratch dirs
 /tmp/
+
+# Playwright MCP session artifacts (ephemeral console/page captures)
+.playwright-mcp/
