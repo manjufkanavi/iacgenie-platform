@@ -1,0 +1,475 @@
+{
+  "listing": {
+    "bucket": "artifacts",
+    "objects": [
+      {
+        "key": "sessions/040326bb-59ab-447e-bf27-53005f94ad7e/iter_1/main.tf",
+        "size": 249,
+        "etag": "7235ed4de2ddf4684af709e0c3012c7d"
+      },
+      {
+        "key": "sessions/040326bb-59ab-447e-bf27-53005f94ad7e/iter_1/plan-20261208-184046-51c5c8.json",
+        "size": 1978,
+        "etag": "14fce6cd0d6749a3cf213a6b3e32d8ee"
+      },
+      {
+        "key": "sessions/040326bb-59ab-447e-bf27-53005f94ad7e/iter_1/tfplan-20261208-184046-96fa8c.bin",
+        "size": 2844,
+        "etag": "71c77caa2c603a122c746222133fa9e1"
+      },
+      {
+        "key": "sessions/26166517-333e-4ea7-9a29-e937e4b8cccd/iter_1/main.tf",
+        "size": 250,
+        "etag": "6b4fd19736f8be9ae0a2a7814fa5731b"
+      },
+      {
+        "key": "sessions/26166517-333e-4ea7-9a29-e937e4b8cccd/iter_1/plan-20261208-184736-167df8.json",
+        "size": 1981,
+        "etag": "1f2b4c60fbd3b27d2e28efaca39a2487"
+      },
+      {
+        "key": "sessions/26166517-333e-4ea7-9a29-e937e4b8cccd/iter_1/tfplan-20261208-184736-dbf442.bin",
+        "size": 2840,
+        "etag": "3bdab1a4bd9be4936a7cf21a22fbebf7"
+      },
+      {
+        "key": "sessions/26166517-333e-4ea7-9a29-e937e4b8cccd/iter_2/plan-20261208-184740-e12696.json",
+        "size": 1981,
+        "etag": "552ccc55bd4377778f7d008119a5e8f3"
+      },
+      {
+        "key": "sessions/26166517-333e-4ea7-9a29-e937e4b8cccd/iter_2/tfplan-20261208-184740-e9f282.bin",
+        "size": 2840,
+        "etag": "ea37261c020d22c19a5d2fcf890b0d18"
+      },
+      {
+        "key": "sessions/5f79e1aa-a2d6-4a11-9d45-1f478f35ac4d/iter_1/main.tf",
+        "size": 1364,
+        "etag": "0eec76f3bd3065131ce23fea2cf2f009"
+      },
+      {
+        "key": "sessions/64ceae5c-345a-45ff-adae-29f56c19cfff/iter_1/main.tf",
+        "size": 2961,
+        "etag": "e127880cbae24b2a054f19ad1deb51ad"
+      },
+      {
+        "key": "sessions/9b414292-ec19-4cac-b947-90409c0d2b3c/iter_1/main.tf",
+        "size": 238,
+        "etag": "589cb860a6df4d16c76dc8ad42144503"
+      },
+      {
+        "key": "sessions/9b414292-ec19-4cac-b947-90409c0d2b3c/iter_1/plan-20261208-185104-09f350.json",
+        "size": 1933,
+        "etag": "7d9017b0997333509a951f312ef5b9ea"
+      },
+      {
+        "key": "sessions/9b414292-ec19-4cac-b947-90409c0d2b3c/iter_1/plan-20261208-190106-45f428.json",
+        "size": 1933,
+        "etag": "16116cb35f5a3ad9d9fc827d60849422"
+      },
+      {
+        "key": "sessions/9b414292-ec19-4cac-b947-90409c0d2b3c/iter_1/tfplan-20261208-185104-15e565.bin",
+        "size": 2837,
+        "etag": "464aff320950a2be589bdc954d8d29cc"
+      },
+      {
+        "key": "sessions/9b414292-ec19-4cac-b947-90409c0d2b3c/iter_1/tfplan-20261208-190106-c57a4c.bin",
+        "size": 2830,
+        "etag": "873097400ae34201b88f8f7d5e4529d7"
+      },
+      {
+        "key": "sessions/9b414292-ec19-4cac-b947-90409c0d2b3c/iter_2/plan-20261208-185145-0af9d1.json",
+        "size": 1933,
+        "etag": "55700b2514c9de147ff1bdc6c96d3f3d"
+      },
+      {
+        "key": "sessions/9b414292-ec19-4cac-b947-90409c0d2b3c/iter_2/tfplan-20261208-185145-81340a.bin",
+        "size": 2830,
+        "etag": "c266a6775d2a1338fd489bafb22fe7d3"
+      },
+      {
+        "key": "sessions/9b414292-ec19-4cac-b947-90409c0d2b3c/iter_3/plan-20261208-185154-017377.json",
+        "size": 1933,
+        "etag": "f86e43f3fc7e3be07cf78877335027d0"
+      },
+      {
+        "key": "sessions/9b414292-ec19-4cac-b947-90409c0d2b3c/iter_3/tfplan-20261208-185154-a3c951.bin",
+        "size": 2837,
+        "etag": "c1aba79f75a38b6dcdbc5795f9b34dbb"
+      },
+      {
+        "key": "sessions/9b414292-ec19-4cac-b947-90409c0d2b3c/iter_4/plan-20261208-185205-a77e90.json",
+        "size": 1933,
+        "etag": "36b6f03bcfd531bbfae5256eebde4613"
+      },
+      {
+        "key": "sessions/9b414292-ec19-4cac-b947-90409c0d2b3c/iter_4/tfplan-20261208-185205-8bf418.bin",
+        "size": 2837,
+        "etag": "19cf9e4901b569b79b33e5fab7cba938"
+      },
+      {
+        "key": "sessions/9b414292-ec19-4cac-b947-90409c0d2b3c/iter_5/plan-20261208-185215-7192d0.json",
+        "size": 1933,
+        "etag": "90d19a782281ff2d679a30cdf7a62a54"
+      },
+      {
+        "key": "sessions/9b414292-ec19-4cac-b947-90409c0d2b3c/iter_5/tfplan-20261208-185215-994d48.bin",
+        "size": 2830,
+        "etag": "e7a48ea7208f1f62a8eebfb001576c3d"
+      },
+      {
+        "key": "sessions/9b414292-ec19-4cac-b947-90409c0d2b3c/iter_6/plan-20261208-185528-a4fd92.json",
+        "size": 1933,
+        "etag": "1373722ccfc0ed3cf4e22e62689d7f6e"
+      },
+      {
+        "key": "sessions/9b414292-ec19-4cac-b947-90409c0d2b3c/iter_6/tfplan-20261208-185528-2b5d0e.bin",
+        "size": 2830,
+        "etag": "2115062d8b6d20b052d319d59cbfba44"
+      },
+      {
+        "key": "sessions/a4505817-830d-4d46-b0ae-f2b984312a03/iter_1/main.tf",
+        "size": 349,
+        "etag": "369f0bc361df33863a8f42fdab66fed4"
+      },
+      {
+        "key": "sessions/a4505817-830d-4d46-b0ae-f2b984312a03/iter_1/outputs.tf",
+        "size": 370,
+        "etag": "027d1f133d0c058ffa635fcc0cb8302d"
+      },
+      {
+        "key": "sessions/a4505817-830d-4d46-b0ae-f2b984312a03/iter_1/variables.tf",
+        "size": 1012,
+        "etag": "2b057a2be43b3b599ed558dc311059c7"
+      },
+      {
+        "key": "sessions/a4505817-830d-4d46-b0ae-f2b984312a03/iter_1/versions.tf",
+        "size": 388,
+        "etag": "3ebc63f5c8ad4388d6e21348b9f4c935"
+      },
+      {
+        "key": "sessions/b720ad01-54b3-4bf7-a5a8-3b12c225ea77/iter_1/generated_file.tf",
+        "size": 651,
+        "etag": "60493e0fcf8e38442ee7d44dcd627c0f"
+      },
+      {
+        "key": "sessions/b720ad01-54b3-4bf7-a5a8-3b12c225ea77/iter_1/main.tf",
+        "size": 109,
+        "etag": "78cafafa75b9048f5402bb37296cc42e"
+      },
+      {
+        "key": "sessions/expired/iter_1/sim-destroy-log-20261208-201923-90d783.txt",
+        "size": 43,
+        "etag": "d7a6a7dcbcd5587aa960b274e0f1e284"
+      },
+      {
+        "key": "sessions/expired/iter_1/sim-destroy-log-20261208-202115-6b8343.txt",
+        "size": 43,
+        "etag": "d7a6a7dcbcd5587aa960b274e0f1e284"
+      },
+      {
+        "key": "sessions/expired/iter_1/sim-destroy-log-20261208-202132-afc736.txt",
+        "size": 43,
+        "etag": "d7a6a7dcbcd5587aa960b274e0f1e284"
+      },
+      {
+        "key": "sessions/expired/iter_1/sim-destroy-log-20261208-202227-dea146.txt",
+        "size": 43,
+        "etag": "d7a6a7dcbcd5587aa960b274e0f1e284"
+      },
+      {
+        "key": "sessions/expired/iter_1/sim-destroy-log-20261208-202241-18bdd6.txt",
+        "size": 43,
+        "etag": "d7a6a7dcbcd5587aa960b274e0f1e284"
+      },
+      {
+        "key": "sessions/expired/iter_1/sim-destroy-log-20261208-202246-1fdc12.txt",
+        "size": 43,
+        "etag": "d7a6a7dcbcd5587aa960b274e0f1e284"
+      },
+      {
+        "key": "sessions/expired/iter_1/sim-destroy-log-20261208-202319-774493.txt",
+        "size": 43,
+        "etag": "d7a6a7dcbcd5587aa960b274e0f1e284"
+      },
+      {
+        "key": "sessions/expired/iter_1/sim-destroy-log-20261208-203613-b8be67.txt",
+        "size": 43,
+        "etag": "d7a6a7dcbcd5587aa960b274e0f1e284"
+      },
+      {
+        "key": "sessions/expired/iter_1/sim-verify-absence-20261208-201923-90d783.json",
+        "size": 163,
+        "etag": "89a608e34dcf38e1626215bd691210ef"
+      },
+      {
+        "key": "sessions/expired/iter_1/sim-verify-absence-20261208-202115-6b8343.json",
+        "size": 163,
+        "etag": "89a608e34dcf38e1626215bd691210ef"
+      },
+      {
+        "key": "sessions/expired/iter_1/sim-verify-absence-20261208-202132-afc736.json",
+        "size": 163,
+        "etag": "89a608e34dcf38e1626215bd691210ef"
+      },
+      {
+        "key": "sessions/expired/iter_1/sim-verify-absence-20261208-202227-dea146.json",
+        "size": 163,
+        "etag": "89a608e34dcf38e1626215bd691210ef"
+      },
+      {
+        "key": "sessions/expired/iter_1/sim-verify-absence-20261208-202241-18bdd6.json",
+        "size": 163,
+        "etag": "89a608e34dcf38e1626215bd691210ef"
+      },
+      {
+        "key": "sessions/expired/iter_1/sim-verify-absence-20261208-202246-1fdc12.json",
+        "size": 163,
+        "etag": "89a608e34dcf38e1626215bd691210ef"
+      },
+      {
+        "key": "sessions/expired/iter_1/sim-verify-absence-20261208-202319-774493.json",
+        "size": 163,
+        "etag": "89a608e34dcf38e1626215bd691210ef"
+      },
+      {
+        "key": "sessions/expired/iter_1/sim-verify-absence-20261208-203613-b8be67.json",
+        "size": 163,
+        "etag": "89a608e34dcf38e1626215bd691210ef"
+      },
+      {
+        "key": "sessions/gt4seed-1796752747/iter_1/plan-20261208-175945-c26c61.json",
+        "size": 2208,
+        "etag": "ce76e83a1319459e189cf52fe3979e13"
+      },
+      {
+        "key": "sessions/gt4seed-1796752747/iter_1/tfplan-20261208-175945-ffb9a9.bin",
+        "size": 2934,
+        "etag": "7ced49d3bf6b2e0b19f650c7e5d20355"
+      },
+      {
+        "key": "sessions/sess1/iter_1/sim-apply-log-20261208-203614-071497.txt",
+        "size": 15,
+        "etag": "acfb3bcc9eda75fb8938208a7c306d6b"
+      },
+      {
+        "key": "sessions/sess1/iter_1/sim-apply-log-20261208-203614-2e2375.txt",
+        "size": 15,
+        "etag": "acfb3bcc9eda75fb8938208a7c306d6b"
+      },
+      {
+        "key": "sessions/sess1/iter_1/sim-verify-20261208-203614-071497.json",
+        "size": 212,
+        "etag": "cb4ce6a138afb070b5e0fd0fb2962110"
+      },
+      {
+        "key": "sessions/sess1/iter_1/sim-verify-20261208-203614-2e2375.json",
+        "size": 212,
+        "etag": "597900eef14e7f91a5bfd76c0f6bafa1"
+      },
+      {
+        "key": "sessions/vfy14demo/iter_1/plan-20261208-163027-abc12d.json",
+        "size": 1760,
+        "etag": "41ea6140d2bb302a96976e4500a864b6"
+      },
+      {
+        "key": "sessions/vfy14demo/iter_1/tfplan-20261208-163027-b74be4.bin",
+        "size": 1894,
+        "etag": "c35bead02d5299dfc975d005a9cfd884"
+      },
+      {
+        "key": "sessions/vfy22-demo3/iter_1/plan-20261208-153841-d8a900.json",
+        "size": 13641,
+        "etag": "f7cf406387d534bd68d3251be009253a"
+      },
+      {
+        "key": "sessions/vfy22-demo3/iter_1/tfplan-20261208-153841-ef6df4.bin",
+        "size": 3617,
+        "etag": "96cae10af04c41caf89a151437577844"
+      },
+      {
+        "key": "sessions/vfy22-demo4/iter_1/plan-20261208-154231-f2cf4f.json",
+        "size": 13641,
+        "etag": "e9239cad673a944f5f4f21ba181a3391"
+      },
+      {
+        "key": "sessions/vfy22-demo4/iter_1/tfplan-20261208-154231-2003c0.bin",
+        "size": 3617,
+        "etag": "f759a222d97bc5a77fdfafb8f012d79b"
+      },
+      {
+        "key": "sessions/vfy22audit-1796744720/iter_1/plan-20261208-154751-59a53d.json",
+        "size": 3388,
+        "etag": "a1019a9ab1e1da36808b76b4ae1c7ee0"
+      },
+      {
+        "key": "sessions/vfy22audit-1796744720/iter_1/tfplan-20261208-154751-45d795.bin",
+        "size": 2823,
+        "etag": "ab631e7ad1f7d50d0e7917b56c8f27f6"
+      },
+      {
+        "key": "sessions/vfy33-1796761463/iter_1/plan-20261208-202730-8ec049.json",
+        "size": 14220,
+        "etag": "fc665c4ba76e5b2f618014575cf0d9da"
+      },
+      {
+        "key": "sessions/vfy33-1796761463/iter_1/tfplan-20261208-202730-2819c4.bin",
+        "size": 3962,
+        "etag": "8b31fb88e50f8655cf61a84972a71b68"
+      },
+      {
+        "key": "sessions/vfy33-1796761720/iter_1/plan-20261208-203134-df6b46.json",
+        "size": 14220,
+        "etag": "e80533074a8d5e98dc2127457010019a"
+      },
+      {
+        "key": "sessions/vfy33-1796761720/iter_1/plan-20261208-203521-c7a0a7.json",
+        "size": 33711,
+        "etag": "92bb12f8b3ac66bbabdd21500ca77eba"
+      },
+      {
+        "key": "sessions/vfy33-1796761720/iter_1/plan-20261208-203751-d9199b.json",
+        "size": 33711,
+        "etag": "5b73c98e1b712ec365e8648348ab99ab"
+      },
+      {
+        "key": "sessions/vfy33-1796761720/iter_1/sim-apply-log-20261208-203314-e3f84e.txt",
+        "size": 11,
+        "etag": "247f3a44496510ab44597972a582fd9b"
+      },
+      {
+        "key": "sessions/vfy33-1796761720/iter_1/sim-apply-log-20261208-203814-9977e2.txt",
+        "size": 61,
+        "etag": "993ba82b29e2a45ae0ec47fc56c725bd"
+      },
+      {
+        "key": "sessions/vfy33-1796761720/iter_1/sim-destroy-log-20261208-203906-73d683.txt",
+        "size": 4096,
+        "etag": "54f83c15b821a0c74fba1451c29a8ec8"
+      },
+      {
+        "key": "sessions/vfy33-1796761720/iter_1/sim-state-20261208-203314-e3f84e.json",
+        "size": 7069,
+        "etag": "c24baba82fe919dba57d4013a7d940fc"
+      },
+      {
+        "key": "sessions/vfy33-1796761720/iter_1/sim-state-20261208-203814-9977e2.json",
+        "size": 7069,
+        "etag": "c24baba82fe919dba57d4013a7d940fc"
+      },
+      {
+        "key": "sessions/vfy33-1796761720/iter_1/sim-state-post-destroy-20261208-203906-73d683.json",
+        "size": 182,
+        "etag": "a99cfcfeafe7fd2554db215a46028c77"
+      },
+      {
+        "key": "sessions/vfy33-1796761720/iter_1/sim-verify-20261208-203314-e3f84e.json",
+        "size": 605,
+        "etag": "770a0b294375cff58448fda09e3c8cf5"
+      },
+      {
+        "key": "sessions/vfy33-1796761720/iter_1/sim-verify-20261208-203814-9977e2.json",
+        "size": 605,
+        "etag": "8db78676bbcebd9631648de9eb4d1487"
+      },
+      {
+        "key": "sessions/vfy33-1796761720/iter_1/sim-verify-absence-20261208-203906-73d683.json",
+        "size": 572,
+        "etag": "cae0c84f343eaa1e04c28a6709a1f921"
+      },
+      {
+        "key": "sessions/vfy33-1796761720/iter_1/tfplan-20261208-203134-d895c0.bin",
+        "size": 3960,
+        "etag": "a0729ce97f071450d16bf3b88bc5e553"
+      },
+      {
+        "key": "sessions/vfy33-1796761720/iter_1/tfplan-20261208-203521-1e7f4b.bin",
+        "size": 7053,
+        "etag": "b66b76b46d7459b4aabd0a9c5650db77"
+      },
+      {
+        "key": "sessions/vfy33-1796761720/iter_1/tfplan-20261208-203751-d3a6be.bin",
+        "size": 7053,
+        "etag": "d5bc021f2fb632ca140b94aceadef3ca"
+      }
+    ],
+    "error": null
+  },
+  "session_objects": [
+    {
+      "key": "sessions/vfy33-1796761720/iter_1/plan-20261208-203134-df6b46.json",
+      "size": 14220,
+      "etag": "e80533074a8d5e98dc2127457010019a"
+    },
+    {
+      "key": "sessions/vfy33-1796761720/iter_1/plan-20261208-203521-c7a0a7.json",
+      "size": 33711,
+      "etag": "92bb12f8b3ac66bbabdd21500ca77eba"
+    },
+    {
+      "key": "sessions/vfy33-1796761720/iter_1/plan-20261208-203751-d9199b.json",
+      "size": 33711,
+      "etag": "5b73c98e1b712ec365e8648348ab99ab"
+    },
+    {
+      "key": "sessions/vfy33-1796761720/iter_1/sim-apply-log-20261208-203314-e3f84e.txt",
+      "size": 11,
+      "etag": "247f3a44496510ab44597972a582fd9b"
+    },
+    {
+      "key": "sessions/vfy33-1796761720/iter_1/sim-apply-log-20261208-203814-9977e2.txt",
+      "size": 61,
+      "etag": "993ba82b29e2a45ae0ec47fc56c725bd"
+    },
+    {
+      "key": "sessions/vfy33-1796761720/iter_1/sim-destroy-log-20261208-203906-73d683.txt",
+      "size": 4096,
+      "etag": "54f83c15b821a0c74fba1451c29a8ec8"
+    },
+    {
+      "key": "sessions/vfy33-1796761720/iter_1/sim-state-20261208-203314-e3f84e.json",
+      "size": 7069,
+      "etag": "c24baba82fe919dba57d4013a7d940fc"
+    },
+    {
+      "key": "sessions/vfy33-1796761720/iter_1/sim-state-20261208-203814-9977e2.json",
+      "size": 7069,
+      "etag": "c24baba82fe919dba57d4013a7d940fc"
+    },
+    {
+      "key": "sessions/vfy33-1796761720/iter_1/sim-state-post-destroy-20261208-203906-73d683.json",
+      "size": 182,
+      "etag": "a99cfcfeafe7fd2554db215a46028c77"
+    },
+    {
+      "key": "sessions/vfy33-1796761720/iter_1/sim-verify-20261208-203314-e3f84e.json",
+      "size": 605,
+      "etag": "770a0b294375cff58448fda09e3c8cf5"
+    },
+    {
+      "key": "sessions/vfy33-1796761720/iter_1/sim-verify-20261208-203814-9977e2.json",
+      "size": 605,
+      "etag": "8db78676bbcebd9631648de9eb4d1487"
+    },
+    {
+      "key": "sessions/vfy33-1796761720/iter_1/sim-verify-absence-20261208-203906-73d683.json",
+      "size": 572,
+      "etag": "cae0c84f343eaa1e04c28a6709a1f921"
+    },
+    {
+      "key": "sessions/vfy33-1796761720/iter_1/tfplan-20261208-203134-d895c0.bin",
+      "size": 3960,
+      "etag": "a0729ce97f071450d16bf3b88bc5e553"
+    },
+    {
+      "key": "sessions/vfy33-1796761720/iter_1/tfplan-20261208-203521-1e7f4b.bin",
+      "size": 7053,
+      "etag": "b66b76b46d7459b4aabd0a9c5650db77"
+    },
+    {
+      "key": "sessions/vfy33-1796761720/iter_1/tfplan-20261208-203751-d3a6be.bin",
+      "size": 7053,
+      "etag": "d5bc021f2fb632ca140b94aceadef3ca"
+    }
+  ]
+}

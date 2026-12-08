@@ -1,0 +1,86 @@
+[
+  {
+    "session_id": "vfy33-1796761720",
+    "kind": "plan",
+    "minio_key": "artifacts/sessions/vfy33-1796761720/iter_1/plan-20261208-203134-df6b46.json",
+    "size": 14220,
+    "sha256": "cc3c2d988d5b124df8b69050663c38c6853d14394fa9ccd1d8a53fc31f3333f0"
+  },
+  {
+    "session_id": "vfy33-1796761720",
+    "kind": "tfplan",
+    "minio_key": "artifacts/sessions/vfy33-1796761720/iter_1/tfplan-20261208-203134-d895c0.bin",
+    "size": 3960,
+    "sha256": "30a674c7ab9ad879d4d509a3bc3bcb5795e63ff1c0bcb4c171888c2a709cd3fc"
+  },
+  {
+    "session_id": "vfy33-1796761720",
+    "kind": "plan",
+    "minio_key": "artifacts/sessions/vfy33-1796761720/iter_1/plan-20261208-203521-c7a0a7.json",
+    "size": 33711,
+    "sha256": "ddca9bd2e9d89e5bdc39982c56f8516be23ca592c6f12cad0145ee0d2dfa5653"
+  },
+  {
+    "session_id": "vfy33-1796761720",
+    "kind": "tfplan",
+    "minio_key": "artifacts/sessions/vfy33-1796761720/iter_1/tfplan-20261208-203521-1e7f4b.bin",
+    "size": 7053,
+    "sha256": "7d25a886ad80b4a12bcf4d5fbb8ab48c9a381e8ba343bfe7e9abda05d6766a69"
+  },
+  {
+    "session_id": "vfy33-1796761720",
+    "kind": "plan",
+    "minio_key": "artifacts/sessions/vfy33-1796761720/iter_1/plan-20261208-203751-d9199b.json",
+    "size": 33711,
+    "sha256": "ddca9bd2e9d89e5bdc39982c56f8516be23ca592c6f12cad0145ee0d2dfa5653"
+  },
+  {
+    "session_id": "vfy33-1796761720",
+    "kind": "tfplan",
+    "minio_key": "artifacts/sessions/vfy33-1796761720/iter_1/tfplan-20261208-203751-d3a6be.bin",
+    "size": 7053,
+    "sha256": "da8a4d1253ee28bf24820a9d1d73c1e55891c731260d8d5e8c28b331b168ae21"
+  },
+  {
+    "session_id": "vfy33-1796761720",
+    "kind": "state",
+    "minio_key": "artifacts/sessions/vfy33-1796761720/iter_1/sim-state-20261208-203814-9977e2.json",
+    "size": 7069,
+    "sha256": "942678c28c23a9ba25027926b0d4139f0c74edf4de75595c7e0628d02455dea0"
+  },
+  {
+    "session_id": "vfy33-1796761720",
+    "kind": "log",
+    "minio_key": "artifacts/sessions/vfy33-1796761720/iter_1/sim-apply-log-20261208-203814-9977e2.txt",
+    "size": 61,
+    "sha256": "11f74fbc62e8d8b34de9029b6f891c3a6172d1e9af3b695a92bcb6fbf4704540"
+  },
+  {
+    "session_id": "vfy33-1796761720",
+    "kind": "log",
+    "minio_key": "artifacts/sessions/vfy33-1796761720/iter_1/sim-verify-20261208-203814-9977e2.json",
+    "size": 605,
+    "sha256": "978cc6248d66eb3b3984840089a00241fafea0caa12a7f9eb0f3bb905d28740e"
+  },
+  {
+    "session_id": "vfy33-1796761720",
+    "kind": "log",
+    "minio_key": "artifacts/sessions/vfy33-1796761720/iter_1/sim-destroy-log-20261208-203906-73d683.txt",
+    "size": 4096,
+    "sha256": "86fc63983cd3a5df32f12d3f9552a5dcd1b40a8d36f62ea62a28580c155f3fd5"
+  },
+  {
+    "session_id": "vfy33-1796761720",
+    "kind": "state",
+    "minio_key": "artifacts/sessions/vfy33-1796761720/iter_1/sim-state-post-destroy-20261208-203906-73d683.json",
+    "size": 182,
+    "sha256": "1727b6c6d8cf9ce7aef989827e5ed9d4f06bdfdd5316c396feee06d4f0494eb6"
+  },
+  {
+    "session_id": "vfy33-1796761720",
+    "kind": "log",
+    "minio_key": "artifacts/sessions/vfy33-1796761720/iter_1/sim-verify-absence-20261208-203906-73d683.json",
+    "size": 572,
+    "sha256": "d408054be2d9813e1f040e238b6044cddc972aa4ddf20b6de3343b8dae52ba4e"
+  }
+]

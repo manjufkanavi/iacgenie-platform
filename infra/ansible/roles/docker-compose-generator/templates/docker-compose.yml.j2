@@ -931,6 +931,9 @@ services:
       # endpoints) + in-network floci endpoint. Default false; dev opt-in.
       IACGENIE_SIM_ENABLED: "${IACGENIE_SIM_ENABLED:-false}"
       FLOCI_ENDPOINT: "${FLOCI_ENDPOINT:-http://iacgenie-floci:4566}"
+      # VFY-3.3: simulated lifecycle — retention window + GC sweep cadence.
+      SIM_RETENTION_HOURS: "${SIM_RETENTION_HOURS:-4}"
+      SIM_GC_INTERVAL_SECONDS: "${SIM_GC_INTERVAL_SECONDS:-60}"
     ports:
       - "127.0.0.1:3003:8000"
     networks:
@@ -1005,6 +1008,9 @@ services:
       # simulated applies; same contract as iacgenie-backend).
       IACGENIE_SIM_ENABLED: "${IACGENIE_SIM_ENABLED:-false}"
       FLOCI_ENDPOINT: "${FLOCI_ENDPOINT:-http://iacgenie-floci:4566}"
+      # VFY-3.3: simulated lifecycle — retention window + GC sweep cadence.
+      SIM_RETENTION_HOURS: "${SIM_RETENTION_HOURS:-4}"
+      SIM_GC_INTERVAL_SECONDS: "${SIM_GC_INTERVAL_SECONDS:-60}"
     command: celery -A celery_worker:celery_app worker -Q generations,pipeline_phases -c 2 -l INFO
     networks:
       - iacgenie-backend

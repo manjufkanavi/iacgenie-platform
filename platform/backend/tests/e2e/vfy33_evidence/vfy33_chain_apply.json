@@ -1,0 +1,109 @@
+{
+  "http": 200,
+  "response": {
+    "stage": "apply",
+    "attempt": 1,
+    "exit_code": 0,
+    "ok": true,
+    "stdout_tail": "aws_sns_topic.updates: Creating...\naws_s3_bucket.assets: Creating...\naws_ssm_parameter.flags: Creating...\naws_dynamodb_table.jobs: Creating...\naws_sqs_queue.tasks_dlq: Creating...\naws_ssm_parameter.config: Creating...\naws_sns_topic.updates: Creation complete after 1s [id=arn:aws:sns:us-east-1:000000000000:iacgenie-vfy33-1796762373-updates]\naws_dynamodb_table.jobs: Creation complete after 1s [id=iacgenie-vfy33-1796762373-jobs]\naws_ssm_parameter.flags: Creation complete after 1s [id=/iacgenie-vfy33-1796762373/flags]\naws_ssm_parameter.config: Creation complete after 1s [id=/iacgenie-vfy33-1796762373/config]\naws_s3_bucket.assets: Creation complete after 1s [id=iacgenie-vfy33-1796762373-assets]\naws_s3_bucket_versioning.assets: Creating...\naws_s3_bucket_versioning.assets: Creation complete after 1s [id=iacgenie-vfy33-1796762373-assets]\naws_sqs_queue.tasks_dlq: Still creating... [10s elapsed]\naws_sqs_queue.tasks_dlq: Still creating... [20s elapsed]\naws_sqs_queue.tasks_dlq: Creation complete after 26s [id=http://localhost:4566/000000000000/iacgenie-vfy33-1796762373-tasks-dlq]\naws_sqs_queue.tasks: Creating...\naws_sqs_queue.tasks: Still creating... [10s elapsed]\naws_sqs_queue.tasks: Still creating... [20s elapsed]\naws_sqs_queue.tasks: Creation complete after 25s [id=http://localhost:4566/000000000000/iacgenie-vfy33-1796762373-tasks]\n\nApply complete! Resources: 8 added, 0 changed, 0 destroyed.\n",
+    "stderr_tail": "",
+    "duration_ms": 69723,
+    "diagnostics": [],
+    "artifacts": {
+      "added": 8,
+      "changed": 0,
+      "destroyed": 0,
+      "summary": "Apply complete! Resources: 8 added, 0 changed, 0 destroyed"
+    },
+    "log_ref": "/workspace/sandboxes/_logs/vfy33-1796762373/20261208-204419-apply-a1.log",
+    "sim": {
+      "profile": "floci-native",
+      "sim_target": "floci",
+      "endpoint": "http://iacgenie-floci:4566",
+      "lifecycle": {
+        "schema_version": 1,
+        "session_id": "vfy33-1796762373",
+        "status": "retained",
+        "applied_at": "2026-12-08T20:44:19.855858+00:00",
+        "retention_hours": 4.0,
+        "destroy_due_at": "2026-12-09T00:44:19.855858+00:00",
+        "verify": {
+          "schema_version": 1,
+          "checked_at": "2026-12-08T20:44:19.996937+00:00",
+          "endpoint": "http://iacgenie-floci:4566",
+          "items": [
+            {
+              "resource": "aws_dynamodb_table.jobs",
+              "expected": "iacgenie-vfy33-1796762373-jobs",
+              "found": true
+            },
+            {
+              "resource": "aws_s3_bucket.assets",
+              "expected": "iacgenie-vfy33-1796762373-assets",
+              "found": true
+            },
+            {
+              "resource": "aws_s3_bucket_versioning.assets",
+              "expected": "",
+              "found": null,
+              "note": "derived configuration resource (no independent identity)"
+            },
+            {
+              "resource": "aws_sns_topic.updates",
+              "expected": "iacgenie-vfy33-1796762373-updates",
+              "found": true
+            },
+            {
+              "resource": "aws_sqs_queue.tasks",
+              "expected": "iacgenie-vfy33-1796762373-tasks",
+              "found": true
+            },
+            {
+              "resource": "aws_sqs_queue.tasks_dlq",
+              "expected": "iacgenie-vfy33-1796762373-tasks-dlq",
+              "found": true
+            },
+            {
+              "resource": "aws_ssm_parameter.config",
+              "expected": "/iacgenie-vfy33-1796762373/config",
+              "found": true
+            },
+            {
+              "resource": "aws_ssm_parameter.flags",
+              "expected": "/iacgenie-vfy33-1796762373/flags",
+              "found": true
+            }
+          ],
+          "total": 8,
+          "found_count": 7,
+          "missing_count": 0,
+          "all_found": true
+        },
+        "artifacts": [
+          {
+            "kind": "state",
+            "minio_key": "artifacts/sessions/vfy33-1796762373/iter_1/sim-state-20261208-204419-686f10.json",
+            "size": 15784,
+            "sha256": "a539ac7b2600fcb135fe52327a860041c711bac7c22a67bda545a81921c92820"
+          },
+          {
+            "kind": "log",
+            "minio_key": "artifacts/sessions/vfy33-1796762373/iter_1/sim-apply-log-20261208-204419-686f10.txt",
+            "size": 1406,
+            "sha256": "a6cceb73fcb57c433751b141e72d2783de4aa0b86daa15b57579faec011d2bf9"
+          },
+          {
+            "kind": "log",
+            "minio_key": "artifacts/sessions/vfy33-1796762373/iter_1/sim-verify-20261208-204419-686f10.json",
+            "size": 1315,
+            "sha256": "20eae0d70385613b1f0e433e2f9708e5f4edb291f2af42b6c14e264d7a8e306c"
+          }
+        ],
+        "destroy": null
+      }
+    },
+    "session_id": "vfy33-1796762373",
+    "files_saved": 0,
+    "snapshot": "20261208-204310-apply-a1-fe436a"
+  }
+}

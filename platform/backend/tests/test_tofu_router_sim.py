@@ -405,3 +405,246 @@ def test_sim_report_route_is_registered_as_get(make_client):
     get_routes = [p for m, p in routes if m == "GET"]
     assert "/api/tofu/{session_id}/plan" in get_routes
     assert "/api/tofu/{session_id}/status" in get_routes
+
+
+# ===========================================================================
+# VFY-3.3 — simulated-lifecycle endpoints (template pack / verify / status /
+# destroy) sharing the doubling machinery established above.
+# ===========================================================================
+
+FOREIGN_USER = {"uid": "uid-mallory", "email": "mallory@example.com", "role": "user"}
+
+
+def _grant_rbac(monkeypatch):
+    """Allow the RBAC fallback so a MISSING workspace reaches the 404 branch.
+
+    Deleting a session sandbox deletes its meta file too, and without meta the router
+    falls back to project RBAC (denied in these tests). Granting the fallback isolates
+    the behaviour under test: "workspace absent" -> HTTP 404, not 403.
+    """
+
+    async def _always(session_id, user):
+        return True
+
+    monkeypatch.setattr(tofu_mod, "check_edit_permissions", _always)
+
+
+def _drop_workspace(env) -> None:
+    shutil.rmtree(env.session_dir, ignore_errors=True)
+
+
+def test_sim_templates_listing_exposes_the_curated_pack(make_client):
+    env = make_client()
+
+    resp = env.client.get("/api/tofu/sess1/sim-templates")
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["session_id"] == "sess1"
+    assert [v["id"] for v in body["variants"]] == ["moderate", "simple", "workshop"]
+    assert all(v["resource_count"] > 0 for v in body["variants"])
+    assert env.status_limiter.endpoints == ["tofu_sim_templates"]
+
+
+def test_sim_template_unknown_variant_is_a_400(make_client):
+    env = make_client()
+
+    resp = env.client.post("/api/tofu/sess1/sim-template", json={"variant": "nope"})
+
+    assert resp.status_code == 400
+    detail = resp.json()["detail"]
+    for known in ("simple", "moderate", "workshop"):
+        assert known in detail
+    assert not (env.session_dir / "main.tf").exists()
+
+
+def test_sim_template_materializes_into_the_sandbox(make_client):
+    env = make_client()
+
+    resp = env.client.post("/api/tofu/sess1/sim-template", json={"variant": "simple"})
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["session_id"] == "sess1"
+    assert body["variant"] == "simple"
+    assert body["files"] == ["main.tf", "terraform.tfvars"]
+    assert body["name_prefix"].startswith("iacgenie-")
+    assert body["resource_count"] == 3
+
+    main_tf = (env.session_dir / "main.tf").read_text(encoding="utf-8")
+    tfvars = (env.session_dir / "terraform.tfvars").read_text(encoding="utf-8")
+    assert "{ep}" not in main_tf
+    assert 'name_prefix = "iacgenie-sess1"' in tfvars
+    assert 'iacgenie_session = "sess1"' in tfvars
+    # Mutations are audited under their own stage name.
+    assert [c["log"]["action"] for c in env.adapter.audit_calls] == ["tofu.sim_template"]
+    assert env.stage_limiter.endpoints == ["tofu_sim_template"]
+
+
+def test_sim_status_without_any_state_reports_none(make_client):
+    env = make_client()
+
+    resp = env.client.get("/api/tofu/sess1/sim-status")
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["status"] == "none"
+    assert body["state"] is None
+
+
+def test_sim_verify_requires_an_existing_workspace(make_client, monkeypatch):
+    env = make_client(session_id="ghost")
+    _drop_workspace(env)
+    _grant_rbac(monkeypatch)
+
+    resp = env.client.post("/api/tofu/ghost/sim-verify")
+
+    assert resp.status_code == 404
+    assert "workspace" in resp.json()["detail"]
+
+
+def test_sim_destroy_requires_an_existing_workspace(make_client, monkeypatch):
+    env = make_client(session_id="ghost")
+    _drop_workspace(env)
+    _grant_rbac(monkeypatch)
+
+    resp = env.client.post("/api/tofu/ghost/sim-destroy")
+
+    assert resp.status_code == 404
+    assert "workspace" in resp.json()["detail"]
+
+
+def test_sim_verify_probes_and_refreshes_the_descriptor(make_client, monkeypatch):
+    env = make_client()
+    (env.session_dir / "sim_state.json").write_text(
+        json.dumps({"status": "retained", "verify": {"total": 0}}), encoding="utf-8"
+    )
+    captured = {}
+
+    def _fake_verify(ws_dir, endpoint=None, probers=None):
+        captured["ws_dir"] = ws_dir
+        return {
+            "schema_version": 1,
+            "checked_at": "2025-01-01T00:00:00+00:00",
+            "endpoint": "http://floci.invalid:4566",
+            "items": [{"resource": "aws_s3_bucket.assets", "expected": "x-assets", "found": True}],
+            "total": 1,
+            "found_count": 1,
+            "missing_count": 0,
+            "all_found": True,
+        }
+
+    monkeypatch.setattr(tofu_mod.sim_lifecycle, "verify_checklist", _fake_verify)
+
+    resp = env.client.post("/api/tofu/sess1/sim-verify")
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["session_id"] == "sess1"
+    assert body["all_found"] is True
+    assert body["total"] == 1
+    assert captured["ws_dir"] == str(env.session_dir)
+    refreshed = json.loads((env.session_dir / "sim_state.json").read_text(encoding="utf-8"))
+    assert refreshed["verify"]["all_found"] is True
+    assert refreshed["status"] == "retained"  # merge, never clobber
+
+
+def test_sim_destroy_delegates_to_the_lifecycle(make_client, monkeypatch):
+    env = make_client()
+    seen = {}
+
+    async def _fake_destroy(session_id, runner, ws_dir, **kwargs):
+        seen.update({"session_id": session_id, "ws_dir": ws_dir, **kwargs})
+        return {
+            "session_id": session_id,
+            "already_destroyed": False,
+            "ok": True,
+            "reason": kwargs.get("reason"),
+            "resources_destroyed": 3,
+            "absence": {"all_gone": True, "items": []},
+            "destroyed_at": "2025-01-01T00:00:00+00:00",
+            "artifacts": [],
+        }
+
+    monkeypatch.setattr(tofu_mod.sim_lifecycle, "run_destroy_lifecycle", _fake_destroy)
+
+    resp = env.client.post("/api/tofu/sess1/sim-destroy")
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["session_id"] == "sess1"
+    assert body["ok"] is True
+    assert body["absence"]["all_gone"] is True
+    assert seen["reason"] == "manual-api"
+    assert seen["ws_dir"] == str(env.session_dir)
+    assert [c["log"]["action"] for c in env.adapter.audit_calls] == ["tofu.sim_destroy"]
+    assert env.stage_limiter.endpoints == ["tofu_sim_destroy"]
+
+
+def test_sim_endpoints_refuse_a_foreign_user(make_client):
+    env = make_client(user=FOREIGN_USER)
+
+    assert env.client.get("/api/tofu/sess1/sim-templates").status_code == 403
+    assert env.client.post("/api/tofu/sess1/sim-template", json={"variant": "simple"}).status_code == 403
+    assert env.client.post("/api/tofu/sess1/sim-verify").status_code == 403
+    assert env.client.get("/api/tofu/sess1/sim-status").status_code == 403
+    assert env.client.post("/api/tofu/sess1/sim-destroy").status_code == 403
+    assert env.adapter.audit_calls == []
+
+
+def test_sim_routes_are_declared_above_the_stage_catch_all(make_client):
+    make_client()
+    paths = [(getattr(r, "path"), sorted(getattr(r, "methods", set()))) for r in tofu_mod.router.routes]
+    order = {p: idx for idx, (p, _) in enumerate(paths)}
+    catch_all = order["/api/tofu/{session_id}/{stage}"]
+    for path in (
+        "/api/tofu/{session_id}/sim-templates",
+        "/api/tofu/{session_id}/sim-template",
+        "/api/tofu/{session_id}/sim-verify",
+        "/api/tofu/{session_id}/sim-status",
+        "/api/tofu/{session_id}/sim-destroy",
+    ):
+        assert path in order, f"{path} is not registered"
+        assert order[path] < catch_all, f"{path} would be shadowed by the stage catch-all"
+
+
+def test_successful_apply_carries_the_lifecycle_descriptor(make_client, monkeypatch):
+    env = make_client(
+        fixture=FIXTURE_A,
+        policy=sp.SimPolicy(sim_target="floci", sim_enabled=True, floci_endpoint=FLOCI_EP),
+    )
+    seen = {}
+
+    async def _fake_record(session_id, ws_dir, run_id, apply_result, **kwargs):
+        seen.update({"session_id": session_id, "ws_dir": ws_dir, **kwargs})
+        return {"status": "retained", "destroy_due_at": "2025-01-01T04:00:00+00:00"}
+
+    monkeypatch.setattr(tofu_mod.sim_lifecycle, "record_apply_lifecycle", _fake_record)
+
+    resp = env.client.post("/api/tofu/sess1/apply", json={})
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["sim"]["endpoint"] == FLOCI_EP  # the verifier probes the applied endpoint
+    assert body["sim"]["lifecycle"]["status"] == "retained"
+    assert seen["session_id"] == "sess1"
+    assert seen["endpoint"] == FLOCI_EP
+    assert seen["ws_dir"] == str(env.session_dir)
+
+
+def test_lifecycle_recording_failure_never_breaks_a_good_apply(make_client, monkeypatch):
+    env = make_client(
+        fixture=FIXTURE_A,
+        policy=sp.SimPolicy(sim_target="floci", sim_enabled=True, floci_endpoint=FLOCI_EP),
+    )
+
+    async def _boom(*args, **kwargs):
+        raise RuntimeError("minio exploded")
+
+    monkeypatch.setattr(tofu_mod.sim_lifecycle, "record_apply_lifecycle", _boom)
+
+    resp = env.client.post("/api/tofu/sess1/apply", json={})
+
+    assert resp.status_code == 200
+    assert resp.json()["ok"] is True
+    assert "lifecycle" not in resp.json()["sim"]

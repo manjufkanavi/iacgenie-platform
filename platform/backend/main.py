@@ -41,6 +41,16 @@ async def app_lifespan(fastapi_app: FastAPI) -> Any:
     except Exception as e:
         logger.warning(f"Redis broadcast service failed to start: {e}")
 
+    # VFY-3.3: simulated-stack retention sweeper (bounded lifetime for Floci stacks).
+    # broadcaster=None is fine: run_destroy_lifecycle guards a missing broadcaster.
+    try:
+        from services import sim_lifecycle
+
+        sched_ok = sim_lifecycle.start_auto_destroy_scheduler(broadcaster=None)
+        logger.info("sim auto-destroy scheduler %s", "started" if sched_ok else "disabled")
+    except Exception as e:
+        logger.warning(f"sim auto-destroy scheduler failed to start: {e}")
+
     async def run_garbage_collector() -> None:
         from src.sandbox_manager.garbage_collector import GarbageCollector
 
@@ -63,6 +73,12 @@ async def app_lifespan(fastapi_app: FastAPI) -> Any:
         logger.info("Database closed successfully")
     except Exception as e:
         logger.error(f"Error during shutdown: {str(e)}")
+    try:
+        from services import sim_lifecycle
+
+        sim_lifecycle.stop_auto_destroy_scheduler()
+    except Exception:
+        pass
     try:
         from modules.workflow_engine.checkpoint_saver import cleanup_checkpointer
 

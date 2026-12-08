@@ -456,6 +456,9 @@ services:
       # credentials (test/test convention), never real cloud keys.
       IACGENIE_SIM_ENABLED: ${IACGENIE_SIM_ENABLED:-false}
       FLOCI_ENDPOINT: ${FLOCI_ENDPOINT:-http://iacgenie-floci:4566}
+      # VFY-3.3: simulated lifecycle — retention window + GC sweep cadence.
+      SIM_RETENTION_HOURS: ${SIM_RETENTION_HOURS:-4}
+      SIM_GC_INTERVAL_SECONDS: ${SIM_GC_INTERVAL_SECONDS:-60}
     ports:
       - "127.0.0.1:${IACGENIE_BACKEND_PORT:-3003}:8010"
     networks:
@@ -586,6 +589,9 @@ services:
       # simulated applies; same contract as iacgenie-backend).
       IACGENIE_SIM_ENABLED: ${IACGENIE_SIM_ENABLED:-false}
       FLOCI_ENDPOINT: ${FLOCI_ENDPOINT:-http://iacgenie-floci:4566}
+      # VFY-3.3: simulated lifecycle — retention window + GC sweep cadence.
+      SIM_RETENTION_HOURS: ${SIM_RETENTION_HOURS:-4}
+      SIM_GC_INTERVAL_SECONDS: ${SIM_GC_INTERVAL_SECONDS:-60}
     networks:
       - iacgenie-backend
     depends_on:

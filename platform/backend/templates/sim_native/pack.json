@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "pack_id": "sim_native",
+  "description": "Curated Floci-ready starter stacks (S3 + DynamoDB + SQS + SSM [+SNS]). Every resource is named from var.name_prefix, which the materializer pins to iacgenie-<session-id> for attribution and GC safety.",
+  "target_profile": "floci-native",
+  "variants": {
+    "simple": {
+      "description": "Three-resource starter: S3 bucket, DynamoDB table, SQS queue.",
+      "entrypoint": "main.tf"
+    },
+    "moderate": {
+      "description": "Starter plus S3 bucket versioning, an SSM parameter and an SNS topic.",
+      "entrypoint": "main.tf"
+    },
+    "workshop": {
+      "description": "Workshop-sized stack (8 resources): S3 bucket + versioning, DynamoDB, SQS main queue with DLQ + inline redrive, SNS topic, two SSM parameters.",
+      "entrypoint": "main.tf"
+    }
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "http": 200,
+  "response": {
+    "session_id": "vfy33-1796762373",
+    "variant": "workshop",
+    "files": [
+      "main.tf",
+      "terraform.tfvars"
+    ],
+    "name_prefix": "iacgenie-vfy33-1796762373",
+    "endpoint": "http://iacgenie-floci:4566",
+    "resource_count": 8,
+    "description": "Workshop-sized stack (8 resources): S3 bucket + versioning, DynamoDB, SQS main queue with DLQ + inline redrive, SNS topic, two SSM parameters."
+  }
+}

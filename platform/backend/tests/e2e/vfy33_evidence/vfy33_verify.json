@@ -1,0 +1,30 @@
+{
+  "http": 200,
+  "response": {
+    "session_id": "vfy33-1796761720",
+    "schema_version": 1,
+    "checked_at": "2026-12-08T20:38:17.020709+00:00",
+    "endpoint": "http://iacgenie-floci:4566",
+    "items": [
+      {
+        "resource": "aws_dynamodb_table.locks",
+        "expected": "iacgenie-vfy33-1796761720-locks",
+        "found": true
+      },
+      {
+        "resource": "aws_s3_bucket.assets",
+        "expected": "iacgenie-vfy33-1796761720-assets",
+        "found": true
+      },
+      {
+        "resource": "aws_sqs_queue.events",
+        "expected": "iacgenie-vfy33-1796761720-events",
+        "found": true
+      }
+    ],
+    "total": 3,
+    "found_count": 3,
+    "missing_count": 0,
+    "all_found": true
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "http": 200,
+  "response": {
+    "stage": "validate",
+    "attempt": 1,
+    "exit_code": 0,
+    "ok": true,
+    "stdout_tail": "{\n  \"format_version\": \"1.0\",\n  \"valid\": true,\n  \"error_count\": 0,\n  \"warning_count\": 0,\n  \"diagnostics\": []\n}\n",
+    "stderr_tail": "",
+    "duration_ms": 16798,
+    "diagnostics": [],
+    "artifacts": {},
+    "log_ref": "/workspace/sandboxes/_logs/vfy33-1796762373/20261208-204203-validate-a1.log",
+    "session_id": "vfy33-1796762373",
+    "files_saved": 0,
+    "snapshot": "20261208-204146-validate-a1-1405b6"
+  }
+}

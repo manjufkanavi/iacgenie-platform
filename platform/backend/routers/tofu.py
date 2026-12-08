@@ -7,6 +7,11 @@ GET  /api/tofu/{session_id}/file/{file_path}
 GET  /api/tofu/{session_id}/snapshots/{snapshot_name}/files
 GET  /api/tofu/{session_id}/plan
 GET  /api/tofu/{session_id}/sim-report
+GET  /api/tofu/{session_id}/sim-templates
+POST /api/tofu/{session_id}/sim-template
+POST /api/tofu/{session_id}/sim-verify
+GET  /api/tofu/{session_id}/sim-status
+POST /api/tofu/{session_id}/sim-destroy
 POST /api/tofu/{session_id}/plan/approve
 POST /api/tofu/{session_id}/plan/revoke
 
@@ -14,6 +19,15 @@ Human gate (VFY-2.2): ``apply`` — here and in the orchestrator's ``applying`` 
 REFUSED with HTTP 409 unless a ``plan_approvals`` row (migration 012) binds this session
 to the semantic sha256 of the plan that is currently on disk. A successful ``plan`` run
 additionally carries a ``plan`` descriptor (resource summary, sha256, MinIO keys).
+
+Simulated lifecycle (VFY-3.3): ``GET /{session_id}/sim-templates`` lists the curated
+Floci-ready pack, ``POST /{session_id}/sim-template`` materializes one variant into the
+sandbox (names pinned to ``iacgenie-<session>`` for attribution/GC), ``POST
+/{session_id}/sim-verify`` re-probes the created resources against Floci, ``GET
+/{session_id}/sim-status`` reports the retention descriptor and ``POST
+/{session_id}/sim-destroy`` tears the stack down and proves the namespace empty. A
+successful simulated ``apply`` additionally carries ``sim.lifecycle`` (verification
+checklist + destruction deadline); an automatic sweeper destroys expired stacks.
 
 Simulated apply (VFY-3.2): ``apply`` is REFUSED with HTTP 409 unless
 ``services.sim_profiles.apply_guard`` approves it (``IACGENIE_SIM_ENABLED=true`` plus
@@ -63,7 +77,9 @@ from middleware.rate_limiting import RateLimiter
 from db.db_provider import db_provider
 from human_loop.approval_service import ApprovalService
 from services import plan_pipeline
+from services import sim_lifecycle
 from services import sim_profiles
+from services import sim_templates
 from services.tofu_runner import TofuRunner, VALID_COMMANDS
 from utils.workspace_security import check_edit_permissions, validate_path
 
@@ -147,6 +163,10 @@ class TofuRevertRequest(BaseModel):
 
 class TofuPlanApproveRequest(BaseModel):
     comment: Optional[str] = Field(None, max_length=2000)
+
+
+class SimTemplateRequest(BaseModel):
+    variant: str = Field(..., min_length=1, max_length=64)
 
 
 # ---------------------------------------------------------------------------
@@ -926,6 +946,135 @@ async def get_sim_report(
     }
 
 
+@router.get("/{session_id}/sim-templates")
+async def list_sim_templates(
+    session_id: str,
+    request: Request,
+    user: dict = Depends(verify_access_token),
+) -> Dict[str, Any]:
+    """VFY-3.3: inventory of the curated Floci-ready template pack.
+
+    Read-only catalogue lookup; declared above the ``POST /{session_id}/{stage}``
+    catch-all so no stage name can shadow it.
+    """
+    _check_session_id(session_id)
+    _enforce_rate_limit(request, status_limiter, "tofu_sim_templates")
+    await _authorize_session(session_id, user)
+    try:
+        variants = await asyncio.to_thread(sim_templates.list_variants)
+    except ValueError as e:  # corrupt/missing pack manifest is a server-side fault
+        logger.warning("sim template pack unusable: %s", e)
+        raise HTTPException(status_code=500, detail=str(e))
+    return {"session_id": session_id, "variants": variants}
+
+
+@router.post("/{session_id}/sim-template")
+async def create_sim_template(
+    session_id: str,
+    request: Request,
+    payload: SimTemplateRequest,
+    user: dict = Depends(verify_access_token),
+) -> Dict[str, Any]:
+    """VFY-3.3: render one pack variant into the session sandbox.
+
+    Overwrites ``main.tf`` / ``terraform.tfvars`` of the sandbox — the caller asked for a
+    curated starter stack, so that is exactly what lands. The name prefix is pinned to the
+    session id (attribution + safe garbage collection).
+    """
+    _check_session_id(session_id)
+    _enforce_rate_limit(request, stage_limiter, "tofu_sim_template")
+    await _authorize_session(session_id, user)
+    try:
+        desc = await asyncio.to_thread(
+            sim_templates.materialize_variant,
+            session_id,
+            payload.variant,
+            str(Path(get_runner().workspace_root) / session_id),
+        )
+    except ValueError as e:  # unknown variant / bad session id: the caller's mistake
+        raise HTTPException(status_code=400, detail=str(e))
+    except OSError as e:  # unwritable sandbox: infrastructure problem
+        logger.warning("sim template materialization failed for %s: %s", session_id, e)
+        raise HTTPException(status_code=500, detail="Cannot materialize sim template")
+    await _audit(user, request, session_id, "sim_template", dict(desc), 0)
+    return {"session_id": session_id, **desc}
+
+
+@router.post("/{session_id}/sim-verify")
+async def verify_sim_resources(
+    session_id: str,
+    request: Request,
+    user: dict = Depends(verify_access_token),
+) -> Dict[str, Any]:
+    """VFY-3.3: re-probe every recorded resource against Floci (honesty, on demand).
+
+    Cheap relative to an apply but still touches the emulator, hence the read limiter.
+    When a retention descriptor exists it is refreshed with the fresh checklist
+    (best effort — the answer is returned even if the rewrite fails).
+    """
+    _check_session_id(session_id)
+    _enforce_rate_limit(request, status_limiter, "tofu_sim_verify")
+    await _authorize_session(session_id, user)
+    ws = Path(get_runner().workspace_root) / session_id
+    if not ws.is_dir():
+        raise HTTPException(status_code=404, detail="session workspace not found")
+    result = await asyncio.to_thread(sim_lifecycle.verify_checklist, str(ws), None)
+    try:
+        state = sim_lifecycle.read_state(str(ws))
+        if state is not None:
+            state["verify"] = result
+            sim_lifecycle.write_state(str(ws), state)
+    except Exception as e:
+        logger.warning("sim verify state refresh failed (non-fatal): %s", e)
+    return {"session_id": session_id, **result}
+
+
+@router.get("/{session_id}/sim-status")
+async def get_sim_status(
+    session_id: str,
+    request: Request,
+    user: dict = Depends(verify_access_token),
+) -> Dict[str, Any]:
+    """VFY-3.3: retention descriptor for a session (``status='none'`` when never applied)."""
+    _check_session_id(session_id)
+    _enforce_rate_limit(request, status_limiter, "tofu_sim_status")
+    await _authorize_session(session_id, user)
+    ws = Path(get_runner().workspace_root) / session_id
+    state = await asyncio.to_thread(sim_lifecycle.read_state, str(ws))
+    return {
+        "session_id": session_id,
+        "status": (state or {}).get("status", "none"),
+        "state": state,
+    }
+
+
+@router.post("/{session_id}/sim-destroy")
+async def destroy_sim_resources(
+    session_id: str,
+    request: Request,
+    user: dict = Depends(verify_access_token),
+) -> Dict[str, Any]:
+    """VFY-3.3: tear a retained simulated stack down and prove the namespace empty.
+
+    Idempotent: a second call answers ``already_destroyed`` without invoking the runner.
+    """
+    _check_session_id(session_id)
+    _enforce_rate_limit(request, stage_limiter, "tofu_sim_destroy")
+    await _authorize_session(session_id, user)
+    ws = Path(get_runner().workspace_root) / session_id
+    if not ws.is_dir():
+        raise HTTPException(status_code=404, detail="session workspace not found")
+    descriptor = await sim_lifecycle.run_destroy_lifecycle(
+        session_id,
+        get_runner(),
+        str(ws),
+        reason="manual-api",
+        broadcaster=_get_broadcaster(),
+    )
+    await _audit(user, request, session_id, "sim_destroy", descriptor, 0)
+    return {"session_id": session_id, **descriptor}
+
+
 @router.post("/{session_id}/{stage}")
 async def run_tofu_stage(
     session_id: str,
@@ -986,6 +1135,8 @@ async def run_tofu_stage(
         if refusal:
             raise HTTPException(status_code=409, detail=refusal)
         sim_extra = {"profile": profile.id, "sim_target": policy.sim_target}
+        # VFY-3.3: the lifecycle verifier must probe the SAME endpoint the apply targeted.
+        sim_extra["endpoint"] = policy.floci_endpoint
         if profile.transform:
             report = await asyncio.to_thread(
                 sim_profiles.transform_stack, ws_dir, policy.floci_endpoint
@@ -1027,6 +1178,19 @@ async def run_tofu_stage(
         # Non-apply stages keep their historical schema untouched.
         body["sim"] = sim_extra
     await asyncio.to_thread(_persist_run_finish, run_id, body)
+    if stage == "apply" and body.get("ok") and sim_extra:
+        try:
+            lifecycle = await sim_lifecycle.record_apply_lifecycle(
+                session_id,
+                str(Path(get_runner().workspace_root) / session_id),
+                run_id,
+                body,
+                endpoint=sim_extra.get("endpoint"),
+                broadcaster=_get_broadcaster(),
+            )
+            body["sim"]["lifecycle"] = lifecycle
+        except Exception as e:
+            logger.exception("sim lifecycle recording failed (non-fatal): %s", e)
     if stage == "plan" and body.get("ok"):
         await _plan_pipeline_hook(session_id, body, run_id, attempt_from_payload)
     body["session_id"] = session_id

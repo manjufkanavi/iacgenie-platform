@@ -36,6 +36,7 @@ class EventType(str, Enum):
     REPAIR_ATTEMPT = "repair_attempt"
     PLAN_READY = "plan_ready"
     SIM_UPDATE = "sim_update"
+    SIMULATE_DESTROYED = "simulate_destroyed"
 
 
 @dataclass
@@ -284,6 +285,18 @@ class EventBroadcastService:
         return self.broadcast(
             WorkflowEvent(
                 event_type=EventType.SIM_UPDATE,
+                session_id=session_id,
+                data=data,
+            )
+        )
+
+    def broadcast_simulate_destroyed(self, session_id: str, payload: Dict[str, Any], **extra: Any) -> int:
+        """VFY-3.3 simulate_destroyed(payload) — simulated stack torn down + verified empty."""
+        data: Dict[str, Any] = dict(payload or {})
+        data.update(extra)
+        return self.broadcast(
+            WorkflowEvent(
+                event_type=EventType.SIMULATE_DESTROYED,
                 session_id=session_id,
                 data=data,
             )

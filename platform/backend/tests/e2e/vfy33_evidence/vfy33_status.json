@@ -1,0 +1,62 @@
+{
+  "http": 200,
+  "response": {
+    "session_id": "vfy33-1796761720",
+    "status": "retained",
+    "state": {
+      "applied_at": "2026-12-08T20:38:13.215641+00:00",
+      "artifacts": [
+        {
+          "kind": "state",
+          "minio_key": "artifacts/sessions/vfy33-1796761720/iter_1/sim-state-20261208-203814-9977e2.json",
+          "sha256": "942678c28c23a9ba25027926b0d4139f0c74edf4de75595c7e0628d02455dea0",
+          "size": 7069
+        },
+        {
+          "kind": "log",
+          "minio_key": "artifacts/sessions/vfy33-1796761720/iter_1/sim-apply-log-20261208-203814-9977e2.txt",
+          "sha256": "11f74fbc62e8d8b34de9029b6f891c3a6172d1e9af3b695a92bcb6fbf4704540",
+          "size": 61
+        },
+        {
+          "kind": "log",
+          "minio_key": "artifacts/sessions/vfy33-1796761720/iter_1/sim-verify-20261208-203814-9977e2.json",
+          "sha256": "978cc6248d66eb3b3984840089a00241fafea0caa12a7f9eb0f3bb905d28740e",
+          "size": 605
+        }
+      ],
+      "destroy": null,
+      "destroy_due_at": "2026-12-09T00:38:13.215641+00:00",
+      "retention_hours": 4.0,
+      "schema_version": 1,
+      "session_id": "vfy33-1796761720",
+      "status": "retained",
+      "verify": {
+        "all_found": true,
+        "checked_at": "2026-12-08T20:38:17.020709+00:00",
+        "endpoint": "http://iacgenie-floci:4566",
+        "found_count": 3,
+        "items": [
+          {
+            "expected": "iacgenie-vfy33-1796761720-locks",
+            "found": true,
+            "resource": "aws_dynamodb_table.locks"
+          },
+          {
+            "expected": "iacgenie-vfy33-1796761720-assets",
+            "found": true,
+            "resource": "aws_s3_bucket.assets"
+          },
+          {
+            "expected": "iacgenie-vfy33-1796761720-events",
+            "found": true,
+            "resource": "aws_sqs_queue.events"
+          }
+        ],
+        "missing_count": 0,
+        "schema_version": 1,
+        "total": 3
+      }
+    }
+  }
+}

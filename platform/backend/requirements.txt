@@ -57,6 +57,10 @@ litellm[proxy]>=1.53.0  # Unified LLM gateway with Router, fallback, caching, an
 # Artifact storage (MinIO S3-compatible object storage)
 minio==7.2.20
 
+# VFY-3.3: Floci verification probes + simulated-lifecycle auto-destroy scheduler
+boto3==1.44.20
+APScheduler==3.11.3
+
 # Email templating (optional - used by email services)
 jinja2==3.1.6
 

@@ -1,0 +1,18 @@
+{
+  "sid": "vfy33-1796762373",
+  "rc": 0,
+  "meta": {
+    "user_id": "d9a3f8e1-1111-4444-8888-000000000001",
+    "email": "alice@example.com",
+    "seeded_from_job": "vfy33-live-acceptance",
+    "seeded_at": "2026-12-08T20:39:33Z"
+  },
+  "generation_job": [
+    {
+      "id": "vfy33-1796762373",
+      "sim_target": "floci",
+      "sim_profile_id": "floci-native"
+    }
+  ],
+  "stderr": ""
+}

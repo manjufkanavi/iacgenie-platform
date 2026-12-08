@@ -1,0 +1,18 @@
+{
+  "endpoint": "http://iacgenie-floci:4566",
+  "counts": {
+    "s3_buckets": 0,
+    "dynamodb_tables": 0,
+    "sqs_queues": 0,
+    "sns_topics": 0,
+    "ssm_parameters": 0
+  },
+  "error": null,
+  "matching": {
+    "s3_buckets": [],
+    "dynamodb_tables": [],
+    "sqs_queues": [],
+    "sns_topics": [],
+    "ssm_parameters": []
+  }
+}

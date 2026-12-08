@@ -1,0 +1,75 @@
+{
+  "http": 200,
+  "response": {
+    "session_id": "vfy33-1796762373",
+    "already_destroyed": false,
+    "ok": true,
+    "reason": "manual-api",
+    "resources_destroyed": 8,
+    "absence": {
+      "checked_at": "2026-12-08T20:45:13.021232+00:00",
+      "endpoint": "http://iacgenie-floci:4566",
+      "items": [
+        {
+          "resource": "aws_dynamodb_table.jobs",
+          "expected": "iacgenie-vfy33-1796762373-jobs",
+          "present": false
+        },
+        {
+          "resource": "aws_s3_bucket.assets",
+          "expected": "iacgenie-vfy33-1796762373-assets",
+          "present": false
+        },
+        {
+          "resource": "aws_sns_topic.updates",
+          "expected": "iacgenie-vfy33-1796762373-updates",
+          "present": false
+        },
+        {
+          "resource": "aws_sqs_queue.tasks",
+          "expected": "iacgenie-vfy33-1796762373-tasks",
+          "present": false
+        },
+        {
+          "resource": "aws_sqs_queue.tasks_dlq",
+          "expected": "iacgenie-vfy33-1796762373-tasks-dlq",
+          "present": false
+        },
+        {
+          "resource": "aws_ssm_parameter.config",
+          "expected": "/iacgenie-vfy33-1796762373/config",
+          "present": false
+        },
+        {
+          "resource": "aws_ssm_parameter.flags",
+          "expected": "/iacgenie-vfy33-1796762373/flags",
+          "present": false
+        }
+      ],
+      "total": 7,
+      "remaining_count": 0,
+      "all_gone": true
+    },
+    "destroyed_at": "2026-12-08T20:45:13.034400+00:00",
+    "artifacts": [
+      {
+        "kind": "log",
+        "minio_key": "artifacts/sessions/vfy33-1796762373/iter_1/sim-destroy-log-20261208-204513-45ff50.txt",
+        "size": 4096,
+        "sha256": "0df8d3c55a676fbf8b7eb0df87671d2c87d5ee105d5d4a0f939572e793851124"
+      },
+      {
+        "kind": "state",
+        "minio_key": "artifacts/sessions/vfy33-1796762373/iter_1/sim-state-post-destroy-20261208-204513-45ff50.json",
+        "size": 182,
+        "sha256": "c37ababfb402178e357a5d0292f102fb0942f33d1c7ada6ce0c834bf2964b21d"
+      },
+      {
+        "kind": "log",
+        "minio_key": "artifacts/sessions/vfy33-1796762373/iter_1/sim-verify-absence-20261208-204513-45ff50.json",
+        "size": 1112,
+        "sha256": "5ebd8e4fd3e378384c78c655c9a010d34968ce0f957c819e6ea9e7532fe9d73f"
+      }
+    ]
+  }
+}
