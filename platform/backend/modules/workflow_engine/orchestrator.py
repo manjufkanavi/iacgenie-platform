@@ -867,6 +867,25 @@ class WorkflowOrchestrator:
                     "metadata": meta,
                 }
 
+            if node_name == "applying":
+                # VFY-2.2 human gate: refuse to apply without an approved plan record.
+                try:
+                    from services import plan_pipeline
+                    from human_loop.approval_service import ApprovalService
+                    entry = plan_pipeline.get_cached_plan(session_id)
+                    latest_sha = entry.get("sha256") if isinstance(entry, dict) else None
+                    if latest_sha is None:
+                        latest_sha = await plan_pipeline.latest_plan_sha_from_db(session_id)
+                    gate_ok, gate_reason = await ApprovalService().check_apply_gate(
+                        session_id, latest_sha
+                    )
+                    if not gate_ok:
+                        logger.info("Applying node gated for session %s: %s", session_id, gate_reason)
+                        return _escalate(f"apply blocked by plan gate: {gate_reason}")
+                except Exception as e:
+                    logger.warning("plan gate check failed for session %s: %s", session_id, e)
+                    return _escalate(f"plan gate check failed: {e}")   # FAIL CLOSED
+
             for idx in range(start, len(seq)):
                 stage = seq[idx]
                 attempt_no = attempts.get(stage, 0) + 1
@@ -968,6 +987,20 @@ class WorkflowOrchestrator:
                 snapshot = validation_results.get("plan") or {}
                 if isinstance(snapshot, dict) and snapshot.get("artifacts"):
                     update["plan"] = json.dumps(snapshot.get("artifacts", {}))
+
+                # VFY-2.2: full plan pipeline — parse show JSON, MinIO + tofu_artifacts
+                # rows, cache, plan_ready broadcast. Best-effort: never breaks the graph.
+                try:
+                    from services import plan_pipeline
+                    desc = await plan_pipeline.persist_plan_for_session(
+                        session_id, self._tofu_runner, broadcaster=self._broadcast,
+                        attempt=attempts.get("plan", 1),
+                    )
+                    if desc:
+                        logger.info("plan_ready persisted for session %s: %s", session_id,
+                                    desc.get("resource_summary"))
+                except Exception as e:
+                    logger.warning("plan pipeline failed for session %s (non-fatal): %s", session_id, e)
             return update
 
         return _node

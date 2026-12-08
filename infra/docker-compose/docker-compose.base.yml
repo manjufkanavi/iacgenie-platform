@@ -445,6 +445,10 @@ services:
       # OpenTofu provider plugin cache — shared with iacgenie-celery-worker so
       # providers downloaded once survive container recreation.
       TF_PLUGIN_CACHE_DIR: /tf-plugin-cache
+      # VFY-2.2: stage provider downloads/unpacks on the DISK-BACKED workspace
+      # volume — the 50m /tmp tmpfs cannot hold the ~650MB AWS provider unpack
+      # (ENOSPC kills `tofu init` provider installs).
+      TMPDIR: /workspace/sandboxes/_tmp
     ports:
       - "127.0.0.1:${IACGENIE_BACKEND_PORT:-3003}:8010"
     networks:
@@ -515,7 +519,7 @@ services:
     command:
       - sh
       - -c
-      - chown -R 999:999 /workspace/sandboxes /tf-plugin-cache && chmod -R 0775 /workspace/sandboxes /tf-plugin-cache && echo iacgenie-workspace-init-done
+      - mkdir -p /workspace/sandboxes/_tmp && chown -R 999:999 /workspace/sandboxes /tf-plugin-cache && chmod -R 0775 /workspace/sandboxes /tf-plugin-cache && chmod 0777 /workspace/sandboxes/_tmp && echo iacgenie-workspace-init-done
     volumes:
       - iacgenie_workspaces:/workspace/sandboxes
       - iacgenie_plugin_cache:/tf-plugin-cache
@@ -569,6 +573,8 @@ services:
       # VFY-0.2: persistent sandbox workspace + tofu plugin cache (named volumes)
       WORKSPACE_ROOT: /workspace/sandboxes
       TF_PLUGIN_CACHE_DIR: /tf-plugin-cache
+      # VFY-2.2: disk-backed staging dir for tofu provider installs (see backend).
+      TMPDIR: /workspace/sandboxes/_tmp
     networks:
       - iacgenie-backend
     depends_on:
@@ -634,6 +640,8 @@ services:
       TOFU_RUNNER_MODE: inline
       WORKSPACE_ROOT: /workspace/sandboxes
       TF_PLUGIN_CACHE_DIR: /tf-plugin-cache
+      # VFY-2.2: disk-backed staging dir for tofu provider installs (see backend).
+      TMPDIR: /workspace/sandboxes/_tmp
       PORT: "8080"
     volumes:
       - iacgenie_workspaces:/workspace/sandboxes

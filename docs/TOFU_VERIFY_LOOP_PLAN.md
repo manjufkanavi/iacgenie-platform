@@ -100,6 +100,19 @@ resource list + timings.
 |--------|-------|---------|-------|
 | POST | `/api/tofu/{session_id}/{fmt\|init\|validate\|plan\|apply\|destroy}` | Execute one OpenTofu stage inside `$WORKSPACE_ROOT/{session_id}` | 10 stage calls/min/user |
 | GET | `/api/tofu/{session_id}/status` | Sandbox inventory + last stage result (read-only) | 60 status reads/min/user |
+| GET | `/api/tofu/{session_id}/plan` | Return the parsed plan (resource summary + sha256 + approval state) | 60 status reads/min/user |
+| POST | `/api/tofu/{session_id}/plan/approve` | Record human approval binding session to the plan sha256 (gates apply) | 10 stage calls/min/user |
+| POST | `/api/tofu/{session_id}/plan/revoke` | Withdraw a plan approval | 10 stage calls/min/user |
+
+**Plan human gate (VFY-2.2).** `apply` — both over REST and inside the orchestrator's
+`applying` node — requires an approved plan record (table `plan_approvals`, migration 012,
+one row per session). Without one, or when the recorded digest no longer matches the plan on
+disk, the request is refused with HTTP **409** carrying the reason (the orchestrator diverts to
+`human_review` instead). The approval binds to the **semantic** sha256 of `tofu show -json`
+(the volatile `timestamp` key is excluded before hashing), so no-op re-plans keep an existing
+approval valid while any resource change forces a fresh review. A successful `plan` run also
+archives the decoded plan and the binary `tfplan` to MinIO, registers `tofu_artifacts` rows and
+publishes `plan_ready`; all of that is best effort and never fails the stage.
 
 Auth: `Authorization: Bearer <jwt>` on both routes — anything else is a 401 raised by
 `verify_access_token` before the handler body runs.

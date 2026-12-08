@@ -5,6 +5,14 @@ POST /api/tofu/{session_id}/revert
 GET  /api/tofu/{session_id}/status
 GET  /api/tofu/{session_id}/file/{file_path}
 GET  /api/tofu/{session_id}/snapshots/{snapshot_name}/files
+GET  /api/tofu/{session_id}/plan
+POST /api/tofu/{session_id}/plan/approve
+POST /api/tofu/{session_id}/plan/revoke
+
+Human gate (VFY-2.2): ``apply`` — here and in the orchestrator's ``applying`` node — is
+REFUSED with HTTP 409 unless a ``plan_approvals`` row (migration 012) binds this session
+to the semantic sha256 of the plan that is currently on disk. A successful ``plan`` run
+additionally carries a ``plan`` descriptor (resource summary, sha256, MinIO keys).
 
 Contract: docs/TOFU_VERIFY_LOOP_PLAN.md §4.1 / §4.1.1 / §5.
 Execution is delegated exclusively to services.tofu_runner.TofuRunner
@@ -44,6 +52,8 @@ from pydantic import BaseModel, Field
 from middleware.auth_middleware import verify_access_token
 from middleware.rate_limiting import RateLimiter
 from db.db_provider import db_provider
+from human_loop.approval_service import ApprovalService
+from services import plan_pipeline
 from services.tofu_runner import TofuRunner, VALID_COMMANDS
 from utils.workspace_security import check_edit_permissions, validate_path
 
@@ -93,6 +103,24 @@ def get_runner() -> TofuRunner:
     return TofuRunner()
 
 
+#: VFY-2.2 plan approval gate (module-level singleton; tests rebind the NAME).
+plan_approval_service = ApprovalService()
+
+
+def _get_broadcaster() -> Any:
+    """Latest global broadcast service, or None when it is not wired up.
+
+    Imported lazily and defensively: ``main`` pulls the whole application in, and a
+    missing/disconnected broadcaster must never affect a tofu answer.
+    """
+    try:
+        from main import global_broadcast
+
+        return global_broadcast
+    except Exception:  # noqa: BLE001 - offline/import-light contexts
+        return None
+
+
 class FileIn(BaseModel):
     path: str = Field(..., min_length=1, max_length=512)
     content: str = ""
@@ -105,6 +133,10 @@ class TofuStageRequest(BaseModel):
 
 class TofuRevertRequest(BaseModel):
     snapshot: str = Field(..., min_length=1, max_length=128)
+
+
+class TofuPlanApproveRequest(BaseModel):
+    comment: Optional[str] = Field(None, max_length=2000)
 
 
 # ---------------------------------------------------------------------------
@@ -417,6 +449,54 @@ def _persist_run_finish(run_id: Optional[str], result_dict: Dict[str, Any]) -> N
         logger.warning("tofu run finish persist failed (non-fatal): %s", e)
 
 
+async def _plan_pipeline_hook(
+    session_id: str,
+    body: Dict[str, Any],
+    run_id: Optional[str],
+    attempt: int,
+) -> None:
+    """Attach the VFY-2.2 plan descriptor to a successful ``plan`` response.
+
+    Best effort by contract: a missing/unusable ``show`` JSON, a storage outage or a
+    database blip simply leaves ``body`` untouched (the stage already succeeded).
+    """
+    try:
+        try:
+            show = await get_runner().show_plan_json(session_id)
+        except AttributeError:
+            # Doubles (and older runners) may not expose the inspector at all.
+            show = None
+        except Exception as e:
+            logger.warning("plan show lookup failed (non-fatal): %s", e)
+            show = None
+
+        if not isinstance(show, dict):
+            logger.info("plan pipeline skipped: no show JSON")
+            return
+
+        tfplan = Path(get_runner().workspace_root) / session_id / "tfplan"
+        desc = await plan_pipeline.persist_plan(
+            session_id,
+            show,
+            tfplan,
+            run_id,
+            iteration=attempt,
+            broadcaster=_get_broadcaster(),
+        )
+        if desc:
+            body["plan"] = {
+                "resource_summary": desc.get("resource_summary"),
+                "plan_sha256": desc.get("plan_sha256"),
+                "planned_add": desc.get("planned_add"),
+                "planned_change": desc.get("planned_change"),
+                "planned_destroy": desc.get("planned_destroy"),
+                "plan_minio_key": desc.get("plan_minio_key"),
+                "tfplan_minio_key": desc.get("tfplan_minio_key"),
+            }
+    except Exception as e:  # never turn a healthy plan run into an error
+        logger.warning("plan pipeline hook failed (non-fatal): %s", e)
+
+
 def _diagnostics_count(raw: Any) -> int:
     """Count stored diagnostics; anything unparsable simply counts as zero."""
     if raw is None:
@@ -639,6 +719,174 @@ async def revert_snapshot(
     }
 
 
+async def _latest_plan_entry(session_id: str) -> Optional[Dict[str, Any]]:
+    """Cached plan descriptor for a session, synthesised from the DB when the cache is cold.
+
+    Falls back to the newest successful ``plan`` run plus its ``plan`` artifact row so
+    approve/read still work after a container restart. Returns ``None`` when nothing is
+    recorded (or the lookup fails); never raises.
+    """
+    cached = plan_pipeline.get_cached_plan(session_id)
+    if isinstance(cached, dict):
+        return cached
+
+    def _fetch() -> Optional[Dict[str, Any]]:
+        # Lazy import: keeps this module import-light and lets tests swap the accessor.
+        from repositories.tofu_repository import get_tofu_repository
+
+        repo = get_tofu_repository()
+        run = repo.latest_run(session_id, "plan", status="success")
+        if not isinstance(run, dict):
+            return None
+        run_id = run.get("id")
+        sha = ""
+        plan_key: Optional[str] = None
+        if run_id:
+            for artifact in list(repo.list_artifacts(str(run_id)) or []):
+                if isinstance(artifact, dict) and artifact.get("kind") == "plan":
+                    sha = str(artifact.get("sha256") or "")
+                    plan_key = artifact.get("minio_key")
+                    break
+        return {
+            "parsed": None,
+            "sha256": sha,
+            "run_id": str(run_id) if run_id else None,
+            "plan_minio_key": plan_key,
+            "tfplan_minio_key": None,
+            "created_at": str(run.get("created_at") or ""),
+        }
+
+    try:
+        return await asyncio.to_thread(_fetch)
+    except Exception as e:
+        logger.warning("plan lookup failed (non-fatal): %s", e)
+        return None
+
+
+@router.get("/{session_id}/plan")
+async def get_plan(
+    session_id: str,
+    request: Request,
+    user: dict = Depends(verify_access_token),
+) -> Dict[str, Any]:
+    """Parsed plan awaiting review: resource summary, semantic sha256, approval state."""
+    _check_session_id(session_id)
+    _enforce_rate_limit(request, status_limiter, "tofu_plan_read")
+    await _authorize_session(session_id, user)
+    entry = await _latest_plan_entry(session_id)
+    if entry is None:
+        raise HTTPException(
+            status_code=404,
+            detail=(
+                "No plan recorded for this session; run "
+                f"POST /api/tofu/{session_id}/plan first"
+            ),
+        )
+    approval: Optional[Dict[str, Any]] = None
+    try:
+        approval = await plan_approval_service.get_plan_approval(session_id)
+    except Exception as e:
+        logger.warning("plan approval lookup failed (non-fatal): %s", e)
+        approval = None
+    parsed = entry.get("parsed") if isinstance(entry.get("parsed"), dict) else None
+    approved = bool(
+        approval
+        and entry.get("sha256")
+        and approval.get("plan_sha256") == entry["sha256"]
+    )
+    return {
+        "session_id": session_id,
+        "plan": parsed,
+        "resource_summary": (parsed or {}).get("resource_summary"),
+        "plan_sha256": entry.get("sha256"),
+        "approved": approved,
+        "approval": approval,
+        "artifacts": {
+            "plan_minio_key": entry.get("plan_minio_key"),
+            "tfplan_minio_key": entry.get("tfplan_minio_key"),
+        },
+    }
+
+
+@router.post("/{session_id}/plan/approve")
+async def approve_plan(
+    session_id: str,
+    request: Request,
+    user: dict = Depends(verify_access_token),
+    payload: Optional[TofuPlanApproveRequest] = None,
+) -> Dict[str, Any]:
+    """Record human approval binding this session to the current plan sha256 (mutating)."""
+    _check_session_id(session_id)
+    _enforce_rate_limit(request, stage_limiter, "tofu_plan_approve")
+    await _authorize_session(session_id, user)
+    entry = await _latest_plan_entry(session_id)
+    if entry is None or not entry.get("sha256"):
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "No plan to approve; run the plan stage "
+                f"(POST /api/tofu/{session_id}/plan) first"
+            ),
+        )
+    approval = await plan_approval_service.record_plan_approval(
+        session_id,
+        entry["sha256"],
+        approved_by=str(user.get("uid") or ""),
+        comment=(payload.comment if payload else None),
+        plan_run_id=entry.get("run_id"),
+    )
+    await _audit(
+        user,
+        request,
+        session_id,
+        "plan_approve",
+        {
+            "attempt": None,
+            "exit_code": 0,
+            "ok": True,
+            "duration_ms": None,
+            "stage": "plan_approve",
+            "plan_sha256": entry["sha256"],
+        },
+        0,
+    )
+    return {
+        "session_id": session_id,
+        "approved": True,
+        "plan_sha256": entry["sha256"],
+        "approval": approval,
+    }
+
+
+@router.post("/{session_id}/plan/revoke")
+async def revoke_plan(
+    session_id: str,
+    request: Request,
+    user: dict = Depends(verify_access_token),
+) -> Dict[str, Any]:
+    """Withdraw a previously granted plan approval (apply goes back to 409)."""
+    _check_session_id(session_id)
+    _enforce_rate_limit(request, stage_limiter, "tofu_plan_revoke")
+    await _authorize_session(session_id, user)
+    revoked = await plan_approval_service.revoke_plan_approval(session_id)
+    await _audit(
+        user,
+        request,
+        session_id,
+        "plan_revoke",
+        {
+            "attempt": None,
+            "exit_code": 0,
+            "ok": True,
+            "duration_ms": None,
+            "stage": "plan_revoke",
+            "revoked": bool(revoked),
+        },
+        0,
+    )
+    return {"session_id": session_id, "approved": False, "revoked": bool(revoked)}
+
+
 @router.post("/{session_id}/{stage}")
 async def run_tofu_stage(
     session_id: str,
@@ -661,6 +909,18 @@ async def run_tofu_stage(
     if content_length and int(content_length) > MAX_PAYLOAD_BYTES:
         raise HTTPException(status_code=413, detail="Payload too large")
     await _authorize_session(session_id, user)
+    # VFY-2.2 human gate: applying infrastructure requires an approved plan record.
+    # Checked BEFORE any snapshot/flush/run side effect so a rejected apply is inert.
+    if stage == "apply":
+        entry = plan_pipeline.get_cached_plan(session_id)
+        latest_sha = entry.get("sha256") if isinstance(entry, dict) else None
+        if latest_sha is None:
+            latest_sha = await plan_pipeline.latest_plan_sha_from_db(session_id)
+        gate_ok, gate_reason = await plan_approval_service.check_apply_gate(
+            session_id, latest_sha
+        )
+        if not gate_ok:
+            raise HTTPException(status_code=409, detail=gate_reason)
     # The attempt counter is taken from the body BEFORE the flush so the
     # snapshot dir name can carry it; the snapshot itself must hold the
     # PRE-upload state (that is the "before the AI repaired it" picture).
@@ -680,6 +940,8 @@ async def run_tofu_stage(
         raise HTTPException(status_code=400, detail=str(e))
     body = result.to_dict()
     await asyncio.to_thread(_persist_run_finish, run_id, body)
+    if stage == "plan" and body.get("ok"):
+        await _plan_pipeline_hook(session_id, body, run_id, attempt_from_payload)
     body["session_id"] = session_id
     body["files_saved"] = files_saved
     body["snapshot"] = snapshot_name

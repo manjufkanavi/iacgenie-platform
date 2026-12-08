@@ -639,7 +639,12 @@ class TofuRunner:
         if not isinstance(changes, list):
             changes = []
 
-        def _count(action: str) -> int:
+        def _count(action) -> int:
+            # ``action`` may be a single word or a tuple of synonymous words:
+            # OpenTofu emits "create" for additions where legacy Terraform
+            # emitted "add" — both spellings must count.
+            if isinstance(action, str):
+                action = (action,)
             total = 0
             for change in changes:
                 if not isinstance(change, dict):
@@ -650,14 +655,77 @@ class TofuRunner:
                 actions = meta.get("actions") or []
                 if not isinstance(actions, list):
                     continue
-                if action in actions:
+                if any(word in actions for word in action):
                     total += 1
             return total
 
-        artifacts["planned_add"] = _count("add")
+        artifacts["planned_add"] = _count(("add", "create"))
         artifacts["planned_change"] = _count("update")
         artifacts["planned_destroy"] = _count("delete")
         return artifacts
+
+    async def show_plan_json(self, session_id: str) -> "Optional[Dict[str, Any]]":
+        """Run ``tofu show -json tfplan`` in the session sandbox and return the decoded plan.
+
+        Returns None (never raises for environmental gaps) when: transport mode is sidecar,
+        the workspace/tfplan is missing, the binary cannot spawn, the call times out (<=60s),
+        or stdout is not a JSON object. Raises ValueError ONLY for an invalid session id
+        (same _SESSION_ID_RE rule as run()). argv-only per module security policy.
+        """
+        sid = session_id if isinstance(session_id, str) else ""
+        if not _SESSION_ID_RE.fullmatch(sid):
+            raise ValueError(f"invalid session id: {session_id!r}")
+
+        if self.mode == "sidecar":
+            logger.info(
+                "tofu show -json unavailable in sidecar transport (session=%s)", sid
+            )
+            return None
+
+        cwd = Path(self.workspace_root) / sid
+        if not cwd.is_dir() or not (cwd / "tfplan").is_file():
+            logger.debug(
+                "tofu show -json skipped for session=%s: no workspace/tfplan", sid
+            )
+            return None
+
+        argv = [self.tofu_bin, "show", "-json", "tfplan"]
+        env = self._child_env(None)
+        try:
+            proc = await self._spawn(argv, cwd, env)
+            stdout_raw, _stderr_raw = await asyncio.wait_for(
+                proc.communicate(),
+                timeout=min(60.0, float(STAGE_TIMEOUTS["plan"])),
+            )
+        except asyncio.TimeoutError:
+            try:
+                proc.kill()
+            except Exception:  # pragma: no cover - defensive
+                logger.debug("kill raised for show -json session=%s", sid)
+            try:
+                await proc.wait()
+            except Exception:  # pragma: no cover - defensive
+                logger.debug("wait raised after kill for show -json session=%s", sid)
+            logger.warning("tofu show -json timed out for session=%s", sid)
+            return None
+        except (FileNotFoundError, OSError) as exc:
+            logger.warning(
+                "cannot spawn tofu for show -json (session=%s): %s", sid, exc
+            )
+            return None
+        except Exception as exc:  # noqa: BLE001 - inspection is strictly optional
+            logger.debug("tofu show -json failed for session=%s: %s", sid, exc)
+            return None
+
+        try:
+            data = json.loads(_text(stdout_raw))
+        except (ValueError, TypeError) as exc:
+            logger.debug("tofu show -json output unparsable for session=%s: %s", sid, exc)
+            return None
+        if not isinstance(data, dict):
+            logger.debug("tofu show -json returned a non-object for session=%s", sid)
+            return None
+        return data
 
     @staticmethod
     def _apply_artifacts(stdout_text: str) -> Dict[str, Any]:

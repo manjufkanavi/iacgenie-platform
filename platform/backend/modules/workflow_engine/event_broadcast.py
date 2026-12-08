@@ -34,6 +34,7 @@ class EventType(str, Enum):
     STAGE_FINISHED = "stage_finished"
     DIAGNOSTICS_FOUND = "diagnostics"
     REPAIR_ATTEMPT = "repair_attempt"
+    PLAN_READY = "plan_ready"
 
 
 @dataclass
@@ -258,6 +259,20 @@ class EventBroadcastService:
                 event_type=EventType.REPAIR_ATTEMPT,
                 session_id=session_id,
                 data={"n": n, "stage": stage},
+            )
+        )
+
+    def broadcast_plan_ready(
+        self, session_id: str, resource_summary: Dict[str, Any], **extra: Any
+    ) -> int:
+        """§4.2 plan_ready(resource_summary) — emitted when a tofu plan becomes reviewable."""
+        data: Dict[str, Any] = {"resource_summary": resource_summary or {}}
+        data.update(extra)
+        return self.broadcast(
+            WorkflowEvent(
+                event_type=EventType.PLAN_READY,
+                session_id=session_id,
+                data=data,
             )
         )
 

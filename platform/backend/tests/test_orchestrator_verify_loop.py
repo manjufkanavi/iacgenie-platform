@@ -41,6 +41,21 @@ def isolate_workspace(monkeypatch, tmp_path):
     monkeypatch.setenv("WORKSPACE_ROOT", str(tmp_path))
 
 
+@pytest.fixture(autouse=True)
+def _allow_apply_gate(monkeypatch):
+    """VFY-2.2: these loops predate the plan gate, so let apply through.
+
+    The gate itself is covered by tests/test_orchestrator_plan_gate.py; here it would
+    only divert every happy-path walk into human_review.
+    """
+    from human_loop.approval_service import ApprovalService
+
+    async def _always_ok(self, session_id, latest_plan_sha256):
+        return (True, "")
+
+    monkeypatch.setattr(ApprovalService, "check_apply_gate", _always_ok)
+
+
 def ok_result(stage, attempt=1):
     return StageResult(stage=stage, attempt=attempt, exit_code=0, ok=True,
                        stdout_tail="", stderr_tail="", duration_ms=7,

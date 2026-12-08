@@ -924,6 +924,9 @@ services:
       # volumes shared with iacgenie-celery-worker; survive container recreation).
       WORKSPACE_ROOT: /workspace/sandboxes
       TF_PLUGIN_CACHE_DIR: /tf-plugin-cache
+      # VFY-2.2: stage provider downloads/unpacks on the DISK-BACKED workspace
+      # volume — the 50m /tmp tmpfs cannot hold the ~650MB AWS provider unpack.
+      TMPDIR: /workspace/sandboxes/_tmp
     ports:
       - "127.0.0.1:3003:8000"
     networks:
@@ -959,7 +962,7 @@ services:
     container_name: iacgenie_workspace_init
     user: "0:0"
     restart: "no"
-    command: sh -c "chown -R 999:999 /workspace/sandboxes /tf-plugin-cache && chmod -R 0775 /workspace/sandboxes /tf-plugin-cache && echo workspace-init-done"
+    command: sh -c "mkdir -p /workspace/sandboxes/_tmp && chown -R 999:999 /workspace/sandboxes /tf-plugin-cache && chmod -R 0775 /workspace/sandboxes /tf-plugin-cache && chmod 0777 /workspace/sandboxes/_tmp && echo workspace-init-done"
     volumes:
       - iacgenie_workspaces:/workspace/sandboxes
       - iacgenie_plugin_cache:/tf-plugin-cache
@@ -992,6 +995,8 @@ services:
       REDIS_URL: "redis://:${REDIS_PASSWORD}@redis:6379/0"
       WORKSPACE_ROOT: /workspace/sandboxes
       TF_PLUGIN_CACHE_DIR: /tf-plugin-cache
+      # VFY-2.2: disk-backed staging dir for tofu provider installs (see backend).
+      TMPDIR: /workspace/sandboxes/_tmp
     command: celery -A celery_worker:celery_app worker -Q generations,pipeline_phases -c 2 -l INFO
     networks:
       - iacgenie-backend
@@ -1037,6 +1042,8 @@ services:
       TOFU_RUNNER_MODE: inline
       WORKSPACE_ROOT: /workspace/sandboxes
       TF_PLUGIN_CACHE_DIR: /tf-plugin-cache
+      # VFY-2.2: disk-backed staging dir for tofu provider installs (see backend).
+      TMPDIR: /workspace/sandboxes/_tmp
       PORT: "8080"
     volumes:
       - iacgenie_workspaces:/workspace/sandboxes

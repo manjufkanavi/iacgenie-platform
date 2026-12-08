@@ -186,6 +186,27 @@ class TofuRunRepository:
         rows = self._query(sql, {"run_id": run_id})
         return rows[0] if rows else None
 
+    def latest_run(
+        self,
+        session_id: str,
+        stage: str,
+        status: str = "success",
+    ) -> Optional[Dict[str, Any]]:
+        """Newest run for (session, stage, status), or None. Oldest-of-newest ties impossible:
+        ORDER BY created_at DESC, id DESC LIMIT 1."""
+        sql = """
+            SELECT * FROM tofu_runs
+            WHERE session_id = :session_id
+              AND stage = :stage
+              AND status = :status
+            ORDER BY created_at DESC, id DESC LIMIT 1
+        """
+        rows = self._query(
+            sql,
+            {"session_id": session_id, "stage": stage, "status": status},
+        )
+        return rows[0] if rows else None
+
     def list_runs(
         self,
         session_id: str,
