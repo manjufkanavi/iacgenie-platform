@@ -18,6 +18,8 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
+from llm.model_config import normalize_db_model_config
+
 logger = logging.getLogger(__name__)
 
 # Celery configuration
@@ -348,26 +350,13 @@ def generate_code_as_celery_task(
                         f"Failed to get model config from database: {str(e)}"
                     )
 
-            # Normalize model_config loaded from the DB
+            # Normalise the DB-loaded config with the SAME helper the /start
+            # handler uses.  The worker used to look at the top-level
+            # base_url only, so the nested metadata.config.base_url was lost
+            # and litellm fell back to 127.0.0.1:1234 (QA VFY-1.7 FINDING B).
+            raw_model_config_id = model_config.get("id") if model_config else None
             if model_config:
-                if not model_config.get("base_url"):
-                    prov = model_config.get("provider", "custom")
-                    llm_provider = prov.lower() if prov else "custom"
-                    base_url = os.getenv(f"{llm_provider.upper()}_API_BASE", "")
-                    if not base_url:
-                        if llm_provider == "lmstudio":
-                            base_url = "http://127.0.0.1:1234/v1"
-                        elif llm_provider == "ollama":
-                            base_url = "http://localhost:1234"
-                        else:
-                            base_url = "http://127.0.0.1:1234/v1"
-                    model_config["base_url"] = base_url
-
-                if not model_config.get("api_key"):
-                    model_config["api_key"] = "dummy"
-
-                if not model_config.get("model_name") and model_config.get("model"):
-                    model_config["model_name"] = model_config["model"]
+                model_config = normalize_db_model_config(model_config)
 
             if not model_config:
                 # Use request provider as default, detect from model name as fallback
@@ -462,7 +451,7 @@ def generate_code_as_celery_task(
                 # Celery-specific cleanup: update model_config_id
                 if project_id:
                     try:
-                        mc_id = model_config.get("id") if model_config else None
+                        mc_id = raw_model_config_id
                         await db_provider_singleton.update_generation_job(
                             session_id, {"model_config_id": mc_id}
                         )
@@ -471,7 +460,14 @@ def generate_code_as_celery_task(
                             f"Failed to update generation job metadata: {str(e)}"
                         )
 
+            # Persistent checkpointer: the graph paused in the API process must
+            # be resumable here (QA VFY-1.7 FINDING A).
+            from modules.workflow_engine.checkpoint_saver import (
+                resolve_checkpoint_postgres_url,
+            )
+
             orchestrator = WorkflowOrchestrator(
+                postgres_url=resolve_checkpoint_postgres_url(),
                 agent_executor=_make_direct_executor(),
                 event_broadcast=broadcast,
                 finalizer=_celery_finalizer,

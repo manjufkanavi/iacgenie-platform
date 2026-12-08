@@ -1050,8 +1050,12 @@ async def resume_workflow(
         # Create and resume the workflow
         from modules.agent_executor.main import AgentExecutor
 
+        from modules.workflow_engine.checkpoint_saver import (
+            resolve_checkpoint_postgres_url,
+        )
+
         orchestrator = WorkflowOrchestrator(
-            postgres_url=None,
+            postgres_url=resolve_checkpoint_postgres_url(),
             event_broadcast=bc,
             agent_executor=AgentExecutor(),
         )

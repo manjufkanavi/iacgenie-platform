@@ -25,6 +25,10 @@ router: APIRouter = APIRouter(prefix="/api/workflow", tags=["Workflow"])
 from modules.workflow_engine.session_manager import session_manager
 
 from modules.workflow_engine.orchestrator import WorkflowOrchestrator
+from modules.workflow_engine.checkpoint_saver import (
+    resolve_checkpoint_postgres_url,
+)
+from llm.model_config import normalize_db_model_config
 
 
 from modules.workflow_engine.state_machine import SessionState
@@ -254,21 +258,9 @@ async def start_session(
                     config_id=body.model_config_id,
                 )
                 if cfg:
-                    temp = float(cfg.get("temperature", 70)) / 100.0
-                    _nested_cfg = cfg.get("config") or {}
-                    model_config = {
-                        "provider": cfg.get("provider", "custom"),
-                        "model_name": cfg.get("model", cfg.get("model_name", "")),
-                        "api_key": cfg.get("api_key", "dummy"),
-                        # base_url is nested under metadata.config by get_model_config;
-                        # a top-level-only lookup silently fell back to :1234
-                        "base_url": cfg.get("base_url")
-                        or _nested_cfg.get("base_url")
-                        or "http://127.0.0.1:1234/v1",
-                        "max_tokens": cfg.get("max_tokens", 8192),
-                        "temperature": temp,
-                        "timeout": cfg.get("timeout", 120),
-                    }
+                    # Shared normaliser - lifts the nested base_url that
+                    # get_model_config() hides under metadata.config (FINDING B).
+                    model_config = normalize_db_model_config(cfg)
             except Exception as e:
                 logger.warning(
                     f"Failed to load model_config {body.model_config_id}: {e}"
@@ -283,22 +275,7 @@ async def start_session(
                     uid=user_id, project_id=body.project_id or ""
                 )
                 if configs:
-                    cfg = configs[0]
-                    temp = float(cfg.get("temperature", 70)) / 100.0
-                    _nested_cfg = cfg.get("config") or {}
-                    model_config = {
-                        "provider": cfg.get("provider", "custom"),
-                        "model_name": cfg.get("model", cfg.get("model_name", "")),
-                        "api_key": cfg.get("api_key", "dummy"),
-                        # base_url is nested under metadata.config by get_model_config;
-                        # a top-level-only lookup silently fell back to :1234
-                        "base_url": cfg.get("base_url")
-                        or _nested_cfg.get("base_url")
-                        or "http://127.0.0.1:1234/v1",
-                        "max_tokens": cfg.get("max_tokens", 8192),
-                        "temperature": temp,
-                        "timeout": cfg.get("timeout", 120),
-                    }
+                    model_config = normalize_db_model_config(configs[0])
             except Exception as e:
                 logger.warning(f"Failed to list model configs: {e}")
         # Create session in persistence layer
@@ -327,6 +304,7 @@ async def start_session(
         from main import global_broadcast as _broadcast
 
         orchestrator = WorkflowOrchestrator(
+            postgres_url=resolve_checkpoint_postgres_url(),
             agent_executor=agent_executor_instance,
             event_broadcast=_broadcast,
         )
@@ -777,7 +755,9 @@ async def resume_session(
                 ),
             )
         # Resume via LangGraph orchestrator
-        orchestrator = WorkflowOrchestrator()
+        orchestrator = WorkflowOrchestrator(
+            postgres_url=resolve_checkpoint_postgres_url(),
+        )
         result = await orchestrator.resume(session_id, thread_id=body.thread_id)
 
         if "error" in result:

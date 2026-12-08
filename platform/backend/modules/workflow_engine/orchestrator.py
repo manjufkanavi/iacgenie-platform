@@ -21,7 +21,9 @@ from tenacity import (
 
 from langgraph.graph import StateGraph, START, END
 
-from modules.workflow_engine.checkpoint_saver import get_checkpointer
+from modules.workflow_engine.checkpoint_saver import (
+    get_checkpointer_async,
+)
 from modules.workflow_engine.graph_state import WorkflowState
 from modules.workflow_engine.state_machine import SessionState
 from .event_broadcast import EventBroadcastService
@@ -1196,7 +1198,9 @@ class WorkflowOrchestrator:
                 initial_state["metadata"] = {}
             initial_state["metadata"]["model_config"] = model_config
 
-        app = self._graph.compile(checkpointer=get_checkpointer(self._checkpoint_url))
+        app = self._graph.compile(
+            checkpointer=await get_checkpointer_async(self._checkpoint_url)
+        )
         config: Dict[str, Any] = {"configurable": {"thread_id": session_id}}
 
         try:
@@ -1235,7 +1239,9 @@ class WorkflowOrchestrator:
             thread_id: Optional override for checkpoint lookup.
         """
         tid = thread_id or session_id
-        app = self._graph.compile(checkpointer=get_checkpointer(self._checkpoint_url))
+        app = self._graph.compile(
+            checkpointer=await get_checkpointer_async(self._checkpoint_url)
+        )
         config: Dict[str, Any] = {"configurable": {"thread_id": tid}}
 
         try:
