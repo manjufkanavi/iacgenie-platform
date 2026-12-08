@@ -8,6 +8,9 @@ secret management.
 
 """
 
+import os
+
+from pydantic import model_validator
 from pydantic_settings import SettingsConfigDict, BaseSettings
 
 from typing import Optional, List
@@ -85,6 +88,34 @@ class StorageConfig(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=".env", env_prefix="STORAGE_", case_sensitive=True, extra="ignore"
     )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _bare_env_compat(cls, data):
+        """Honour BARE ``MINIO_*`` env vars alongside the ``STORAGE_`` prefix.
+
+        Why: every supplier of MinIO config (docker-compose.base.yml, the
+        Ansible templates and the baked ``/app/.env``) exports *bare* variables
+        (``MINIO_ENDPOINT=minio:9000``, ``MINIO_ACCESS_KEY``, ...).  Because this
+        model uses ``env_prefix="STORAGE_"``, pydantic-settings never bound them,
+        so :class:`StorageConfig` silently fell back to its defaults
+        (``MINIO_ENDPOINT=http://localhost:9000``) and MinIOClient dialled
+        localhost inside the containers -> connection-pool failures on every
+        artifact upload.
+
+        Precedence is preserved by injecting a bare value ONLY when the key is
+        absent from ``data``: at ``mode="before"`` time pydantic-settings has
+        already folded init kwargs, ``STORAGE_``-prefixed env vars and ``.env``
+        values into ``data``, so those explicit overrides always win while bare
+        ``MINIO_*`` acts purely as the backwards-compatible fallback.  Keys with
+        no matching field are harmless thanks to ``extra="ignore"``.
+        """
+        if not isinstance(data, dict):
+            return data
+        for key, value in os.environ.items():
+            if key.startswith("MINIO_") and key not in data:
+                data[key] = value
+        return data
 
 
 # Global configuration instance
