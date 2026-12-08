@@ -9,7 +9,7 @@
 #
 # Scope: only the services platform/ needs for local development:
 #   postgres, redis, pgbouncer, minio (+client), openbao, keycloak, gitea,
-#   iacgenie-backend, iacgenie-frontend.
+#   iacgenie-backend, iacgenie-celery-worker, iacgenie-frontend.
 #
 # Dev conventions:
 #   - Everything on localhost (no public hostnames, no TLS assumptions)
@@ -75,6 +75,16 @@ services:
         limits:
           cpus: '0.5'
           memory: 512m
+
+  iacgenie-celery-worker:
+    environment:
+      APP_ENV: development
+      LOG_LEVEL: debug
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 1g
 
   iacgenie-frontend:
     deploy:

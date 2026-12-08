@@ -24,6 +24,7 @@ service_memory_defaults:
   crowdsec: "512m"
   pagegen: "512m"
   searxng: "512m"
+  celery_worker: "1g"
 
 # Phase 10.22: CPU limits — Service CPU quotas
 service_cpu_defaults:
@@ -46,6 +47,7 @@ service_cpu_defaults:
   crowdsec: "0.5"
   pagegen: "0.5"
   searxng: "0.5"
+  celery_worker: "1.0"
 
 # Phase 10.7: Service network assignments
 service_networks:
@@ -77,6 +79,8 @@ service_networks:
     - iacgenie-frontend
   cloudflared:
     - iacgenie-frontend
+  iacgenie-celery-worker:
+    - iacgenie-backend
 
 # Phase 10.20: TLS/SSL config
 tls_enabled: true

@@ -913,21 +913,109 @@ services:
     build:
       context: ./platform/backend
       dockerfile: Dockerfile
+    # Stable tag so iacgenie-celery-worker can reuse the built image (VFY-0.2).
+    image: iacgenie-backend:latest
     container_name: iacgenie_backend
     restart: unless-stopped
     environment:
       DATABASE_URL: "${DATABASE_URL}"
       JWT_SECRET: "${JWT_SECRET}"
+      # VFY-0.2: persistent codegen sandboxes + tofu plugin cache (named
+      # volumes shared with iacgenie-celery-worker; survive container recreation).
+      WORKSPACE_ROOT: /workspace/sandboxes
+      TF_PLUGIN_CACHE_DIR: /tf-plugin-cache
     ports:
       - "127.0.0.1:3003:8000"
     networks:
       - iacgenie-backend
+    volumes:
+      - iacgenie_workspaces:/workspace/sandboxes
+      - iacgenie_plugin_cache:/tf-plugin-cache
+    depends_on:
+      iacgenie-workspace-init:
+        condition: service_completed_successfully
     healthcheck:
       test: ["CMD-SHELL", "wget -q -T 5 -O /dev/null http://127.0.0.1:8000/ || exit 1"]
       interval: 30s
       timeout: 10s
       retries: 3
       start_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: "100m"
+        max-file: "3"
+
+  # =====================
+  # IacGenie Workspace Init (one-shot root chown) — VFY-0.2
+  # Named volumes initialize root:root 0755, but iacgenie-backend /
+  # iacgenie-celery-worker run as non-root appuser (uid/gid 999). Chown the
+  # persistent workspace + plugin cache to appuser, then exit. Backend/worker
+  # wait via service_completed_successfully. Runs as root (no cap_drop) for the
+  # chown only; restart "no".
+  # =====================
+  iacgenie-workspace-init:
+    image: ${ALPINE_IMAGE:-alpine:latest}
+    container_name: iacgenie_workspace_init
+    user: "0:0"
+    restart: "no"
+    command: sh -c "chown -R 999:999 /workspace/sandboxes /tf-plugin-cache && chmod -R 0775 /workspace/sandboxes /tf-plugin-cache && echo workspace-init-done"
+    volumes:
+      - iacgenie_workspaces:/workspace/sandboxes
+      - iacgenie_plugin_cache:/tf-plugin-cache
+    networks: []
+    deploy:
+      resources:
+        limits:
+          memory: "32m"
+          cpus: "0.1"
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "1"
+
+  # =====================
+  # IacGenie Platform Celery Worker (async codegen + pipeline phases) — VFY-0.2
+  # Reuses the backend-built image; consumes Redis queues 'generations' and
+  # 'pipeline_phases' (platform/backend/celery_worker.py). Shares the persistent
+  # workspace + tofu plugin cache volumes with iacgenie-backend so codegen
+  # execution survives container recreation. No published ports.
+  # =====================
+  iacgenie-celery-worker:
+    image: iacgenie-backend:latest
+    container_name: iacgenie_celery_worker
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: "${DATABASE_URL}"
+      JWT_SECRET: "${JWT_SECRET}"
+      REDIS_URL: "redis://:${REDIS_PASSWORD}@redis:6379/0"
+      WORKSPACE_ROOT: /workspace/sandboxes
+      TF_PLUGIN_CACHE_DIR: /tf-plugin-cache
+    command: celery -A celery_worker:celery_app worker -Q generations,pipeline_phases -c 2 -l INFO
+    networks:
+      - iacgenie-backend
+    depends_on:
+      iacgenie-backend:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      iacgenie-workspace-init:
+        condition: service_completed_successfully
+    volumes:
+      - iacgenie_workspaces:/workspace/sandboxes
+      - iacgenie_plugin_cache:/tf-plugin-cache
+    healthcheck:
+      test: ["CMD-SHELL", "celery -A celery_worker:celery_app inspect ping --timeout 10 2>/dev/null | grep -q pong || exit 1"]
+      interval: 30s
+      timeout: 15s
+      retries: 3
+      start_period: 45s
+    deploy:
+      resources:
+        limits:
+          memory: "{{ service_memory_defaults.celery_worker | default('1g') }}"
+          cpus: "{{ service_cpu_defaults.celery_worker | default('1.0') }}"
     logging:
       driver: json-file
       options:
@@ -1014,6 +1102,18 @@ services:
         limits:
           memory: "1g"
           cpus: "1.0"
+
+# =====================
+# Named Volumes (VFY-0.2) — persistent codegen state
+# =====================
+volumes:
+  # $WORKSPACE_ROOT (/workspace/sandboxes) — generated-code sandboxes shared by
+  # iacgenie-backend + iacgenie-celery-worker. Survives container recreation.
+  iacgenie_workspaces:
+    name: iacgenie_workspaces
+  # $TF_PLUGIN_CACHE_DIR (/tf-plugin-cache) — OpenTofu provider plugin cache.
+  iacgenie_plugin_cache:
+    name: iacgenie_plugin_cache
 
 # =====================
 # Docker Network Segmentation (Phase 10.7)

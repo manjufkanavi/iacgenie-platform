@@ -439,16 +439,29 @@ services:
       KEYCLOAK_REALM: ${KEYCLOAK_REALM:-iacgenie}
       KEYCLOAK_CLIENT_ID: ${KEYCLOAK_CLIENT_ID:-iacgenie-platform}
       JWT_SECRET: ${IACGENIE_JWT_SECRET:?set IACGENIE_JWT_SECRET in environments/<env>/.env}
+      # VFY-0.2: persistent sandbox workspace for generated code + tofu runs.
+      # Backed by the named volume iacgenie_workspaces (bottom of this file).
+      WORKSPACE_ROOT: /workspace/sandboxes
+      # OpenTofu provider plugin cache — shared with iacgenie-celery-worker so
+      # providers downloaded once survive container recreation.
+      TF_PLUGIN_CACHE_DIR: /tf-plugin-cache
     ports:
       - "127.0.0.1:${IACGENIE_BACKEND_PORT:-3003}:8010"
     networks:
       - iacgenie-backend
     depends_on:
-      - postgres
-      - minio
-      - redis
-      - keycloak
-      - openbao
+      postgres:
+        condition: service_started
+      minio:
+        condition: service_started
+      redis:
+        condition: service_started
+      keycloak:
+        condition: service_started
+      openbao:
+        condition: service_started
+      iacgenie-workspace-init:
+        condition: service_completed_successfully
     secrets:
       - iacgenie_jwt_secret
     deploy:
@@ -464,6 +477,10 @@ services:
       # not baked into the app image — mount them read-only.
       - ../../infra/ansible/roles/openbao/files/inject-secrets.sh:/usr/local/bin/inject-secrets.sh:ro
       - ../../infra/ansible/roles/openbao/files/openbao_injector.py:/usr/local/bin/openbao_injector.py:ro
+      # VFY-0.2: persistent codegen sandboxes + tofu plugin cache (named
+      # volumes — survive container recreation; shared with the celery worker).
+      - iacgenie_workspaces:/workspace/sandboxes
+      - iacgenie_plugin_cache:/tf-plugin-cache
     entrypoint:
       - /usr/local/bin/inject-secrets.sh
       - iacgenie-backend
@@ -481,6 +498,126 @@ services:
       timeout: 10s
       retries: 3
       start_period: 20s
+
+  iacgenie-workspace-init:
+    # VFY-0.2: one-shot root init for the persistent codegen volumes. Docker
+    # creates named volumes root:root 0755, but iacgenie-backend /
+    # iacgenie-celery-worker run as non-root appuser (uid/gid 999 — see
+    # platform/backend/Dockerfile), so appuser cannot create sandbox dirs in
+    # /workspace/sandboxes. This chowns the workspace + plugin cache to appuser
+    # then exits; backend/worker wait via service_completed_successfully.
+    # NOT merged with *service-defaults (that drops ALL caps; chown needs
+    # CAP_CHOWN) — runs as root for the chown only, restart "no".
+    image: ${ALPINE_IMAGE:-alpine:latest}
+    container_name: iacgenie_workspace_init
+    user: "0:0"
+    restart: "no"
+    command:
+      - sh
+      - -c
+      - chown -R 999:999 /workspace/sandboxes /tf-plugin-cache && chmod -R 0775 /workspace/sandboxes /tf-plugin-cache && echo iacgenie-workspace-init-done
+    volumes:
+      - iacgenie_workspaces:/workspace/sandboxes
+      - iacgenie_plugin_cache:/tf-plugin-cache
+    networks: []
+    deploy:
+      resources:
+        limits:
+          cpus: '0.10'
+          memory: 32m
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "1"
+
+  iacgenie-celery-worker:
+    # VFY-0.2: async worker for the SAME backend image — consumes the Celery
+    # queues 'generations' + 'pipeline_phases' (platform/backend/celery_worker.py).
+    # Runs code-generation / pipeline-phase tasks outside the API process so
+    # long runs survive API container recreation, and shares the persistent
+    # workspace + plugin-cache volumes with iacgenie-backend. No published ports.
+    image: ${IACGENIE_BACKEND_IMAGE:-iacgenie-backend:latest}
+    container_name: iacgenie_celery_worker
+    restart: unless-stopped
+    environment:
+      APP_ENV: ${APP_ENV:-production}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      # Same connectivity env as iacgenie-backend (minus PORT — the worker
+      # serves no HTTP). Broker/result backend, DB, MinIO, OpenBao and
+      # Keycloak wiring stay identical between API and worker.
+      DATABASE_PROVIDER: postgres
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: "5432"
+      POSTGRES_DATABASE: ${POSTGRES_DB:-iacgenie}
+      POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER in environments/<env>/.env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in environments/<env>/.env}
+      POSTGRES_SSL_MODE: prefer
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD in environments/<env>/.env}
+      REDIS_URL: redis://:${REDIS_PASSWORD:?set REDIS_PASSWORD in environments/<env>/.env}@redis:6379/0
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:?set POSTGRES_USER in environments/<env>/.env}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in environments/<env>/.env}@postgres:5432/${POSTGRES_DB:-iacgenie}
+      MINIO_ENDPOINT: minio:9000
+      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:?set MINIO_ROOT_USER in environments/<env>/.env}
+      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:?set MINIO_ROOT_PASSWORD in environments/<env>/.env}
+      OPENBAO_ADDR: http://openbao:8200
+      KEYCLOAK_URL: http://keycloak:8080
+      KEYCLOAK_REALM: ${KEYCLOAK_REALM:-iacgenie}
+      KEYCLOAK_CLIENT_ID: ${KEYCLOAK_CLIENT_ID:-iacgenie-platform}
+      JWT_SECRET: ${IACGENIE_JWT_SECRET:?set IACGENIE_JWT_SECRET in environments/<env>/.env}
+      # VFY-0.2: persistent sandbox workspace + tofu plugin cache (named volumes)
+      WORKSPACE_ROOT: /workspace/sandboxes
+      TF_PLUGIN_CACHE_DIR: /tf-plugin-cache
+    networks:
+      - iacgenie-backend
+    depends_on:
+      iacgenie-backend:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      iacgenie-workspace-init:
+        condition: service_completed_successfully
+    secrets:
+      - iacgenie_jwt_secret
+    volumes:
+      - ${IACGENIE_CONFIG_DIR:-/home/mkanavi/docker/iacgenie/config}/openbao:/etc/openbao-config:ro
+      - ../../infra/ansible/roles/openbao/files/inject-secrets.sh:/usr/local/bin/inject-secrets.sh:ro
+      - ../../infra/ansible/roles/openbao/files/openbao_injector.py:/usr/local/bin/openbao_injector.py:ro
+      - iacgenie_workspaces:/workspace/sandboxes
+      - iacgenie_plugin_cache:/tf-plugin-cache
+    entrypoint:
+      - /usr/local/bin/inject-secrets.sh
+      - iacgenie-backend
+      - --
+    command:
+      - celery
+      - -A
+      - celery_worker:celery_app
+      - worker
+      - -Q
+      - generations,pipeline_phases
+      - -c
+      - "2"
+      - -l
+      - INFO
+    tmpfs:
+      - /tmp:noexec,nosuid,size=50m
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - "celery -A celery_worker:celery_app inspect ping --timeout 10 2>/dev/null | grep -q pong || exit 1"
+      interval: 30s
+      timeout: 15s
+      retries: 3
+      start_period: 45s
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 1g
+          pids: 200
+    <<: *service-defaults
 
   iacgenie-frontend:
     image: ${IACGENIE_FRONTEND_IMAGE:-iacgenie-frontend:latest}
@@ -542,6 +679,19 @@ secrets:
     file: ${IACGENIE_SECRETS_DIR:-/home/mkanavi/docker/iacgenie/secrets}/keycloak_db_password.txt
   iacgenie_jwt_secret:
     file: ${IACGENIE_SECRETS_DIR:-/home/mkanavi/docker/iacgenie/secrets}/iacgenie_jwt_secret.txt
+
+# -----------------------------------------------------------------------------
+# Named volumes (VFY-0.2) — persistent codegen state shared by backend + worker
+# -----------------------------------------------------------------------------
+volumes:
+  # Code-generation sandboxes ($WORKSPACE_ROOT). Explicit `name:` pins the
+  # docker volume name (otherwise compose prefixes the project name).
+  iacgenie_workspaces:
+    name: iacgenie_workspaces
+  # OpenTofu/Terraform provider plugin cache ($TF_PLUGIN_CACHE_DIR) — avoids
+  # re-downloading providers on every container recreation.
+  iacgenie_plugin_cache:
+    name: iacgenie_plugin_cache
 
 networks:
   iacgenie-frontend:

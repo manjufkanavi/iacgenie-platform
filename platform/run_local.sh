@@ -16,6 +16,8 @@
 #   Keycloak    127.0.0.1:8083
 #   Gitea       127.0.0.1:3000
 #   IaCGenie   127.0.0.1:3002 (frontend) / :3003 (backend API)
+#   Celery worker  (no published ports; consumes Redis queues generations +
+#                  pipeline_phases; shares workspace/plugin-cache volumes)
 # =============================================================================
 
 set -euo pipefail
@@ -284,7 +286,7 @@ cmd_verify() {
         "iacgenie-backend:3003"
     )
 
-    for svc in postgres redis pgbouncer minio openbao keycloak gitea iacgenie-backend iacgenie-frontend; do
+    for svc in postgres redis pgbouncer minio openbao keycloak gitea iacgenie-backend iacgenie-celery-worker iacgenie-frontend; do
         local status
         status="$(compose ps --status running -q "$svc" 2>/dev/null || true)"
         if [[ -z "$status" ]]; then
