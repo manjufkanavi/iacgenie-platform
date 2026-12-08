@@ -23,6 +23,14 @@ RUN npm ci 2>/dev/null || npm install
 # Copy frontend source code (creates /app with all frontend subdirs)
 COPY frontend/ .
 
+# Containerized builds must be same-origin: the browser talks to /api/ proxied
+# by nginx (see nginx.conf), falling back to window.location.origin in
+# apiBase.ts. Strip the dev-only .env (which pins VITE_API_BASE_URL to an
+# unreachable host port) and blank the var so the baked bundle never targets
+# localhost:<backend-port>.
+RUN rm -f .env
+ENV VITE_API_BASE_URL=
+
 # Copy platform-level shared files to root so ../imports resolve correctly
 COPY App.tsx ./App.tsx
 COPY types.ts ./types.ts
