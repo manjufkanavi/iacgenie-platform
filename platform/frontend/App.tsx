@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { BrowserRouter, Route, Routes, Navigate } from 'react-router-dom';
+import { BrowserRouter, Route, Routes } from 'react-router-dom';
 import GeneratorUI from './GeneratorUI';
 import LayoutShell from './layout/LayoutShell';
 import Header from './layout/Header';
@@ -33,7 +33,7 @@ import VerifyEmailPage from './pages/VerifyEmailPage';
 import ResetPasswordPage from './pages/ResetPasswordPage';
 import PipelineDashboardPage from './pages/PipelineDashboardPage';
 import PipelineDetailView from './pages/PipelineDetailView';
-import TofuWorkbenchPage from './pages/TofuWorkbenchPage';
+import RetiredRouteRedirects from './routes/RetiredRouteRedirects';
 import ClarifyAgentPanel from './pipeline/ClarifyAgentPanel';
 import AppErrorBoundary from './common/AppErrorBoundary';
 import MonacoWorkspacePanel from './ui/MonacoWorkspacePanel';
@@ -424,18 +424,6 @@ const App: React.FC = () => {
         <Route path="/usage-analytics" element={<ProtectedRoute>{renderDashboardLayout()}</ProtectedRoute>} />
         <Route path="/team-members" element={<ProtectedRoute>{renderDashboardLayout()}</ProtectedRoute>} />
         <Route path="/workspace-manager" element={<ProtectedRoute>{renderDashboardLayout()}</ProtectedRoute>} />
-        {/* VFY-1.4 OpenTofu workbench demo harness — same protected shell composition */}
-        <Route
-          path="/tofu-workbench"
-          element={
-            <ProtectedRoute>
-              <LayoutShell>
-                <TofuWorkbenchPage />
-              </LayoutShell>
-            </ProtectedRoute>
-          }
-        />
-
         {/* Pipeline agentic loop routes */}
         <Route path="/pipelines" element={<ProtectedRoute>{renderDashboardLayout()}</ProtectedRoute>} />
         <Route path="/pipelines/new" element={<ProtectedRoute>{renderDashboardLayout()}</ProtectedRoute>} />
@@ -446,12 +434,13 @@ const App: React.FC = () => {
         <Route path="/pipelines/:id/escalation" element={<ProtectedRoute>{renderDashboardLayout()}</ProtectedRoute>} />
         <Route path="/pipelines/:id/sessions" element={<ProtectedRoute>{renderDashboardLayout()}</ProtectedRoute>} />
 
-        {/* 301 redirects for deleted routes */}
-        <Route path="/generation-history" element={<Navigate to="/pipelines" replace />} />
-        <Route path="/generation-diff" element={<Navigate to="/pipelines" replace />} />
-        <Route path="/state-timeline" element={<Navigate to="/pipelines" replace />} />
-        <Route path="/observability" element={<Navigate to="/pipelines" replace />} />
-        <Route path="/admin" element={<Navigate to="/pipelines" replace />} />
+        {/* 301 redirects for deleted routes — the table lives in
+            routes/RetiredRouteRedirects.tsx. GT-3: /tofu-workbench now redirects to
+            /generator, because the Generator's Monaco workspace is the single OpenTofu
+            surface (GENERATOR_TOFU_FLOW_SPEC.md section 5). Called as a function (not
+            <RetiredRouteRedirects />) because <Routes> only accepts <Route>/Fragment
+            children — the call expands to a Fragment of <Route>s. */}
+        {RetiredRouteRedirects()}
 
         {/* Home route - renders outside LayoutShell */}
         <Route path="/" element={<LandingPage onNavigate={handleNavigate} />} />

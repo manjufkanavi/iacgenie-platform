@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertCircle, GitPullRequestArrow, PanelLeftClose, PanelLeftOpen, RefreshCw, ChevronDown, ChevronUp, Loader2, ShieldCheck, Inbox } from 'lucide-react';
+import { AlertCircle, GitPullRequestArrow, PanelLeftClose, PanelLeftOpen, RefreshCw, ChevronDown, ChevronUp, Loader2, ShieldCheck, Inbox, X } from 'lucide-react';
 import toast from 'react-hot-toast';
 import * as monaco from 'monaco-editor';
 import Editor, { DiffEditor, loader } from '@monaco-editor/react';
@@ -25,7 +25,7 @@ import type { RepairAttemptMeta, RepairHistoryRow } from '../pipeline/RepairDiff
 import { computeFileDiffs } from '../pipeline/repairDiffUtils';
 import type { RepairFileDiff } from '../pipeline/repairDiffUtils';
 import { getTofuStatus, getSnapshotFiles, readTofuFile, revertSnapshot } from '../services/tofuSessionService';
-import { useTofuStages } from '../hooks/useTofuStages';
+import { classifyTofuHttpFailure, useTofuStages } from '../hooks/useTofuStages';
 import type { TofuUiStageId, PlanApprovalState } from '../hooks/useTofuStages';
 import TofuPlanOutput from '../pipeline/TofuPlanOutput';
 import {
@@ -48,6 +48,8 @@ const RETRYABLE_STAGES: Record<string, TofuUiStageId> = {
 };
 
 const MISSING_MESSAGE_PLACEHOLDER = '(diagnostic without a message)';
+/** GT-3 §4: the non-2xx codes a user can act on — forbidden / gone / human gate. */
+const SESSION_NOTICE_STATUSES: number[] = [403, 404, 409];
 
 interface MonacoWorkspacePanelProps {
   workspaceId?: string;
@@ -311,6 +313,17 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
   const planAutoOpenedRef = useRef<string | null>(null);
   const planStageSeenRef = useRef(false);
 
+  // GT-3 §4 — one visible, server-phrased cue for the statuses a user can act on
+  // (403 forbidden / 404 vanished / 409 human gate). `stage` is only carried when
+  // the notice came from a stage failure, which is what unlocks the apply advice.
+  const [sessionNotice, setSessionNotice] = useState<{
+    status: number;
+    message: string;
+    stage?: string;
+  } | null>(null);
+  /** Last stage-plus-message we turned into a notice — repeated renders must not spam. */
+  const noticedStageFailuresRef = useRef<Map<string, string>>(new Map());
+
   const planApproval = useMemo<PlanApprovalState | null>(() => {
     if (planStatus === 'loaded') {
       return { hasPlan: Boolean(planResp?.plan), approved: planResp?.approved === true };
@@ -364,6 +377,11 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
         setPlanError(null);
       } else {
         const message = err instanceof Error ? err.message : String(err);
+        if (err instanceof TofuPlanError && err.status === 403) {
+          // Someone else's session (or a revoked grant): say so in words the
+          // server gave us, next to the drawer's own error state.
+          setSessionNotice({ status: 403, message });
+        }
         setPlanStatus('error');
         setPlanError(message);
       }
@@ -374,6 +392,8 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
   useEffect(() => {
     planAutoOpenedRef.current = null;
     planStageSeenRef.current = false;
+    noticedStageFailuresRef.current = new Map();
+    setSessionNotice(null);
     setPlanPanelOpen(false);
     setConfirmingApprove(false);
     void loadPlan();
@@ -390,6 +410,31 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
       }
     } else {
       planStageSeenRef.current = false;
+    }
+  }, [tofu.stages, loadPlan]);
+
+  // GT-3 §4 — a stage flipping to `failed` with a transport-shaped errorLog owes the
+  // user a visible cue phrased from server fields. Same discipline as the watchers
+  // above: terminal observations only, de-duplicated per stage + message so repeat
+  // renders cannot spam the banner. Nothing here retries anything.
+  useEffect(() => {
+    for (const stage of tofu.stages) {
+      if (stage.status !== 'failed' || !stage.errorLog) continue;
+      const classified = classifyTofuHttpFailure(stage.errorLog);
+      const status = classified.status;
+      if (status === null || !SESSION_NOTICE_STATUSES.includes(status)) continue;
+
+      const stamp = `${stage.id}|${stage.errorLog}`;
+      if (noticedStageFailuresRef.current.get(stage.id) === stamp) continue;
+      noticedStageFailuresRef.current.set(stage.id, stamp);
+      setSessionNotice({ status, message: stage.errorLog, stage: stage.id });
+
+      // 409 on Apply is the human gate refusing: quote the server reason loudly AND
+      // re-read the drawer so the approval pill tells the truth.
+      if (stage.id === 'apply' && status === 409) {
+        toast.error(classified.detail || stage.errorLog);
+        void loadPlan();
+      }
     }
   }, [tofu.stages, loadPlan]);
 
@@ -414,6 +459,10 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         toast.error(message);
+        if (err instanceof TofuPlanError && (err.status === 403 || err.status === 409)) {
+          // 409 here means "no plan to approve" — the server reason is verbatim.
+          setSessionNotice({ status: err.status, message });
+        }
         await loadPlan().catch(() => undefined);
       } finally {
         setApprovalPending(false);
@@ -433,6 +482,9 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       toast.error(message);
+      if (err instanceof TofuPlanError && (err.status === 403 || err.status === 409)) {
+        setSessionNotice({ status: err.status, message });
+      }
     } finally {
       setApprovalPending(false);
     }
@@ -772,6 +824,21 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
     );
   }
 
+  // GT-3 §4 — banner copy. The lead line and the advice are ours; the middle line is
+  // always the server's own wording. Vocabulary follows §5: "workspace session".
+  const sessionNoticeLead =
+    sessionNotice?.status === 403
+      ? 'Not authorized for this tofu session'
+      : sessionNotice?.status === 404
+      ? 'Workspace session or resource not found'
+      : null;
+  const sessionNoticeAdvice =
+    sessionNotice?.status === 403
+      ? 'Switch to a workspace session you own, or sign in again.'
+      : sessionNotice?.status === 409 && sessionNotice.stage === 'apply'
+      ? 'Approve the current plan before applying.'
+      : null;
+
   return (
     <div
       className={`flex flex-col h-full ${className}`}
@@ -868,6 +935,38 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
           </div>
         </div>
       </div>
+
+      {/* GT-3 §4 — session-notice banner (403 / 404 / 409), same family as the
+          offline/connection band: one alert strip, dismissed by hand. */}
+      {sessionNotice && (
+        <div
+          role="alert"
+          className={`flex items-start gap-2 px-4 py-2.5 border-b text-xs ${
+            sessionNotice.status === 409
+              ? 'border-amber-300 dark:border-amber-700/50 bg-amber-50 dark:bg-amber-950/20 text-amber-700 dark:text-amber-300'
+              : 'border-red-300 dark:border-red-900/60 bg-red-50 dark:bg-red-950/20 text-red-600 dark:text-red-400'
+          }`}
+        >
+          {sessionNotice.status === 409 ? (
+            <ShieldCheck size={14} className="mt-0.5 shrink-0" />
+          ) : (
+            <AlertCircle size={14} className="mt-0.5 shrink-0" />
+          )}
+          <div className="min-w-0 flex-1 space-y-0.5">
+            {sessionNoticeLead && <p className="font-bold">{sessionNoticeLead}</p>}
+            <p className="font-mono break-words">{sessionNotice.message}</p>
+            {sessionNoticeAdvice && <p>{sessionNoticeAdvice}</p>}
+          </div>
+          <button
+            type="button"
+            aria-label="Dismiss notification"
+            onClick={() => setSessionNotice(null)}
+            className="shrink-0 p-0.5 rounded-md hover:bg-black/5 dark:hover:bg-white/10 transition-colors"
+          >
+            <X size={13} />
+          </button>
+        </div>
+      )}
 
       {/* Main content: sidebar + editor */}
       <div className="flex flex-1 min-h-0 overflow-hidden">

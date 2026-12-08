@@ -81,7 +81,7 @@ export interface UseTofuStagesReturn {
 }
 
 const STAGE_ORDER: TofuUiStageId[] = ['format', 'init', 'validate', 'plan', 'apply'];
-const LABELS: Record<TofuUiStageId, string> = {
+export const LABELS: Record<TofuUiStageId, string> = {
   format: 'Format',
   init: 'Init',
   validate: 'Validate',
@@ -380,6 +380,32 @@ async function describeTransportError(res: Response, backendStage: string): Prom
   }
 
   return `tofu ${backendStage} request failed (HTTP ${res.status}): ${detail}${suffix}`;
+}
+
+/**
+ * GT-3 §4: lift the HTTP status + server reason back OUT of a message that already
+ * carries the shared failure envelope. Both producers phrase failures identically:
+ *   describeTransportError -> "tofu <stage> request failed (HTTP <status>): <detail>"
+ *   TofuPlanError/ensureOk -> "<subject> failed (HTTP <status>): <reason>"
+ * Panels use this to turn a failed stage's `errorLog` into a status-specific cue
+ * (403 / 404 / 409) without re-implementing the grammar. Pure string work: no I/O,
+ * no throwing. Messages without the envelope report `status: null` and quote the
+ * whole message as the detail so nothing is ever swallowed.
+ */
+export function classifyTofuHttpFailure(
+  message: string | null | undefined
+): { status: number | null; detail: string } {
+  const text = typeof message === 'string' ? message : '';
+  if (!text.trim()) return { status: null, detail: '' };
+
+  const envelope = /\(HTTP\s+(\d{3})\)/.exec(text);
+  if (!envelope) return { status: null, detail: text.trim() };
+
+  const status = Number.parseInt(envelope[1], 10);
+  // Reason clause = everything after the FIRST colon that follows the envelope.
+  const colonStart = text.indexOf(':', envelope.index + envelope[0].length);
+  if (colonStart < 0) return { status, detail: text.trim() };
+  return { status, detail: text.slice(colonStart + 1).trim() };
 }
 
 const readAuthToken = (): string | null => {

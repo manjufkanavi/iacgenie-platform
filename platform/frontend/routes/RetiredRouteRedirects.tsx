@@ -1,0 +1,59 @@
+/**
+ * 301-style redirects for retired / deleted routes.
+ *
+ * Screens get consolidated, renamed or superseded, but the old URLs live on forever in
+ * bookmarks, chat threads, support tickets and search engines. Instead of letting such a
+ * deep link fall through to the catch-all route — which silently renders an unrelated
+ * screen — every retired path answers with a permanent-feeling client-side redirect to
+ * the closest living destination.
+ *
+ * Contract: each entry contributes EXACTLY one
+ *
+ *   <Route path={from} element={<Navigate to={to} replace />} />
+ *
+ * `replace` matters: the retired URL is swapped OUT of the history stack instead of being
+ * stacked on top of it, so Back leaves the app rather than bouncing into the dead link.
+ *
+ * History: these rows used to be hand-written inline in `App.tsx` under the
+ * "301 redirects for deleted routes" heading. GT-3 lifted them into data so the retirement
+ * list is one readable, unit-tested place instead of scattered markup, and so retiring
+ * another route is a one-line data change.
+ *
+ * MOUNTING NOTE (verified against react-router 7): route elements only count where the
+ * router collects them. `<Routes>` accepts exclusively `<Route>` / `<React.Fragment>`
+ * children — a wrapper *component* trips the invariant "[...] is not a <Route> component"
+ * — while a `<Route>` rendered on its own trips "A <Route> is only ever to be used as the
+ * child of <Routes> element, never rendered directly". `RetiredRouteRedirects` therefore
+ * returns a Fragment ELEMENT assembled from the table, and `App.tsx` mounts it as
+ * `{RetiredRouteRedirects()}`: the call hands `<Routes>` a Fragment whose children are the
+ * `<Route>` pairs, which the router hoists into the route tree. Dropping
+ * `<RetiredRouteRedirects />` in its place would render those `<Route>` elements directly
+ * and throw at runtime.
+ */
+import { Fragment, type ReactElement } from 'react';
+import { Navigate, Route } from 'react-router-dom';
+
+/** Retired request path -> surviving destination. Order is irrelevant (exact-match routing). */
+export const RETIRED_ROUTE_REDIRECTS: ReadonlyArray<{ from: string; to: string }> = [
+  { from: '/generation-history', to: '/pipelines' },
+  { from: '/generation-diff', to: '/pipelines' },
+  { from: '/state-timeline', to: '/pipelines' },
+  { from: '/observability', to: '/pipelines' },
+  { from: '/admin', to: '/pipelines' },
+  // GT-3 — the OpenTofu QA harness is retired: the Generator's Monaco workspace is the
+  // single surface for fmt/init/validate/plan/apply. Per
+  // GENERATOR_TOFU_FLOW_SPEC.md section 5 ("Retiring /tofu-workbench") the page component
+  // is deleted and the URL survives only as this redirect.
+  { from: '/tofu-workbench', to: '/generator' },
+];
+
+/** Maps the table to one keyed `<Route>`/`<Navigate replace />` pair per retired path. */
+const RetiredRouteRedirects = (): ReactElement => (
+  <Fragment>
+    {RETIRED_ROUTE_REDIRECTS.map(({ from, to }) => (
+      <Route key={from} path={from} element={<Navigate to={to} replace />} />
+    ))}
+  </Fragment>
+);
+
+export default RetiredRouteRedirects;

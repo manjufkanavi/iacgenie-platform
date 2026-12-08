@@ -11,6 +11,7 @@ import { getAuthHeaders } from './services/authHeaders';
 import { usePipelineWebSocket } from './hooks/usePipelineWebSocket';
 import PromptCanvas from './pipeline/PromptCanvas';
 import MonacoWorkspacePanel from './ui/MonacoWorkspacePanel';
+import { LABELS } from './hooks/useTofuStages';
 import AiChatPromptBar from './ui/AiChatPromptBar';
 import PipelineRail, { RailPhaseState } from './pipeline/PipelineRail';
 import ConversationalClarifyAgent from './pipeline/ConversationalClarifyAgent';
@@ -899,10 +900,25 @@ const GeneratorUI: React.FC = () => {
                   files={generatedCode}
                   selectedFile={selectedFile}
                   onFileSelect={setSelectedFile}
+                  // GT-3 session-binding note: `jobId` IS the tofu workspace/session id.
+                  // Chain (verified end-to-end): POST /api/workflow/start returns data.id,
+                  // which equals the backend build_id AND the session_id; geminiService's
+                  // startGeneration maps that value onto `job_id` (also exposed as
+                  // `session_id`) and GeneratorUI parks it in `jobId`; GT-2 writes the
+                  // session-ownership meta keyed by that very id. On completion `jobId` is
+                  // cleared into `lastCompletedJobId`, which simply carries the same id
+                  // forward so the panel keeps talking to /api/tofu/<sid>/* for the live
+                  // session instead of minting a second, ownerless one.
                   workspaceId={jobId || lastCompletedJobId || undefined}
                   onAddLog={addLog}
-                  onFixWithAi={(_, errorLog) => {
-                    setPromptValue(`Fix the OpenTofu validation error in ${selectedFile?.name || 'active file'}: \n\n${errorLog}`);
+                  // GT-3 closes the spec-section-7 gap: the pre-fill used to drop `stageId`
+                  // and always said "validation error". Name the failing stage so the repair
+                  // prompt carries stage context; loop mechanics are unchanged (AiChatPromptBar
+                  // pre-fill -> handleIterate).
+                  onFixWithAi={(stageId, errorLog) => {
+                    const knownStage = stageId as keyof typeof LABELS;
+                    const label = (LABELS[knownStage] ?? stageId).toLowerCase();
+                    setPromptValue(`Fix the OpenTofu ${label} error in ${selectedFile?.name || 'active file'}:\n\n${errorLog}`);
                   }}
                   gitRepos={gitRepos}
                 />
