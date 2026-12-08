@@ -18,7 +18,7 @@ const GitRepositoryItem: React.FC<GitRepositoryItemProps> = ({
     const getProviderIcon = () => {
         switch (item.provider) {
             case 'github':
-                return ICONS.GITHUB;
+                return <ICONS.GITHUB size={20} />;
             case 'gitlab':
                 return (
                     <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
@@ -32,7 +32,7 @@ const GitRepositoryItem: React.FC<GitRepositoryItemProps> = ({
                     </svg>
                 );
             default:
-                return ICONS.GIT;
+                return <ICONS.GIT size={20} />;
         }
     };
 
@@ -103,7 +103,7 @@ const GitRepositoryItem: React.FC<GitRepositoryItemProps> = ({
                     onClick={onDelete}
                     title="Delete repository"
                 >
-                    {ICONS.TRASH}
+                    <ICONS.TRASH size={16} />
                 </Button>
             </div>
         </div>

@@ -1,3 +1,4 @@
+import { API_BASE } from './apiBase';
 import { IAuthProvider } from './authProvider';
 import { localAuthService } from './localAuthService';
 
@@ -21,7 +22,7 @@ export class LocalAuthProvider implements IAuthProvider {
 
     async sendPasswordReset(email: string): Promise<void> {
         // Password reset is handled via backend endpoint
-        const baseUrl = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000';
+        const baseUrl = API_BASE;
         const response = await fetch(`${baseUrl}/api/auth/forgot-password`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },

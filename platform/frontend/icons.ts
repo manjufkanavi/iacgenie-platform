@@ -1,7 +1,12 @@
 /**
  * Icon mapping for frontend components.
  * Replaces placeholder `from ''` imports with actual lucide-react components.
+ *
+ * NOTE: values are component constructors — always render them as JSX
+ * elements (e.g. <ICONS.SPINNER size={16} />), never as bare children
+ * ({ICONS.SPINNER}), which triggers React error #31.
  */
+import type { ComponentType } from 'react';
 import {
     ChevronDown,
     ChevronUp,
@@ -19,9 +24,18 @@ import {
     RefreshCw,
     GitBranch,
     Trash2,
+    Clock,
+    Rocket,
+    Activity,
+    Zap,
 } from 'lucide-react';
 
-export const ICONS: Record<string, React.ComponentType<{ className?: string }>> = {
+export interface IconProps {
+    className?: string;
+    size?: number | string;
+}
+
+export const ICONS: Record<string, ComponentType<IconProps>> = {
     CHEVRON_DOWN: ChevronDown,
     CHEVRON_UP: ChevronUp,
     FOLDER_OPEN: FolderOpen,
@@ -42,4 +56,8 @@ export const ICONS: Record<string, React.ComponentType<{ className?: string }>> 
     EMPTY_BOX: Box,
     GENERATOR: Sparkles,
     AUDIT_LOG: FileText,
+    DEPLOYMENTS: Rocket,
+    CLOCK: Clock,
+    STATUS: Activity,
+    UPGRADE: Zap,
 };

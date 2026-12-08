@@ -21,6 +21,7 @@ const statusColors: Record<PipelineStatus, string> = {
 };
 
 const formatRelativeTime = (isoString: string): string => {
+  if (!isoString || typeof isoString !== 'string') return '';
   const now = Date.now();
   const then = new Date(isoString).getTime();
   const diffMs = now - then;
@@ -61,8 +62,14 @@ const PipelineDashboardPage: React.FC = () => {
         limit: pagination.itemsPerPage,
         offset: (pagination.page - 1) * pagination.itemsPerPage,
       });
+      // Normalize the API payload: `sessions` must be an array, `total` a finite
+      // number. Anything else (object, null, error envelope) degrades gracefully
+      // instead of crashing the table render (historical 't.slice is not a function').
+      const responseData: any = (response as any)?.data ?? {};
+      const sessionsRaw = responseData.sessions;
+      const sessions = Array.isArray(sessionsRaw) ? sessionsRaw : [];
       setPipelines(
-        (response.data?.sessions || []).map((s: any) => ({
+        sessions.map((s: any) => ({
           id: s.id,
           name: s.build_id || s.id,
           status: (s.status as PipelineStatus) || 'running',
@@ -71,10 +78,12 @@ const PipelineDashboardPage: React.FC = () => {
           updated_at: s.updated_at,
         })) as PipelineListItem[],
       );
+      const totalNum = Number(responseData.total);
+      const total = Number.isFinite(totalNum) ? totalNum : sessions.length;
       setPagination((prev) => ({
         ...prev,
-        totalItems: response.data?.total || 0,
-        totalPages: Math.ceil((response.data?.total || 0) / prev.itemsPerPage),
+        totalItems: total,
+        totalPages: Math.max(1, Math.ceil(total / prev.itemsPerPage)),
       }));
     } catch (err: any) {
       setError(err.message || 'Failed to load pipelines');

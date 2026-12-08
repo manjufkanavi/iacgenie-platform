@@ -1,3 +1,4 @@
+import { API_BASE } from '../apiBase';
 import { useEffect, useRef, useCallback, useState } from 'react';
 import { usePipelineStore } from './store/usePipelineStore';
 import { workflowService } from '../services/workflowService';
@@ -370,7 +371,7 @@ export function usePipelineWebSocket(pipelineId: string | null): UsePipelineWebS
   const connect = useCallback((sessionId: string) => {
     if (!sessionId || !token) return;
 
-    const base = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000';
+    const base = API_BASE;
     const wsProtocol = base.startsWith('https') ? 'wss' : 'ws';
     const host = base.replace(/^https?:\/\//, '');
     const wsUrl = `${wsProtocol}://${host}/api/workflow/${sessionId}/ws?token=${token}`;

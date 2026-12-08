@@ -1,3 +1,4 @@
+import { API_BASE } from '../apiBase';
 import type { PipelineUpdate } from './types';
 
 type MessageHandler = (message: PipelineUpdate) => void;
@@ -28,7 +29,7 @@ export class PipelineWebSocket {
     this.onConnect = options.onConnect;
     this.onDisconnect = options.onDisconnect;
 
-    const base = options.baseUrl || import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000';
+    const base = options.baseUrl || API_BASE;
     // Strip http/https prefix for WebSocket protocol
     const wsProtocol = base.startsWith('https') ? 'wss' : 'ws';
     const host = base.replace(/^https?:\/\//, '');

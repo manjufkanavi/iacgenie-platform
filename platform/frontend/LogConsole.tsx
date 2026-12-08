@@ -33,10 +33,10 @@ const LogConsole: React.FC<LogConsoleProps> = ({ logs, isOpen, onToggle, onClear
 
   const getStatusIcon = (status: ValidationStepLog['status']) => {
         switch (status) {
-            case 'running': return <div className="w-4 h-4 text-yellow-400">{ICONS.SPINNER}</div>;
+            case 'running': return <div className="w-4 h-4 text-yellow-400"><ICONS.SPINNER size={16} className="animate-spin" /></div>;
             case 'success': return <div className="w-4 h-4 text-green-400">✓</div>;
             case 'error': return <div className="w-4 h-4 text-red-400">✗</div>;
-            case 'retrying': return <div className="w-4 h-4 text-blue-400">{ICONS.REDEPLOY}</div>;
+            case 'retrying': return <div className="w-4 h-4 text-blue-400"><ICONS.REDEPLOY size={16} /></div>;
             default: return <div className="w-4 h-4 text-gray-400">-</div>;
         }
   }
@@ -58,7 +58,7 @@ const LogConsole: React.FC<LogConsoleProps> = ({ logs, isOpen, onToggle, onClear
                   <span className="text-green-400 text-xs font-medium">✅ Complete</span>
                 )}
                 <span className={`transform transition-transform text-gray-400 ${isOpen ? 'rotate-180' : ''}`}>
-                {ICONS.CHEVRON_DOWN}
+                <ICONS.CHEVRON_DOWN size={16} />
                 </span>
             </button>
             {logs.length > 0 && (

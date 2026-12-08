@@ -182,7 +182,7 @@ const EditableProjectInfo: React.FC<EditableProjectInfoProps> = ({ readOnly = fa
   if (!hydrated || isLoading) {
     return (
       <div className="flex items-center justify-center py-8">
-        <span className="animate-spin mr-2">{ICONS.SPINNER}</span>
+        <span className="animate-spin mr-2"><ICONS.SPINNER size={16} className="animate-spin" /></span>
         <span className="text-gray-500">Loading project info...</span>
       </div>
     );
@@ -238,7 +238,7 @@ const EditableProjectInfo: React.FC<EditableProjectInfoProps> = ({ readOnly = fa
             variant="secondary"
             className="flex items-center space-x-2 hover:bg-gray-100 transition-colors duration-200"
           >
-            <span className="w-4 h-4">{ICONS.SETTINGS}</span>
+            <span className="w-4 h-4"><ICONS.SETTINGS size={16} /></span>
             <span>Modify Project Info</span>
           </Button>
         ) : (
@@ -259,12 +259,12 @@ const EditableProjectInfo: React.FC<EditableProjectInfoProps> = ({ readOnly = fa
             >
               {isSaving ? (
                 <>
-                  <span className="w-4 h-4 animate-spin">{ICONS.SPINNER}</span>
+                  <span className="w-4 h-4 animate-spin"><ICONS.SPINNER size={16} className="animate-spin" /></span>
                   <span>Saving...</span>
                 </>
               ) : (
                 <>
-                  <span className="w-4 h-4">{ICONS.CHECK}</span>
+                  <span className="w-4 h-4"><ICONS.CHECK size={16} /></span>
                   <span>Save Changes</span>
                 </>
               )}

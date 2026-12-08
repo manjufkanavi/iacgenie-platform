@@ -117,7 +117,10 @@ const DashboardPage: React.FC = () => {
     setIsLoadingGenerations(true);
     setErrorGenerations(null);
     generationService.listGenerations(projectId)
-      .then(generations => setRecentGenerations(generations.generations.slice(0, 5).map(g => ({ ...g, provider: g.provider as CloudProvider })) as Generation[]))
+      .then(res => {
+        const list = Array.isArray(res?.generations) ? res!.generations : [];
+        setRecentGenerations(list.slice(0, 5).map(g => ({ ...g, provider: g.provider as CloudProvider })) as Generation[]);
+      })
       .catch(err => {
         const msg = err instanceof Error ? err.message : 'Failed to load generations';
         setErrorGenerations(msg);
@@ -131,7 +134,7 @@ const DashboardPage: React.FC = () => {
     setIsLoadingDeployments(true);
     setErrorDeployments(null);
     deploymentService.listDeployments(projectId)
-      .then(deployments => setRecentDeployments(deployments.slice(0, 5)))
+      .then(deployments => setRecentDeployments(Array.isArray(deployments) ? deployments.slice(0, 5) : []))
       .catch(err => {
         const msg = err instanceof Error ? err.message : 'Failed to load deployments';
         setErrorDeployments(msg);
@@ -154,12 +157,15 @@ const DashboardPage: React.FC = () => {
       .finally(() => setIsLoadingBilling(false));
   }, [projectId, noProject]);
 
+  const lastRunCandidate = recentGenerations && recentGenerations.length > 0
+    ? new Date((recentGenerations[0] as any).createdAt || (recentGenerations[0] as any).created_at)
+    : null;
   // Dashboard stats (safe defaults)
   const dashboardStats = {
     totalGenerations: recentGenerations?.length ?? 0,
     totalDeployments: recentDeployments?.length ?? 0,
-    lastRun: recentGenerations && recentGenerations.length > 0
-      ? new Date(recentGenerations[0].createdAt).toLocaleDateString()
+    lastRun: lastRunCandidate && !isNaN(lastRunCandidate.getTime())
+      ? lastRunCandidate.toLocaleDateString()
       : 'Never',
     status: 'Active' as ProjectStatus
   };
@@ -178,14 +184,17 @@ const DashboardPage: React.FC = () => {
   };
 
   // Data conversion helpers
-  const convertGenerationToDisplay = (gen: Generation): GenerationJob => ({
-    id: gen.id,
-    timestamp: new Date(gen.createdAt).toLocaleDateString(),
-    status: gen.status as JobStatus,
-    provider: gen.provider as CloudProvider,
-    output: OutputType.OPENTOFU,
-    prompt: gen.prompt
-  });
+  const convertGenerationToDisplay = (gen: Generation): GenerationJob => {
+    const ts = new Date((gen as any).createdAt || (gen as any).created_at);
+    return {
+      id: gen.id,
+      timestamp: isNaN(ts.getTime()) ? '' : ts.toLocaleDateString(),
+      status: gen.status as JobStatus,
+      provider: gen.provider as CloudProvider,
+      output: OutputType.OPENTOFU,
+      prompt: gen.prompt
+    };
+  };
   const convertDeploymentToDisplay = (dep: DeploymentRecord): Deployment => ({
     id: dep.id,
     projectName: dep.id,
@@ -234,10 +243,10 @@ const DashboardPage: React.FC = () => {
 
         {/* Summary Cards Grid */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 md:gap-6">
-          <SummaryCard icon={ICONS.GENERATOR} title="Total Generations" value={dashboardStats.totalGenerations} />
-          <SummaryCard icon={ICONS.DEPLOYMENTS} title="Deployments" value={dashboardStats.totalDeployments} />
-          <SummaryCard icon={ICONS.CLOCK} title="Last Run" value={dashboardStats.lastRun} />
-          <SummaryCard icon={ICONS.STATUS} title="Status" value={dashboardStats.status} />
+          <SummaryCard icon={<ICONS.GENERATOR size={20} />} title="Total Generations" value={dashboardStats.totalGenerations} />
+          <SummaryCard icon={<ICONS.DEPLOYMENTS size={20} />} title="Deployments" value={dashboardStats.totalDeployments} />
+          <SummaryCard icon={<ICONS.CLOCK size={20} />} title="Last Run" value={dashboardStats.lastRun} />
+          <SummaryCard icon={<ICONS.STATUS size={20} />} title="Status" value={dashboardStats.status} />
         </div>
 
         {/* Main Content Grid */}
@@ -342,7 +351,7 @@ const DashboardPage: React.FC = () => {
             {/* Upgrade to Pro */}
             <Card data-testid="upgrade-card" className="bg-gradient-to-br from-orange-100 to-white">
               <div className="flex items-center mb-4">
-                <div className="p-2 rounded-full bg-orange-500 text-white">{ICONS.UPGRADE}</div>
+                <div className="p-2 rounded-full bg-orange-500 text-white"><ICONS.UPGRADE size={16} /></div>
                 <h2 className="ml-3 text-lg font-semibold text-slate-900 dark:text-slate-50">Unlock More Power</h2>
               </div>
               <p className="text-slate-600 dark:text-slate-400 mb-5">Upgrade to Pro for unlimited generations, advanced models, and priority support.</p>

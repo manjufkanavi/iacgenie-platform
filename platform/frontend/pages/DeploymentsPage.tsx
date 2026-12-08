@@ -20,9 +20,9 @@ import { DeploymentLog } from '../types';
 
 const ProviderLogo: React.FC<{ provider: CloudProvider }> = ({ provider }) => {
     const logos: Record<CloudProvider, React.ReactNode> = {
-        [CloudProvider.AWS]: ICONS.AWS_LOGO,
-        [CloudProvider.GCP]: ICONS.GCP_LOGO,
-        [CloudProvider.AZURE]: ICONS.AZURE_LOGO,
+        [CloudProvider.AWS]: <ICONS.AWS_LOGO size={24} />,
+        [CloudProvider.GCP]: <ICONS.GCP_LOGO size={24} />,
+        [CloudProvider.AZURE]: <ICONS.AZURE_LOGO size={24} />,
     };
     return <div className="w-6 h-6">{logos[provider]}</div>;
 }
@@ -139,7 +139,7 @@ const DeploymentsPage: React.FC = () => {
 
   const renderEmptyState = () => (
     <div className="text-center p-16">
-        {ICONS.EMPTY_BOX}
+        <ICONS.EMPTY_BOX size={48} />
         <h2 className="mt-6 text-xl font-semibold text-slate-900 dark:text-slate-50">No Deployments Found</h2>
         <p className="mt-2 text-slate-500 dark:text-slate-400">Get started by generating and deploying your first piece of infrastructure.</p>
         <div className="mt-6 space-x-4">

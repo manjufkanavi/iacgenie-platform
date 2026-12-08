@@ -217,7 +217,7 @@ const TeamManagementPage: React.FC = () => {
                     </p>
                 </div>
                 <Button onClick={() => setIsInviteModalOpen(true)}>
-                    {ICONS.PLUS}
+                    <ICONS.PLUS size={16} />
                     <span className="ml-2">Invite Member</span>
                 </Button>
             </div>

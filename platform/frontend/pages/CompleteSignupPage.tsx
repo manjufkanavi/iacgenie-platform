@@ -1,4 +1,5 @@
 // Ensure you have: npm install react-router-dom
+import { API_BASE } from '../apiBase';
 import React, { useEffect, useState } from 'react';
 import toast from 'react-hot-toast';
 import { useNavigate, useSearchParams } from 'react-router-dom';
@@ -113,7 +114,7 @@ const CompleteSignupPage: React.FC = () => {
         }
       } else {
         // Handle existing password reset flow via backend
-        const baseUrl = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000';
+        const baseUrl = API_BASE;
         fetch(`${baseUrl}/api/auth/reset-password`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },

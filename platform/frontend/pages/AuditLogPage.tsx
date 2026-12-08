@@ -167,7 +167,7 @@ const AuditLogPage: React.FC = () => {
                 </div>
                 <Card className="p-8 text-center">
                     <div className="mx-auto h-12 w-12 text-slate-400 dark:text-slate-500 mb-4">
-                        {ICONS.AUDIT_LOG}
+                        <ICONS.AUDIT_LOG size={48} />
                     </div>
                     <h2 className="text-xl font-semibold text-slate-900 dark:text-slate-50 mb-2">No Project Selected</h2>
                     <p className="text-slate-500 dark:text-slate-400 mb-6">
@@ -232,7 +232,7 @@ const AuditLogPage: React.FC = () => {
     const renderEmptyState = () => (
         <div className="text-center p-16">
             <div className="mx-auto h-12 w-12 text-slate-400 dark:text-slate-500">
-                {ICONS.AUDIT_LOG}
+                <ICONS.AUDIT_LOG size={48} />
             </div>
             <h2 className="mt-6 text-xl font-semibold text-slate-900 dark:text-slate-50">No Audit Logs Found</h2>
             <p className="mt-2 text-slate-500 dark:text-slate-400">Audit logs will appear here as you perform actions in your project.</p>

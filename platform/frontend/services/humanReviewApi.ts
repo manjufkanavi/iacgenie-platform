@@ -1,8 +1,8 @@
+import { API_BASE } from '../apiBase';
 /**
  * Human review API utilities for pipeline workflow.
  */
 
-const API_BASE = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000').replace(/\/$/, '');
 
 export async function approveReview(sessionId: string, comment?: string): Promise<void> {
   const token = localStorage.getItem('iacgenie_token');

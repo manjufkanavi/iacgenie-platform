@@ -3,6 +3,7 @@
  * Handles authentication, token management, and API requests
  */
 
+import { API_BASE } from './apiBase';
 import { getAuthHeaders } from "./authHeaders";
 
 export interface ApiResponse<T = any> {
@@ -29,7 +30,7 @@ class ApiClient {
   private baseUrl: string;
 
   constructor() {
-    this.baseUrl = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000';
+    this.baseUrl = API_BASE;
   }
 
   /**

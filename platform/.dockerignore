@@ -1,0 +1,10 @@
+# Docker build context exclusions (context = platform/).
+# Keeps local-only dev config and heavy/generated dirs OUT of the image build:
+# - frontend/.env is a local dev file (untracked); baking VITE_API_BASE_URL
+#   from it into the production bundle points browsers at unreachable ports.
+# - node_modules/dist are regenerated inside the builder stage.
+frontend/.env
+frontend/node_modules
+frontend/dist
+**/__pycache__/
+**/*.pyc

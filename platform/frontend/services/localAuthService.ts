@@ -1,3 +1,4 @@
+import { API_BASE } from '../apiBase';
 import { User } from './store/useAppStore';
 
 export interface LoginCredentials {
@@ -45,7 +46,7 @@ class LocalAuthService {
   private baseUrl: string;
 
   constructor() {
-    this.baseUrl = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000';
+    this.baseUrl = API_BASE;
     this.loadFromStorage();
   }
 

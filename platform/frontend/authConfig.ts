@@ -1,3 +1,4 @@
+import { API_BASE } from './apiBase';
 /**
  * Authentication Configuration Service
  * Discovers available auth providers from the backend and exposes them for reactive UI rendering.
@@ -27,7 +28,7 @@ const DEFAULT_CONFIG: AuthConfig = {
   localEnabled: true,
 };
 
-const baseUrl = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000';
+const baseUrl = API_BASE;
 
 /**
  * Fetch auth configuration from the backend to discover available providers.

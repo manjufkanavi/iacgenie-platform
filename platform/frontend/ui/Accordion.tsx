@@ -33,7 +33,7 @@ const Accordion: React.FC<AccordionProps> = ({ items }) => {
                                 </div>
                             </div>
                             <span className={`transform transition-transform duration-200 text-gray-400 ${isOpen ? 'rotate-180' : ''}`}>
-                                {ICONS.CHEVRON_DOWN}
+                                <ICONS.CHEVRON_DOWN size={16} />
                             </span>
                         </button>
                         <div

@@ -1,3 +1,4 @@
+import { API_BASE } from '../apiBase';
 import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import Card from '../ui/Card';
@@ -67,7 +68,7 @@ const VerifyOtpPage: React.FC<VerifyOtpPageProps> = ({ onNavigate }) => {
     setError(null);
     
     try {
-      const baseUrl = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000';
+      const baseUrl = API_BASE;
       const response = await fetch(`${baseUrl}/api/auth/verify-otp-for-password-reset`, {
         method: 'POST',
         headers: { 
@@ -182,7 +183,7 @@ const VerifyOtpPage: React.FC<VerifyOtpPageProps> = ({ onNavigate }) => {
     
     // Call the backend to resend OTP
     try {
-      const baseUrl = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000';
+      const baseUrl = API_BASE;
       const response = await fetch(`${baseUrl}/api/auth/resend-otp`, {
         method: 'POST',
         headers: { 

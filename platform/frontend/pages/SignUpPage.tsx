@@ -1,3 +1,4 @@
+import { API_BASE } from '../apiBase';
 import React, { useState, useEffect } from 'react';
 import { View } from '../types';
 import Card from '../ui/Card';
@@ -55,7 +56,7 @@ const SignUpPage: React.FC<SignUpPageProps> = ({ onNavigate }) => {
         setError(null);
 
         try {
-            const baseUrl = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000';
+            const baseUrl = API_BASE;
 
             if (!otpToken) {
                 setError('OTP token not available. Please sign up again.');
@@ -96,7 +97,7 @@ const SignUpPage: React.FC<SignUpPageProps> = ({ onNavigate }) => {
         setError(null);
 
         try {
-            const baseUrl = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000';
+            const baseUrl = API_BASE;
             const response = await fetch(`${baseUrl}/api/auth/resend-otp`, {
                 method: 'POST',
                 headers: {

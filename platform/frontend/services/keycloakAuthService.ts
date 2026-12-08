@@ -1,7 +1,7 @@
+import { API_BASE } from '../apiBase';
 import { localAuthService } from './localAuthService';
 import { useAuthStore } from '../store/useAuthStore';
 
-const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000';
 
 /**
  * Redirect the browser to the Keycloak authorization page.
