@@ -53,12 +53,36 @@ def _make_direct_executor():
 
         context = context or {}
         at = agent_type if isinstance(agent_type, _AT) else _AT(agent_type)
+        # GEN-BUG follow-up (two-part workspace fix):
+        # 1) ToolInjector.inject_tools() MUTATES the process-global
+        #    os.environ["WORKSPACE_ROOT"] to a freshly-randomised dir, so any
+        #    create_session_workspace() call AFTER injection nests under that
+        #    orphan dir instead of /workspace/sandboxes/<sid>. Capture the
+        #    canonical base NOW, before injection poisons it.
+        # 2) Bind the coder workspace to the REAL session id so generated
+        #    files land where TofuRunner/the tofu stages look for them
+        #    (otherwise: "Error: No configuration files" + repair loop).
+        import os as _os_pre
+
+        workspace_base = _os_pre.environ.get("WORKSPACE_ROOT", "/workspace/sandboxes")
+        prev_workspace_root = _os_pre.environ.get("WORKSPACE_ROOT")
         tools = await ToolInjector().inject_tools(at)
-        fs_root = (tools.get("filesystem_tool") or {}).get("workspace_root")
+        # inject_tools mutates the process-global WORKSPACE_ROOT to a random
+        # dir; restore the canonical value so a LATER task in this same worker
+        # process (TofuRunner lazy env read, create_session_workspace) is not
+        # poisoned by this one.
+        if prev_workspace_root is not None:
+            _os_pre.environ["WORKSPACE_ROOT"] = prev_workspace_root
+        else:
+            _os_pre.environ.pop("WORKSPACE_ROOT", None)
+        fs_root = _os_pre.path.join(workspace_base, str(session_id))
+        _os_pre.makedirs(fs_root, exist_ok=True)
         llm = tools.get("llm_tool") or {}
-        endpoint = llm.get("endpoint", "")
-        if not endpoint.endswith("/chat/completions") and endpoint.endswith("/v1"):
-            endpoint = endpoint + "/chat/completions"
+        # GEN-BUG fix: honour the task-carried model_config instead of the
+        # static (container-unreachable) LLM_PROXY_URL endpoint.
+        endpoint, model_name, api_key = _resolve_coder_llm_target(
+            context.get("model_config"), llm
+        )
         system_prompt = (
             "You are an expert Infrastructure as Code (IaC) engineer. "
             "Generate fully functional code based on the provided specification. "
@@ -66,30 +90,56 @@ def _make_direct_executor():
             "file you generate:\n\n"
             "FILE: <filename>\n<file contents>\n\n"
             "If you do not prefix each file with 'FILE: <filename>\\n', the system "
-            "will fail to parse your output."
+            "will fail to parse your output. "
+            "ABSOLUTE RULE: output ONLY the FILE: blocks and their exact contents. "
+            "NO commentary, NO explanations, NO usage instructions, NO markdown "
+            "headings or bullet lists outside the file contents — any trailing "
+            "prose after the last file breaks 'tofu fmt' and the whole pipeline."
         )
         user_prompt = (
             f"Original Request: {context.get('prompt', '')}\n\n"
             f"Refined Specification:\n{context.get('refined_spec') or ''}"
         )
+        mcfg = context.get("model_config") or {}
         payload = {
-            "model": context.get("model") or "default",
+            "model": model_name or context.get("model") or "default",
             "messages": [
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt},
             ],
-            "max_tokens": 4000,
-            "temperature": 0.2,
+            "max_tokens": int(mcfg.get("max_tokens") or 4000),
+            "temperature": float(mcfg.get("temperature", 0.2) or 0.2),
         }
-        timeout = max(float(llm.get("timeout", 120) or 120), 600.0)
-        async with httpx.AsyncClient() as client:
-            resp = await client.post(endpoint, json=payload, timeout=timeout)
-            resp.raise_for_status()
-            data = resp.json()
+        timeout = float(mcfg.get("timeout") or 300)
+        timeout = min(max(timeout, 60.0), 900.0)
+        headers = {"Authorization": f"Bearer {api_key or 'local-no-key'}"}
+        try:
+            async with httpx.AsyncClient(headers=headers) as client:
+                resp = await client.post(endpoint, json=payload, timeout=timeout)
+                resp.raise_for_status()
+                data = resp.json()
+        except Exception as exc:
+            # Surface a precise error instead of letting CODING stall silently.
+            raise RuntimeError(
+                f"CODING LLM call failed (endpoint={endpoint}, "
+                f"model={payload['model']}): {type(exc).__name__}: {exc}"
+            ) from exc
         if data.get("choices"):
             code = data["choices"][0].get("message", {}).get("content", "") or ""
         else:
             code = data.get("text", "")
+        if not code.strip():
+            finish = ""
+            try:
+                finish = data["choices"][0].get("finish_reason", "")
+            except Exception:
+                pass
+            raise RuntimeError(
+                "CODING LLM returned EMPTY content "
+                f"(finish_reason={finish!r}) — possible thinking-budget "
+                "starvation; raise max_tokens or reduce reasoning overhead"
+            )
+
         files = _parse_generated_code(code)
         if not files:
             raise ValueError("LLM output contained no parsable FILE: blocks")
@@ -156,6 +206,75 @@ def _is_transient_error(error_msg: str) -> bool:
         "api limit",
     ]
     return any(pat in error_lower for pat in transient_patterns)
+
+
+def _resolve_coder_llm_target(
+    model_config: Optional[Dict[str, Any]],
+    llm_tool: Optional[Dict[str, Any]],
+) -> Tuple[str, str, str]:
+    """Resolve (endpoint, model_name, api_key) for the inline CODER call.
+
+    GEN-BUG fix: prefer the task-carried model_config (base_url / model_name /
+    api_key). The old code posted to the static LLM_PROXY_URL tool endpoint
+    (default http://localhost:8080/llm) which is unreachable from containers —
+    root cause of "All connection attempts failed" + frozen CODING state.
+    """
+    mcfg = model_config or {}
+    base_url = (mcfg.get("base_url") or "").strip().rstrip("/")
+    model_name = mcfg.get("model_name") or mcfg.get("model") or ""
+    api_key = mcfg.get("api_key") or ""
+    if base_url:
+        if base_url.endswith("/chat/completions"):
+            endpoint = base_url
+        elif base_url.endswith("/v1"):
+            endpoint = base_url + "/chat/completions"
+        else:
+            endpoint = base_url + "/v1/chat/completions"
+        return endpoint, model_name or "default", api_key
+    # Fallback: static LLM_PROXY_URL-derived tool endpoint (usually unset in
+    # container dev stacks — hence the historical failure).
+    endpoint = ((llm_tool or {}).get("endpoint") or "").strip()
+    if (
+        endpoint
+        and not endpoint.endswith("/chat/completions")
+        and endpoint.endswith("/v1")
+    ):
+        endpoint = endpoint + "/chat/completions"
+    if not endpoint:
+        raise RuntimeError(
+            "CODING LLM target unresolved: no model_config.base_url and no "
+            "llm_tool.endpoint (LLM_PROXY_URL unset/unreachable)"
+        )
+    return endpoint, model_name or "default", api_key
+
+
+def _sync_session_terminal_state(
+    job_id: str, status: str, error: Optional[str] = None
+) -> None:
+    """Best-effort persist of terminal state to the session_states table.
+
+    GEN-BUG desync fix: the API process serves session status from its
+    in-memory SessionManager; without this write the session row stayed
+    CODING forever after the job failed. Never raises.
+    """
+    try:
+        from db.adapters.persistence_adapter import persistence_adapter
+        from modules.workflow_engine.state_machine import SessionState
+
+        upper = (status or "").upper()
+        if upper in ("COMPLETED", "COMPLETE"):
+            mapped = SessionState.COMPLETED.value
+        elif upper in ("FAILED", "FAIL"):
+            mapped = SessionState.FAILED.value
+        elif upper in SessionState.__members__:
+            mapped = SessionState[upper].value
+        else:
+            mapped = SessionState.FAILED.value
+        persistence_adapter.update_session_status(
+            session_id=job_id, status=mapped, error_message=error
+        )
+    except Exception as e:  # pragma: no cover - best effort
+        logger.warning("Failed to sync session state for %s: %s", job_id, e)
 
 
 # Import tasks
@@ -728,6 +847,7 @@ def generate_code_as_celery_task(
             await db_provider_singleton.update_generation_job(
                 job_id, {"status": "failed"}
             )
+            _sync_session_terminal_state(job_id, "failed", error_str)
 
             try:
                 broadcast.broadcast(
@@ -787,6 +907,7 @@ def generate_code_as_celery_task(
         _worker_loop.run_until_complete(
             db_provider_singleton.update_generation_job(job_id, {"status": "failed"})
         )
+        _sync_session_terminal_state(job_id, "failed", f"Generation timed out after {GENERATION_TIMEOUT_SECONDS}s")
         broadcast.broadcast(
             WorkflowEvent(
                 event_type=EventType.SESSION_FAILED,
@@ -810,6 +931,7 @@ def generate_code_as_celery_task(
             )
         except Exception:
             pass
+        _sync_session_terminal_state(job_id, "failed", "Celery worker process error during execution")
         try:
             broadcast.broadcast(
                 WorkflowEvent(

@@ -13,6 +13,7 @@ The function now uses a proper singleton pattern instead of calling itself.
 """
 
 import time
+import os
 
 import logging
 
@@ -84,6 +85,9 @@ class LLMService:
         tenant_id: Optional[str] = None,
         session_id: Optional[str] = None,
         build_id: Optional[str] = None,
+        model_config: Optional[Dict[str, Any]] = None,
+        cache_enabled: bool = True,
+        rate_limit_enabled: bool = True,
     ) -> CompletionResult:
         """
         Generate a completion using the configured provider.
@@ -92,6 +96,12 @@ class LLMService:
             tenant_id: Optional tenant ID for rate limiting
             session_id: Optional session ID for tracing
             build_id: Optional build ID for tracing
+            model_config: Optional model config dict (provider, model_name,
+                api_key, base_url, max_tokens, temperature, timeout) used to
+                route the real LLM call. Callers (agents/clarify_agent.py)
+                pass this — it must be accepted (GEN-BUG dead-proxy fix).
+            cache_enabled: Honour the response cache (default True).
+            rate_limit_enabled: Enforce per-tenant rate limits (default True).
         Returns:
             CompletionResult with response and metadata
         Raises:
@@ -104,7 +114,7 @@ class LLMService:
         self._validate_request(request)
         # Check cache
         cache_key = self._get_cache_key(request)
-        if cache_key in self._cache:
+        if cache_enabled and cache_key in self._cache:
             logger.info(f"Cache hit for key: {cache_key}")
             return CompletionResult(
                 response=self._cache[cache_key],
@@ -113,7 +123,7 @@ class LLMService:
                 duration_ms=(time.time() - start_time) * 1000,
             )
         # Check rate limit
-        if tenant_id and not self._check_rate_limit(tenant_id):
+        if rate_limit_enabled and tenant_id and not self._check_rate_limit(tenant_id):
             raise ProviderRateLimitError(
                 f"Rate limit exceeded for tenant {tenant_id}",
                 provider="rate_limit",
@@ -130,11 +140,15 @@ class LLMService:
             # Use existing AI service if available
             if self._existing_ai_service:
                 response = await self._generate_with_existing_service(
-                    request, tenant_id, session_id, build_id
+                    request,
+                    tenant_id,
+                    session_id,
+                    build_id,
+                    model_config=model_config,
                 )
             else:
                 response = await self._generate_with_standalone_provider(
-                    request, provider
+                    request, provider, model_config=model_config
                 )
             duration_ms = (time.time() - start_time) * 1000
             # Cache response
@@ -161,56 +175,107 @@ class LLMService:
                 f"Provider {provider} failed: {str(e)}", provider=provider
             ) from e
 
+    async def _litellm_completion(
+        self,
+        request: LLMRequest,
+        provider: str,
+        model_config: Optional[Dict[str, Any]] = None,
+    ) -> LLMResponse:
+        """Real completion via litellm against the supplied model config.
+
+        GEN-BUG dead-proxy fix: this used to return canned mock text, which
+        made the proxy layer useless (clarify_agent silently fell back to
+        direct litellm). Provider mapping mirrors agents/clarify_agent.py.
+        """
+        import litellm
+
+        mcfg = model_config or {}
+        prov = (provider or mcfg.get("provider") or "openai").lower()
+        model = request.model
+        if prov in ("custom", "lmstudio"):
+            litellm_model = f"openai/{model}"
+        elif prov == "ollama":
+            litellm_model = f"ollama/{model}"
+        elif prov == "claude":
+            litellm_model = f"anthropic/{model}"
+        elif prov == "openai":
+            litellm_model = model
+        else:
+            litellm_model = f"{prov}/{model}"
+
+        if request.messages:
+            messages = [m.model_dump() for m in request.messages]
+        else:
+            messages = [{"role": "user", "content": request.prompt or ""}]
+
+        kwargs: Dict[str, Any] = {
+            "model": litellm_model,
+            "messages": messages,
+            "temperature": (
+                request.temperature if request.temperature is not None else 0.1
+            ),
+            "max_tokens": request.max_tokens or 4096,
+        }
+        api_key = mcfg.get("api_key") or os.getenv("OPENAI_API_KEY") or "local-no-key"
+        kwargs["api_key"] = api_key
+        base_url = (mcfg.get("base_url") or "").strip()
+        if base_url:
+            kwargs["api_base"] = base_url.rstrip("/")
+        if mcfg.get("timeout"):
+            kwargs["timeout"] = float(mcfg["timeout"])
+
+        response = await litellm.acompletion(**kwargs)
+        if not response.choices:
+            raise ProviderError("LLM returned empty choices array", provider=prov)
+        choice = response.choices[0]
+        content = (getattr(choice, "message", None) and choice.message.content) or ""
+        finish = getattr(choice, "finish_reason", None)
+        if not content.strip():
+            raise ProviderError(
+                f"LLM returned EMPTY content (finish_reason={finish}); possible "
+                "thinking-budget starvation — raise max_tokens or reduce "
+                "reasoning overhead",
+                provider=prov,
+            )
+        usage = getattr(response, "usage", None)
+        return LLMResponse(
+            id=getattr(response, "id", None) or f"cmpl-{int(time.time())}",
+            object="text_completion",
+            created=int(getattr(response, "created", None) or time.time()),
+            model=getattr(response, "model", None) or model,
+            choices=[
+                Choice(index=0, text=content.strip(), finish_reason=finish)
+            ],
+            usage=Usage(
+                prompt_tokens=getattr(usage, "prompt_tokens", 0) or 0,
+                completion_tokens=getattr(usage, "completion_tokens", 0) or 0,
+                total_tokens=getattr(usage, "total_tokens", 0) or 0,
+            ),
+            error=None,
+            metadata=None,
+        )
+
     async def _generate_with_existing_service(
         self,
         request: LLMRequest,
         tenant_id: Optional[str],
         session_id: Optional[str],
         build_id: Optional[str],
+        model_config: Optional[Dict[str, Any]] = None,
     ) -> LLMResponse:
-        """Generate completion using existing AI service."""
-        # Map request to existing AI service format
-        # This integrates with the existing backend's AI service
-        # For now, return a mock response
-        return LLMResponse(
-            id=f"cmpl-{int(time.time())}",
-            object="text_completion",
-            created=int(time.time()),
-            model=request.model,
-            choices=[
-                Choice(
-                    index=0,
-                    text="Generated infrastructure code...",
-                    finish_reason="stop",
-                )
-            ],
-            usage=Usage(prompt_tokens=100, completion_tokens=500, total_tokens=600),
-            error=None,
-            metadata=None,
+        """Generate completion using the real litellm-backed path."""
+        return await self._litellm_completion(
+            request, (model_config or {}).get("provider"), model_config
         )
 
     async def _generate_with_standalone_provider(
-        self, request: LLMRequest, provider: str
+        self,
+        request: LLMRequest,
+        provider: str,
+        model_config: Optional[Dict[str, Any]] = None,
     ) -> LLMResponse:
-        """Generate completion using standalone provider implementation."""
-        # Placeholder for standalone provider implementation
-        # In production, this would call the actual provider API
-        return LLMResponse(
-            id=f"cmpl-{int(time.time())}",
-            object="text_completion",
-            created=int(time.time()),
-            model=request.model,
-            choices=[
-                Choice(
-                    index=0,
-                    text=f"Generated code using {provider} provider...",
-                    finish_reason="stop",
-                )
-            ],
-            usage=Usage(prompt_tokens=100, completion_tokens=500, total_tokens=600),
-            error=None,
-            metadata=None,
-        )
+        """Standalone path — now also real (delegates to litellm helper)."""
+        return await self._litellm_completion(request, provider, model_config)
 
     def _validate_request(self, request: LLMRequest) -> None:
         """Validate request parameters."""

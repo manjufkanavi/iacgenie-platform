@@ -369,22 +369,28 @@ class PersistenceAdapter:
                 if not row:
                     return None
                 current_version = dict(row._mapping).get("version", 1)
-                # Update session
+                # Update session — only write columns the caller actually
+                # supplied. Passing None used to WIPE status/error_message
+                # on partial updates (e.g. set_error cleared the status).
+                candidate_values = {
+                    "status": status,
+                    "current_iteration": current_iteration,
+                    "git_repo_url": git_repo_url,
+                    "git_branch": git_branch,
+                    "git_commit_sha": git_commit_sha,
+                    "ci_provider": ci_provider,
+                    "ci_run_id": ci_run_id,
+                    "deployment_status": deployment_status,
+                    "error_message": error_message,
+                }
+                update_values = {
+                    k: v for k, v in candidate_values.items() if v is not None
+                }
+                update_values["version"] = current_version + 1
                 update_stmt = (
                     self.session_states_table.update()
                     .where(self.session_states_table.c.id == session_id)
-                    .values(
-                        status=status,
-                        current_iteration=current_iteration,
-                        git_repo_url=git_repo_url,
-                        git_branch=git_branch,
-                        git_commit_sha=git_commit_sha,
-                        ci_provider=ci_provider,
-                        ci_run_id=ci_run_id,
-                        deployment_status=deployment_status,
-                        error_message=error_message,
-                        version=current_version + 1,
-                    )
+                    .values(**update_values)
                 )
                 session.execute(update_stmt)
                 session.commit()

@@ -1475,6 +1475,33 @@ class WorkflowOrchestrator:
                 "DB update failed during finalize for session %s", session_id
             )
 
+        # GEN-BUG desync fix: persist the terminal/pause state to the
+        # session_states table as well. The API process serves
+        # /api/workflow/<sid>/status from its in-memory SessionManager;
+        # without this the session stayed CODING forever after the worker
+        # finished or failed.
+        try:
+            from db.adapters.persistence_adapter import persistence_adapter
+
+            _upper = str(status).upper()
+            if _upper in ("COMPLETED", "COMPLETE"):
+                _mapped = SessionState.COMPLETED.value
+            elif _upper in ("FAILED", "FAIL"):
+                _mapped = SessionState.FAILED.value
+            elif _upper in SessionState.__members__:
+                _mapped = SessionState[_upper].value
+            else:
+                _mapped = SessionState.FAILED.value
+            persistence_adapter.update_session_status(
+                session_id=session_id,
+                status=_mapped,
+                error_message=final_state.get("error_message"),
+            )
+        except Exception as _sync_err:
+            logger.warning(
+                "Failed to sync session state for %s: %s", session_id, _sync_err
+            )
+
         # Store file list in final_state for Celery worker to pick up
         final_state["generated_files"] = file_list
 

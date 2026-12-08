@@ -107,7 +107,7 @@ class SessionManager:
         # Try to get from state machine first
         session = self.state_machine.get_session(session_id)
         if session:
-            return session
+            return await self._reconcile_with_job_status(session)
         # If not in memory, try to load from database
         try:
             db_session = persistence_adapter.get_session(session_id)
@@ -134,12 +134,98 @@ class SessionManager:
                 )
                 # Add to state machine
                 self.state_machine._sessions[session_id] = session
-                return session
+                return await self._reconcile_with_job_status(session)
         except Exception as e:
             logger.error(f"Failed to load session {session_id} from database: {str(e)}")
         raise SessionNotFoundError(
             f"Session {session_id} not found", session_id=session_id
         )
+
+    async def _reconcile_with_job_status(self, session: Session) -> Session:
+        """Overlay fresher persisted state onto a stale in-memory session.
+
+        The Celery worker runs in a DIFFERENT process: its terminal/pause
+        writes land in Postgres (session_states + generation_jobs) while
+        this process keeps serving its in-memory copy — sessions otherwise
+        freeze at CODING after the job failed or paused (GEN-BUG / QA GT-4
+        finding 3). Two reconciliations, best-effort, never raises:
+        1) prefer the session_states DB row when its `version` is ahead of
+           the in-memory copy (catches HUMAN_REVIEW pauses, COMPLETED,
+           FAILED alike);
+        2) overlay a terminal generation_jobs status when the session row
+           is missing or behind.
+        """
+        try:
+            # 1) Fresher session_states row wins when its version is ahead.
+            try:
+                db_row = persistence_adapter.get_session(session.id)
+            except Exception:
+                db_row = None
+            if db_row:
+                try:
+                    db_version = int(db_row.get("version") or 0)
+                except (TypeError, ValueError):
+                    db_version = 0
+                mem_version = int(getattr(session, "version", 0) or 0)
+                if db_version > mem_version:
+                    db_status = str(db_row.get("status") or "").upper()
+                    if db_status in SessionState.__members__:
+                        session.status = SessionState[db_status]
+                    if db_row.get("error_message"):
+                        session.error_message = db_row.get("error_message")
+                    session.version = db_version
+                    logger.info(
+                        "Refreshed session %s from session_states "
+                        "(db_version=%s > mem_version=%s, status=%s)",
+                        session.id,
+                        db_version,
+                        mem_version,
+                        db_status,
+                    )
+            upper = (
+                session.status.value
+                if hasattr(session.status, "value")
+                else str(session.status)
+            ).upper()
+            if upper in ("COMPLETED", "FAILED"):
+                return session
+            # 2) Terminal generation-job status overlay (session_states row
+            #    missing/behind, or job moved while session row lagged).
+            from db.db_provider import db_provider
+
+            job = await db_provider.get_generation_job(session.id)
+            if not job:
+                return session
+            job_status = str(job.get("status") or "").lower()
+            if job_status == "completed":
+                session.status = SessionState.COMPLETED
+            elif job_status == "failed":
+                session.status = SessionState.FAILED
+                if job.get("error") and not session.error_message:
+                    session.error_message = job.get("error")
+            else:
+                return session
+            try:
+                persistence_adapter.update_session_status(
+                    session_id=session.id,
+                    status=session.status.value,
+                    error_message=session.error_message,
+                )
+            except Exception:
+                pass
+            logger.info(
+                "Reconciled session %s -> %s (generation job status=%s)",
+                session.id,
+                session.status.value,
+                job_status,
+            )
+        except Exception as e:
+            logger.debug(
+                "Job-status reconciliation skipped for %s: %s",
+                getattr(session, "id", "?"),
+                e,
+            )
+        return session
 
     async def transition_session(
         self,

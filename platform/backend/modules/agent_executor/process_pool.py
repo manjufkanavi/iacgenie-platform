@@ -494,6 +494,26 @@ def _execute_tester_task(task_data: Dict[str, Any], tools: Dict[str, Any]) -> An
     }
 
 
+def _sanitize_hcl_content(filename: str, content: str) -> str:
+    """Trim non-HCL trailing prose from generated .tf files.
+
+    Local LLMs sometimes append usage notes/explanations after the config
+    body; `tofu fmt` then fails with 'Argument or block definition required'.
+    Cut at the first markdown-bold line ('**...'), which is never valid HCL.
+    """
+    if not filename.endswith(".tf"):
+        return content
+    lines = content.split("\n")
+    cut = len(lines)
+    for i, ln in enumerate(lines):
+        if ln.lstrip().startswith("**"):
+            cut = i
+            break
+    if cut < len(lines):
+        return "\n".join(lines[:cut]).rstrip() + "\n"
+    return content
+
+
 def _parse_generated_code(code: str) -> list:
     """Parse generated code into files."""
     files = []
@@ -510,7 +530,9 @@ def _parse_generated_code(code: str) -> list:
                     content = content.split("\n", 1)[-1]
                 if content.endswith("```"):
                     content = content.rsplit("\n", 1)[0]
-                current_file["content"] = content + "\n"
+                current_file["content"] = _sanitize_hcl_content(
+                    current_file["name"], content + "\n"
+                )
                 files.append(current_file)
             current_file = {
                 "name": line.replace("FILE:", "").replace("`", "").strip(),
@@ -530,7 +552,9 @@ def _parse_generated_code(code: str) -> list:
             content = content.split("\n", 1)[-1]
         if content.endswith("```"):
             content = content.rsplit("\n", 1)[0]
-        current_file["content"] = content + "\n"
+        current_file["content"] = _sanitize_hcl_content(
+            current_file["name"], content + "\n"
+        )
         files.append(current_file)
 
     return files

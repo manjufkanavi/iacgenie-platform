@@ -9,16 +9,40 @@ from typing import Any, Optional
 from .config import config
 
 
+class _CorrelationFieldFilter(logging.Filter):
+    """Guarantee correlation fields exist so LOG_FORMAT never explodes.
+
+    config.LOG_FORMAT interpolates %(session_id)s / %(build_id)s; records
+    without those attrs made the formatter raise KeyError/ValueError and
+    SWALLOW the real log line (GEN-BUG item 3). Defaults keep the format
+    intact for every record.
+    """
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if not hasattr(record, "session_id"):
+            record.session_id = "-"
+        if not hasattr(record, "build_id"):
+            record.build_id = "-"
+        return True
+
+
 def setup_logging() -> Any:
     """Set up logging configuration for the application."""
     # Get log level from config or default to INFO
     log_level = getattr(config, "LOG_LEVEL", "INFO")
+    handler = logging.StreamHandler(sys.stdout)
+    handler.setFormatter(logging.Formatter(config.LOG_FORMAT))
+    handler.addFilter(_CorrelationFieldFilter())
     # Configure root logger
     logging.basicConfig(
         level=getattr(logging, log_level.upper(), logging.INFO),
-        format=config.LOG_FORMAT,
-        handlers=[logging.StreamHandler(sys.stdout)],
+        handlers=[handler],
     )
+    # Defensive: also filter at the root logger so propagated records from
+    # libraries always carry the correlation fields.
+    root = logging.getLogger()
+    if not any(isinstance(f, _CorrelationFieldFilter) for f in root.filters):
+        root.addFilter(_CorrelationFieldFilter())
     # Create logger for this module
     logger = logging.getLogger(__name__)
     return logger
@@ -57,6 +81,7 @@ def log_critical(message: str, extra: Optional[dict] = None) -> None:
 
 __all__ = [
     "setup_logging",
+    "_CorrelationFieldFilter",
     "logger",
     "log_info",
     "log_debug",

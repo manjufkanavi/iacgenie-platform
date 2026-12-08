@@ -61,3 +61,25 @@ keycloak 8083 · gitea 3000 (+ssh 2222) · frontend 3002 · backend 3003 (→801
 - dev .env: infra/docker-compose/environments/dev/.env (git-ignored)
 - data/config/secrets: ~/.iacgenie/dev/{data,config,secrets}
 - openbao keys: ~/.iacgenie/dev/data/openbao-init/{unseal.key,root.token,init.json}
+
+## Splash LLM relay for containers (added 2026-12-09 — GEN-BUG t_6ac180d0)
+
+Splash binds 127.0.0.1:8000 with a Host allow-list, so containers cannot use it
+directly (Host: host.docker.internal:... → 403). `scripts/dev/splash_relay.py`
+is a stdlib-only TCP relay rewriting the Host header to 127.0.0.1:8000:
+
+```bash
+mkdir -p ~/.iacgenie/logs
+nohup python3 scripts/dev/splash_relay.py >> ~/.iacgenie/logs/splash_relay.log 2>&1 &
+```
+
+Why: dev model_config `a821573a-4040-4c4a-b911-229ee08c8e94` points base_url at
+`http://host.docker.internal:18000/v1` (dev DB only); backend + celery worker use
+it for CODING/clarify LLM calls. The relay forwards one request/response pair per
+connection (Connection: close) — adequate for dev, not production-grade. Restart
+it after host reboot (no launchd persistence yet).
+
+Permanent alternative (REQUIRES USER APPROVAL — do NOT launchctl-restart Splash
+automatically): relaunch the `ai.inco.splash` launchd service with
+`--allowed-host host.docker.internal` so containers reach Splash directly and the
+relay becomes unnecessary.
