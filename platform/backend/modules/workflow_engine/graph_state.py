@@ -57,3 +57,12 @@ class WorkflowState(TypedDict):
     # Clarification
     clarification_history: NotRequired[List[Dict[str, str]]]
     clarification_status: NotRequired[str]
+
+    # VFY-1.1 verify/repair loop bookkeeping
+    stage_attempts: NotRequired[Dict[str, int]]  # runs per tofu stage (fmt/init/validate/plan/apply)
+    repair_count: NotRequired[int]  # total LLM repairs performed this session
+    stage_cursor: NotRequired[Dict[str, Any]]  # {"node": str, "stage": str} resume point
+    repair_request: NotRequired[Dict[str, Any]]  # pending repair context set by stage nodes
+    diagnostic_hashes: NotRequired[Dict[str, List[str]]]  # per-stage failure hashes, newest last
+    escalation_reason: NotRequired[str]  # why we escalated to human_review/fail
+    route_hint: NotRequired[str]  # advance|rerun|repair|human_review|fail|back_to_stage

@@ -5,8 +5,11 @@ Builds a StateGraph DAG from the existing state machine VALID_TRANSITIONS,
 providing LangGraph-powered execution alongside the existing state machine.
 """
 
+import hashlib
 import json
 import logging
+import os
+from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
 from tenacity import (
@@ -24,8 +27,8 @@ from modules.workflow_engine.state_machine import SessionState
 from .event_broadcast import EventBroadcastService
 from models.iac_state import IaCState
 from models.error_classes import ErrorClass
-from agents.command_agents import CommandAgent, CommandType
 from agents.clarify_agent import ClarifyAgent
+from services.tofu_runner import StageResult, TofuRunner
 
 from modules.agent_executor.models import AgentType
 from agents.git_agent import GitAgent
@@ -50,6 +53,41 @@ _STATE_TO_NODE: Dict[SessionState, str] = {
     SessionState.FAILED: "fail",
     SessionState.HUMAN_REVIEW: "human_review",
 }
+
+
+# ---------------------------------------------------------------------------
+# VFY-1.1 verify/repair loop constants
+# ---------------------------------------------------------------------------
+
+MAX_STAGE_ATTEMPTS = 3  # runs allowed per tofu stage before escalation
+MAX_SESSION_REPAIRS = 6  # total LLM repairs allowed per session
+VERIFY_SEQUENCE = ("fmt", "init", "validate")
+STDERR_FALLBACK_BYTES = 4096
+IMPLICATED_FILE_BYTES = 4096  # per-file trim for repair prompt
+IMPLICATED_TOTAL_BYTES = 12288  # total injected file content cap
+
+_RETRYABLE_PATTERNS = (
+    "timeout",
+    "timed out",  # CLI/provider spellings of a timeout ("operation timed out")
+    "connection",
+    "network",
+    "failed to install provider",
+    "plugin initialization",
+    "locking",
+    "could not resolve",
+    "temporary failure",
+    "no space left on device",
+)
+_HUMAN_PATTERNS = (
+    "permission",
+    "access denied",
+    "unauthorized",
+    "forbidden",
+    "authentication",
+    "quota",
+    "limit exceeded",
+    "accesskey",
+)
 
 
 # ---------------------------------------------------------------------------
@@ -130,6 +168,135 @@ def _apply_agent_result(
     return update
 
 
+def _classify_stage_failure(err_text: str, diagnostics: List[Dict[str, Any]]) -> "ErrorClass":
+    """Classify a stage failure. Patterns mirror CommandAgent._classify_command_error.
+
+    Returns RETRYABLE for transient infra problems (re-run without LLM),
+    HUMAN_REQUIRED for credential/quota problems, CLARIFICATION as the
+    diagnostics-driven bucket meaning 'send to LLM repair', FATAL when empty.
+    NOTE: human patterns are checked BEFORE generic ones so auth errors like
+    'InvalidAccessKeyId' are not mistaken for repairable syntax issues.
+    """
+    joined = " ".join([err_text or ""] + [str(d.get("message", "")) for d in diagnostics or []]).lower()
+    if not joined.strip():
+        return ErrorClass.FATAL
+    for p in _RETRYABLE_PATTERNS:
+        if p in joined:
+            return ErrorClass.RETRYABLE
+    for p in _HUMAN_PATTERNS:
+        if p in joined:
+            return ErrorClass.HUMAN_REQUIRED
+    return ErrorClass.CLARIFICATION
+
+
+def _diagnostics_hash(diagnostics: List[Dict[str, Any]], err_text: str) -> str:
+    """Stable sha256 over normalized diagnostics (falls back to stderr tail)."""
+    norm = sorted(
+        (
+            {
+                "severity": str(d.get("severity")),
+                "message": str(d.get("message")),
+                "file": str(d.get("file")),
+                "line": str(d.get("line")),
+                "column": str(d.get("column")),
+                "snippet": str(d.get("snippet")),
+            }
+            for d in diagnostics or []
+        ),
+        key=lambda x: (x["file"], x["line"], x["message"]),
+    )
+    payload = json.dumps(norm, sort_keys=True) if norm else (err_text or "").strip()[-STDERR_FALLBACK_BYTES:]
+    return "sha256:" + hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def _session_workspace_dir(session_id: str) -> str:
+    """Mirror modules.agent_executor.utils.create_session_workspace (env read at call time)."""
+    root = os.environ.get("WORKSPACE_ROOT", "/workspace/sandboxes")
+    path = os.path.join(root, str(session_id))
+    os.makedirs(path, exist_ok=True)
+    return path
+
+
+def _read_implicated_files(ws_dir: str, diagnostics: List[Dict[str, Any]]) -> str:
+    """Read only the files diagnostics reference, trimmed. Traversal-safe."""
+    names = sorted({str(d.get("file")) for d in diagnostics or [] if d.get("file")})
+    if not names:
+        return "(no file references in diagnostics — use the stderr tail above)"
+    root = Path(ws_dir).resolve()
+    chunks: List[str] = []
+    total = 0
+    for name in names:
+        candidate = (root / name).resolve()
+        if root not in candidate.parents and candidate != root:
+            chunks.append(f"### {name}\n(skipped: path escapes workspace)")
+            continue
+        if not candidate.is_file():
+            chunks.append(f"### {name}\n(file not found in workspace)")
+            continue
+        try:
+            text = candidate.read_text(encoding="utf-8", errors="replace")
+        except OSError as e:
+            chunks.append(f"### {name}\n(unreadable: {e})")
+            continue
+        if len(text) > IMPLICATED_FILE_BYTES:
+            half = IMPLICATED_FILE_BYTES // 2
+            text = text[:half] + "\n...[trimmed]\n" + text[-half:]
+        header = f"### {name}\n"
+        if total + len(header) + len(text) > IMPLICATED_TOTAL_BYTES:
+            chunks.append(header + "[trimmed: total budget exceeded]")
+            continue
+        chunks.append(header + text)
+        total += len(header) + len(text)
+    return "\n\n".join(chunks)
+
+
+def _build_repair_prompt(state: WorkflowState, req: Dict[str, Any], ws_dir: str) -> str:
+    """Compose the constrained coder prompt for a single failed tofu stage."""
+    meta = state.get("metadata") or {}
+    spec = meta.get("refined_spec")
+    if isinstance(spec, dict):
+        spec_str = json.dumps(spec, indent=2)
+    elif spec is None:
+        spec_str = "(none)"
+    else:
+        spec_str = str(spec)
+    diags = req.get("diagnostics") or [
+        {"severity": "error", "message": (req.get("stderr_tail") or "unknown error")[:STDERR_FALLBACK_BYTES]}
+    ]
+    diags_json = json.dumps(diags, indent=2)[:4000]
+    stderr_tail = (req.get("stderr_tail") or "")[:STDERR_FALLBACK_BYTES]
+    files_blob = _read_implicated_files(ws_dir, diags)
+    stage = req.get("stage", "?")
+    return f"""You are repairing OpenTofu code that failed the '{stage}' stage.
+
+## Original specification
+{spec_str}
+
+## Stage diagnostics (JSON)
+{diags_json}
+
+## stderr tail
+{stderr_tail}
+
+## Current contents of implicated files
+{files_blob}
+
+## Instructions
+- Change ONLY what the diagnostics implicate. Do not restructure, rename, or regenerate unrelated resources.
+- Respond with the corrected files using this STRICT contract — one block per CHANGED file, full content:
+
+FILE: <relative/path.tf>
+<full corrected file content>
+END_FILE
+
+- Include every file you changed, in full. Put NOTHING outside the FILE:/END_FILE blocks."""
+
+
+def _node_name_upper(node_name: str) -> str:
+    """Uppercase a node name into its SessionState member name (validating->VALIDATING)."""
+    return node_name.upper()
+
+
 async def _node_coding(
     state: WorkflowState,
     agent_executor: Optional[Any] = None,
@@ -137,6 +304,7 @@ async def _node_coding(
     """Generate code via AgentExecutor, then run format and init commands."""
     session_id = state.get("id", "")
     prompt = state.get("prompt", "")
+    generated_code = state.get("generated_code", "")
     logger.info("Node: coding — generating code for session %s", session_id)
 
     # Step 1: Generate code via AgentExecutor if available
@@ -200,7 +368,7 @@ async def _node_coding(
 
             files = agent_result.get("result", {}).get("files", [])
             if files:
-                state["generated_code"] = json.dumps(files)
+                generated_code = json.dumps(files)
                 logger.info(
                     "AgentExecutor generated %d files for session %s",
                     len(files),
@@ -214,87 +382,13 @@ async def _node_coding(
                     state, {"success": False, "error": "Agent returned no files"}
                 )
 
-    # Coding successful — return next phase for routing
+    # Coding successful — the graph continues into the verifying phases
     return {
-        "generated_code": state.get("generated_code", ""),
-        "status": SessionState.COMPLETED.value,
+        "generated_code": generated_code,
+        "status": SessionState.CODING.value,
         "retry_count": state.get("retry_count", 0),
         "error_message": None,  # clear any prior error from a previous attempt
     }
-
-
-async def _node_validating(state: WorkflowState) -> Dict[str, Any]:
-    """Validate generated code with tofu validate."""
-    logger.info("Node: validating session %s", state.get("id"))
-    acs = _make_iac_state(state)
-
-    agent = CommandAgent(CommandType.VALIDATE)
-    await agent.initialize(acs)
-    result = await agent.execute()
-    await agent.cleanup()
-
-    if not result["success"]:
-        return _apply_agent_result(state, result)
-
-    return {
-        "status": SessionState.VALIDATING.value,
-        "validation_results": {
-            "passed": True,
-            "output": result.get("result", {}).get("output", ""),
-        },
-    }
-
-
-async def _node_planning(state: WorkflowState) -> Dict[str, Any]:
-    """Create deployment plan with tofu plan."""
-    logger.info("Node: planning session %s", state.get("id"))
-    acs = _make_iac_state(state)
-
-    agent = CommandAgent(CommandType.PLAN)
-    await agent.initialize(acs)
-    result = await agent.execute()
-    await agent.cleanup()
-
-    if not result["success"]:
-        return _apply_agent_result(state, result)
-
-    return {
-        "status": SessionState.PLANNING.value,
-        "plan": result.get("result", {}).get("output", ""),
-    }
-
-
-async def _node_applying(state: WorkflowState) -> Dict[str, Any]:
-    """Apply infrastructure with tofu apply."""
-    logger.info("Node: applying session %s", state.get("id"))
-    acs = _make_iac_state(state)
-
-    agent = CommandAgent(CommandType.APPLY)
-    await agent.initialize(acs)
-    result = await agent.execute()
-    # Don't cleanup after apply — workspace may be needed
-
-    if not result["success"]:
-        return _apply_agent_result(state, result)
-
-    return {"status": SessionState.APPLYING.value}
-
-
-async def _node_testing(state: WorkflowState) -> Dict[str, Any]:
-    """Run post-apply validation."""
-    logger.info("Node: testing session %s", state.get("id"))
-    # Testing phase — run a validate to confirm state is still consistent
-    acs = _make_iac_state(state)
-
-    agent = CommandAgent(CommandType.VALIDATE)
-    await agent.initialize(acs)
-    result = await agent.execute()
-    await agent.cleanup()
-
-    if not result["success"]:
-        return _apply_agent_result(state, result)
-
-    return {"status": SessionState.TESTING.value}
 
 
 async def _node_git_push(state: WorkflowState) -> Dict[str, Any]:
@@ -489,42 +583,66 @@ async def _node_fail(state: WorkflowState) -> Dict[str, Any]:
     return {"status": SessionState.FAILED.value}
 
 
+async def _node_end(state: WorkflowState) -> Dict[str, Any]:
+    """Terminal success node — marks the session COMPLETED."""
+    logger.info("Node: end — session %s completed", state.get("id"))
+    return {"status": SessionState.COMPLETED.value, "route_hint": ""}
+
+
 # Routing functions — return the next node name based on current state value
 
 
 def _route_after_coding(state: WorkflowState) -> str:
-    """After coding, go to validating or retry."""
+    """After coding: validating, unless retry bounds or FAILED status."""
+    if _get_status_str(state) == SessionState.FAILED.value:
+        return "fail"
     if state.get("retry_count", 0) >= state.get("max_iterations", 5):
         return "fail"
     return "validating"
 
 
-def _route_after_validating(state: WorkflowState) -> str:
-    """After validating, go to planning or back to coding."""
-    if state.get("retry_count", 0) >= state.get("max_iterations", 5):
+_ADVANCE_TARGETS = {
+    "validating": "planning",
+    "planning": "applying",
+    "applying": "testing",
+    "testing": "end",
+}
+
+
+def _route_after_stage_node(node_name: str) -> Callable[[WorkflowState], str]:
+    """Router for factory-built stage nodes; decision travels in state['route_hint']."""
+
+    def router(state: WorkflowState) -> str:
+        hint = state.get("route_hint") or "advance"
+        if hint == "human_review":
+            return "human_review"
+        if hint == "fail":
+            return "fail"
+        if hint == "repair":
+            return "repair"
+        if hint == "rerun":
+            return node_name
+        return _ADVANCE_TARGETS[node_name]
+
+    return router
+
+
+def _route_after_repair(state: WorkflowState) -> str:
+    """After repair: back to the cursor node, or escalate when bounds hit."""
+    hint = state.get("route_hint")
+    if hint == "human_review":
+        return "human_review"
+    if hint == "fail":
         return "fail"
-    return "planning"
-
-
-def _route_after_planning(state: WorkflowState) -> str:
-    """After planning, go to applying or back to coding."""
-    if state.get("retry_count", 0) >= state.get("max_iterations", 5):
-        return "fail"
-    return "applying"
-
-
-def _route_after_applying(state: WorkflowState) -> str:
-    """After applying, go to testing or back to coding."""
-    if state.get("retry_count", 0) >= state.get("max_iterations", 5):
-        return "fail"
-    return "testing"
-
-
-def _route_after_testing(state: WorkflowState) -> str:
-    """After testing, go to git_push, human_review, or back to coding."""
-    if state.get("retry_count", 0) >= state.get("max_iterations", 5):
-        return "fail"
-    return "git_push"
+    # Hard safety net — the stage node reports an exhausted budget (with a
+    # reason) before this ever trips, so the escalation stays diagnosable.
+    if state.get("repair_count", 0) > MAX_SESSION_REPAIRS:
+        return "human_review"
+    cursor = state.get("stage_cursor") or {}
+    node = cursor.get("node")
+    if node in ("validating", "planning", "applying", "testing"):
+        return node
+    return "human_review"
 
 
 def _route_after_clarify(state: WorkflowState) -> str:
@@ -537,58 +655,17 @@ def _route_after_clarify(state: WorkflowState) -> str:
     return "coding"
 
 
-def _route_after_git_push(state: WorkflowState) -> str:
-    """After git_push, go to ci_trigger or retry."""
-    if state.get("retry_count", 0) >= state.get("max_iterations", 5):
-        return "fail"
-    return "ci_trigger"
-
-
-def _route_after_ci_trigger(state: WorkflowState) -> str:
-    """After ci_trigger, go to ci_monitor or retry."""
-    if state.get("retry_count", 0) >= state.get("max_iterations", 5):
-        return "fail"
-    return "ci_monitor"
-
-
-def _route_after_ci_monitor(state: WorkflowState) -> str:
-    """After ci_monitor, go to completed, fail, or human_review."""
-    # Default happy path; can be overridden by ci_result in state
-    if state.get("status") == SessionState.FAILED.value:
-        return "fail"
-    return "end"
-
-
 # Node dispatch table
 
 _NODE_MAP = {
     "clarify": _node_clarify,
     "coding": _node_coding,
-    "validating": _node_validating,
-    "planning": _node_planning,
-    "applying": _node_applying,
-    "testing": _node_testing,
     "git_push": _node_git_push,
     "ci_trigger": _node_ci_trigger,
     "ci_monitor": _node_ci_monitor,
     "human_review": _node_human_review,
     "fail": _node_fail,
-}
-
-# Conditional edge map: (after_node, possible_next) -> routing_func
-
-_CONDITIONAL_EDGES = {
-    ("start", "coding"): lambda state: (
-        "coding" if state.get("status") != SessionState.FAILED.value else "fail"
-    ),
-    ("coding", "validating"): _route_after_coding,
-    ("validating", "planning"): _route_after_validating,
-    ("planning", "applying"): _route_after_planning,
-    ("applying", "testing"): _route_after_applying,
-    ("testing", "git_push"): _route_after_testing,
-    ("git_push", "ci_trigger"): _route_after_git_push,
-    ("ci_trigger", "ci_monitor"): _route_after_ci_trigger,
-    ("ci_monitor", "end"): _route_after_ci_monitor,
+    "end": _node_end,
 }
 
 
@@ -622,9 +699,11 @@ class WorkflowOrchestrator:
         event_broadcast: Optional[EventBroadcastService] = None,
         agent_executor: Optional[Any] = None,
         finalizer: Optional[Callable] = None,
+        tofu_runner: Optional[Any] = None,
     ):
         self._broadcast = event_broadcast or EventBroadcastService()
         self._agent_executor = agent_executor
+        self._tofu_runner = tofu_runner if tofu_runner is not None else TofuRunner()
         self._graph = self._build_graph()
         self._checkpoint_url = postgres_url
         self._finalizer = finalizer
@@ -643,7 +722,7 @@ class WorkflowOrchestrator:
             session_id = state.get("id", "")
 
             error_message = updates.get("error_message")
-            if error_message:
+            if error_message and new_status == SessionState.FAILED.value:
                 self._broadcast.broadcast_session_failed(session_id, error_message)
 
             if old_status and new_status and old_status != new_status:
@@ -740,6 +819,276 @@ class WorkflowOrchestrator:
         return _wrapped
 
     # ------------------------------------------------------------------
+    # VFY-1.1 verify/repair loop nodes
+    # ------------------------------------------------------------------
+
+    def _make_stage_node(
+        self,
+        node_name: str,
+        stages: tuple,
+        allow_repair: bool,
+    ) -> Callable:
+        """Build a node that runs tofu stages in order with repair/escalation routing.
+
+        On entry, resumes from metadata cursor when it points at this node
+        (so a repair re-runs only the failed stage, not the whole sequence).
+        Writes its decision into state['route_hint']:
+          advance | rerun | repair | human_review | fail
+        """
+        ok_status = SessionState[_node_name_upper(node_name)].value  # validating->VALIDATING etc.
+
+        async def _node(state: WorkflowState) -> Dict[str, Any]:
+            session_id = state.get("id", "")
+            meta = dict(state.get("metadata") or {})
+            attempts = dict(state.get("stage_attempts") or {})
+            hashes = {k: list(v) for k, v in (state.get("diagnostic_hashes") or {}).items()}
+            cursor = dict(state.get("stage_cursor") or {})
+            validation_results = dict(state.get("validation_results") or {})
+
+            seq = list(stages)
+            start = 0
+            if cursor.get("node") == node_name and cursor.get("stage") in seq:
+                start = seq.index(cursor["stage"])
+
+            def _escalate(reason: str, dest: str = "human_review") -> Dict[str, Any]:
+                status = (
+                    SessionState.HUMAN_REVIEW.value
+                    if dest == "human_review"
+                    else SessionState.FAILED.value
+                )
+                return {
+                    "status": status,
+                    "route_hint": dest,
+                    "escalation_reason": reason,
+                    "stage_attempts": attempts,
+                    "diagnostic_hashes": hashes,
+                    "metadata": meta,
+                }
+
+            for idx in range(start, len(seq)):
+                stage = seq[idx]
+                attempt_no = attempts.get(stage, 0) + 1
+                attempts[stage] = attempt_no
+                self._broadcast.broadcast_stage_started(session_id, stage, attempt_no)
+
+                sr: Optional[StageResult] = None
+                infra_error = ""
+                try:
+                    sr = await self._tofu_runner.run(session_id, stage, attempt=attempt_no)
+                except Exception as e:  # runner raises only on hostile args/unsupported cmds
+                    infra_error = str(e)
+                    logger.exception("TofuRunner raised for session %s stage %s", session_id, stage)
+
+                if sr is not None:
+                    self._broadcast.broadcast_stage_finished(
+                        session_id, stage, sr.ok, sr.duration_ms, sr.exit_code
+                    )
+                    if sr.diagnostics:
+                        self._broadcast.broadcast_diagnostics(
+                            session_id, stage, len(sr.diagnostics), sr.diagnostics[:20]
+                        )
+                    validation_results[stage] = sr.to_dict()
+
+                ok = bool(sr is not None and sr.ok)
+                if ok:
+                    continue
+
+                # ---------------- failure path ----------------
+                err_text = (sr.stderr_tail if sr is not None else "") or infra_error
+                diagnostics = (sr.diagnostics if sr is not None else []) or []
+                klass = _classify_stage_failure(err_text, diagnostics)
+
+                if attempts[stage] > MAX_STAGE_ATTEMPTS:
+                    return _escalate(
+                        f"stage '{stage}' failed {attempts[stage]} times (budget {MAX_STAGE_ATTEMPTS})"
+                    )
+                if klass == ErrorClass.HUMAN_REQUIRED:
+                    return _escalate(f"stage '{stage}' failure requires human intervention: {err_text[:300]}")
+                if klass == ErrorClass.RETRYABLE:
+                    # Transient infra issue: re-run the SAME stage without LLM.
+                    return {
+                        "status": ok_status,
+                        "route_hint": "rerun",
+                        "stage_attempts": attempts,
+                        "diagnostic_hashes": hashes,
+                        "stage_cursor": {"node": node_name, "stage": stage},
+                        "validation_results": validation_results,
+                        "metadata": meta,
+                        "error_message": None,
+                    }
+                if not allow_repair:
+                    return _escalate(f"stage '{stage}' failed and automated repair is disabled for this node")
+                if state.get("repair_count", 0) >= MAX_SESSION_REPAIRS:
+                    return _escalate(f"session repair budget exhausted ({MAX_SESSION_REPAIRS})")
+
+                diag_hash = _diagnostics_hash(diagnostics, err_text)
+                hist = hashes.setdefault(stage, [])
+                if hist and hist[-1] == diag_hash:
+                    return _escalate(
+                        f"no progress: identical diagnostics detected twice for stage '{stage}'"
+                    )
+                hist.append(diag_hash)
+
+                meta["repair_request"] = {
+                    "stage": stage,
+                    "node": node_name,
+                    "attempt": attempt_no,
+                    "error_class": klass.name,
+                    "diagnostics": diagnostics,
+                    "stderr_tail": (err_text or "")[-STDERR_FALLBACK_BYTES:],
+                }
+                return {
+                    "status": ok_status,
+                    "route_hint": "repair",
+                    "stage_attempts": attempts,
+                    "diagnostic_hashes": hashes,
+                    "stage_cursor": {"node": node_name, "stage": stage},
+                    "repair_request": meta["repair_request"],
+                    "validation_results": validation_results,
+                    "metadata": meta,
+                    "error_message": None,  # recoverable failure — NOT a session failure
+                }
+
+            # -------- all stages in this node succeeded --------
+            meta.pop("repair_request", None)
+            update: Dict[str, Any] = {
+                "status": ok_status,
+                "route_hint": "advance",
+                "stage_attempts": attempts,
+                "diagnostic_hashes": hashes,
+                "stage_cursor": {},
+                "repair_request": {},
+                "validation_results": validation_results,
+                "metadata": meta,
+                "error_message": None,
+            }
+            if node_name == "planning":
+                snapshot = validation_results.get("plan") or {}
+                if isinstance(snapshot, dict) and snapshot.get("artifacts"):
+                    update["plan"] = json.dumps(snapshot.get("artifacts", {}))
+            return update
+
+        return _node
+
+    def _make_repair_node(self) -> Callable:
+        """LLM self-repair: coder agent fixes only diagnosed files, writes them to the
+        workspace, then routes back to the stage recorded in stage_cursor."""
+
+        async def _node(state: WorkflowState) -> Dict[str, Any]:
+            session_id = state.get("id", "")
+            req = dict(state.get("repair_request") or {})
+            stage = req.get("stage", "")
+            n = state.get("repair_count", 0) + 1
+            meta = dict(state.get("metadata") or {})
+            self._broadcast.broadcast_repair_attempt(session_id, n, stage)
+            logger.info("Node: repair #%d for session %s stage '%s'", n, session_id, stage)
+
+            def _bail(reason: str) -> Dict[str, Any]:
+                return {
+                    "status": SessionState.HUMAN_REVIEW.value,
+                    "route_hint": "human_review",
+                    "escalation_reason": f"repair aborted: {reason}",
+                    "repair_count": n,
+                    "repair_request": {},
+                    "metadata": meta,
+                }
+
+            if self._agent_executor is None:
+                return _bail("no coder agent available")
+
+            ws_dir = _session_workspace_dir(session_id)
+            prompt = _build_repair_prompt(state, req, ws_dir)
+
+            model_config = meta.get("model_config")
+            if isinstance(model_config, dict):
+                model_config = dict(model_config)
+                model_config["temperature"] = 0.2  # lowered for repair calls (plan §5)
+
+            try:
+                result = await self._agent_executor.run_agent_task(
+                    agent_type=AgentType.CODER,
+                    session_id=session_id,
+                    build_id=session_id,
+                    iteration=n,
+                    context={
+                        "prompt": prompt,
+                        "provider": meta.get("provider", "aws"),
+                        "model": meta.get("model", "default"),
+                        "refined_spec": meta.get("refined_spec"),
+                        "model_config": model_config,
+                        "retry_feedback": json.dumps(
+                            {"stage": stage, "diagnostics": req.get("diagnostics", [])}
+                        ),
+                        "repair": True,
+                    },
+                )
+            except Exception as e:
+                logger.exception("Repair agent raised for session %s", session_id)
+                return _bail(f"repair agent raised: {e}")
+
+            if not result or not result.get("success", True) or result.get("status") == "failed":
+                err = (result or {}).get("error", "unknown")
+                return _bail(f"repair agent failed: {err}")
+
+            files = (result.get("result") or {}).get("files") or []
+            if not files:
+                return _bail("repair agent returned no files")
+
+            # Write returned files into the workspace (traversal-safe)
+            root = Path(ws_dir).resolve()
+            written: List[Dict[str, Any]] = []
+            for f in files:
+                name = str(f.get("name") or "").strip()
+                content = f.get("content")
+                if not name or content is None:
+                    continue
+                rel = Path(name)
+                if rel.is_absolute() or ".." in rel.parts:
+                    logger.warning("Skipping unsafe repair file name: %r", name)
+                    continue
+                dest = (root / rel).resolve()
+                if root not in dest.parents:
+                    logger.warning("Skipping escaping repair file name: %r", name)
+                    continue
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_text(str(content), encoding="utf-8")
+                written.append(
+                    {"name": name, "content": str(content), "language": f.get("language", "hcl")}
+                )
+            if not written:
+                return _bail("repair produced no writable files")
+
+            # Merge written files into generated_code (overwrite by name)
+            gc = state.get("generated_code", "")
+            existing: List[Any] = []
+            if gc:
+                try:
+                    parsed = json.loads(gc)
+                    existing = parsed if isinstance(parsed, list) else []
+                except (json.JSONDecodeError, TypeError):
+                    existing = [{"name": "main.tf", "content": gc, "language": "hcl"}]
+            by_name = {
+                f.get("name"): f for f in existing if isinstance(f, dict) and f.get("name")
+            }
+            for wf in written:
+                by_name[wf["name"]] = wf
+
+            meta.pop("repair_request", None)
+            meta["last_repair"] = {"n": n, "stage": stage, "files": [w["name"] for w in written]}
+            return {
+                "status": SessionState.CODING.value,  # regeneration semantics: route back through CODING
+                "generated_code": json.dumps(list(by_name.values())),
+                "repair_count": n,
+                "current_iteration": state.get("current_iteration", 0) + 1,
+                "repair_request": {},
+                "route_hint": "back_to_stage",
+                "metadata": meta,
+                "error_message": None,
+            }
+
+        return _node
+
+    # ------------------------------------------------------------------
     # Graph construction
     # ------------------------------------------------------------------
 
@@ -747,7 +1096,7 @@ class WorkflowOrchestrator:
         """Build the LangGraph StateGraph from VALID_TRANSITIONS."""
         graph = StateGraph(WorkflowState)
 
-        # Add nodes
+        # Static nodes from _NODE_MAP (coding/clarify get special injections)
         for node_func in _NODE_MAP.values():
             name = node_func.__name__.replace("_node_", "")
             if name == "coding":
@@ -763,6 +1112,23 @@ class WorkflowOrchestrator:
             else:
                 graph.add_node(name, self._wrap_node(node_func, name))
 
+        # Factory-built tofu stage nodes (VFY-1.1): validating runs fmt->init->validate,
+        # planning runs plan, applying runs apply, testing re-validates post-apply.
+        graph.add_node(
+            "validating",
+            self._wrap_node(self._make_stage_node("validating", VERIFY_SEQUENCE, True), "validating"),
+        )
+        graph.add_node(
+            "planning", self._wrap_node(self._make_stage_node("planning", ("plan",), True), "planning")
+        )
+        graph.add_node(
+            "applying", self._wrap_node(self._make_stage_node("applying", ("apply",), True), "applying")
+        )
+        graph.add_node(
+            "testing", self._wrap_node(self._make_stage_node("testing", ("validate",), False), "testing")
+        )
+        graph.add_node("repair", self._wrap_node(self._make_repair_node(), "repair"))
+
         # START -> conditionally route to clarify or coding
         def _route_start(state: WorkflowState) -> str:
             metadata = state.get("metadata", {})
@@ -777,23 +1143,22 @@ class WorkflowOrchestrator:
         # Conditional edges for all non-terminal states
         _wire_conditional_edges(graph)
 
-        print("DEBUG EDGES:", graph.edges, graph.branches)
-
         return graph
 
     def _default_route(self, node: str) -> str:
-        """Return the natural next node after a given node on the happy path."""
+        """Happy-path successor of a node. Mirrors _wire_conditional_edges (parity-tested)."""
         _next = {
             "start": "clarify",
             "clarify": "coding",
-            "coding": END,
+            "coding": "validating",
             "validating": "planning",
             "planning": "applying",
             "applying": "testing",
-            "testing": "git_push",
+            "testing": "end",
+            "end": END,
             "git_push": "ci_trigger",
             "ci_trigger": "ci_monitor",
-            "ci_monitor": END,
+            "ci_monitor": "end",
         }
         return _next.get(node, "fail")
 
@@ -1084,7 +1449,9 @@ class WorkflowOrchestrator:
             refined_spec = meta.get("refined_spec") if isinstance(meta, dict) else None
             self._broadcast.broadcast_human_review(
                 session_id,
-                final_state.get("error_message", "Waiting for human review"),
+                final_state.get("error_message")
+                or final_state.get("escalation_reason")
+                or "Waiting for human review",
                 refined_spec=refined_spec,
             )
         else:
@@ -1093,37 +1460,64 @@ class WorkflowOrchestrator:
             )
 
 
-def _wire_conditional_edges(graph: StateGraph) -> StateGraph:  # noqa: ANN201
-    """Add conditional edges from each node to its possible next states."""
-    # Each node maps to its possible outputs based on VALID_TRANSITIONS
-    _node_outcomes: Dict[str, list] = {
-        "clarify": ["coding", "human_review"],
-        "coding": [END],
-        "validating": ["planning"],
-        "planning": ["applying"],
-        "applying": ["testing"],
-        "testing": ["git_push"],
-        "git_push": ["ci_trigger"],
-        "ci_trigger": ["ci_monitor"],
-        "ci_monitor": [END],
-    }
+def _wire_conditional_edges(graph: StateGraph) -> StateGraph:
+    """Wire the VFY-1.1 verify/repair topology.
 
-    for node, outcomes in _node_outcomes.items():
-        if len(outcomes) == 1:
-            # Single default outcome with conditional routing for error paths
-            mapping = {outcomes[0]: outcomes[0], "fail": "fail"}
-            graph.add_conditional_edges(
-                node, lambda s, n=node: _route_failover(s, n), mapping
-            )
-        else:
-            mapping = {o: o for o in outcomes}
-            mapping["fail"] = "fail"
-            graph.add_conditional_edges(
-                node,
-                lambda s, outcomes=outcomes, n=node: _route_multiple(s, n, outcomes),
-                mapping,
-            )
+    git_push/ci_trigger/ci_monitor remain REGISTERED but intentionally unwired:
+    GitAgent requires a provisioned container (fatal without one) and the target
+    architecture (docs/TOFU_VERIFY_LOOP_PLAN.md §3) terminates at testing -> end.
+    They stay available for future wiring/resume compatibility.
+    """
+    # clarify: questions/spec-gate -> human_review; FAILED -> fail; else coding
+    graph.add_conditional_edges(
+        "clarify",
+        _route_after_clarify,
+        {"coding": "coding", "human_review": "human_review", "fail": "fail"},
+    )
+    # coding -> validating (retry-bounded)
+    graph.add_conditional_edges(
+        "coding", _route_after_coding, {"validating": "validating", "fail": "fail"}
+    )
 
+    # stage nodes: advance | rerun(self) | repair | human_review | fail
+    for node_name in ("validating", "planning", "applying"):
+        nxt = _ADVANCE_TARGETS[node_name]
+        graph.add_conditional_edges(
+            node_name,
+            _route_after_stage_node(node_name),
+            {
+                nxt: nxt,
+                "repair": "repair",
+                node_name: node_name,
+                "human_review": "human_review",
+                "fail": "fail",
+            },
+        )
+    # testing: no LLM repair (allow_repair=False) — advance to end
+    graph.add_conditional_edges(
+        "testing",
+        _route_after_stage_node("testing"),
+        {
+            "end": "end",
+            "testing": "testing",
+            "human_review": "human_review",
+            "fail": "fail",
+        },
+    )
+    # repair: back to cursor node or escalate
+    graph.add_conditional_edges(
+        "repair",
+        _route_after_repair,
+        {
+            "validating": "validating",
+            "planning": "planning",
+            "applying": "applying",
+            "testing": "testing",
+            "human_review": "human_review",
+            "fail": "fail",
+        },
+    )
+    # end / human_review / fail are sinks (no outgoing edges).
     return graph
 
 
@@ -1131,46 +1525,3 @@ def _get_status_str(state: WorkflowState) -> str:
     """Helper to safely extract the string value of the status."""
     status = state.get("status", "")
     return status.value if hasattr(status, "value") else str(status)
-
-
-def _route_multiple(state: WorkflowState, node: str, outcomes: list[str]) -> str:
-    """Route to a specific outcome based on status, or fail."""
-    status_str = _get_status_str(state)
-    if status_str == "FAILED":
-        return "fail"
-    for o in outcomes:
-        if o == "fail":
-            continue
-        try:
-            # Try to look up the enum value by upper-casing o (e.g. 'coding' -> 'CODING')
-            val = SessionState(o.upper()).value
-        except ValueError:
-            val = None
-        if status_str == o or (val and status_str == val):
-            return o
-    # Default: first non-fail outcome
-    return outcomes[0] if outcomes else "fail"
-
-
-def _route_outcomes(state: WorkflowState, outcomes: list[str]) -> str:
-    """Default outcome router for add_conditional_edges."""
-    return outcomes[0] if outcomes else "fail"
-
-
-def _route_failover(state: WorkflowState, node: str) -> str:
-    """Route to fail or the default next node based on error state."""
-    if _get_status_str(state) == SessionState.FAILED.value:
-        return "fail"
-    _next = {
-        "start": "clarify",
-        "clarify": "coding",
-        "coding": END,
-        "validating": "planning",
-        "planning": "applying",
-        "applying": "testing",
-        "testing": "git_push",
-        "git_push": "ci_trigger",
-        "ci_trigger": "ci_monitor",
-        "ci_monitor": END,
-    }
-    return _next.get(node, "fail")

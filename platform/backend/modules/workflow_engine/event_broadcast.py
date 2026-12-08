@@ -30,6 +30,10 @@ class EventType(str, Enum):
     CLARIFY_ANSWER = "clarify_answer"
     CLARIFY_COMPLETE = "clarify_complete"
     HEARTBEAT = "heartbeat"
+    STAGE_STARTED = "stage_started"
+    STAGE_FINISHED = "stage_finished"
+    DIAGNOSTICS_FOUND = "diagnostics"
+    REPAIR_ATTEMPT = "repair_attempt"
 
 
 @dataclass
@@ -205,6 +209,55 @@ class EventBroadcastService:
                 event_type=EventType.CLARIFY_COMPLETE,
                 session_id=session_id,
                 data={"has_refined_spec": has_spec},
+            )
+        )
+
+    def broadcast_stage_started(self, session_id: str, stage: str, attempt: int = 1) -> int:
+        """Announce that a tofu stage run is starting."""
+        return self.broadcast(
+            WorkflowEvent(
+                event_type=EventType.STAGE_STARTED,
+                session_id=session_id,
+                data={"stage": stage, "attempt": attempt},
+            )
+        )
+
+    def broadcast_stage_finished(
+        self, session_id: str, stage: str, ok: bool, duration_ms: int, exit_code: Optional[int] = None
+    ) -> int:
+        """Report the structured outcome of a finished tofu stage run."""
+        return self.broadcast(
+            WorkflowEvent(
+                event_type=EventType.STAGE_FINISHED,
+                session_id=session_id,
+                data={
+                    "stage": stage,
+                    "ok": ok,
+                    "duration_ms": duration_ms,
+                    "exit_code": exit_code,
+                },
+            )
+        )
+
+    def broadcast_diagnostics(
+        self, session_id: str, stage: str, found: int, items: Optional[List[Dict[str, Any]]] = None
+    ) -> int:
+        """Publish parser-normalized diagnostics emitted by a stage."""
+        return self.broadcast(
+            WorkflowEvent(
+                event_type=EventType.DIAGNOSTICS_FOUND,
+                session_id=session_id,
+                data={"stage": stage, "found": found, "items": items or []},
+            )
+        )
+
+    def broadcast_repair_attempt(self, session_id: str, n: int, stage: str) -> int:
+        """Announce LLM self-repair number ``n`` targeting ``stage``."""
+        return self.broadcast(
+            WorkflowEvent(
+                event_type=EventType.REPAIR_ATTEMPT,
+                session_id=session_id,
+                data={"n": n, "stage": stage},
             )
         )
 
