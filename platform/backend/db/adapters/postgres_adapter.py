@@ -469,6 +469,11 @@ class PostgreSQLAdapter:
             Column("refined_spec", JSON),
             Column("plan", String),
             Column("error", String),
+            # VFY-3.2: simulation targeting (physical columns landed via migration 009;
+            # declared here so select()/insert()/update() can see them — read back by
+            # services.sim_profiles.resolve_policy, written via update_generation_job).
+            Column("sim_target", String, nullable=False, server_default="none", default="none"),
+            Column("sim_profile_id", String),
             Column("created_at", DateTime, default=datetime.utcnow),
             Column("completed_at", DateTime),
         )
@@ -1319,6 +1324,10 @@ class PostgreSQLAdapter:
                 "refined_spec",
                 "plan",
                 "error",
+                # VFY-3.2: simulation targeting is operator-settable per generation job
+                # (columns landed in migration 009); read back by services.sim_profiles.
+                "sim_target",
+                "sim_profile_id",
             )
         }
         logger.info(
@@ -1376,6 +1385,9 @@ class PostgreSQLAdapter:
                     else None,
                     "plan": row.plan if hasattr(row, "plan") else None,
                     "error": row.error if hasattr(row, "error") else None,
+                    # VFY-3.2: simulation targeting projected for sim_profiles.resolve_policy
+                    "sim_target": getattr(row, "sim_target", None) or "none",
+                    "sim_profile_id": getattr(row, "sim_profile_id", None),
                     "created_at": row.created_at,
                     "completed_at": row.completed_at,
                 }

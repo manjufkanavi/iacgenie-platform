@@ -78,6 +78,13 @@ def clean_cache():
     pp.clear_plan_cache()
 
 
+@pytest.fixture(autouse=True)
+def isolate_workspace(monkeypatch, tmp_path):
+    """VFY-3.2: the sim guard resolves (and creates) the session workspace dir;
+    never touch a real sandbox — redirect WORKSPACE_ROOT into tmp_path."""
+    monkeypatch.setenv("WORKSPACE_ROOT", str(tmp_path))
+
+
 def build_orch(runner):
     recorder = FakeRecorder()
     orch = WorkflowOrchestrator(
@@ -96,6 +103,23 @@ def patch_gate(monkeypatch, verdict):
         return verdict
 
     monkeypatch.setattr(ApprovalService, "check_apply_gate", _gate)
+
+
+def patch_sim_allow(monkeypatch):
+    """VFY-3.2: grant the sim guard (floci target + enabled + floci-native profile).
+
+    Plan-gate tests care about the VFY-2.2 gate only; without this the VFY-3.2
+    choke point would refuse every apply (default policy: target 'none', disabled).
+    ``floci-native`` skips the transform machinery so ``runner.calls`` stays exact.
+    """
+    from services import sim_profiles
+
+    async def _floci_native(session_id):
+        return sim_profiles.SimPolicy(
+            sim_target="floci", sim_profile_id="floci-native", sim_enabled=True
+        )
+
+    monkeypatch.setattr(sim_profiles, "resolve_policy", _floci_native)
 
 
 DENY = (False, "Plan approval required before apply. Review the plan and approve it.")
@@ -117,6 +141,7 @@ async def test_applying_node_blocked_without_approval(monkeypatch):
 
 async def test_applying_node_passes_with_approval(monkeypatch):
     patch_gate(monkeypatch, (True, ""))
+    patch_sim_allow(monkeypatch)  # VFY-3.2: sim guard must also grant apply
     runner = FakeOkRunner()
     orch, _ = build_orch(runner)
 
@@ -125,6 +150,29 @@ async def test_applying_node_passes_with_approval(monkeypatch):
 
     assert result["route_hint"] == "advance"
     assert runner.calls == [("sess-ok", "apply", 1)]
+
+
+async def test_applying_node_sim_guard_blocks_even_with_approved_plan(monkeypatch):
+    """VFY-3.2: plan approval alone no longer unlocks apply — the sim guard is
+    a SECOND fail-closed choke point (default policy: sim disabled, target none)."""
+    from services import sim_profiles
+
+    patch_gate(monkeypatch, (True, ""))
+
+    async def _disabled_defaults(session_id):
+        return sim_profiles.SimPolicy()  # target 'none', sim_enabled False
+
+    monkeypatch.setattr(sim_profiles, "resolve_policy", _disabled_defaults)
+    runner = FakeOkRunner()
+    orch, _ = build_orch(runner)
+
+    node = orch._make_stage_node("applying", ("apply",), True)
+    result = await node({"id": "sess-sim-blocked"})
+
+    assert result["route_hint"] == "human_review"
+    assert result["status"] == SessionState.HUMAN_REVIEW.value
+    assert "simulated apply blocked" in result["escalation_reason"]
+    assert runner.calls == []
 
 
 async def test_planning_node_survives_missing_show_support():

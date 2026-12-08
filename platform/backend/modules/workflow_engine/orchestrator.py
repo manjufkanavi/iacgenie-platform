@@ -886,6 +886,49 @@ class WorkflowOrchestrator:
                     logger.warning("plan gate check failed for session %s: %s", session_id, e)
                     return _escalate(f"plan gate check failed: {e}")   # FAIL CLOSED
 
+                # VFY-3.2 sim guard: refuse apply unless sim_target=floci + sim enabled;
+                # transform profile rewrites provider overrides and must pass validate.
+                # NOTE: this deliberately SUPERSEDES the VFY-2.2 assumption that plan
+                # approval alone unlocks apply — an apply now additionally requires the
+                # simulation target (docs/TOFU_VERIFY_LOOP_PLAN.md §6: "apply refuses
+                # unless sim_target=floci"), so legacy plan-gate expectations that an
+                # approved plan is sufficient no longer hold.
+                # DEVIATION: services.sim_profiles' sync filesystem helpers are wrapped in
+                # asyncio.to_thread, but `asyncio` is NOT imported at module scope in this
+                # file (it is imported locally elsewhere), hence the local import here.
+                try:
+                    import asyncio
+
+                    from services import sim_profiles
+
+                    ws_dir = _session_workspace_dir(session_id)
+                    analysis = await asyncio.to_thread(sim_profiles.analyze_stack, ws_dir)
+                    policy = await sim_profiles.resolve_policy(session_id)
+                    profile = sim_profiles.decide_profile(policy, analysis)
+                    refusal = sim_profiles.apply_guard(policy, profile)
+                    if refusal:
+                        logger.info("Applying node sim-guarded for session %s: %s",
+                                    session_id, refusal)
+                        return _escalate(f"simulated apply blocked: {refusal}")
+                    if profile.transform:
+                        report = await asyncio.to_thread(
+                            sim_profiles.transform_stack, ws_dir, policy.floci_endpoint
+                        )
+                        vres = await self._tofu_runner.run(session_id, "validate", attempt=1)
+                        if not (vres is not None and vres.ok):
+                            return _escalate(
+                                "transformed config failed tofu validate; apply refused")
+                        try:
+                            self._broadcast.broadcast_sim_update(session_id, {
+                                "profile": profile.id,
+                                "skipped": report.get("resources_skipped", []),
+                                "kept_count": len(report.get("resources_kept", []))})
+                        except Exception:
+                            pass
+                except Exception as e:
+                    logger.warning("sim guard failed for session %s: %s", session_id, e)
+                    return _escalate(f"sim guard failed: {e}")   # FAIL CLOSED
+
             for idx in range(start, len(seq)):
                 stage = seq[idx]
                 attempt_no = attempts.get(stage, 0) + 1

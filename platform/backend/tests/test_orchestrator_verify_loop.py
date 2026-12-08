@@ -56,6 +56,25 @@ def _allow_apply_gate(monkeypatch):
     monkeypatch.setattr(ApprovalService, "check_apply_gate", _always_ok)
 
 
+@pytest.fixture(autouse=True)
+def _allow_sim_guard(monkeypatch):
+    """VFY-3.2: these loops predate the sim guard, so let simulated apply through.
+
+    The guard matrix has its own suites (tests/test_sim_profiles.py,
+    tests/test_tofu_router_sim.py); here it would only divert every happy-path
+    walk into human_review. ``floci-native`` keeps the transform machinery out
+    of the walk so the assertions stay about the verify/repair loop.
+    """
+    from services import sim_profiles
+
+    async def _always_floci_native(session_id):
+        return sim_profiles.SimPolicy(
+            sim_target="floci", sim_profile_id="floci-native", sim_enabled=True
+        )
+
+    monkeypatch.setattr(sim_profiles, "resolve_policy", _always_floci_native)
+
+
 def ok_result(stage, attempt=1):
     return StageResult(stage=stage, attempt=attempt, exit_code=0, ok=True,
                        stdout_tail="", stderr_tail="", duration_ms=7,

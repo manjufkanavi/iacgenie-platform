@@ -6,6 +6,7 @@ GET  /api/tofu/{session_id}/status
 GET  /api/tofu/{session_id}/file/{file_path}
 GET  /api/tofu/{session_id}/snapshots/{snapshot_name}/files
 GET  /api/tofu/{session_id}/plan
+GET  /api/tofu/{session_id}/sim-report
 POST /api/tofu/{session_id}/plan/approve
 POST /api/tofu/{session_id}/plan/revoke
 
@@ -13,6 +14,14 @@ Human gate (VFY-2.2): ``apply`` — here and in the orchestrator's ``applying`` 
 REFUSED with HTTP 409 unless a ``plan_approvals`` row (migration 012) binds this session
 to the semantic sha256 of the plan that is currently on disk. A successful ``plan`` run
 additionally carries a ``plan`` descriptor (resource summary, sha256, MinIO keys).
+
+Simulated apply (VFY-3.2): ``apply`` is REFUSED with HTTP 409 unless
+``services.sim_profiles.apply_guard`` approves it (``IACGENIE_SIM_ENABLED=true`` plus
+``sim_target='floci'`` plus a profile that permits apply). Under the ``transform``
+profile the deterministic provider-overrides transformer runs first and its output must
+pass ``tofu validate`` before the apply is allowed to execute; the response then carries
+a ``sim`` descriptor and ``GET /{session_id}/sim-report`` exposes the skip report.
+Nothing is ever faked: resources Floci cannot emulate are commented out and reported.
 
 Contract: docs/TOFU_VERIFY_LOOP_PLAN.md §4.1 / §4.1.1 / §5.
 Execution is delegated exclusively to services.tofu_runner.TofuRunner
@@ -54,6 +63,7 @@ from middleware.rate_limiting import RateLimiter
 from db.db_provider import db_provider
 from human_loop.approval_service import ApprovalService
 from services import plan_pipeline
+from services import sim_profiles
 from services.tofu_runner import TofuRunner, VALID_COMMANDS
 from utils.workspace_security import check_edit_permissions, validate_path
 
@@ -887,6 +897,35 @@ async def revoke_plan(
     return {"session_id": session_id, "approved": False, "revoked": bool(revoked)}
 
 
+@router.get("/{session_id}/sim-report")
+async def get_sim_report(
+    session_id: str,
+    request: Request,
+    user: dict = Depends(verify_access_token),
+) -> Dict[str, Any]:
+    """VFY-3.2: surface the transform skip report + resolved sim policy.
+
+    Read-only and cheap: it never mutates the sandbox. ``report`` is ``None`` until the
+    transformer has actually run for this session (i.e. after a ``transform``-profile
+    apply), which is itself honest information for the UI. Declared here — after the
+    ``/plan`` GET group and before the ``POST /{session_id}/{stage}`` catch-all — so no
+    GET route can shadow it.
+    """
+    _check_session_id(session_id)
+    _enforce_rate_limit(request, status_limiter, "tofu_status")
+    await _authorize_session(session_id, user)
+    ws_dir = str(Path(get_runner().workspace_root) / session_id)
+    report = await asyncio.to_thread(sim_profiles.load_sim_report, ws_dir)
+    policy = await sim_profiles.resolve_policy(session_id)
+    return {
+        "session_id": session_id,
+        "sim_target": policy.sim_target,
+        "sim_enabled": policy.sim_enabled,
+        "sim_profile_id": policy.sim_profile_id,
+        "report": report,
+    }
+
+
 @router.post("/{session_id}/{stage}")
 async def run_tofu_stage(
     session_id: str,
@@ -933,12 +972,60 @@ async def run_tofu_stage(
         logger.warning("tofu snapshot capture blew up (non-fatal): %s", e)
         snapshot_name = None
     files_saved = _flush_files(session_id, payload.files if payload else None)
+
+    # VFY-3.2 simulated-apply choke point. Runs AFTER the flush (the transformer must
+    # see freshly uploaded files) and BEFORE any runner invocation, so a refused apply
+    # leaves the sandbox exactly as the caller left it.
+    sim_extra: Dict[str, Any] = {}
+    if stage == "apply":
+        ws_dir = str(Path(get_runner().workspace_root) / session_id)
+        analysis = await asyncio.to_thread(sim_profiles.analyze_stack, ws_dir)
+        policy = await sim_profiles.resolve_policy(session_id)
+        profile = sim_profiles.decide_profile(policy, analysis)
+        refusal = sim_profiles.apply_guard(policy, profile)
+        if refusal:
+            raise HTTPException(status_code=409, detail=refusal)
+        sim_extra = {"profile": profile.id, "sim_target": policy.sim_target}
+        if profile.transform:
+            report = await asyncio.to_thread(
+                sim_profiles.transform_stack, ws_dir, policy.floci_endpoint
+            )
+            # Honesty gate: the rewritten config must validate before we apply anything.
+            vres = await get_runner().run(
+                session_id, "validate", attempt=attempt_from_payload
+            )
+            if not vres.ok:
+                raise HTTPException(
+                    status_code=409,
+                    detail="transformed config failed tofu validate; apply refused: "
+                    + (vres.stderr_tail or "")[-400:],
+                )
+            sim_extra["skipped"] = len(report.get("resources_skipped", []))
+            sim_extra["kept"] = len(report.get("resources_kept", []))
+            # Best-effort event: never breaks the request.
+            try:
+                br = _get_broadcaster()
+                if br is not None:
+                    br.broadcast_sim_update(
+                        session_id,
+                        {
+                            "profile": profile.id,
+                            "skipped": report.get("resources_skipped", []),
+                            "kept_count": len(report.get("resources_kept", [])),
+                        },
+                    )
+            except Exception as e:
+                logger.warning("sim_update broadcast failed (non-fatal): %s", e)
+
     run_id = await asyncio.to_thread(_persist_run_start, session_id, stage, attempt_from_payload)
     try:
         result = await get_runner().run(session_id, stage, attempt=attempt_from_payload)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     body = result.to_dict()
+    if stage == "apply":
+        # Non-apply stages keep their historical schema untouched.
+        body["sim"] = sim_extra
     await asyncio.to_thread(_persist_run_finish, run_id, body)
     if stage == "plan" and body.get("ok"):
         await _plan_pipeline_hook(session_id, body, run_id, attempt_from_payload)

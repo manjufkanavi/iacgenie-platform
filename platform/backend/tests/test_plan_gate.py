@@ -186,6 +186,18 @@ def make_client(tmp_path, monkeypatch):
             tofu_mod, "plan_approval_service", ApprovalService(repository=approvals)
         )
 
+        # VFY-3.2: the sim guard would refuse every apply in these pre-VFY-3.2
+        # plan-gate tests (default policy: target 'none', disabled). Grant it
+        # explicitly; the guard matrix has its own suite (test_tofu_router_sim.py).
+        from services import sim_profiles
+
+        async def _sim_floci_native(session_id):
+            return sim_profiles.SimPolicy(
+                sim_target="floci", sim_profile_id="floci-native", sim_enabled=True
+            )
+
+        monkeypatch.setattr(sim_profiles, "resolve_policy", _sim_floci_native)
+
         app = FastAPI()
         app.include_router(tofu_mod.router)
         app.dependency_overrides[verify_access_token] = lambda: dict(user or DEFAULT_USER)
