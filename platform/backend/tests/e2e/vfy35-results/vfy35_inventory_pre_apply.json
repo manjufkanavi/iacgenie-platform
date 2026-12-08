@@ -1,0 +1,24 @@
+{
+  "endpoint": "http://iacgenie-floci:4566",
+  "counts": {
+    "s3_buckets": 1,
+    "dynamodb_tables": 1,
+    "sqs_queues": 1,
+    "sns_topics": 0,
+    "ssm_parameters": 0
+  },
+  "names": {
+    "s3_buckets": [
+      "iacgenie-vfy34ui-1796765253-assets"
+    ],
+    "dynamodb_tables": [
+      "iacgenie-vfy34ui-1796765253-locks"
+    ],
+    "sqs_queues": [
+      "iacgenie-vfy34ui-1796765253-events"
+    ],
+    "sns_topics": [],
+    "ssm_parameters": []
+  },
+  "error": null
+}

@@ -1,0 +1,18 @@
+{
+  "http": 200,
+  "response": {
+    "stage": "validate",
+    "attempt": 1,
+    "exit_code": 0,
+    "ok": true,
+    "stdout_tail": "{\n  \"format_version\": \"1.0\",\n  \"valid\": true,\n  \"error_count\": 0,\n  \"warning_count\": 0,\n  \"diagnostics\": []\n}\n",
+    "stderr_tail": "",
+    "duration_ms": 9327,
+    "diagnostics": [],
+    "artifacts": {},
+    "log_ref": "/workspace/sandboxes/_logs/d0084556-4112-4753-8387-ac3e116bda41/20261208-220824-validate-a1.log",
+    "session_id": "d0084556-4112-4753-8387-ac3e116bda41",
+    "files_saved": 0,
+    "snapshot": "20261208-220814-validate-a1-d633cf"
+  }
+}

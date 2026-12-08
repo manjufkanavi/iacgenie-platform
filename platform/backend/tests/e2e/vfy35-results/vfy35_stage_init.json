@@ -1,0 +1,18 @@
+{
+  "http": 200,
+  "response": {
+    "stage": "init",
+    "attempt": 1,
+    "exit_code": 0,
+    "ok": true,
+    "stdout_tail": "\nInitializing the backend...\n\nInitializing provider plugins...\n- Reusing previous version of hashicorp/aws from the dependency lock file\n- Using previously-installed hashicorp/aws v5.100.0\n\nOpenTofu has been successfully initialized!\n",
+    "stderr_tail": "",
+    "duration_ms": 957,
+    "diagnostics": [],
+    "artifacts": {},
+    "log_ref": "/workspace/sandboxes/_logs/d0084556-4112-4753-8387-ac3e116bda41/20261208-220808-init-a1.log",
+    "session_id": "d0084556-4112-4753-8387-ac3e116bda41",
+    "files_saved": 0,
+    "snapshot": "20261208-220807-init-a1-e61893"
+  }
+}

@@ -1,0 +1,42 @@
+{
+  "http": 200,
+  "response": {
+    "success": true,
+    "message": "Session approved \u2014 resuming workflow",
+    "data": {
+      "id": "d0084556-4112-4753-8387-ac3e116bda41",
+      "build_id": "d0084556-4112-4753-8387-ac3e116bda41",
+      "user_id": "d9a3f8e1-1111-4444-8888-000000000001",
+      "prompt": "Create a minimal OpenTofu configuration in a single main.tf for AWS with EXACTLY these resources and no others: (1) an aws_s3_bucket named \"app_audit_logs\" with versioning enabled via an aws_s3_bucket_versioning resource, (2) an aws_dynamodb_table named \"user_sessions\" with billing_mode = \"PAY_PER_REQUEST\" and a string hash key named \"user_id\", (3) an aws_sqs_queue named \"job_notifications\". Configure provider \"aws\" with region \"us-east-1\" and dummy test credentials (access_key/secret_key = \"test\"). Do NOT add any other resource types \u2014 no IAM, no Lambda, no VPC or networking, no CloudWatch. Keep it simple and standard; this stack is applied against a local AWS emulator.",
+      "status": "CODING",
+      "current_iteration": 0,
+      "max_iterations": 5,
+      "error_message": null,
+      "git_repo_url": null,
+      "git_branch": null,
+      "git_commit_sha": null,
+      "ci_provider": null,
+      "ci_run_id": null,
+      "deployment_status": null,
+      "version": 3,
+      "created_at": 1796766555.409245,
+      "updated_at": 1796766581.4843366,
+      "metadata": {
+        "provider": "aws",
+        "project_id": "18b4e3e4-8086-448c-9671-db4083902dec"
+      },
+      "state_history": [
+        {
+          "session_id": "d0084556-4112-4753-8387-ac3e116bda41",
+          "from_state": "HUMAN_REVIEW",
+          "to_state": "CODING",
+          "reason": "Approved: VFY-3.5 acceptance: LGTM (UI parity: workflowService.approvePhase)",
+          "timestamp": 1796766581.4843347,
+          "version": 3,
+          "metadata": {}
+        }
+      ]
+    },
+    "timestamp": "2026-12-08T21:49:41.586808"
+  }
+}

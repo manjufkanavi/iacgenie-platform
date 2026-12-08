@@ -1,0 +1,17 @@
+{
+  "http": 200,
+  "response": {
+    "session_id": "d0084556-4112-4753-8387-ac3e116bda41",
+    "approved": true,
+    "plan_sha256": "3358b62c85e08b3b2e138cb556c2d061fb2df7e728d24e23398e5f53e9f0e4e1",
+    "approval": {
+      "id": "7f187b4c-36d5-4a4c-920e-a87535f572c7",
+      "session_id": "d0084556-4112-4753-8387-ac3e116bda41",
+      "plan_sha256": "3358b62c85e08b3b2e138cb556c2d061fb2df7e728d24e23398e5f53e9f0e4e1",
+      "plan_run_id": "dd7d80e8-5fa2-4953-822e-0f15981e64e1",
+      "approved_by": "d9a3f8e1-1111-4444-8888-000000000001",
+      "comment": null,
+      "approved_at": "2026-12-08T22:14:17.377124Z"
+    }
+  }
+}

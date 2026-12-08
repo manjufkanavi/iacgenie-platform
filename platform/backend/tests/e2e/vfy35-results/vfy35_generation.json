@@ -1,0 +1,19 @@
+{
+  "final_state": null,
+  "states_seen": [
+    "CREATED",
+    "HUMAN_REVIEW",
+    "CODING",
+    "HUMAN_REVIEW"
+  ],
+  "job": [
+    {
+      "id": "d0084556-4112-4753-8387-ac3e116bda41",
+      "status": "HUMAN_REVIEW",
+      "error": "",
+      "code_len": 4
+    }
+  ],
+  "sandbox_listing": "total 28\ndrwxr-xr-x  3 appuser appgroup 4096 Dec  8 21:57 .\ndrwxrwxr-x 65 appuser appgroup 4096 Dec  8 21:49 ..\n-rw-r--r--  1 appuser appgroup  228 Dec  8 21:49 .iacgenie-tofu.json\ndrwxr-xr-x  3 appuser appgroup 4096 Dec  8 21:57 .terraform\n-rw-r--r--  1 appuser appgroup 1522 Dec  8 21:57 .terraform.lock.hcl\n-rw-r--r--  1 appuser appgroup 1001 Dec  8 21:49 main.tf\n-rw-r--r--  1 appuser appgroup 3734 Dec  8 21:57 tfplan\n",
+  "at": "2026-12-08T22:04:25Z"
+}

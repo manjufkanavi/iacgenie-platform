@@ -1,0 +1,15 @@
+MonacoWorkspacePanel.tsx:
+40:import SimulatedApplySection from './SimulatedApplySection';
+41:import { SimApplyConfirmModal } from './SimulatedApplySection';
+42:import SimulatedWatermarkBadge from './SimulatedWatermarkBadge';
+1180:            <SimulatedWatermarkBadge compact className="hidden sm:inline-flex" />
+1288:        <SimulatedApplySection
+1324:        applySimulatedBadge={<SimulatedWatermarkBadge compact />}
+1328:      <SimApplyConfirmModal
+
+TofuWorkflowStatusBar.tsx:
+36:  applySimulatedBadge?: React.ReactNode;
+50:  applySimulatedBadge,
+89:              stage.id === 'apply' && applySimulatedBadge
+179:                  {stage.id === 'apply' && applySimulatedBadge}
+

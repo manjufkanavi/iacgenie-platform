@@ -1,0 +1,9 @@
+grep -n -B1 -A2 tofu-workbench RetiredRouteRedirects.tsx:
+44-  // single surface for fmt/init/validate/plan/apply. Per
+45:  // GENERATOR_TOFU_FLOW_SPEC.md section 5 ("Retiring /tofu-workbench") the page component
+46-  // is deleted and the URL survives only as this redirect.
+47:  { from: '/tofu-workbench', to: '/generator' },
+48-];
+49-
+
+table_entry_present=True navigate_replace_wired=True

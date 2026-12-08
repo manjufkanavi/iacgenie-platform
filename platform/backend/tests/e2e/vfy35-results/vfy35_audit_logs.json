@@ -1,0 +1,58 @@
+[
+  {
+    "action": "tofu.apply",
+    "resource_type": "tofu_session",
+    "n": 2,
+    "first": "2026-12-08 22:11:47.122710",
+    "last": "2026-12-08 22:15:17.714217"
+  },
+  {
+    "action": "tofu.fmt",
+    "resource_type": "tofu_session",
+    "n": 1,
+    "first": "2026-12-08 22:08:00.628904",
+    "last": "2026-12-08 22:08:00.628904"
+  },
+  {
+    "action": "tofu.init",
+    "resource_type": "tofu_session",
+    "n": 1,
+    "first": "2026-12-08 22:08:08.294543",
+    "last": "2026-12-08 22:08:08.294543"
+  },
+  {
+    "action": "tofu.plan",
+    "resource_type": "tofu_session",
+    "n": 3,
+    "first": "2026-12-08 22:09:43.165971",
+    "last": "2026-12-08 22:14:16.208239"
+  },
+  {
+    "action": "tofu.plan_approve",
+    "resource_type": "tofu_session",
+    "n": 3,
+    "first": "2026-12-08 22:09:44.384869",
+    "last": "2026-12-08 22:14:17.379151"
+  },
+  {
+    "action": "tofu.sim_destroy",
+    "resource_type": "tofu_session",
+    "n": 1,
+    "first": "2026-12-08 22:16:05.974263",
+    "last": "2026-12-08 22:16:05.974263"
+  },
+  {
+    "action": "tofu.sim_policy",
+    "resource_type": "tofu_session",
+    "n": 2,
+    "first": "2026-12-08 22:07:45.599909",
+    "last": "2026-12-08 22:07:59.264618"
+  },
+  {
+    "action": "tofu.validate",
+    "resource_type": "tofu_session",
+    "n": 3,
+    "first": "2026-12-08 22:08:24.309038",
+    "last": "2026-12-08 22:09:10.787872"
+  }
+]

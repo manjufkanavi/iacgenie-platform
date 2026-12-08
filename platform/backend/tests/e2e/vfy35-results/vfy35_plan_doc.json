@@ -1,0 +1,173 @@
+{
+  "http": 200,
+  "sha256": "b1e0f65a3ff1af697db7002cf9d8b8646e153b20201e3c61bcf4f42beaaee64d",
+  "resource_summary": {
+    "add": 4,
+    "change": 0,
+    "destroy": 0,
+    "no_op": 0,
+    "read": 0,
+    "total": 4
+  },
+  "addresses": [
+    "aws_dynamodb_table.user_sessions",
+    "aws_s3_bucket.app_audit_logs",
+    "aws_s3_bucket_versioning.app_audit_logs",
+    "aws_sqs_queue.job_notifications"
+  ],
+  "response": {
+    "session_id": "d0084556-4112-4753-8387-ac3e116bda41",
+    "plan": {
+      "format_version": "1.2",
+      "terraform_version": "1.12.5",
+      "timestamp": "2026-12-08T22:14:03Z",
+      "planned_add": 4,
+      "planned_change": 0,
+      "planned_destroy": 0,
+      "resource_summary": {
+        "add": 4,
+        "change": 0,
+        "destroy": 0,
+        "no_op": 0,
+        "read": 0,
+        "total": 4
+      },
+      "resources": [
+        {
+          "address": "aws_dynamodb_table.user_sessions",
+          "type": "aws_dynamodb_table",
+          "name": "user_sessions",
+          "provider_name": "registry.opentofu.org/hashicorp/aws",
+          "mode": "managed",
+          "actions": [
+            "create"
+          ],
+          "category": "add",
+          "attributes": {
+            "added": [
+              "attribute",
+              "billing_mode",
+              "deletion_protection_enabled",
+              "global_secondary_index",
+              "hash_key",
+              "import_table",
+              "local_secondary_index",
+              "name",
+              "on_demand_throughput",
+              "range_key",
+              "replica",
+              "restore_date_time",
+              "restore_source_name",
+              "restore_source_table_arn",
+              "restore_to_latest_time",
+              "stream_enabled",
+              "table_class",
+              "tags",
+              "timeouts"
+            ],
+            "removed": [],
+            "updated": [],
+            "unchanged": 0
+          }
+        },
+        {
+          "address": "aws_s3_bucket.app_audit_logs",
+          "type": "aws_s3_bucket",
+          "name": "app_audit_logs",
+          "provider_name": "registry.opentofu.org/hashicorp/aws",
+          "mode": "managed",
+          "actions": [
+            "create"
+          ],
+          "category": "add",
+          "attributes": {
+            "added": [
+              "bucket",
+              "force_destroy",
+              "tags",
+              "timeouts"
+            ],
+            "removed": [],
+            "updated": [],
+            "unchanged": 0
+          }
+        },
+        {
+          "address": "aws_s3_bucket_versioning.app_audit_logs",
+          "type": "aws_s3_bucket_versioning",
+          "name": "app_audit_logs",
+          "provider_name": "registry.opentofu.org/hashicorp/aws",
+          "mode": "managed",
+          "actions": [
+            "create"
+          ],
+          "category": "add",
+          "attributes": {
+            "added": [
+              "expected_bucket_owner",
+              "mfa",
+              "versioning_configuration"
+            ],
+            "removed": [],
+            "updated": [],
+            "unchanged": 0
+          }
+        },
+        {
+          "address": "aws_sqs_queue.job_notifications",
+          "type": "aws_sqs_queue",
+          "name": "job_notifications",
+          "provider_name": "registry.opentofu.org/hashicorp/aws",
+          "mode": "managed",
+          "actions": [
+            "create"
+          ],
+          "category": "add",
+          "attributes": {
+            "added": [
+              "content_based_deduplication",
+              "delay_seconds",
+              "fifo_queue",
+              "kms_master_key_id",
+              "max_message_size",
+              "message_retention_seconds",
+              "name",
+              "receive_wait_time_seconds",
+              "tags",
+              "timeouts",
+              "visibility_timeout_seconds"
+            ],
+            "removed": [],
+            "updated": [],
+            "unchanged": 0
+          }
+        }
+      ],
+      "resources_truncated": false,
+      "output_changes": 0
+    },
+    "resource_summary": {
+      "add": 4,
+      "change": 0,
+      "destroy": 0,
+      "no_op": 0,
+      "read": 0,
+      "total": 4
+    },
+    "plan_sha256": "3358b62c85e08b3b2e138cb556c2d061fb2df7e728d24e23398e5f53e9f0e4e1",
+    "approved": false,
+    "approval": {
+      "id": "7f187b4c-36d5-4a4c-920e-a87535f572c7",
+      "session_id": "d0084556-4112-4753-8387-ac3e116bda41",
+      "plan_sha256": "b1e0f65a3ff1af697db7002cf9d8b8646e153b20201e3c61bcf4f42beaaee64d",
+      "plan_run_id": "a513a882-8769-45f0-8d6f-733d6eb56048",
+      "approved_by": "d9a3f8e1-1111-4444-8888-000000000001",
+      "comment": null,
+      "approved_at": "2026-12-08T22:10:31.646067Z"
+    },
+    "artifacts": {
+      "plan_minio_key": "artifacts/sessions/d0084556-4112-4753-8387-ac3e116bda41/iter_1/plan-20261208-221416-7008a2.json",
+      "tfplan_minio_key": "artifacts/sessions/d0084556-4112-4753-8387-ac3e116bda41/iter_1/tfplan-20261208-221416-2b1d81.bin"
+    }
+  }
+}

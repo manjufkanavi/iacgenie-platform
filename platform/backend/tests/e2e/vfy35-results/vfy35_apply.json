@@ -1,0 +1,91 @@
+{
+  "http": 200,
+  "response": {
+    "stage": "apply",
+    "attempt": 1,
+    "exit_code": 0,
+    "ok": true,
+    "stdout_tail": "aws_sqs_queue.job_notifications: Creating...\naws_dynamodb_table.user_sessions: Creating...\naws_s3_bucket.app_audit_logs: Creating...\naws_dynamodb_table.user_sessions: Creation complete after 0s [id=user_sessions]\naws_s3_bucket.app_audit_logs: Creation complete after 0s [id=app_audit_logs]\naws_s3_bucket_versioning.app_audit_logs: Creating...\naws_s3_bucket_versioning.app_audit_logs: Creation complete after 2s [id=app_audit_logs]\naws_sqs_queue.job_notifications: Still creating... [10s elapsed]\naws_sqs_queue.job_notifications: Still creating... [20s elapsed]\naws_sqs_queue.job_notifications: Creation complete after 25s [id=http://localhost:4566/000000000000/job_notifications]\n\nApply complete! Resources: 4 added, 0 changed, 0 destroyed.\n",
+    "stderr_tail": "",
+    "duration_ms": 33389,
+    "diagnostics": [],
+    "artifacts": {
+      "added": 4,
+      "changed": 0,
+      "destroyed": 0,
+      "summary": "Apply complete! Resources: 4 added, 0 changed, 0 destroyed"
+    },
+    "log_ref": "/workspace/sandboxes/_logs/d0084556-4112-4753-8387-ac3e116bda41/20261208-221517-apply-a1.log",
+    "sim": {
+      "profile": "transform",
+      "sim_target": "floci",
+      "endpoint": "http://iacgenie-floci:4566",
+      "skipped": 0,
+      "kept": 4,
+      "lifecycle": {
+        "schema_version": 1,
+        "session_id": "d0084556-4112-4753-8387-ac3e116bda41",
+        "status": "retained",
+        "applied_at": "2026-12-08T22:15:17.471245+00:00",
+        "retention_hours": 4.0,
+        "destroy_due_at": "2026-12-09T02:15:17.471245+00:00",
+        "verify": {
+          "schema_version": 1,
+          "checked_at": "2026-12-08T22:15:17.702663+00:00",
+          "endpoint": "http://iacgenie-floci:4566",
+          "items": [
+            {
+              "resource": "aws_dynamodb_table.user_sessions",
+              "expected": "user_sessions",
+              "found": true
+            },
+            {
+              "resource": "aws_s3_bucket.app_audit_logs",
+              "expected": "app_audit_logs",
+              "found": true
+            },
+            {
+              "resource": "aws_s3_bucket_versioning.app_audit_logs",
+              "expected": "",
+              "found": null,
+              "note": "derived configuration resource (no independent identity)"
+            },
+            {
+              "resource": "aws_sqs_queue.job_notifications",
+              "expected": "job_notifications",
+              "found": true
+            }
+          ],
+          "total": 4,
+          "found_count": 3,
+          "missing_count": 0,
+          "all_found": true
+        },
+        "artifacts": [
+          {
+            "kind": "state",
+            "minio_key": "artifacts/sessions/d0084556-4112-4753-8387-ac3e116bda41/iter_1/sim-state-20261208-221517-82bbac.json",
+            "size": 6866,
+            "sha256": "8ad11a6985fb4e27f8bc23f43bf77bd0235284d329fd77ef3f6529d13f0073b7"
+          },
+          {
+            "kind": "log",
+            "minio_key": "artifacts/sessions/d0084556-4112-4753-8387-ac3e116bda41/iter_1/sim-apply-log-20261208-221517-82bbac.txt",
+            "size": 741,
+            "sha256": "f0a378c57d66f5ad4deb3791991ec88f4a88430b6b81b4b6ef429b4afe19b90b"
+          },
+          {
+            "kind": "log",
+            "minio_key": "artifacts/sessions/d0084556-4112-4753-8387-ac3e116bda41/iter_1/sim-verify-20261208-221517-82bbac.json",
+            "size": 771,
+            "sha256": "a7212a01425cba621965b4839495b84e2cc57999db71d09c7a0414c98cb7ab0e"
+          }
+        ],
+        "destroy": null
+      }
+    },
+    "session_id": "d0084556-4112-4753-8387-ac3e116bda41",
+    "files_saved": 0,
+    "snapshot": "20261208-221435-apply-a1-6204d8"
+  }
+}

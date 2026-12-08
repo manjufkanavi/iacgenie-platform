@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "generated_by": "vfy-3.2-transform",
+  "endpoint": "http://iacgenie-floci:4566",
+  "created_at_utc": "2026-12-08T22:14:35Z",
+  "resources_total": 4,
+  "resources_kept": [
+    {
+      "type": "aws_dynamodb_table",
+      "name": "user_sessions",
+      "file": "main.tf"
+    },
+    {
+      "type": "aws_s3_bucket",
+      "name": "app_audit_logs",
+      "file": "main.tf"
+    },
+    {
+      "type": "aws_s3_bucket_versioning",
+      "name": "app_audit_logs",
+      "file": "main.tf"
+    },
+    {
+      "type": "aws_sqs_queue",
+      "name": "job_notifications",
+      "file": "main.tf"
+    }
+  ],
+  "resources_skipped": [],
+  "provider_blocks_rewritten": 0,
+  "warnings": []
+}

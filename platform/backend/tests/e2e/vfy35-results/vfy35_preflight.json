@@ -1,0 +1,44 @@
+{
+  "at": "2026-12-08T21:49:11Z",
+  "containers": {
+    "iacgenie_celery_worker": "Up 11 minutes (healthy)",
+    "iacgenie_backend": "Up 11 minutes (healthy)",
+    "iacgenie_frontend": "Up 13 minutes (healthy)",
+    "iacgenie_floci": "Up 2 hours (healthy)",
+    "iacgenie_openbao": "Up 3 hours (unhealthy)",
+    "iacgenie_tofu_runner": "Up 6 hours (healthy)",
+    "iacgenie_pgbouncer": "Up 7 hours (healthy)",
+    "iacgenie_keycloak": "Up 7 hours (healthy)",
+    "iacgenie_postgres": "Up 7 hours (healthy)",
+    "iacgenie_redis": "Up 7 hours (healthy)",
+    "iacgenie_minio": "Up 7 hours (healthy)",
+    "iacgenie_gitea": "Up 7 hours (healthy)"
+  },
+  "frontend_http": 200,
+  "inner_probes": {
+    "floci": 200,
+    "relay": 200
+  },
+  "helpers_injected": {
+    "vfy35_sql.py": true,
+    "vfy_event_collector.py": true,
+    "vfy_driver_walk.py": true
+  },
+  "project": [
+    {
+      "id": "18b4e3e4-8086-448c-9671-db4083902dec",
+      "name": "Demo Infrastructure Project"
+    }
+  ],
+  "model_config": [
+    {
+      "id": "a821573a-4040-4c4a-b911-229ee08c8e94",
+      "provider": "custom",
+      "model_name": "unsloth/Qwen4-35B-A3B-MLX-4bit"
+    }
+  ],
+  "project_id": "18b4e3e4-8086-448c-9671-db4083902dec",
+  "model_config_id": "a821573a-4040-4c4a-b911-229ee08c8e94",
+  "model_name": "unsloth/Qwen4-35B-A3B-MLX-4bit",
+  "collector_launch_rc": 0
+}

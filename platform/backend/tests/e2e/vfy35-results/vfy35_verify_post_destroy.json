@@ -1,0 +1,14 @@
+{
+  "http": 200,
+  "response": {
+    "session_id": "d0084556-4112-4753-8387-ac3e116bda41",
+    "schema_version": 1,
+    "checked_at": "2026-12-08T22:16:07.147593+00:00",
+    "endpoint": "http://iacgenie-floci:4566",
+    "items": [],
+    "total": 0,
+    "found_count": 0,
+    "missing_count": 0,
+    "all_found": true
+  }
+}

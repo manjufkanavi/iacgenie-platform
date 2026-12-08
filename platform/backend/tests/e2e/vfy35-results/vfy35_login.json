@@ -1,0 +1,20 @@
+{
+  "http": 200,
+  "response": {
+    "success": true,
+    "message": "Login successful",
+    "data": {
+      "token": "<REDACTED-JWT len=368>",
+      "refreshToken": "0Pjai26n-QD6KZRTilBPReXXreSfbv6u1VsgWeg41tjk-NFEq4KtcskPR0Ee7YAanrd0M0GgJCPI1iCgiUdG-g",
+      "expiresIn": 3600,
+      "user": {
+        "uid": "d9a3f8e1-1111-4444-8888-000000000001",
+        "email": "alice@example.com",
+        "displayName": "Alice Admin",
+        "emailVerified": true,
+        "role": "admin"
+      }
+    },
+    "timestamp": "2026-12-08T21:49:15.293711"
+  }
+}

@@ -1,0 +1,49 @@
+{
+  "runs": [
+    {
+      "stage": "plan",
+      "attempt": 1,
+      "status": "success",
+      "exit_code": 0
+    },
+    {
+      "stage": "fmt",
+      "attempt": 1,
+      "status": "success",
+      "exit_code": 0
+    },
+    {
+      "stage": "init",
+      "attempt": 1,
+      "status": "success",
+      "exit_code": 0
+    },
+    {
+      "stage": "validate",
+      "attempt": 1,
+      "status": "success",
+      "exit_code": 0
+    },
+    {
+      "stage": "validate",
+      "attempt": 1,
+      "status": "failed",
+      "exit_code": 1
+    },
+    {
+      "stage": "validate",
+      "attempt": 2,
+      "status": "success",
+      "exit_code": 0
+    }
+  ],
+  "validate_attempts": [
+    1,
+    2
+  ],
+  "audits": [
+    {
+      "n": 7
+    }
+  ]
+}

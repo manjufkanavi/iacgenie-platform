@@ -1,0 +1,35 @@
+{
+  "http": 200,
+  "response": {
+    "stage": "validate",
+    "attempt": 1,
+    "exit_code": 1,
+    "ok": false,
+    "stdout_tail": "{\n  \"format_version\": \"1.0\",\n  \"valid\": false,\n  \"error_count\": 2,\n  \"warning_count\": 0,\n  \"diagnostics\": [\n    {\n      \"severity\": \"error\",\n      \"summary\": \"Invalid multi-line string\",\n      \"detail\": \"Quoted strings may not be split over multiple lines. To produce a multi-line string, either use the \\\\n escape to represent a newline character or use the \\\"heredoc\\\" multi-line template syntax.\",\n      \"range\": {\n        \"filename\": \"main.tf\",\n        \"start\": {\n          \"line\": 56,\n          \"column\": 38,\n          \"byte\": 1149\n        },\n        \"end\": {\n          \"line\": 57,\n          \"column\": 1,\n          \"byte\": 1150\n        }\n      },\n      \"snippet\": {\n        \"context\": \"resource \\\"aws_sqs_queue\\\" \\\"vfy35_repair_bait\\\"\",\n        \"code\": \"  name = \\\"this-string-is-never-closed\",\n        \"start_line\": 56,\n        \"highlight_start_offset\": 37,\n        \"highlight_end_offset\": 37,\n        \"values\": []\n      }\n    },\n    {\n      \"severity\": \"error\",\n      \"summary\": \"Unterminated template string\",\n      \"detail\": \"No closing marker was found for the string.\",\n      \"range\": {\n        \"filename\": \"main.tf\",\n        \"start\": {\n          \"line\": 56,\n          \"column\": 38,\n          \"byte\": 1149\n        },\n        \"end\": {\n          \"line\": 57,\n          \"column\": 1,\n          \"byte\": 1150\n        }\n      },\n      \"snippet\": {\n        \"context\": \"resource \\\"aws_sqs_queue\\\" \\\"vfy35_repair_bait\\\"\",\n        \"code\": \"  name = \\\"this-string-is-never-closed\",\n        \"start_line\": 56,\n        \"highlight_start_offset\": 37,\n        \"highlight_end_offset\": 37,\n        \"values\": []\n      }\n    }\n  ]\n}\n",
+    "stderr_tail": "",
+    "duration_ms": 25,
+    "diagnostics": [
+      {
+        "severity": "error",
+        "message": "Invalid multi-line string",
+        "file": "main.tf",
+        "line": 56,
+        "column": 38,
+        "snippet": "  name = \"this-string-is-never-closed"
+      },
+      {
+        "severity": "error",
+        "message": "Unterminated template string",
+        "file": "main.tf",
+        "line": 56,
+        "column": 38,
+        "snippet": "  name = \"this-string-is-never-closed"
+      }
+    ],
+    "artifacts": {},
+    "log_ref": "/workspace/sandboxes/_logs/d0084556-4112-4753-8387-ac3e116bda41/20261208-220834-validate-a1.log",
+    "session_id": "d0084556-4112-4753-8387-ac3e116bda41",
+    "files_saved": 1,
+    "snapshot": "20261208-220834-validate-a1-eb93aa"
+  }
+}

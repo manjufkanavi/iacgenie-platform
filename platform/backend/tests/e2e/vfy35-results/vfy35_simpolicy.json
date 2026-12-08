@@ -1,0 +1,25 @@
+{
+  "http": 200,
+  "response": {
+    "session_id": "d0084556-4112-4753-8387-ac3e116bda41",
+    "updated": {
+      "sim_target": "floci",
+      "sim_profile_id": "transform"
+    },
+    "policy": {
+      "sim_target": "floci",
+      "sim_enabled": true,
+      "sim_profile_id": "transform",
+      "floci_endpoint": "http://iacgenie-floci:4566"
+    }
+  },
+  "report_http": 200,
+  "report": {
+    "session_id": "d0084556-4112-4753-8387-ac3e116bda41",
+    "sim_target": "floci",
+    "sim_enabled": true,
+    "sim_profile_id": "transform",
+    "report": null
+  },
+  "at": "2026-12-08T22:08:00Z"
+}

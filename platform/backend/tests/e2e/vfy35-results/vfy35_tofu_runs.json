@@ -1,0 +1,110 @@
+[
+  {
+    "id": "1319d418-7608-4744-8c3a-36702f220ef7",
+    "stage": "plan",
+    "attempt": 1,
+    "status": "success",
+    "exit_code": 0,
+    "duration_ms": null,
+    "created_at": "2026-12-08 21:57:37.119220+00:00"
+  },
+  {
+    "id": "43a190ae-9b1b-46a6-acd8-4d8ff32e4a9a",
+    "stage": "fmt",
+    "attempt": 1,
+    "status": "success",
+    "exit_code": 0,
+    "duration_ms": 24,
+    "created_at": "2026-12-08 22:08:00.597134+00:00"
+  },
+  {
+    "id": "56a7ca30-8453-4da5-8b9f-d63976f70d61",
+    "stage": "init",
+    "attempt": 1,
+    "status": "success",
+    "exit_code": 0,
+    "duration_ms": 957,
+    "created_at": "2026-12-08 22:08:07.331869+00:00"
+  },
+  {
+    "id": "f5db9a61-aa13-426d-afca-ae103d1462cf",
+    "stage": "validate",
+    "attempt": 1,
+    "status": "success",
+    "exit_code": 0,
+    "duration_ms": 9327,
+    "created_at": "2026-12-08 22:08:14.962806+00:00"
+  },
+  {
+    "id": "8328c363-b9b2-45e7-a5a5-000efdb8597b",
+    "stage": "validate",
+    "attempt": 1,
+    "status": "failed",
+    "exit_code": 1,
+    "duration_ms": 25,
+    "created_at": "2026-12-08 22:08:34.965056+00:00"
+  },
+  {
+    "id": "10cfd252-b703-4543-8db5-fc0bed0d3ff4",
+    "stage": "validate",
+    "attempt": 2,
+    "status": "success",
+    "exit_code": 0,
+    "duration_ms": 9891,
+    "created_at": "2026-12-08 22:09:00.889459+00:00"
+  },
+  {
+    "id": "743d6d9b-77d0-4273-9a9e-4bcedddd6f44",
+    "stage": "plan",
+    "attempt": 1,
+    "status": "success",
+    "exit_code": 0,
+    "duration_ms": 17617,
+    "created_at": "2026-12-08 22:09:22.662646+00:00"
+  },
+  {
+    "id": "a513a882-8769-45f0-8d6f-733d6eb56048",
+    "stage": "plan",
+    "attempt": 1,
+    "status": "success",
+    "exit_code": 0,
+    "duration_ms": 16597,
+    "created_at": "2026-12-08 22:10:11.300431+00:00"
+  },
+  {
+    "id": "77014089-8118-400d-90ac-7df902cb1340",
+    "stage": "apply",
+    "attempt": 1,
+    "status": "failed",
+    "exit_code": 1,
+    "duration_ms": 55534,
+    "created_at": "2026-12-08 22:10:51.583411+00:00"
+  },
+  {
+    "id": "dd7d80e8-5fa2-4953-822e-0f15981e64e1",
+    "stage": "plan",
+    "attempt": 1,
+    "status": "success",
+    "exit_code": 0,
+    "duration_ms": 21362,
+    "created_at": "2026-12-08 22:13:52.032398+00:00"
+  },
+  {
+    "id": "c9f8b29a-75a4-4b67-8d2b-98017bc26b48",
+    "stage": "apply",
+    "attempt": 1,
+    "status": "success",
+    "exit_code": 0,
+    "duration_ms": 33389,
+    "created_at": "2026-12-08 22:14:44.079075+00:00"
+  },
+  {
+    "id": "9f02330d-9fbd-4716-8bec-c780aad1921d",
+    "stage": "destroy",
+    "attempt": 1,
+    "status": "success",
+    "exit_code": 0,
+    "duration_ms": 28577,
+    "created_at": "2026-12-08 22:16:05.930927+00:00"
+  }
+]

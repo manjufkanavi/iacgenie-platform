@@ -1,0 +1,36 @@
+{
+  "http": 200,
+  "response": {
+    "session_id": "d0084556-4112-4753-8387-ac3e116bda41",
+    "schema_version": 1,
+    "checked_at": "2026-12-08T22:15:33.928196+00:00",
+    "endpoint": "http://iacgenie-floci:4566",
+    "items": [
+      {
+        "resource": "aws_dynamodb_table.user_sessions",
+        "expected": "user_sessions",
+        "found": true
+      },
+      {
+        "resource": "aws_s3_bucket.app_audit_logs",
+        "expected": "app_audit_logs",
+        "found": true
+      },
+      {
+        "resource": "aws_s3_bucket_versioning.app_audit_logs",
+        "expected": "",
+        "found": null,
+        "note": "derived configuration resource (no independent identity)"
+      },
+      {
+        "resource": "aws_sqs_queue.job_notifications",
+        "expected": "job_notifications",
+        "found": true
+      }
+    ],
+    "total": 4,
+    "found_count": 3,
+    "missing_count": 0,
+    "all_found": true
+  }
+}
