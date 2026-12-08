@@ -94,6 +94,65 @@ Two execution modes, one engine (core architectural rule — behaviour must neve
 `validate` parses `tofu validate -json`; `plan` parses `tofu show -json tfplan`; `apply` returns
 resource list + timings.
 
+#### 4.1.1 REST endpoint contract (landed in VFY-0.4)
+
+| Method | Route | Purpose | Quota |
+|--------|-------|---------|-------|
+| POST | `/api/tofu/{session_id}/{fmt\|init\|validate\|plan\|apply\|destroy}` | Execute one OpenTofu stage inside `$WORKSPACE_ROOT/{session_id}` | 10 stage calls/min/user |
+| GET | `/api/tofu/{session_id}/status` | Sandbox inventory + last stage result (read-only) | 60 status reads/min/user |
+
+Auth: `Authorization: Bearer <jwt>` on both routes — anything else is a 401 raised by
+`verify_access_token` before the handler body runs.
+
+**Request body** (everything optional, <=5 MB, <=500 files):
+
+```json
+{"files": [{"path": "rel/path.tf", "content": "..."}], "attempt": 1}
+```
+
+Flush-save semantics: `files` are written into `$WORKSPACE_ROOT/{session_id}`
+(traversal-guarded, nested directories created) **before** the stage executes, so a
+caller can push a whole configuration in a single round trip. `attempt` is echoed into
+the response and into the audit row (bounded 1-10).
+
+**Response**: exactly the §4.1 `StageResult` schema plus two additive keys —
+`"session_id"` and `"files_saved"` (number of flushed files). HTTP **200 whenever the
+stage actually executed**; failures travel *in the body* (`ok=false`, `exit_code!=0`,
+populated `diagnostics[]`) and never masquerade as success. Transport-level problems:
+
+- `400` — invalid `session_id`, unknown stage, or a traversing file path
+- `401` — unauthenticated
+- `403` — not authorized for this session
+- `413` — payload over 5 MB or more than 500 files
+- `429` — rate limited (carries a `Retry-After` header)
+
+Identifier validation deliberately runs **before** quota accounting so hostile ids can
+never burn somebody else's rate-limit budget.
+
+**Authorization model.** `<root>/<session_id>/.iacgenie-tofu.json` (written by
+`scripts/seed_demo_workspace.py`) grants access directly to its `user_id`, or to the
+holder of its `project_id` via `check_edit_permissions`. Absent meta falls back to
+`check_edit_permissions(session_id, user)` (the session id is treated as a
+project/workspace id). `check_edit_permissions` was lifted out of `routers/code.py`
+into `utils/workspace_security.py` and **fixed**: `get_project` is already
+owner-scoped (`WHERE id=:pid AND user_id=:uid`) and returns snake_case rows, so the old
+`ownerId` comparison made the check permanently false on postgres.
+
+**Audit.** Every stage invocation writes, best effort, an `audit_logs` row:
+`action="tofu.<stage>"`, `resource_type="tofu_session"`, `resource_id=<session_id>`,
+`details={stage, attempt, exit_code, ok, duration_ms, files_saved}` — wrapped in a 2 s
+timeout and swallowed on failure (auditing never breaks the API call).
+
+**Legacy note.** `/api/code/format` and `/api/code/validate` stay for the current
+frontend but are now thin `TofuRunner` ad-hoc wrappers (ephemeral
+`adhoc-<first 16 hex of sha256(content)>` workspace holding `main.tf`, removed after
+every request). `/api/code/validate` no longer returns `success` when the underlying
+tool errored — it maps runner diagnostics onto the Monaco marker shape and synthesizes
+one error marker from `stderr` when the tool complains without structured diagnostics.
+The docker-based `/api/code/lsp` websocket was removed (no docker socket in the backend
+image, no callers); tflint is likewise absent until VFY-1.x reintroduces it behind the
+runner sidecar. Frontend migration onto `/api/tofu/*` lands in VFY-1.3.
+
 ### 4.2 WS event taxonomy (Redis → `/api/workflow/{id}/ws`)
 
 `stage_started`, `stage_finished(stage, ok, duration)`, `diagnostics(found)`,

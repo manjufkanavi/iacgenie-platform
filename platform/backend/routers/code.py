@@ -1,22 +1,38 @@
+"""Editor-facing code workspace endpoints (legacy Monaco surface).
+
+VFY-0.4 notes:
+    * Formatting/validation are executed through ``services.tofu_runner``
+      (argv only, no shell, no container orchestration).
+    * The shared security helpers live in ``utils.workspace_security`` and are
+      re-imported here purely for backward compatibility.
+    * ``/format`` and ``/validate`` keep their historical response shapes
+      because ``platform/frontend/ui/MonacoWorkspacePanel.tsx`` still consumes
+      them; the modern contract is ``/api/tofu/*`` (see routers/tofu.py and
+      docs/TOFU_VERIFY_LOOP_PLAN.md §4.1.1).
+"""
+
 from fastapi import (
     APIRouter,
     HTTPException,
     Depends,
     Request,
-    WebSocket,
-    WebSocketDisconnect,
 )
 import logging
-import asyncio
+import hashlib
 import os
-import json
+import shutil
 import time
-from typing import Dict, Any
-import docker
+from functools import lru_cache
+from pathlib import Path
+from typing import Any, Dict, Tuple
 
 from middleware.auth_middleware import verify_access_token
-from db.db_provider import db_provider
 from middleware.rate_limiting import RateLimiter
+from services.tofu_runner import StageResult, TofuRunner
+from utils.workspace_security import (  # noqa: F401  (re-exported for backward compat)
+    check_edit_permissions,
+    validate_path,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -24,51 +40,57 @@ router = APIRouter(prefix="/api/code", tags=["Code Workspace"])
 
 rate_limiter = RateLimiter(default_limit=10, default_window=60)
 
-
-async def check_edit_permissions(workspace_id: str, user: dict) -> bool:
-    """RBAC Enforcement: Checks if user has explicit edit permissions for the workspace."""
-    try:
-        db = db_provider.adapter
-        if not db:
-            return False
-
-        project = await db.get_project(user["uid"], workspace_id)
-        if not project:
-            return False
-
-        if project.get("ownerId") == user["uid"]:
-            return True
-
-        if hasattr(db, "get_project_team_members"):
-            team_members = await db.get_project_team_members(workspace_id)
-            for member in team_members:
-                if member.get("userId") == user["uid"]:
-                    role = member.get("role")
-                    if role in ["admin", "editor", "owner"]:
-                        return True
-        return False
-    except Exception as e:
-        logger.error(f"Error checking permissions: {e}")
-        return False
-
-
-# Security: Path Traversal Protection
-def validate_path(path: str) -> str:
-    """Implement strict input sanitization to prevent path traversal."""
-    normalized_path = os.path.normpath(path)
-    if (
-        normalized_path.startswith("..")
-        or "/../" in normalized_path
-        or normalized_path.startswith("/")
-    ):
-        raise HTTPException(
-            status_code=400, detail="Invalid path: Path traversal detected"
-        )
-    return normalized_path
-
-
 # State locking using ETags (Optimistic Locking)
 FILE_VERSIONS: Dict[str, str] = {}
+
+#: Prefix used for throw-away single file workspaces served by /format,/validate.
+ADHOC_PREFIX = "adhoc-"
+
+#: Legacy Monaco marker severities (monaco-marker-data protocol).
+SEVERITY_LEGACY = {"error": 8, "warning": 4, "notice": 4}
+
+
+@lru_cache(maxsize=1)
+def get_tofu_runner() -> TofuRunner:
+    """Process wide runner (reads WORKSPACE_ROOT / TOFU_BIN from the environment)."""
+    return TofuRunner()
+
+
+def _adhoc_session_id(content: str) -> str:
+    """Deterministic, allow-list-safe session id derived from the payload."""
+    digest = hashlib.sha256(content.encode("utf-8")).hexdigest()[:16]
+    return f"{ADHOC_PREFIX}{digest}"
+
+
+async def _run_single_file(content: str, command: str) -> Tuple[StageResult, Any]:
+    """Write ``content`` to main.tf in an ad-hoc workspace and run ``command``.
+
+    Returns ``(StageResult, formatted_or_none)`` where ``formatted_or_none`` is
+    the post-run content of ``main.tf`` (captured *before* cleanup) when
+    ``command == "fmt"``, otherwise ``None``. Cleanup is unconditional: the
+    ephemeral workspace is removed in the ``finally`` block below, while the
+    runner's own logs survive under ``<root>/_logs/<sid>``.
+    """
+    runner = get_tofu_runner()
+    sid = _adhoc_session_id(content)
+    ws = Path(runner.workspace_root) / sid
+    ws.mkdir(parents=True, exist_ok=True)
+    (ws / "main.tf").write_text(content, encoding="utf-8")
+    try:
+        result = await runner.run(sid, command)
+        formatted = None
+        if command == "fmt":
+            main_tf = ws / "main.tf"
+            if main_tf.is_file():
+                try:
+                    formatted = main_tf.read_text(encoding="utf-8")
+                except OSError as exc:  # pragma: no cover - defensive
+                    logger.warning("could not read formatted file: %s", exc)
+                    formatted = None
+        return result, formatted
+    finally:
+        # Best effort hygiene: the ad-hoc sandbox never outlives one request.
+        shutil.rmtree(ws, ignore_errors=True)
 
 
 @router.post("/save")
@@ -138,7 +160,7 @@ async def format_code(
     request: Request,
     user: dict = Depends(verify_access_token),
 ) -> Dict[str, Any]:
-    """Format code using tofu fmt within a sandboxed environment"""
+    """Format HCL through ``tofu fmt`` (legacy response shape preserved)."""
     content_length = request.headers.get("Content-Length")
     if content_length and int(content_length) > 2 * 1024 * 1024:
         raise HTTPException(status_code=413, detail="Payload too large")
@@ -149,39 +171,28 @@ async def format_code(
         raise HTTPException(status_code=400, detail="Invalid JSON payload")
 
     code = body.get("content", "")
+    if not str(code).strip():
+        return {"status": "error", "message": "Empty content"}
 
-    # 6. Command Sandboxing: Run isolated via standard out/in instead of unsafe shell
-    # Dispatched to an ephemeral docker container
+    # Command sandboxing: the argv-only TofuRunner spawns tofu directly inside a
+    # dedicated per-payload workspace (no shell, no container orchestration).
     try:
-
-        def run_format() -> tuple[str, str, int]:
-            client = docker.from_env()  # type: ignore
-            container = client.containers.create(
-                "hashicorp/terraform:latest",
-                command=["fmt", "-"],
-                stdin_open=True,
-                detach=True,
-            )
-            container.start()
-            skt = container.attach_socket(params={"stdin": 1, "stream": 1})
-            skt._sock.sendall(code.encode())
-            skt._sock.close()
-            container.wait(timeout=10)
-            stdout = container.logs(stdout=True, stderr=False).decode()
-            stderr = container.logs(stdout=False, stderr=True).decode()
-            container.remove(force=True)
-            return stdout, stderr, 0 if not stderr else 1
-
-        loop = asyncio.get_running_loop()
-        stdout, stderr, exit_code = await loop.run_in_executor(None, run_format)
-
-        if exit_code == 0 and stdout:
-            return {"status": "success", "formatted_content": stdout}
-        else:
-            return {"status": "error", "message": stderr}
+        result, formatted = await _run_single_file(code, "fmt")
     except Exception as e:
         logger.error(f"Format error: {e}")
-        return {"status": "error", "message": "Formatting tool not available or failed"}
+        return {"status": "error", "message": f"Formatting failed: {e}"}
+
+    if result.ok and result.exit_code == 0 and formatted is not None:
+        return {"status": "success", "formatted_content": formatted}
+
+    message = (result.stderr_tail or "").strip()
+    if not message:
+        message = "; ".join(
+            str(d.get("message", "")) for d in result.diagnostics if d.get("message")
+        )
+    if not message:
+        message = f"tofu fmt exited {result.exit_code}"
+    return {"status": "error", "message": message or "Formatting tool failed"}
 
 
 @router.post("/validate")
@@ -189,7 +200,16 @@ async def validate_code(
     request: Request,
     user: dict = Depends(verify_access_token),
 ) -> Dict[str, Any]:
-    """Deep validation API running tofu validate and tflint"""
+    """Semantic validation through ``tofu validate -json`` (legacy shape preserved).
+
+    VFY-0.4 fix: ``status`` is only ``success`` when the runner really succeeded.
+    Previously any internal exception collapsed into a silent success, hiding
+    broken configurations from the operator.
+
+    Note: tflint is intentionally absent — it previously ran as a separate
+    container and its binary is not shipped in the backend image. VFY-1.x may
+    reintroduce it behind the runner sidecar.
+    """
     content_length = request.headers.get("Content-Length")
     if content_length and int(content_length) > 2 * 1024 * 1024:
         raise HTTPException(status_code=413, detail="Payload too large")
@@ -200,164 +220,51 @@ async def validate_code(
         raise HTTPException(status_code=400, detail="Invalid JSON payload")
 
     code = body.get("content", "")
-    diagnostics = []
+    if not str(code).strip():
+        return {"status": "error", "message": "Empty content", "diagnostics": []}
 
     try:
-
-        def run_validate() -> tuple[str, str]:
-            client = docker.from_env()  # type: ignore
-            # Run terraform validate
-            try:
-                tf_container = client.containers.create(
-                    "hashicorp/terraform:latest",
-                    command=["validate", "-json"],
-                    stdin_open=True,
-                    detach=True,
-                )
-                tf_container.start()
-                skt = tf_container.attach_socket(params={"stdin": 1, "stream": 1})
-                skt._sock.sendall(code.encode())
-                skt._sock.close()
-                tf_container.wait(timeout=15)
-                tf_stdout = tf_container.logs(stdout=True, stderr=False).decode()
-                tf_container.remove(force=True)
-            except Exception:
-                tf_stdout = ""
-
-            # Run tflint
-            try:
-                tl_container = client.containers.create(
-                    "ghcr.io/terraform-linters/tflint:latest",
-                    command=["-f", "json", "-"],
-                    stdin_open=True,
-                    detach=True,
-                )
-                tl_container.start()
-                skt2 = tl_container.attach_socket(params={"stdin": 1, "stream": 1})
-                skt2._sock.sendall(code.encode())
-                skt2._sock.close()
-                tl_container.wait(timeout=15)
-                tl_stdout = tl_container.logs(stdout=True, stderr=False).decode()
-                tl_container.remove(force=True)
-            except Exception:
-                tl_stdout = ""
-
-            return tf_stdout, tl_stdout
-
-        loop = asyncio.get_running_loop()
-        stdout, tflint_stdout = await loop.run_in_executor(None, run_validate)
-
-        if stdout:
-            try:
-                result = json.loads(stdout)
-                if "diagnostics" in result:
-                    for diag in result["diagnostics"]:
-                        diagnostics.append(
-                            {
-                                "severity": 8 if diag.get("severity") == "error" else 4,
-                                "message": diag.get("summary", ""),
-                                "startLineNumber": (
-                                    diag.get("range", {})
-                                    .get("start", {})
-                                    .get("line", 1)
-                                    if diag.get("range")
-                                    else 1
-                                ),
-                                "startColumn": (
-                                    diag.get("range", {})
-                                    .get("start", {})
-                                    .get("column", 1)
-                                    if diag.get("range")
-                                    else 1
-                                ),
-                                "endLineNumber": (
-                                    diag.get("range", {}).get("end", {}).get("line", 1)
-                                    if diag.get("range")
-                                    else 1
-                                ),
-                                "endColumn": (
-                                    diag.get("range", {})
-                                    .get("end", {})
-                                    .get("column", 1)
-                                    if diag.get("range")
-                                    else 1
-                                ),
-                                "source": "tofu",
-                            }
-                        )
-            except Exception:
-                pass
-
-        if tflint_stdout:
-            try:
-                result = json.loads(tflint_stdout)
-                for issue in result.get("issues", []):
-                    diagnostics.append(
-                        {
-                            "severity": 4,  # warning
-                            "message": issue.get("message", ""),
-                            "startLineNumber": issue.get("line", 1),
-                            "startColumn": issue.get("column", 1),
-                            "endLineNumber": issue.get("line", 1),
-                            "endColumn": issue.get("column", 1),
-                            "source": "tflint",
-                        }
-                    )
-            except Exception:
-                pass
-
-        return {"status": "success", "diagnostics": diagnostics}
+        result, _ = await _run_single_file(code, "validate")
     except Exception as e:
         logger.error(f"Validation error: {e}")
-        return {"status": "success", "diagnostics": diagnostics}
+        return {
+            "status": "error",
+            "message": f"Validation failed: {e}",
+            "diagnostics": [],
+        }
 
-
-@router.websocket("/lsp")
-async def lsp_websocket(websocket: WebSocket) -> None:
-    """WebSocket connection for terraform-ls (Language Server Protocol)"""
-    await websocket.accept()
-    container = None
-    try:
-        client = docker.from_env()  # type: ignore
-        container = client.containers.run(
-            "hashicorp/terraform-ls:latest",
-            command=["serve"],
-            stdin_open=True,
-            detach=True,
+    diagnostics = []
+    for d in result.diagnostics:
+        sev = SEVERITY_LEGACY.get(str(d.get("severity")), 8)
+        line = d.get("line") or 1
+        col = d.get("column") or 1
+        diagnostics.append(
+            {
+                "severity": sev,
+                "message": d.get("message", ""),
+                "startLineNumber": line,
+                "startColumn": col,
+                "endLineNumber": line,
+                "endColumn": col,
+                "source": "tofu",
+            }
         )
-        skt = container.attach_socket(params={"stdin": 1, "stdout": 1, "stream": 1})
 
-        async def read_from_lsp() -> None:
-            loop = asyncio.get_running_loop()
-            while True:
-                data = await loop.run_in_executor(None, skt._sock.recv, 4096)
-                if not data:
-                    break
-                try:
-                    await websocket.send_bytes(data)
-                except Exception:
-                    break
+    status = "success" if (result.ok and result.exit_code == 0) else "error"
 
-        async def write_to_lsp() -> None:
-            loop = asyncio.get_running_loop()
-            while True:
-                try:
-                    data = await websocket.receive_bytes()
-                    await loop.run_in_executor(None, skt._sock.sendall, data)
-                except Exception:
-                    break
-
-        await asyncio.gather(
-            read_from_lsp(),
-            write_to_lsp(),
+    # Never hand the UI an empty-handed failure: synthesize one marker from
+    # stderr when the tool complained but produced no structured diagnostics.
+    if status == "error" and not diagnostics:
+        diagnostics.append(
+            {
+                "severity": 8,
+                "message": ((result.stderr_tail or "").strip() or "Validation failed")[:500],
+                "startLineNumber": 1,
+                "startColumn": 1,
+                "endLineNumber": 1,
+                "endColumn": 1,
+                "source": "tofu",
+            }
         )
-    except WebSocketDisconnect:
-        logger.info("LSP WebSocket disconnected")
-    except Exception as e:
-        logger.error(f"LSP error: {e}")
-    finally:
-        if container:
-            try:
-                container.remove(force=True)
-            except Exception:
-                pass
+
+    return {"status": status, "diagnostics": diagnostics}
