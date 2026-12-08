@@ -28,6 +28,11 @@ interface TofuWorkflowStatusBarProps {
   runTooltip?: string;
   /** VFY-1.4: optional self-repair indicator attached to one stage node. */
   repairChip?: { stageId: string; attempt: number; maxAttempts: number } | null;
+  /**
+   * VFY-2.3: reserved slot rendered on the Apply stage node. Phase 3 (Floci
+   * simulated apply) fills this with the SIMULATED watermark; left unset today.
+   */
+  applySimulatedBadge?: React.ReactNode;
 }
 
 const TofuWorkflowStatusBar: React.FC<TofuWorkflowStatusBarProps> = ({
@@ -41,6 +46,7 @@ const TofuWorkflowStatusBar: React.FC<TofuWorkflowStatusBarProps> = ({
   runDisabled,
   runTooltip,
   repairChip,
+  applySimulatedBadge,
 }) => {
   const [expandedErrorStageId, setExpandedErrorStageId] = useState<string | null>(null);
 
@@ -157,6 +163,9 @@ const TofuWorkflowStatusBar: React.FC<TofuWorkflowStatusBarProps> = ({
                       AI repairing · {repairChip.attempt}/{repairChip.maxAttempts}
                     </span>
                   )}
+
+                  {/* VFY-2.3: SIMULATED badge slot on Apply — filled by VFY-3 (Floci). */}
+                  {stage.id === 'apply' && applySimulatedBadge}
                 </div>
               </React.Fragment>
             );

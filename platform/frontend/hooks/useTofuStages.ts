@@ -43,6 +43,12 @@ export interface UseTofuStagesOptions {
   onLog?: (entry: TofuStageLogEntry) => void;
   /** Mirror autonomous-mode WS events. Default true. */
   wsMirror?: boolean;
+  /**
+   * VFY-2.3: real plan-approval state folded into the Apply gate. Supply the
+   * value read from `GET /api/tofu/<sid>/plan`; omit/null to keep the legacy
+   * "plan success ≈ approved" approximation (existing tests rely on that).
+   */
+  planApproval?: PlanApprovalState | null;
 }
 
 export interface RepairProgress {
@@ -207,18 +213,31 @@ const uiStageFromBackend = (backendStage: string): TofuUiStageId | null =>
   FRONTEND_STAGE[backendStage] ?? null;
 
 /**
+ * VFY-2.3: real plan-approval state, sourced from `GET /api/tofu/<sid>/plan`.
+ *
+ * `hasPlan`  — a reviewable plan is recorded for the session.
+ * `approved` — the recorded approval binds to the plan's current semantic sha256.
+ */
+export interface PlanApprovalState {
+  hasPlan: boolean;
+  approved: boolean;
+}
+
+/**
  * Gate computation.
  *
- * Apply-gating deliberately approximates "plan approved": formal plan approval
- * lives in the pipeline review flow (InlineReviewPanel), which this panel cannot
- * observe. A successful `tofu plan` is therefore the strongest signal available
- * here.
+ * VFY-2.3: when `planApproval` is supplied, the Apply stage additionally requires
+ * a recorded, sha256-bound approval (the server gate that backs the HTTP 409 on
+ * `POST /apply`). When it is omitted/null the historic approximation stands — a
+ * successful `tofu plan` is treated as sufficient — so existing callers and tests
+ * keep their behaviour. The workspace panel always supplies the real state.
  */
 export function computeEligibility(
   results: Partial<Record<TofuUiStageId, 'success' | 'failed'>>,
   running: ReadonlySet<TofuUiStageId>,
   hasSession: boolean,
-  hasToken: boolean
+  hasToken: boolean,
+  planApproval?: PlanApprovalState | null
 ): Record<TofuUiStageId, StageGate> {
   const gates = {} as Record<TofuUiStageId, StageGate>;
   for (const stage of STAGE_ORDER) {
@@ -238,6 +257,17 @@ export function computeEligibility(
     if (prerequisite && results[prerequisite] !== 'success') {
       gates[stage] = { enabled: false, reason: `Requires ${LABELS[prerequisite]} to succeed first` };
       continue;
+    }
+    // VFY-2.3 human gate: Apply stays locked until the plan is approved.
+    if (stage === 'apply' && planApproval) {
+      if (!planApproval.hasPlan) {
+        gates[stage] = { enabled: false, reason: 'Run Plan to produce a reviewable plan' };
+        continue;
+      }
+      if (!planApproval.approved) {
+        gates[stage] = { enabled: false, reason: 'Approve the plan before applying' };
+        continue;
+      }
     }
     gates[stage] = { enabled: true };
   }
@@ -582,7 +612,13 @@ export function useTofuStages(options: UseTofuStagesOptions): UseTofuStagesRetur
       }
       if (localRunningRef.current.has(stage)) return false;
 
-      const gate = computeEligibility(resultsRef.current, localRunningRef.current, true, true)[stage];
+      const gate = computeEligibility(
+        resultsRef.current,
+        localRunningRef.current,
+        true,
+        true,
+        optionsRef.current.planApproval
+      )[stage];
       if (!gate.enabled) {
         emitLog({
           stage: `tofu_${backend}`,
@@ -982,7 +1018,13 @@ export function useTofuStages(options: UseTofuStagesOptions): UseTofuStagesRetur
     wsMirror,
   ]);
 
-  const eligibility = computeEligibility(resultsRef.current, localRunningRef.current, hasSession, hasToken);
+  const eligibility = computeEligibility(
+    resultsRef.current,
+    localRunningRef.current,
+    hasSession,
+    hasToken,
+    options.planApproval
+  );
 
   // Derived, never stored twice: the diagnostics view always mirrors the newest
   // failure the server or the WS mirror showed us.

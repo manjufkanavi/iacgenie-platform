@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertCircle, GitPullRequestArrow, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
+import { AlertCircle, GitPullRequestArrow, PanelLeftClose, PanelLeftOpen, RefreshCw, ChevronDown, ChevronUp, Loader2, ShieldCheck, Inbox } from 'lucide-react';
+import toast from 'react-hot-toast';
 import * as monaco from 'monaco-editor';
 import Editor, { DiffEditor, loader } from '@monaco-editor/react';
 
@@ -25,7 +26,15 @@ import { computeFileDiffs } from '../pipeline/repairDiffUtils';
 import type { RepairFileDiff } from '../pipeline/repairDiffUtils';
 import { getTofuStatus, getSnapshotFiles, readTofuFile, revertSnapshot } from '../services/tofuSessionService';
 import { useTofuStages } from '../hooks/useTofuStages';
-import type { TofuUiStageId } from '../hooks/useTofuStages';
+import type { TofuUiStageId, PlanApprovalState } from '../hooks/useTofuStages';
+import TofuPlanOutput from '../pipeline/TofuPlanOutput';
+import {
+  getTofuPlan,
+  approveTofuPlan,
+  revokeTofuPlan,
+  TofuPlanError,
+} from '../services/tofuPlanService';
+import type { TofuPlanResponse } from '../services/tofuPlanService';
 
 /** How many retained snapshots we replay before admitting defeat (VFY-1.4). */
 const SNAPSHOT_PROBE_LIMIT = 5;
@@ -290,10 +299,36 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
     return out;
   }, [files, selectedFile]);
 
+  // --- VFY-2.3: real plan preview + approval gate ---------------------------
+  // Declared ahead of the stages hook because the Apply gate consumes the
+  // approval state derived here (GET /api/tofu/<sid>/plan).
+  const [planResp, setPlanResp] = useState<TofuPlanResponse | null>(null);
+  const [planStatus, setPlanStatus] = useState<'idle' | 'loading' | 'loaded' | 'none' | 'error'>('idle');
+  const [planError, setPlanError] = useState<string | null>(null);
+  const [approvalPending, setApprovalPending] = useState(false);
+  const [confirmingApprove, setConfirmingApprove] = useState(false);
+  const [planPanelOpen, setPlanPanelOpen] = useState(false);
+  const planAutoOpenedRef = useRef<string | null>(null);
+  const planStageSeenRef = useRef(false);
+
+  const planApproval = useMemo<PlanApprovalState | null>(() => {
+    if (planStatus === 'loaded') {
+      return { hasPlan: Boolean(planResp?.plan), approved: planResp?.approved === true };
+    }
+    if (planStatus === 'none') {
+      return { hasPlan: false, approved: false };
+    }
+    // idle / loading / error: approval unknown — keep the legacy gate so a
+    // transient plan-read failure never spuriously locks Apply (the server's
+    // own 409 remains the ultimate arbiter).
+    return null;
+  }, [planStatus, planResp]);
+
   const tofu = useTofuStages({
     sessionId: workspaceId ?? null,
     getFiles: collectKnownFiles,
     onLog: onAddLog ? (entry) => onAddLog(entry) : undefined,
+    planApproval,
   });
 
   const handleFixWithAi = (stageId: string, errorLog: string) => {
@@ -301,6 +336,107 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
       onFixWithAi(stageId, errorLog);
     }
   };
+
+  /** (Re)read the reviewable plan for the connected session. */
+  const loadPlan = useCallback(async (): Promise<void> => {
+    const sid = workspaceId;
+    if (!sid) {
+      setPlanResp(null);
+      setPlanStatus('idle');
+      setPlanError(null);
+      return;
+    }
+    setPlanStatus('loading');
+    setPlanError(null);
+    try {
+      const resp = await getTofuPlan(sid);
+      setPlanResp(resp);
+      setPlanStatus(resp.plan ? 'loaded' : 'none');
+      if (resp.plan && planAutoOpenedRef.current !== sid) {
+        planAutoOpenedRef.current = sid;
+        setPlanPanelOpen(true);
+      }
+    } catch (err) {
+      if (err instanceof TofuPlanError && err.status === 404) {
+        // Honest "no plan yet" — not an error worth alarming on.
+        setPlanResp(null);
+        setPlanStatus('none');
+        setPlanError(null);
+      } else {
+        const message = err instanceof Error ? err.message : String(err);
+        setPlanStatus('error');
+        setPlanError(message);
+      }
+    }
+  }, [workspaceId]);
+
+  // Fresh session -> reset the drawer + fetch its plan.
+  useEffect(() => {
+    planAutoOpenedRef.current = null;
+    planStageSeenRef.current = false;
+    setPlanPanelOpen(false);
+    setConfirmingApprove(false);
+    void loadPlan();
+  }, [loadPlan]);
+
+  // A freshly recorded plan (new sha256) invalidates any prior approval, so
+  // re-read the gate the moment the Plan stage flips to success.
+  useEffect(() => {
+    const planStage = tofu.stages.find((stage) => stage.id === 'plan');
+    if (planStage?.status === 'success') {
+      if (!planStageSeenRef.current) {
+        planStageSeenRef.current = true;
+        void loadPlan();
+      }
+    } else {
+      planStageSeenRef.current = false;
+    }
+  }, [tofu.stages, loadPlan]);
+
+  const handleApproveClick = useCallback(() => {
+    setConfirmingApprove(true);
+  }, []);
+
+  const handleCancelApprove = useCallback(() => {
+    setConfirmingApprove(false);
+  }, []);
+
+  const doApprove = useCallback(
+    async (comment?: string): Promise<void> => {
+      const sid = workspaceId;
+      if (!sid) return;
+      setApprovalPending(true);
+      setConfirmingApprove(false);
+      try {
+        await approveTofuPlan(sid, comment);
+        toast.success('Plan approved — Apply unlocked.');
+        await loadPlan();
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        toast.error(message);
+        await loadPlan().catch(() => undefined);
+      } finally {
+        setApprovalPending(false);
+      }
+    },
+    [workspaceId, loadPlan]
+  );
+
+  const doRevoke = useCallback(async (): Promise<void> => {
+    const sid = workspaceId;
+    if (!sid) return;
+    setApprovalPending(true);
+    try {
+      await revokeTofuPlan(sid);
+      toast.success('Plan approval revoked — Apply re-locked.');
+      await loadPlan();
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      toast.error(message);
+    } finally {
+      setApprovalPending(false);
+    }
+  }, [workspaceId, loadPlan]);
 
   // =========================================================================
   // VFY-1.4 — diagnostics → Monaco markers, Problems pane, repair orchestration
@@ -887,6 +1023,162 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
         onToggle={() => setProblemsOpen(!problemsOpen)}
         onJump={jumpToProblem}
       />
+
+      {/* VFY-2.3 — Real plan preview + approval gate drawer */}
+      {workspaceId && (
+        <div className="shrink-0 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/85">
+          {/* Drawer header */}
+          <div className="flex items-center gap-2 px-4 h-10 select-none">
+            <button
+              type="button"
+              onClick={() => setPlanPanelOpen((open) => !open)}
+              aria-expanded={planPanelOpen}
+              className="flex items-center gap-1.5 text-xs font-bold text-slate-700 dark:text-slate-300 hover:text-[var(--color-brand-primary)] transition-colors"
+            >
+              {planPanelOpen ? <ChevronDown size={15} /> : <ChevronUp size={15} />}
+              Plan preview
+            </button>
+
+            {/* Compact summary chips (only once a plan is loaded) */}
+            {planStatus === 'loaded' && planResp?.plan && (
+              <div className="flex items-center gap-1.5 ml-2">
+                <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-[var(--color-impact-create-bg)] text-[var(--color-plan-create)]">
+                  +{planResp.plan.resource_summary.add}
+                </span>
+                <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-[var(--color-impact-update-bg)] text-[var(--color-plan-update)]">
+                  ~{planResp.plan.resource_summary.change}
+                </span>
+                <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-[var(--color-impact-destroy-bg)] text-[var(--color-plan-destroy)]">
+                  −{planResp.plan.resource_summary.destroy}
+                </span>
+              </div>
+            )}
+
+            {/* Approval state pill */}
+            {planStatus === 'loaded' && (
+              <span
+                className={`ml-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                  planResp?.approved
+                    ? 'bg-[var(--color-impact-create-bg)] text-[var(--color-plan-create)]'
+                    : 'bg-[var(--color-permission-banner-bg)] text-[var(--color-permission-banner-text)]'
+                }`}
+              >
+                {planResp?.approved ? 'Approved' : 'Awaiting approval'}
+              </span>
+            )}
+
+            <div className="flex-1" />
+
+            {/* SIMULATED badge slot — VFY-3 fills this when apply targets Floci. */}
+            <span
+              className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border border-dashed border-slate-300 dark:border-slate-700 text-slate-400 dark:text-slate-500"
+              title="Apply will run against Floci (local AWS emulator, :4566). Wired in VFY-3."
+            >
+              SIMULATED · Floci — VFY-3
+            </span>
+
+            <button
+              type="button"
+              onClick={() => {
+                void loadPlan();
+              }}
+              disabled={planStatus === 'loading' || approvalPending}
+              className="flex items-center gap-1 px-2 py-1 text-[11px] font-semibold rounded-md border border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50 transition-all active:scale-95"
+              title="Reload plan"
+            >
+              <RefreshCw size={12} className={planStatus === 'loading' ? 'animate-spin' : ''} />
+            </button>
+          </div>
+
+          {/* Drawer body */}
+          {planPanelOpen && (
+            <div className="border-t border-slate-200 dark:border-slate-800 max-h-[42vh] overflow-y-auto px-4 py-3">
+              {planStatus === 'loading' && (
+                <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400 py-6 justify-center">
+                  <Loader2 size={14} className="animate-spin" /> Loading plan…
+                </div>
+              )}
+
+              {planStatus === 'error' && (
+                <div className="flex items-start gap-2 px-3 py-2.5 rounded-lg border border-red-300 dark:border-red-900/60 bg-red-50 dark:bg-red-950/20 text-xs text-red-600 dark:text-red-400">
+                  <AlertCircle size={14} className="mt-0.5 shrink-0" />
+                  <span className="font-mono break-words flex-1">
+                    {planError || 'Could not load the plan.'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void loadPlan();
+                    }}
+                    className="shrink-0 font-bold underline"
+                  >
+                    Retry
+                  </button>
+                </div>
+              )}
+
+              {planStatus === 'none' && (
+                <div className="flex flex-col items-center gap-1.5 text-center py-8 text-slate-500 dark:text-slate-400">
+                  <Inbox size={20} />
+                  <p className="text-xs font-semibold">No plan recorded yet.</p>
+                  <p className="text-[11px]">
+                    Run Format → Init → Validate → Plan to generate a reviewable plan.
+                  </p>
+                </div>
+              )}
+
+              {planStatus === 'loaded' && planResp?.plan && (
+                <>
+                  {confirmingApprove && !planResp.approved && (
+                    <div className="flex flex-wrap items-center gap-2 mb-3 px-3 py-2 rounded-lg border border-amber-300 dark:border-amber-700/50 bg-amber-50 dark:bg-amber-950/20">
+                      <ShieldCheck size={14} className="text-amber-600 dark:text-amber-400 shrink-0" />
+                      <span className="text-xs font-semibold text-amber-700 dark:text-amber-300 flex-1">
+                        Approve this plan and unlock Apply? The approval binds to the plan&apos;s
+                        current sha256.
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void doApprove();
+                        }}
+                        disabled={approvalPending}
+                        className="px-3 py-1.5 text-xs font-bold rounded-md bg-[var(--color-brand-primary)] text-white hover:bg-[var(--color-brand-primary-hover)] disabled:opacity-50 active:scale-95 transition-all"
+                      >
+                        {approvalPending ? 'Approving…' : 'Confirm & approve'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleCancelApprove}
+                        disabled={approvalPending}
+                        className="px-3 py-1.5 text-xs font-bold rounded-md border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50 transition-all"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  )}
+                  <TofuPlanOutput
+                    output=""
+                    planData={planResp.plan}
+                    planMeta={{
+                      planSha256: planResp.plan_sha256,
+                      approved: planResp.approved,
+                      approvedAt: planResp.approval?.approved_at ?? null,
+                      approvedBy: planResp.approval?.approved_by ?? null,
+                      comment: planResp.approval?.comment ?? null,
+                    }}
+                    onApprove={handleApproveClick}
+                    onRevoke={() => {
+                      void doRevoke();
+                    }}
+                    approvalPending={approvalPending}
+                    onResourceClick={(address) => toast.success(`Resource: ${address}`)}
+                  />
+                </>
+              )}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Pinned OpenTofu pipeline status bar */}
       <TofuWorkflowStatusBar

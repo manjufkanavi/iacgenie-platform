@@ -1,9 +1,35 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import Card from '../ui/Card';
-import { Search, Download, Copy, Check, ChevronDown, ChevronUp } from 'lucide-react';
+import {
+  Search,
+  Download,
+  Copy,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  ChevronRight,
+  Plus,
+  Minus,
+  Pencil,
+  Eye,
+  Equal,
+  Boxes,
+  Braces,
+  Table2,
+  ShieldCheck,
+  Undo2,
+  Lock,
+} from 'lucide-react';
 import toast from 'react-hot-toast';
+import type {
+  PlanCategory,
+  PlanDocument,
+  PlanResource,
+  PlanResourceSummary,
+} from '../services/tofuPlanService';
 
 interface TofuPlanOutputProps {
+  /** Raw console text (legacy text mode). Ignored when `planData` is supplied. */
   output: string;
   mode?: 'plan' | 'apply' | 'output';
   isLive?: boolean;
@@ -11,9 +37,509 @@ interface TofuPlanOutputProps {
   searchQuery?: string;
   onResourceClick?: (address: string) => void;
   className?: string;
+  // --- VFY-2.3: structured real-plan rendering -----------------------------
+  /** When present, render the reviewable resource table instead of raw text. */
+  planData?: PlanDocument | null;
+  /** Approval metadata for the banner (sha256 binding + approved flag). */
+  planMeta?: {
+    planSha256?: string | null;
+    approved?: boolean;
+    approvedAt?: string | null;
+    approvedBy?: string | null;
+    comment?: string | null;
+  } | null;
+  /** Present -> render an Approve action in the banner (parent owns confirm+API). */
+  onApprove?: () => void;
+  /** Present -> render a Revoke action in the banner. */
+  onRevoke?: () => void;
+  /** Disable Approve/Revoke while a mutation is in flight. */
+  approvalPending?: boolean;
 }
 
 const RESOURCE_REGEX = /\b((?:aws|google|azurerm|kubernetes|docker|null|random)_[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+)\b/g;
+
+// ---------------------------------------------------------------------------
+// VFY-2.3 — structured plan view
+// ---------------------------------------------------------------------------
+
+interface CategoryMeta {
+  label: string;
+  icon: React.ComponentType<{ size?: number | string; className?: string }>;
+  textClass: string;
+  bgClass: string;
+  ringClass: string;
+}
+
+const CATEGORY_ORDER: PlanCategory[] = ['add', 'change', 'destroy', 'noop', 'read', 'other'];
+
+const CATEGORY_META: Record<PlanCategory, CategoryMeta> = {
+  add: {
+    label: 'Add',
+    icon: Plus,
+    textClass: 'text-[var(--color-plan-create)]',
+    bgClass: 'bg-[var(--color-impact-create-bg)]',
+    ringClass: 'ring-[var(--color-impact-create-text)]/30',
+  },
+  change: {
+    label: 'Change',
+    icon: Pencil,
+    textClass: 'text-[var(--color-plan-update)]',
+    bgClass: 'bg-[var(--color-impact-update-bg)]',
+    ringClass: 'ring-[var(--color-impact-update-text)]/30',
+  },
+  destroy: {
+    label: 'Destroy',
+    icon: Minus,
+    textClass: 'text-[var(--color-plan-destroy)]',
+    bgClass: 'bg-[var(--color-impact-destroy-bg)]',
+    ringClass: 'ring-[var(--color-impact-destroy-text)]/30',
+  },
+  noop: {
+    label: 'No-op',
+    icon: Equal,
+    textClass: 'text-slate-500 dark:text-slate-400',
+    bgClass: 'bg-slate-100 dark:bg-slate-800/60',
+    ringClass: 'ring-slate-400/30',
+  },
+  read: {
+    label: 'Read',
+    icon: Eye,
+    textClass: 'text-[var(--color-status-info)]',
+    bgClass: 'bg-[var(--color-status-info-bg)]',
+    ringClass: 'ring-[var(--color-status-info-text)]/30',
+  },
+  other: {
+    label: 'Other',
+    icon: Boxes,
+    textClass: 'text-slate-500 dark:text-slate-400',
+    bgClass: 'bg-slate-100 dark:bg-slate-800/60',
+    ringClass: 'ring-slate-400/30',
+  },
+};
+
+const shortHash = (hash?: string | null): string =>
+  hash && hash.length >= 12 ? `${hash.slice(0, 12)}…` : hash || '';
+
+const formatTime = (iso?: string | null): string => {
+  if (!iso) return '';
+  const date = new Date(iso);
+  return Number.isNaN(date.getTime()) ? iso : date.toLocaleString();
+};
+
+interface SummaryChipProps {
+  label: string;
+  count: number;
+  meta: CategoryMeta;
+}
+
+const SummaryChip: React.FC<SummaryChipProps> = ({ label, count, meta }) => {
+  const Icon = meta.icon;
+  return (
+    <div
+      className={`flex items-center gap-2 px-3 py-2 rounded-lg ring-1 ${meta.bgClass} ${meta.ringClass}`}
+      title={`${count} ${label}`}
+    >
+      <Icon size={14} className={meta.textClass} />
+      <span className={`text-lg font-black tabular-nums leading-none ${meta.textClass}`}>{count}</span>
+      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+        {label}
+      </span>
+    </div>
+  );
+};
+
+interface AttributeDiffListProps {
+  resource: PlanResource;
+}
+
+/** Collapsed-by-parent per-resource attribute diff (added / removed / updated). */
+const AttributeDiffList: React.FC<AttributeDiffListProps> = ({ resource }) => {
+  const { attributes } = resource;
+  const hasAny =
+    attributes.added.length > 0 ||
+    attributes.removed.length > 0 ||
+    attributes.updated.length > 0;
+
+  if (!hasAny) {
+    return (
+      <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400 italic">
+        No attribute-level differences reported
+        {attributes.unchanged > 0 ? ` (${attributes.unchanged} unchanged)` : ''}.
+      </p>
+    );
+  }
+
+  return (
+    <div className="space-y-2">
+      {attributes.added.length > 0 && (
+        <div>
+          <p className="text-[10px] font-bold uppercase tracking-wider text-[var(--color-plan-create)] mb-1">
+            Added ({attributes.added.length})
+          </p>
+          <div className="flex flex-wrap gap-1">
+            {attributes.added.map((path) => (
+              <code
+                key={`add-${path}`}
+                className="px-1.5 py-0.5 rounded bg-[var(--color-impact-create-bg)] text-[var(--color-plan-create)] text-[10px] font-mono"
+              >
+                + {path}
+              </code>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {attributes.removed.length > 0 && (
+        <div>
+          <p className="text-[10px] font-bold uppercase tracking-wider text-[var(--color-plan-destroy)] mb-1">
+            Removed ({attributes.removed.length})
+          </p>
+          <div className="flex flex-wrap gap-1">
+            {attributes.removed.map((path) => (
+              <code
+                key={`rm-${path}`}
+                className="px-1.5 py-0.5 rounded bg-[var(--color-impact-destroy-bg)] text-[var(--color-plan-destroy)] text-[10px] font-mono"
+              >
+                − {path}
+              </code>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {attributes.updated.length > 0 && (
+        <div>
+          <p className="text-[10px] font-bold uppercase tracking-wider text-[var(--color-plan-update)] mb-1">
+            Updated ({attributes.updated.length})
+          </p>
+          <ul className="space-y-1">
+            {attributes.updated.map((row) => (
+              <li key={`upd-${row.attribute}`} className="text-[11px] font-mono leading-relaxed">
+                <span className="text-slate-600 dark:text-slate-300">{row.attribute}</span>{' '}
+                <span className="text-[var(--color-plan-destroy)] line-through decoration-1">
+                  {row.before ?? '∅'}
+                </span>{' '}
+                <span className="text-slate-400">→</span>{' '}
+                <span className="text-[var(--color-plan-create)]">{row.after ?? '∅'}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {attributes.unchanged > 0 && (
+        <p className="text-[10px] font-mono text-slate-400 dark:text-slate-500">
+          {attributes.unchanged} unchanged attribute(s)
+        </p>
+      )}
+    </div>
+  );
+};
+
+interface ResourceRowProps {
+  resource: PlanResource;
+  expanded: boolean;
+  onToggle: () => void;
+  onSelect?: (address: string) => void;
+}
+
+const ResourceRow: React.FC<ResourceRowProps> = ({ resource, expanded, onToggle, onSelect }) => {
+  const meta = CATEGORY_META[resource.category] ?? CATEGORY_META.other;
+  const Icon = meta.icon;
+  const attrCount =
+    resource.attributes.added.length +
+    resource.attributes.removed.length +
+    resource.attributes.updated.length;
+
+  return (
+    <div className="border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
+      <button
+        type="button"
+        onClick={onToggle}
+        aria-expanded={expanded}
+        className="w-full flex items-center gap-2 px-3 py-2 text-left hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors"
+      >
+        {expanded ? (
+          <ChevronDown size={14} className="text-slate-400 shrink-0" />
+        ) : (
+          <ChevronRight size={14} className="text-slate-400 shrink-0" />
+        )}
+        <span className={`flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold uppercase ${meta.bgClass} ${meta.textClass} shrink-0`}>
+          <Icon size={11} />
+          {meta.label}
+        </span>
+        <code
+          className="flex-1 min-w-0 truncate text-xs font-mono font-semibold text-slate-800 dark:text-slate-200 hover:text-[var(--color-brand-primary)] cursor-pointer"
+          title={resource.address}
+          onClick={(event) => {
+            event.stopPropagation();
+            onSelect?.(resource.address);
+          }}
+        >
+          {resource.address}
+        </code>
+        {resource.actions.length > 0 && (
+          <span className="hidden sm:inline text-[10px] font-mono text-slate-400 shrink-0">
+            [{resource.actions.join(',')}]
+          </span>
+        )}
+        {attrCount > 0 && (
+          <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400 shrink-0">
+            {attrCount} attr{attrCount === 1 ? '' : 's'}
+          </span>
+        )}
+      </button>
+
+      {expanded && (
+        <div className="px-3 pb-3 pt-1 border-t border-slate-100 dark:border-slate-800/60 bg-slate-50/40 dark:bg-slate-900/30">
+          {(resource.type || resource.provider_name) && (
+            <p className="text-[10px] font-mono text-slate-400 dark:text-slate-500 mb-2">
+              {resource.type && <>type: {resource.type}</>}
+              {resource.provider_name && <> · provider: {resource.provider_name}</>}
+              {resource.mode && resource.mode !== 'managed' && <> · mode: {resource.mode}</>}
+            </p>
+          )}
+          <AttributeDiffList resource={resource} />
+        </div>
+      )}
+    </div>
+  );
+};
+
+interface TofuStructuredPlanProps {
+  plan: PlanDocument;
+  meta?: TofuPlanOutputProps['planMeta'];
+  onApprove?: () => void;
+  onRevoke?: () => void;
+  approvalPending?: boolean;
+  onResourceClick?: (address: string) => void;
+}
+
+/** Reviewable resource table: summary chips, grouped diffs, raw-JSON toggle, gate banner. */
+const TofuStructuredPlan: React.FC<TofuStructuredPlanProps> = ({
+  plan,
+  meta,
+  onApprove,
+  onRevoke,
+  approvalPending = false,
+  onResourceClick,
+}) => {
+  const [view, setView] = useState<'table' | 'json'>('table');
+  const [collapsedGroups, setCollapsedGroups] = useState<Set<PlanCategory>>(new Set());
+  const [expandedResources, setExpandedResources] = useState<Set<string>>(new Set());
+
+  const summary: PlanResourceSummary = plan.resource_summary;
+  const groups = useMemo(() => {
+    const map = new Map<PlanCategory, PlanResource[]>();
+    for (const category of CATEGORY_ORDER) map.set(category, []);
+    for (const resource of plan.resources) {
+      const bucket = map.get(resource.category) ?? map.get('other')!;
+      bucket.push(resource);
+    }
+    return map;
+  }, [plan.resources]);
+
+  const activeCategories = CATEGORY_ORDER.filter((category) => (groups.get(category)?.length ?? 0) > 0);
+
+  const toggleGroup = (category: PlanCategory) => {
+    setCollapsedGroups((previous) => {
+      const next = new Set(previous);
+      if (next.has(category)) next.delete(category);
+      else next.add(category);
+      return next;
+    });
+  };
+
+  const toggleResource = (address: string) => {
+    setExpandedResources((previous) => {
+      const next = new Set(previous);
+      if (next.has(address)) next.delete(address);
+      else next.add(address);
+      return next;
+    });
+  };
+
+  const approved = meta?.approved === true;
+
+  return (
+    <div className="flex flex-col">
+      {/* Approval / gate banner */}
+      {(onApprove || onRevoke || meta) && (
+        <div
+          className={`flex flex-wrap items-center gap-3 px-4 py-2.5 border-b ${
+            approved
+              ? 'bg-[var(--color-impact-create-bg)] border-[var(--color-impact-create-text)]/30'
+              : 'bg-[var(--color-permission-banner-bg)] border-[var(--color-severity-warning)]/30'
+          }`}
+        >
+          {approved ? (
+            <ShieldCheck size={16} className="text-[var(--color-plan-create)] shrink-0" />
+          ) : (
+            <Lock size={16} className="text-[var(--color-severity-warning)] shrink-0" />
+          )}
+          <div className="flex-1 min-w-0">
+            <p
+              className={`text-xs font-bold ${
+                approved
+                  ? 'text-[var(--color-plan-create)]'
+                  : 'text-[var(--color-permission-banner-text)]'
+              }`}
+            >
+              {approved ? 'Plan approved — apply unlocked' : 'Awaiting approval — apply is locked'}
+            </p>
+            {meta?.planSha256 && (
+              <p className="text-[10px] font-mono text-slate-500 dark:text-slate-400 truncate">
+                sha256: {shortHash(meta.planSha256)}
+                {meta.approvedAt ? ` · ${formatTime(meta.approvedAt)}` : ''}
+                {meta.approvedBy ? ` · by ${meta.approvedBy}` : ''}
+                {meta.comment ? ` · “${meta.comment}”` : ''}
+              </p>
+            )}
+          </div>
+          {!approved && onApprove && (
+            <button
+              type="button"
+              onClick={onApprove}
+              disabled={approvalPending}
+              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-md bg-[var(--color-brand-primary)] text-white hover:bg-[var(--color-brand-primary-hover)] disabled:opacity-50 disabled:cursor-not-allowed active:scale-95 transition-all shrink-0"
+            >
+              <ShieldCheck size={13} />
+              {approvalPending ? 'Approving…' : 'Approve plan'}
+            </button>
+          )}
+          {approved && onRevoke && (
+            <button
+              type="button"
+              onClick={onRevoke}
+              disabled={approvalPending}
+              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-md border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50 disabled:cursor-not-allowed active:scale-95 transition-all shrink-0"
+            >
+              <Undo2 size={13} />
+              {approvalPending ? 'Working…' : 'Revoke'}
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Toolbar: view toggle + meta */}
+      <div className="flex flex-wrap items-center gap-2 px-4 py-2.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-900/40">
+        <div className="flex items-center gap-1 mr-auto">
+          <button
+            type="button"
+            onClick={() => setView('table')}
+            className={`flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-bold rounded-md transition ${
+              view === 'table'
+                ? 'bg-[var(--color-brand-primary)] text-white'
+                : 'text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+            }`}
+          >
+            <Table2 size={13} /> Resources
+          </button>
+          <button
+            type="button"
+            onClick={() => setView('json')}
+            className={`flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-bold rounded-md transition ${
+              view === 'json'
+                ? 'bg-[var(--color-brand-primary)] text-white'
+                : 'text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+            }`}
+          >
+            <Braces size={13} /> Raw JSON
+          </button>
+        </div>
+        {plan.terraform_version && (
+          <span className="text-[10px] font-mono text-slate-400 dark:text-slate-500">
+            tofu {plan.terraform_version}
+          </span>
+        )}
+        {plan.timestamp && (
+          <span className="text-[10px] font-mono text-slate-400 dark:text-slate-500">
+            {formatTime(plan.timestamp)}
+          </span>
+        )}
+      </div>
+
+      {view === 'json' ? (
+        <pre className="overflow-auto p-4 font-mono text-[11px] leading-relaxed text-slate-700 dark:text-slate-300 bg-[var(--color-tofu-bg)] max-h-[520px] select-text">
+          <code>{JSON.stringify(plan, null, 2)}</code>
+        </pre>
+      ) : (
+        <div className="p-4 space-y-4">
+          {/* Summary chips */}
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
+            <SummaryChip label="Add" count={summary.add} meta={CATEGORY_META.add} />
+            <SummaryChip label="Change" count={summary.change} meta={CATEGORY_META.change} />
+            <SummaryChip label="Destroy" count={summary.destroy} meta={CATEGORY_META.destroy} />
+            <SummaryChip label="No-op" count={summary.no_op} meta={CATEGORY_META.noop} />
+            <SummaryChip label="Read" count={summary.read} meta={CATEGORY_META.read} />
+          </div>
+
+          {plan.resources_truncated && (
+            <p className="text-[11px] font-mono text-[var(--color-severity-warning)]">
+              Showing the first {plan.resources.length} resources — the full plan contains more.
+            </p>
+          )}
+
+          {plan.resources.length === 0 ? (
+            <div className="flex items-center justify-center h-32 text-sm italic text-slate-500 dark:text-slate-400">
+              No resource changes — the configuration matches the current state.
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {activeCategories.map((category) => {
+                const items = groups.get(category) ?? [];
+                const metaCat = CATEGORY_META[category];
+                const collapsed = collapsedGroups.has(category);
+                const CatIcon = metaCat.icon;
+                return (
+                  <div key={category}>
+                    <button
+                      type="button"
+                      onClick={() => toggleGroup(category)}
+                      aria-expanded={!collapsed}
+                      className="w-full flex items-center gap-2 mb-1.5 group"
+                    >
+                      {collapsed ? (
+                        <ChevronRight size={14} className="text-slate-400" />
+                      ) : (
+                        <ChevronDown size={14} className="text-slate-400" />
+                      )}
+                      <CatIcon size={13} className={metaCat.textClass} />
+                      <span className={`text-xs font-bold uppercase tracking-wider ${metaCat.textClass}`}>
+                        {metaCat.label}
+                      </span>
+                      <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400">
+                        ({items.length})
+                      </span>
+                      <span className="flex-1 border-t border-slate-200 dark:border-slate-800 ml-1" />
+                    </button>
+                    {!collapsed && (
+                      <div className="space-y-1.5 pl-1">
+                        {items.map((resource) => (
+                          <ResourceRow
+                            key={resource.address}
+                            resource={resource}
+                            expanded={expandedResources.has(resource.address)}
+                            onToggle={() => toggleResource(resource.address)}
+                            onSelect={onResourceClick}
+                          />
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+};
+
+// ---------------------------------------------------------------------------
+// Legacy raw-text console (preserved for PipelineDetailView + apply/output modes)
+// ---------------------------------------------------------------------------
 
 export const TofuPlanOutput: React.FC<TofuPlanOutputProps> = ({
   output,
@@ -23,17 +549,25 @@ export const TofuPlanOutput: React.FC<TofuPlanOutputProps> = ({
   searchQuery: propSearchQuery = '',
   onResourceClick,
   className = '',
+  planData = null,
+  planMeta = null,
+  onApprove,
+  onRevoke,
+  approvalPending = false,
 }) => {
   const [searchQuery, setSearchQuery] = useState(propSearchQuery);
   const [showAll, setShowAll] = useState(false);
   const [copied, setCopied] = useState(false);
-  
+
   const containerRef = useRef<HTMLDivElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     setSearchQuery(propSearchQuery);
   }, [propSearchQuery]);
+
+  // Structured real-plan mode short-circuits the raw-text console entirely.
+  const structured = planData !== null && planData !== undefined;
 
   // Split into lines
   const allLines = useMemo(() => {
@@ -44,7 +578,7 @@ export const TofuPlanOutput: React.FC<TofuPlanOutputProps> = ({
   // Filter lines by search query if present
   const filteredLines = useMemo(() => {
     if (!searchQuery) return allLines.map((line, idx) => ({ line, originalIndex: idx }));
-    
+
     const query = searchQuery.toLowerCase();
     return allLines
       .map((line, idx) => ({ line, originalIndex: idx }))
@@ -65,14 +599,16 @@ export const TofuPlanOutput: React.FC<TofuPlanOutputProps> = ({
   }, [allLines.length, isLive]);
 
   const handleCopy = () => {
-    navigator.clipboard.writeText(output);
+    const text = structured && planData ? JSON.stringify(planData, null, 2) : output;
+    navigator.clipboard.writeText(text);
     setCopied(true);
     toast.success('Plan output copied to clipboard');
     setTimeout(() => setCopied(false), 2000);
   };
 
   const handleExport = () => {
-    const blob = new Blob([output], { type: 'text/plain;charset=utf-8' });
+    const text = structured && planData ? JSON.stringify(planData, null, 2) : output;
+    const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
@@ -173,7 +709,7 @@ export const TofuPlanOutput: React.FC<TofuPlanOutputProps> = ({
       const subParts = part.text.split(new RegExp(`(${escapedQuery})`, 'gi')); // nosemgrep
       return (
         <span key={pIdx}>
-          {subParts.map((subPart, sIdx) => 
+          {subParts.map((subPart, sIdx) =>
             subPart.toLowerCase() === searchQuery.toLowerCase() ? (
               <mark key={sIdx} className="bg-slate-700 text-amber-300 font-bold px-0.5 rounded">
                 {subPart}
@@ -186,6 +722,25 @@ export const TofuPlanOutput: React.FC<TofuPlanOutputProps> = ({
       );
     });
   };
+
+  // --- Structured real-plan branch ------------------------------------------
+  if (structured && planData) {
+    return (
+      <Card
+        padding="none"
+        className={`overflow-hidden border border-slate-800 bg-white dark:bg-[var(--color-tofu-bg)] rounded-xl ${className}`}
+      >
+        <TofuStructuredPlan
+          plan={planData}
+          meta={planMeta}
+          onApprove={onApprove}
+          onRevoke={onRevoke}
+          approvalPending={approvalPending}
+          onResourceClick={onResourceClick}
+        />
+      </Card>
+    );
+  }
 
   return (
     <Card padding="none" className={`overflow-hidden border border-slate-800 bg-[var(--color-tofu-bg)] rounded-xl ${className}`}>
