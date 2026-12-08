@@ -17,7 +17,10 @@ import { ICONS } from '../constants.ts';
  * simulation trail as a real-cloud change record. CSV export is untouched.
  */
 const SimulatedActionChip: React.FC<{ action: string }> = ({ action }) => {
-    if (!action.startsWith('sim_') && action !== 'apply') return null;
+    // The tofu router audits under a `tofu.` prefix (routers/tofu.py::_audit writes
+    // `tofu.<stage>`), so match both the bare and prefixed spellings.
+    const normalized = action.startsWith('tofu.') ? action.slice('tofu.'.length) : action;
+    if (!normalized.startsWith('sim_') && normalized !== 'apply') return null;
     return (
         <span
             title="Runs against Floci — local AWS emulator, no real cloud"
