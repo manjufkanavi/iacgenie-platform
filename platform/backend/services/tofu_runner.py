@@ -1,0 +1,558 @@
+"""Argv-only OpenTofu execution service.
+
+SECURITY POLICY (hard requirement, do not weaken):
+    * OpenTofu is ALWAYS spawned through :func:`asyncio.create_subprocess_exec`
+      with an explicit argument vector (an argv *list*).
+    * Shells are NEVER involved anywhere in this module: no shell-execution
+      keyword arguments, no ``sh``/``bash`` wrapper binary handed a command
+      string, and no :mod:`subprocess` entry point that goes through a shell.
+      User supplied material (session ids, paths, environment overrides) is
+      therefore never interpreted by a command interpreter.
+    * Session identifiers are validated against a strict allow-list pattern so
+      they can never escape the configured workspace root (no path traversal).
+    * Commands are restricted to a closed set (:data:`VALID_COMMANDS`) and every
+      stage has a hard wall-clock timeout enforced with
+      :func:`asyncio.wait_for`; runaway processes are killed.
+
+Everything here is stdlib-only on purpose: the runner sits close to the sandbox
+boundary and must stay dependency free.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import os
+import re
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+logger = logging.getLogger(__name__)
+
+
+# ---------------------------------------------------------------------------
+# Module constants
+# ---------------------------------------------------------------------------
+
+#: Per-stage wall clock budgets (seconds). Overridable per call via ``timeout``.
+STAGE_TIMEOUTS: Dict[str, float] = {
+    "fmt": 30,
+    "init": 300,
+    "validate": 60,
+    "plan": 300,
+    "apply": 600,
+    "destroy": 600,
+}
+
+#: Closed set of commands this runner is willing to execute.
+VALID_COMMANDS = frozenset(STAGE_TIMEOUTS)
+
+#: How much trailing output is kept in ``stdout_tail`` / ``stderr_tail``.
+TAIL_BYTES = 4096
+
+#: Strict allow-list for session identifiers (blocks path traversal & injection).
+_SESSION_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+
+#: Mapping used by ``tofu ... -json`` payload severity labels.
+_SEVERITY_MAP = {"error": "error", "warn": "warning", "notice": "notice"}
+
+_APPLY_COMPLETE_RE = re.compile(
+    r"Apply complete!(.*?)Resources:\s*(\d+)\s+added,\s*(\d+)\s+changed,\s*"
+    r"(\d+)\s+destroyed",
+    re.DOTALL,
+)
+_DESTROY_COMPLETE_RE = re.compile(r"Destroy complete!(.*)", re.DOTALL)
+
+
+# ---------------------------------------------------------------------------
+# Result plumbing
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class StageResult:
+    """Structured outcome of a single OpenTofu stage invocation."""
+
+    stage: str
+    attempt: int
+    exit_code: int
+    ok: bool
+    stdout_tail: str
+    stderr_tail: str
+    duration_ms: int
+    diagnostics: List[Dict[str, Any]] = field(default_factory=list)
+    artifacts: Dict[str, Any] = field(default_factory=dict)
+    log_ref: Optional[str] = None
+
+    def to_dict(self) -> Dict[str, Any]:
+        """Return a JSON friendly representation with a stable key set."""
+        return {
+            "stage": self.stage,
+            "attempt": self.attempt,
+            "exit_code": self.exit_code,
+            "ok": self.ok,
+            "stdout_tail": self.stdout_tail,
+            "stderr_tail": self.stderr_tail,
+            "duration_ms": self.duration_ms,
+            "diagnostics": list(self.diagnostics),
+            "artifacts": dict(self.artifacts),
+            "log_ref": self.log_ref,
+        }
+
+
+def _make_diag(
+    severity: str,
+    message: str,
+    file: Optional[str] = None,
+    line: Optional[int] = None,
+    column: Optional[int] = None,
+    snippet: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Build a normalized diagnostic record."""
+    return {
+        "severity": severity,
+        "message": message,
+        "file": file,
+        "line": line,
+        "column": column,
+        "snippet": snippet,
+    }
+
+
+def _text(data: Optional[bytes]) -> str:
+    """Decode raw subprocess bytes losslessly enough for display purposes."""
+    return (data or b"").decode("utf-8", errors="replace")
+
+
+def _tail(data: Optional[bytes]) -> str:
+    """Decode the last :data:`TAIL_BYTES` bytes of ``data``."""
+    return (data or b"")[-TAIL_BYTES:].decode("utf-8", errors="replace")
+
+
+def _stderr_diagnostics(text: str, limit: int = 50) -> List[Dict[str, Any]]:
+    """Fallback mapping: turn non-empty stderr lines into error diagnostics."""
+    return [
+        _make_diag("error", ln.rstrip())
+        for ln in (text or "").splitlines()
+        if ln.strip()
+    ][:limit]
+
+
+def _as_int(value: Any) -> Optional[int]:
+    """Best effort int coercion (JSON payloads occasionally carry strings)."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float):
+        return int(value)
+    if isinstance(value, str):
+        try:
+            return int(value.strip())
+        except (TypeError, ValueError):
+            return None
+    return None
+
+
+def _map_json_diagnostic(raw: Any) -> Optional[Dict[str, Any]]:
+    """Map one entry of a ``tofu -json`` ``diagnostics`` array."""
+    if not isinstance(raw, dict):
+        return None
+    severity = _SEVERITY_MAP.get(str(raw.get("severity")), "error")
+    rng = raw.get("range") or {}
+    if not isinstance(rng, dict):
+        rng = {}
+    start = rng.get("start") or {}
+    if not isinstance(start, dict):
+        start = {}
+    snippet_obj = raw.get("snippet") or {}
+    if not isinstance(snippet_obj, dict):
+        snippet_obj = {}
+    return _make_diag(
+        severity,
+        str(raw.get("summary", "") or ""),
+        file=rng.get("filename"),
+        line=_as_int(start.get("line")),
+        column=_as_int(start.get("column")),
+        snippet=snippet_obj.get("code") or None,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Runner
+# ---------------------------------------------------------------------------
+
+
+class TofuRunner:
+    """Execute OpenTofu stages for isolated per-session sandboxes.
+
+    Concurrency model: a global :class:`asyncio.Semaphore` bounds how many
+    children run at once, while a per-session :class:`asyncio.Lock` serializes
+    stages belonging to the same sandbox (the session lock is always taken
+    *inside* the global semaphore).
+    """
+
+    def __init__(
+        self,
+        workspace_root: Optional[str] = None,
+        tofu_bin: Optional[str] = None,
+        max_concurrency: int = 4,
+        log_root: Optional[str] = None,
+        extra_env: Optional[Dict[str, str]] = None,
+    ) -> None:
+        self.workspace_root = (
+            workspace_root or os.environ.get("WORKSPACE_ROOT") or "/workspace/sandboxes"
+        )
+        self.tofu_bin = tofu_bin or os.environ.get("TOFU_BIN") or "tofu"
+        self.log_root = log_root or os.path.join(self.workspace_root, "_logs")
+        self.extra_env: Dict[str, str] = dict(extra_env or {})
+        try:
+            self.max_concurrency = max(1, int(max_concurrency))
+        except (TypeError, ValueError):
+            self.max_concurrency = 4
+        # Created lazily inside run(): binding a Semaphore outside of a running
+        # loop is deprecated/unsafe on older interpreters.
+        self._sem: Optional[asyncio.Semaphore] = None
+        self._locks: Dict[str, asyncio.Lock] = {}
+
+    # -- internals ---------------------------------------------------------
+
+    def _session_lock(self, session_id: str) -> asyncio.Lock:
+        """Get-or-create the mutex guarding one sandbox directory."""
+        lock = self._locks.get(session_id)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._locks[session_id] = lock
+        return lock
+
+    def _ensure_sem(self) -> asyncio.Semaphore:
+        if self._sem is None:
+            self._sem = asyncio.Semaphore(self.max_concurrency)
+        return self._sem
+
+    def _build_argv(self, command: str, cwd: Path) -> List[str]:
+        """Assemble the argv vector for ``command`` (never a shell string)."""
+        bin_arg = self.tofu_bin
+        if command == "fmt":
+            return [bin_arg, "fmt", "-recursive"]
+        if command == "init":
+            return [bin_arg, "init", "-input=false", "-no-color"]
+        if command == "validate":
+            return [bin_arg, "validate", "-json", "-no-color"]
+        if command == "plan":
+            return [bin_arg, "plan", "-input=false", "-no-color", "-out=tfplan"]
+        if command == "apply":
+            argv = [bin_arg, "apply", "-auto-approve", "-input=false", "-no-color"]
+            if (cwd / "tfplan").exists():
+                argv.append("tfplan")
+            return argv
+        # destroy (validated upstream, so this is the only remaining option)
+        return [bin_arg, "destroy", "-auto-approve", "-input=false", "-no-color"]
+
+    def _child_env(self, extra_env: Optional[Dict[str, str]]) -> Dict[str, str]:
+        env = dict(os.environ)
+        env.update({"TF_IN_AUTOMATION": "1", "CHECKPOINT_DISABLE": "1"})
+        env.update(self.extra_env or {})
+        env.update(extra_env or {})
+        return env
+
+    def _spawn(self, argv: List[str], cwd: Path, env: Dict[str, str]) -> Any:
+        """Spawn a child process argv-only (see module policy)."""
+        logger.debug("spawning tofu argv=%r cwd=%s", argv, str(cwd))
+        return asyncio.create_subprocess_exec(
+            *argv,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            cwd=str(cwd),
+            env=env,
+        )
+
+    def _persist_log(
+        self,
+        session_id: str,
+        command: str,
+        attempt: int,
+        stdout_text: str,
+        stderr_text: str,
+    ) -> Optional[str]:
+        """Best effort audit trail; never breaks the caller."""
+        try:
+            log_dir = Path(self.log_root) / session_id
+            log_dir.mkdir(parents=True, exist_ok=True)
+            stamp = time.strftime("%Y%m%d-%H%M%S")
+            path = log_dir / f"{stamp}-{command}-a{attempt}.log"
+            path.write_text(
+                f"{stdout_text}\n--stderr--\n{stderr_text}",
+                encoding="utf-8",
+                errors="replace",
+            )
+            return str(path)
+        except OSError as exc:  # pragma: no cover - depends on filesystem state
+            logger.warning(
+                "unable to persist tofu log for session=%s command=%s: %s",
+                session_id,
+                command,
+                exc,
+            )
+            return None
+
+    @staticmethod
+    def _exit_code_of(proc: Any) -> int:
+        """Resolve the numeric exit code of a (possibly faked) process object."""
+        code = getattr(proc, "returncode", None)
+        if isinstance(code, int) and not isinstance(code, bool):
+            return code
+        alt = getattr(proc, "rc", None)
+        if isinstance(alt, int) and not isinstance(alt, bool):
+            return alt
+        if getattr(proc, "killed", False):
+            return -9
+        return 0
+
+    # -- public API --------------------------------------------------------
+
+    async def run(
+        self,
+        session_id: str,
+        command: str,
+        attempt: int = 1,
+        timeout: Optional[float] = None,
+        extra_env: Optional[Dict[str, str]] = None,
+    ) -> StageResult:
+        """Run one OpenTofu stage inside ``session_id``'s workspace directory."""
+        started = time.monotonic()
+
+        def elapsed_ms() -> int:
+            return int((time.monotonic() - started) * 1000)
+
+        def failure(
+            message: str, *, tail_out: str = "", tail_err: str = ""
+        ) -> StageResult:
+            logger.warning(
+                "tofu %s failed for session=%s: %s", command, session_id, message
+            )
+            return StageResult(
+                stage=command,
+                attempt=attempt,
+                exit_code=-1,
+                ok=False,
+                stdout_tail=tail_out,
+                stderr_tail=tail_err,
+                duration_ms=elapsed_ms(),
+                diagnostics=[_make_diag("error", message)],
+                artifacts={},
+                log_ref=None,
+            )
+
+        # (a) closed command set
+        if command not in VALID_COMMANDS:
+            raise ValueError(f"unsupported tofu command: {command!r}")
+
+        # (b) strict session id sanitisation (no traversal, no metacharacters)
+        sid = session_id if isinstance(session_id, str) else ""
+        if not _SESSION_ID_RE.fullmatch(sid):
+            raise ValueError(f"invalid session id: {session_id!r}")
+
+        # (c) workspace existence guard
+        cwd = Path(self.workspace_root) / sid
+        if not cwd.is_dir():
+            return failure(f"workspace directory does not exist: {cwd}")
+
+        argv = self._build_argv(command, cwd)
+        env = self._child_env(extra_env)
+
+        sem = self._ensure_sem()
+        async with sem:
+            async with self._session_lock(sid):
+                # (g) spawn argv-only
+                try:
+                    proc = await self._spawn(argv, cwd, env)
+                except FileNotFoundError:
+                    return failure(f"tofu binary not found: {self.tofu_bin}")
+                except OSError as exc:
+                    return failure(f"failed to launch tofu binary: {exc}")
+
+                # (h) bounded execution
+                eff_timeout = (
+                    float(timeout)
+                    if timeout is not None
+                    else float(STAGE_TIMEOUTS[command])
+                )
+                try:
+                    stdout_raw, stderr_raw = await asyncio.wait_for(
+                        proc.communicate(), timeout=eff_timeout
+                    )
+                except asyncio.TimeoutError:
+                    try:
+                        proc.kill()
+                    except Exception:  # pragma: no cover - defensive
+                        logger.debug(
+                            "kill raised for session=%s command=%s", sid, command
+                        )
+                    try:
+                        await proc.wait()
+                    except Exception:  # pragma: no cover - defensive
+                        logger.debug("wait raised after kill for session=%s", sid)
+                    return failure(f"{command} timed out after {eff_timeout}s")
+
+                # (i) decode
+                stdout_text = _text(stdout_raw)
+                stderr_text = _text(stderr_raw)
+                exit_code = self._exit_code_of(proc)
+                ok = exit_code == 0
+
+                # (j) stage specific diagnostics / artifacts
+                diagnostics: List[Dict[str, Any]] = []
+                artifacts: Dict[str, Any] = {}
+
+                if command == "validate":
+                    diagnostics = self._validate_diagnostics(
+                        stdout_text, stderr_text, exit_code
+                    )
+                elif command == "plan":
+                    if exit_code != 0:
+                        diagnostics = _stderr_diagnostics(stderr_text)
+                    else:
+                        artifacts = await self._plan_artifacts(
+                            argv, cwd, env, eff_timeout
+                        )
+                elif command == "apply":
+                    if ok:
+                        artifacts = self._apply_artifacts(stdout_text)
+                    else:
+                        diagnostics = _stderr_diagnostics(stderr_text)
+                elif command == "destroy":
+                    if ok:
+                        artifacts = self._destroy_artifacts(stdout_text)
+                    else:
+                        diagnostics = _stderr_diagnostics(stderr_text)
+                else:  # fmt / init
+                    if not ok:
+                        diagnostics = _stderr_diagnostics(stderr_text)
+
+                # (k) best effort audit log
+                log_ref = self._persist_log(
+                    sid, command, attempt, stdout_text, stderr_text
+                )
+
+                if not ok:
+                    logger.warning(
+                        "tofu %s exited %s for session=%s: %s",
+                        command,
+                        exit_code,
+                        sid,
+                        stderr_text[:500].strip(),
+                    )
+
+                return StageResult(
+                    stage=command,
+                    attempt=attempt,
+                    exit_code=exit_code,
+                    ok=ok,
+                    stdout_tail=_tail(stdout_raw),
+                    stderr_tail=_tail(stderr_raw),
+                    duration_ms=elapsed_ms(),
+                    diagnostics=diagnostics,
+                    artifacts=artifacts,
+                    log_ref=log_ref,
+                )
+
+    # -- stage helpers -----------------------------------------------------
+
+    @staticmethod
+    def _validate_diagnostics(
+        stdout_text: str, stderr_text: str, exit_code: int
+    ) -> List[Dict[str, Any]]:
+        """Parse ``tofu validate -json`` output, falling back to stderr."""
+        parsed: Any = None
+        try:
+            parsed = json.loads(stdout_text)
+        except (ValueError, TypeError):
+            parsed = None
+
+        if isinstance(parsed, dict) and "diagnostics" in parsed:
+            raw_items = parsed.get("diagnostics")
+            if not isinstance(raw_items, list):
+                raw_items = []
+            return [
+                diag
+                for diag in (_map_json_diagnostic(item) for item in raw_items)
+                if diag is not None
+            ]
+
+        if exit_code != 0:
+            return _stderr_diagnostics(stderr_text)
+        return []
+
+    async def _plan_artifacts(
+        self,
+        argv: List[str],
+        cwd: Path,
+        env: Dict[str, str],
+        eff_timeout: float,
+    ) -> Dict[str, Any]:
+        """Inspect the saved plan file; never raises."""
+        tfplan_path = str(cwd / "tfplan")
+        artifacts: Dict[str, Any] = {"tfplan": tfplan_path}
+        show_argv = [argv[0], "show", "-json", "tfplan"]
+        try:
+            proc = await self._spawn(show_argv, cwd, env)
+            stdout_raw, _stderr_raw = await asyncio.wait_for(
+                proc.communicate(), timeout=min(60.0, float(eff_timeout))
+            )
+            data = json.loads(_text(stdout_raw))
+        except Exception as exc:  # noqa: BLE001 - artifact extraction is optional
+            logger.debug("tofu show -json unavailable (%s)", exc)
+            return artifacts
+
+        if not isinstance(data, dict):
+            return artifacts
+
+        changes = data.get("resource_changes") or []
+        if not isinstance(changes, list):
+            changes = []
+
+        def _count(action: str) -> int:
+            total = 0
+            for change in changes:
+                if not isinstance(change, dict):
+                    continue
+                meta = change.get("change") or {}
+                if not isinstance(meta, dict):
+                    continue
+                actions = meta.get("actions") or []
+                if not isinstance(actions, list):
+                    continue
+                if action in actions:
+                    total += 1
+            return total
+
+        artifacts["planned_add"] = _count("add")
+        artifacts["planned_change"] = _count("update")
+        artifacts["planned_destroy"] = _count("delete")
+        return artifacts
+
+    @staticmethod
+    def _apply_artifacts(stdout_text: str) -> Dict[str, Any]:
+        """Extract the ``Apply complete!`` summary line, if present."""
+        match = _APPLY_COMPLETE_RE.search(stdout_text or "")
+        if not match:
+            return {}
+        added, changed, destroyed = match.group(2), match.group(3), match.group(4)
+        return {
+            "added": int(added),
+            "changed": int(changed),
+            "destroyed": int(destroyed),
+            "summary": match.group(0).strip(),
+        }
+
+    @staticmethod
+    def _destroy_artifacts(stdout_text: str) -> Dict[str, Any]:
+        """Extract the ``Destroy complete!`` summary line, if present."""
+        match = _DESTROY_COMPLETE_RE.search(stdout_text or "")
+        if not match:
+            return {}
+        return {"summary": match.group(0).strip()}
