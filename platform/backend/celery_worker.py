@@ -18,7 +18,7 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-from llm.model_config import normalize_db_model_config
+from llm.model_config import normalize_db_model_config, resolve_fallback_base_url
 
 logger = logging.getLogger(__name__)
 
@@ -350,6 +350,35 @@ def generate_code_as_celery_task(
                         f"Failed to get model config from database: {str(e)}"
                     )
 
+            # Still nothing matched: empty-string provider/model (the client
+            # omitted them at /api/workflow/start) can NEVER satisfy the strict
+            # equality above, yet the project almost always owns a usable
+            # model_configs row.  Adopt its first available config - same rule
+            # the /start handler applies - instead of synthesising one below.
+            # Deliberate second lookup: the scan above may have been skipped or
+            # swallowed an error, so this one guards itself independently.
+            if not model_config and project_id:
+                try:
+                    configs = await db_provider_singleton.adapter.list_model_configs(
+                        user_id, project_id
+                    )
+                    for cfg in configs or []:
+                        if isinstance(cfg, dict) and cfg:
+                            model_config = cfg
+                            logger.info(
+                                "Adopted project model config %s (%s/%s) as "
+                                "fallback for job %s",
+                                cfg.get("id"),
+                                cfg.get("provider"),
+                                cfg.get("model") or cfg.get("model_name"),
+                                job_id,
+                            )
+                            break
+                except Exception as e:
+                    logger.warning(
+                        f"Failed to adopt a fallback model config: {str(e)}"
+                    )
+
             # Normalise the DB-loaded config with the SAME helper the /start
             # handler uses.  The worker used to look at the top-level
             # base_url only, so the nested metadata.config.base_url was lost
@@ -383,6 +412,18 @@ def generate_code_as_celery_task(
                     base_url = "http://localhost:1234/v1/chat/completions"
                 elif not base_url and llm_provider == "ollama":
                     base_url = "http://localhost:1234"
+
+                if not base_url:
+                    # Nothing in the environment pins this provider (typical for
+                    # "custom"): shipping "" made litellm reject the call with
+                    # BadRequestError "LLM Provider NOT provided".  Reuse the
+                    # shared resolver, which honours CUSTOM_API_BASE first.
+                    base_url = resolve_fallback_base_url(llm_provider)
+                    logger.warning(
+                        "No base_url known for provider '%s'; adopting fallback %s",
+                        llm_provider,
+                        base_url,
+                    )
 
                 model_config = {
                     "provider": llm_provider,
