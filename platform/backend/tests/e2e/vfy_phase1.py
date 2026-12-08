@@ -419,13 +419,18 @@ class E2E:
         return ""
 
     # ------------------------------------------------------------ seed fallback
+    # GT-2 (t_1ace4e74): /api/workflow/start now writes this meta automatically;
+    # ensure_meta is retained ONLY for legacy/pre-GT-2 fixtures and manual seeding.
     def ensure_meta(self, sid: str, project_id: str = "") -> bool:
         """Write the /api/tofu authorization meta file for a session workspace.
 
         Mirrors scripts/seed_demo_workspace.py: REST _authorize_session accepts
-        <root>/<sid>/.iacgenie-tofu.json with a matching user_id. Generated
-        workflow sessions do not get one automatically (VFY-1.6 observation),
-        so the E2E seeds it for the sessions it controls.
+        <root>/<sid>/.iacgenie-tofu.json with a matching user_id. Pre-GT-2,
+        generated workflow sessions did not get one automatically (VFY-1.6
+        observation) and the E2E seeded it for the sessions it controls; since
+        GT-2 (t_1ace4e74) the workflow start path writes it itself, so this
+        helper is legacy/manual-seeding scaffolding only. Its behaviour (payload,
+        docker exec, PASS/FAIL recording) is deliberately UNCHANGED by GT-2.
         """
         meta = {
             "user_id": self.uid,

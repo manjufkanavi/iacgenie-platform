@@ -12,6 +12,7 @@ import subprocess
 import json
 import os
 from modules.agent_executor.utils import create_session_workspace
+from services.session_meta import write_session_owner_meta
 
 logger = logging.getLogger(__name__)
 
@@ -365,6 +366,14 @@ async def start_pipeline(
                     "error_class": result.get("error_class", "unknown"),
                 },
             )
+        # GT-2: ownership meta for the generated session workspace, keyed on
+        # the AUTHENTICATED principal. Best-effort: never breaks the start.
+        write_session_owner_meta(
+            result["session_id"],
+            user_id=(user or {}).get("uid"),
+            email=(user or {}).get("email"),
+            project_id=config.get("workspace_id") or None,
+        )
         # Log the event
         audit_logger.log_pipeline_event(
             "pipeline_started",
@@ -463,6 +472,13 @@ async def resume_pipeline(
                     "error_class": result.get("error_class", "unknown"),
                 },
             )
+        # GT-2: non-clobbering healing write for orphan sessions (see GT-2).
+        write_session_owner_meta(
+            session_id,
+            user_id=(user or {}).get("uid"),
+            email=(user or {}).get("email"),
+            overwrite=False,
+        )
         # Log the event
         audit_logger.log_pipeline_event(
             "pipeline_resumed", session_id, {"result": "success"}

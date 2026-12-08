@@ -41,6 +41,7 @@ from modules.workflow_engine.exceptions import (
 from middleware.auth_middleware import verify_access_token, get_user_id
 
 from middleware.error_handling import create_success_response, error_handler
+from services.session_meta import write_session_owner_meta
 
 
 async def _verify_ws_token(websocket: Any) -> Dict[str, Any]:
@@ -289,6 +290,17 @@ async def start_session(
             ci_provider=body.ci_provider,
             ci_inputs=body.ci_inputs,
             metadata=body.metadata,
+        )
+        # GT-2: record session ownership so /api/tofu/* can authorize the
+        # generated session against the AUTHENTICATED principal (never a
+        # client-supplied field). Best-effort: never breaks the start.
+        write_session_owner_meta(
+            build_id,
+            user_id=user.get("uid") or user_id,
+            email=user.get("email"),
+            project_id=body.project_id
+            or (body.metadata or {}).get("project_id")
+            or None,
         )
         # Launch LangGraph DAG workflow via orchestrator in the background
         # Create a fresh AgentExecutor instance with LLM Proxy for each session
@@ -754,6 +766,15 @@ async def resume_session(
                     status_code=403,
                 ),
             )
+        # GT-2: healing write for orphan sessions created before ownership
+        # meta existed (resume recreates the sandbox via graph nodes).
+        # Non-clobbering: an existing meta file is left untouched.
+        write_session_owner_meta(
+            session_id,
+            user_id=user.get("uid") or user_id,
+            email=user.get("email"),
+            overwrite=False,
+        )
         # Resume via LangGraph orchestrator
         orchestrator = WorkflowOrchestrator(
             postgres_url=resolve_checkpoint_postgres_url(),
