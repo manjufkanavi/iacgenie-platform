@@ -9,6 +9,11 @@ export interface TofuStage {
   errorLog?: string;
 }
 
+interface StageGate {
+  enabled: boolean;
+  reason?: string;
+}
+
 interface TofuWorkflowStatusBarProps {
   workspaceId?: string;
   stages: TofuStage[];
@@ -17,6 +22,10 @@ interface TofuWorkflowStatusBarProps {
   onFixWithAi: (stageId: string, errorLog: string) => void;
   isExecuting: boolean;
   onCancel?: () => void;
+  onRunStage?: (stageId: string) => void;
+  eligibility?: Record<string, StageGate>;
+  runDisabled?: boolean;
+  runTooltip?: string;
 }
 
 const TofuWorkflowStatusBar: React.FC<TofuWorkflowStatusBarProps> = ({
@@ -25,6 +34,10 @@ const TofuWorkflowStatusBar: React.FC<TofuWorkflowStatusBarProps> = ({
   onFixWithAi,
   isExecuting,
   onCancel,
+  onRunStage,
+  eligibility,
+  runDisabled,
+  runTooltip,
 }) => {
   const [expandedErrorStageId, setExpandedErrorStageId] = useState<string | null>(null);
 
@@ -33,6 +46,10 @@ const TofuWorkflowStatusBar: React.FC<TofuWorkflowStatusBarProps> = ({
   const handleStageClick = (stage: TofuStage) => {
     if (stage.status === 'failed' && stage.errorLog) {
       setExpandedErrorStageId(expandedErrorStageId === stage.id ? null : stage.id);
+      return;
+    }
+    if (!isExecuting && onRunStage && eligibility?.[stage.id]?.enabled) {
+      onRunStage(stage.id);
     }
   };
 
@@ -44,6 +61,16 @@ const TofuWorkflowStatusBar: React.FC<TofuWorkflowStatusBarProps> = ({
         <div className="flex-1 flex items-center max-w-4xl">
           {stages.map((stage, index) => {
             const isFirst = index === 0;
+            const gate = eligibility?.[stage.id];
+            const blocked = Boolean(gate && !gate.enabled && stage.status !== 'failed');
+            const nodeTitle =
+              stage.status === 'failed'
+                ? undefined
+                : gate
+                ? gate.enabled
+                  ? `Run ${stage.label}`
+                  : gate.reason
+                : undefined;
 
             // Determine connector color
             let connectorBg = 'bg-slate-200 dark:bg-slate-800';
@@ -74,9 +101,10 @@ const TofuWorkflowStatusBar: React.FC<TofuWorkflowStatusBarProps> = ({
                 {/* Node */}
                 <div
                   onClick={() => handleStageClick(stage)}
+                  title={nodeTitle}
                   className={`flex items-center gap-2 cursor-pointer ${
                     stage.status === 'failed' ? 'hover:opacity-90' : ''
-                  }`}
+                  } ${blocked ? 'opacity-45 cursor-not-allowed' : ''}`}
                 >
                   {/* Status Indicator Bubble */}
                   <div className="relative flex items-center justify-center shrink-0">
@@ -137,7 +165,9 @@ const TofuWorkflowStatusBar: React.FC<TofuWorkflowStatusBarProps> = ({
           ) : (
             <button
               onClick={onRunWorkflow}
-              className="flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-md bg-orange-500 text-white hover:bg-orange-600 active:scale-95 transition-all shadow-sm"
+              disabled={Boolean(runDisabled)}
+              title={runDisabled ? runTooltip : 'Run the full pipeline'}
+              className="flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-md bg-orange-500 text-white hover:bg-orange-600 active:scale-95 transition-all shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
             >
               <Play size={12} fill="currentColor" />
               {failedStage ? 'Re-run Checks' : 'Run Pipeline'}
@@ -160,7 +190,7 @@ const TofuWorkflowStatusBar: React.FC<TofuWorkflowStatusBarProps> = ({
               <div className="flex-1 min-w-0">
                 <h4 className="text-xs font-bold text-red-600 dark:text-red-400 mb-1.5 flex items-center gap-1.5">
                   <AlertTriangle size={14} />
-                  Validate Failed: OpenTofu checking error
+                  {failedStage.label} Failed — OpenTofu reported errors
                 </h4>
                 <pre className="font-mono text-xs text-red-500/90 whitespace-pre-wrap break-words max-h-32 overflow-y-auto leading-relaxed">
                   {failedStage.errorLog}

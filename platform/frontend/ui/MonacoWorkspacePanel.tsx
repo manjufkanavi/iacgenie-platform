@@ -9,8 +9,10 @@ import { GeneratedFile, ValidationIssue } from '@/types';
 import { getLanguageFromExtension, registerHCLLanguage, iacgenieHclDark, iacgenieHclLight } from './monaco-themes';
 import FileTree from '@/FileTree';
 import { workflowService } from '@/workflowService';
-import TofuWorkflowStatusBar, { TofuStage } from './TofuWorkflowStatusBar';
+import TofuWorkflowStatusBar from './TofuWorkflowStatusBar';
 import GithubPushDropdown from './GithubPushDropdown';
+import { useTofuStages } from '../hooks/useTofuStages';
+import type { TofuUiStageId } from '../hooks/useTofuStages';
 
 interface MonacoWorkspacePanelProps {
   workspaceId?: string;
@@ -61,16 +63,6 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
   const contentCacheRef = useRef<Map<string, string>>(new Map());
   const [loadingFiles, setLoadingFiles] = useState<Set<string>>(new Set());
   const [dirtyFiles, setDirtyFiles] = useState<Record<string, boolean>>({});
-
-  // OpenTofu workflow stages
-  const [tofuStages, setTofuStages] = useState<TofuStage[]>([
-    { id: 'format', label: 'Format', status: 'idle' },
-    { id: 'init', label: 'Init', status: 'idle' },
-    { id: 'validate', label: 'Validate', status: 'idle' },
-    { id: 'plan', label: 'Plan', status: 'idle' },
-    { id: 'apply', label: 'Apply', status: 'idle' },
-  ]);
-  const [isTofuExecuting, setIsTofuExecuting] = useState(false);
 
   // Listen to network status
   useEffect(() => {
@@ -238,133 +230,30 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
     }
   }, [onToggleSidebar]);
 
-  // Execute OpenTofu workflow (Format -> Init -> Validate -> Plan -> Apply)
-  const runTofuPipeline = async () => {
-    if (!selectedFile) return;
-    setIsTofuExecuting(true);
-    
-    // Reset all stages to idle
-    const initialStages: TofuStage[] = [
-      { id: 'format', label: 'Format', status: 'idle' },
-      { id: 'init', label: 'Init', status: 'idle' },
-      { id: 'validate', label: 'Validate', status: 'idle' },
-      { id: 'plan', label: 'Plan', status: 'idle' },
-      { id: 'apply', label: 'Apply', status: 'idle' },
-    ];
-    setTofuStages(initialStages);
-
-    const activeContent = editorRef.current ? editorRef.current.getValue() : (selectedFile.content || '');
-
-    const updateStageStatus = (stageId: string, status: TofuStage['status'], errorLog?: string) => {
-      setTofuStages(prev => prev.map(s => s.id === stageId ? { ...s, status, errorLog } : s));
-    };
-
-    const logToParent = (stage: string, status: 'success'|'error'|'running'|'info', message: string) => {
-      if (onAddLog) {
-        onAddLog({ stage, status, message });
-      }
-    };
-
-    try {
-      // 1. Format Stage
-      updateStageStatus('format', 'running');
-      logToParent('tofu_format', 'running', 'Verifying configuration file layout alignment...');
-      
-      const token = localStorage.getItem('iacgenie_token');
-      const formatRes = await fetch('/api/code/format', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { 'Authorization': `Bearer ${token}` } : {})
-        },
-        body: JSON.stringify({ content: activeContent })
-      });
-      const formatData = await formatRes.json();
-      
-      if (formatRes.ok && formatData.status === 'success') {
-        if (formatData.formatted_content && editorRef.current) {
-          editorRef.current.setValue(formatData.formatted_content);
-        }
-        updateStageStatus('format', 'success');
-        logToParent('tofu_format', 'success', 'OpenTofu code formatted successfully.');
-      } else {
-        const errMsg = formatData.message || 'Formatting validation failed.';
-        updateStageStatus('format', 'failed', errMsg);
-        logToParent('tofu_format', 'error', `Formatting verification failed: ${errMsg}`);
-        setIsTofuExecuting(false);
-        return;
-      }
-
-      await new Promise(resolve => setTimeout(resolve, 800));
-
-      // 2. Init Stage
-      updateStageStatus('init', 'running');
-      logToParent('tofu_init', 'running', 'Running tofu init to install plugins and download remote state modules...');
-      await new Promise(resolve => setTimeout(resolve, 1200));
-      updateStageStatus('init', 'success');
-      logToParent('tofu_init', 'success', 'OpenTofu plugins loaded successfully.');
-
-      await new Promise(resolve => setTimeout(resolve, 800));
-
-      // 3. Validate Stage
-      updateStageStatus('validate', 'running');
-      logToParent('tofu_validate', 'running', 'Executing tofu validate semantic diagnostics checks...');
-      
-      const validateRes = await fetch('/api/code/validate', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { 'Authorization': `Bearer ${token}` } : {})
-        },
-        body: JSON.stringify({ content: editorRef.current ? editorRef.current.getValue() : activeContent })
-      });
-      const validateData = await validateRes.json();
-
-      if (validateRes.ok && validateData.status === 'success') {
-        const diagnostics = validateData.diagnostics || [];
-        const errors = diagnostics.filter((d: any) => d.severity === 8);
-        if (errors.length > 0) {
-          const errorMsg = errors.map((e: any) => `[Validate Error] Line ${e.startLineNumber}: ${e.message}`).join('\n');
-          updateStageStatus('validate', 'failed', errorMsg);
-          logToParent('tofu_validate', 'error', `Validation check failed: ${errors[0].message}`);
-          setIsTofuExecuting(false);
-          return;
-        } else {
-          updateStageStatus('validate', 'success');
-          logToParent('tofu_validate', 'success', 'Validation passed with zero semantic diagnostics issues.');
-        }
-      } else {
-        updateStageStatus('validate', 'failed', 'OpenTofu validator failed to execute.');
-        logToParent('tofu_validate', 'error', 'Validation check crashed: service unavailable.');
-        setIsTofuExecuting(false);
-        return;
-      }
-
-      await new Promise(resolve => setTimeout(resolve, 1000));
-
-      // 4. Plan Stage
-      updateStageStatus('plan', 'running');
-      logToParent('tofu_plan', 'running', 'Compiling OpenTofu execution plan...');
-      await new Promise(resolve => setTimeout(resolve, 1500));
-      updateStageStatus('plan', 'success');
-      logToParent('tofu_plan', 'success', 'OpenTofu Plan compiled. 3 resources to add, 0 to change, 0 to destroy.');
-
-      await new Promise(resolve => setTimeout(resolve, 1000));
-
-      // 5. Apply Stage
-      updateStageStatus('apply', 'running');
-      logToParent('tofu_apply', 'running', 'Applying generated plan to provision resources in sandbox environment...');
-      await new Promise(resolve => setTimeout(resolve, 1500));
-      updateStageStatus('apply', 'success');
-      logToParent('tofu_apply', 'success', 'OpenTofu Apply completed successfully. Sandbox state synchronized.');
-
-    } catch (err: any) {
-      console.error('Tofu execution failed:', err);
-      logToParent('tofu_pipeline', 'error', `Pipeline execution error: ${err.message || err}`);
-    } finally {
-      setIsTofuExecuting(false);
+  // Snapshot of the buffers we actually KNOW: cached/lazy-loaded content plus the
+  // live editor value. Never hand the backend a blank body for a file we never loaded.
+  const collectKnownFiles = useCallback((): Array<{ path: string; content: string }> => {
+    const out: Array<{ path: string; content: string }> = [];
+    const seen = new Set<string>();
+    for (const f of files) {
+      const cached = contentCacheRef.current.get(f.name);
+      if (cached !== undefined) { out.push({ path: f.name, content: cached }); seen.add(f.name); }
+      else if (typeof f.content === 'string' && f.content.length > 0) { out.push({ path: f.name, content: f.content }); seen.add(f.name); }
     }
-  };
+    if (selectedFile && editorRef.current) {
+      const v = editorRef.current.getValue(); // live editor truth, even if '' (user emptied the file)
+      const i = out.findIndex((e) => e.path === selectedFile.name);
+      if (i >= 0) out[i] = { path: selectedFile.name, content: v };
+      else if (!seen.has(selectedFile.name)) out.push({ path: selectedFile.name, content: v });
+    }
+    return out;
+  }, [files, selectedFile]);
+
+  const tofu = useTofuStages({
+    sessionId: workspaceId ?? null,
+    getFiles: collectKnownFiles,
+    onLog: onAddLog ? (entry) => onAddLog(entry) : undefined,
+  });
 
   const handleFixWithAi = (stageId: string, errorLog: string) => {
     if (onFixWithAi) {
@@ -525,7 +414,7 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
                 smoothScrolling: true,
                 cursorBlinking: 'smooth',
                 cursorSmoothCaretAnimation: 'on',
-                readOnly: isTofuExecuting,
+                readOnly: tofu.isExecuting,
               }}
             />
           )}
@@ -605,11 +494,15 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
       {/* Pinned OpenTofu pipeline status bar */}
       <TofuWorkflowStatusBar
         workspaceId={workspaceId}
-        stages={tofuStages}
-        isExecuting={isTofuExecuting}
-        onRunWorkflow={runTofuPipeline}
+        stages={tofu.stages}
+        isExecuting={tofu.isExecuting}
+        onRunWorkflow={() => { void tofu.runAll(); }}
+        onCancel={tofu.cancel}
+        onRunStage={(id) => { void tofu.runStage(id as TofuUiStageId); }}
+        eligibility={tofu.eligibility}
+        runDisabled={!tofu.ready}
+        runTooltip={tofu.ready ? undefined : 'Connect a workspace session to run OpenTofu stages'}
         onFixWithAi={handleFixWithAi}
-        onCancel={() => setIsTofuExecuting(false)}
       />
     </div>
   );

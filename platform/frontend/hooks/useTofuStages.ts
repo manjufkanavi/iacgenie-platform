@@ -1,0 +1,894 @@
+/**
+ * useTofuStages — real OpenTofu stage driving for the workspace panel (VFY-1.3).
+ *
+ * Replaces the previous simulated pipeline with calls to the live backend
+ * contract delivered by VFY-0.4:
+ *   POST /api/tofu/<session>/<stage>   (fmt | init | validate | plan | apply)
+ *   GET  /api/tofu/<session>/status
+ *
+ * Design notes:
+ *  - REST is the source of truth. Every user visible string shown in the stage
+ *    bar or forwarded to the log console is derived from server response fields
+ *    (exit_code, duration_ms, diagnostics, artifacts, tails). Nothing is invented.
+ *  - The autonomous-mode WebSocket mirror is strictly supplementary: any error
+ *    frame, close or socket fault disables it silently and REST keeps working.
+ *  - Editor buffers are flushed to the sandbox as a *delta*: only files whose
+ *    content fingerprint changed since the last acknowledged run are uploaded,
+ *    and files the editor never loaded (blank content) are never sent, so a
+ *    half-mounted workspace can never clobber server truth with empty files.
+ */
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { TofuStage } from '../ui/TofuWorkflowStatusBar';
+import { API_BASE } from '../apiBase';
+import { localAuthService } from '../services/localAuthService';
+
+export type TofuUiStageId = 'format' | 'init' | 'validate' | 'plan' | 'apply';
+
+export interface StageGate {
+  enabled: boolean;
+  reason?: string;
+}
+
+export interface TofuStageLogEntry {
+  stage: string; // e.g. 'tofu_fmt', 'tofu_validate', 'tofu_pipeline', 'tofu_ws'
+  status: 'success' | 'error' | 'running' | 'info';
+  message: string;
+}
+
+export interface UseTofuStagesOptions {
+  sessionId?: string | null;
+  /** Snapshot of editor buffers whose content is KNOWN. The hook defensively drops
+   *  entries with empty-string content (never clobber server files with blanks). */
+  getFiles: () => Array<{ path: string; content: string }>;
+  onLog?: (entry: TofuStageLogEntry) => void;
+  /** Mirror autonomous-mode WS events. Default true. */
+  wsMirror?: boolean;
+}
+
+export interface UseTofuStagesReturn {
+  stages: TofuStage[];
+  isExecuting: boolean;
+  ready: boolean;
+  wsMirrored: boolean;
+  eligibility: Record<TofuUiStageId, StageGate>;
+  runStage: (stage: TofuUiStageId) => Promise<boolean>;
+  runAll: () => Promise<boolean>;
+  cancel: () => void;
+  refresh: () => Promise<void>;
+}
+
+const STAGE_ORDER: TofuUiStageId[] = ['format', 'init', 'validate', 'plan', 'apply'];
+const LABELS: Record<TofuUiStageId, string> = {
+  format: 'Format',
+  init: 'Init',
+  validate: 'Validate',
+  plan: 'Plan',
+  apply: 'Apply',
+};
+const BACKEND_STAGE: Record<TofuUiStageId, string> = {
+  format: 'fmt',
+  init: 'init',
+  validate: 'validate',
+  plan: 'plan',
+  apply: 'apply',
+};
+const MAX_FILES = 500;
+const MAX_TOTAL_BYTES = 5 * 1024 * 1024;
+
+/** Backend stage name -> UI stage id (inverse of BACKEND_STAGE). */
+const FRONTEND_STAGE: Record<string, TofuUiStageId | undefined> = {
+  fmt: 'format',
+  init: 'init',
+  validate: 'validate',
+  plan: 'plan',
+  apply: 'apply',
+};
+
+/** Prerequisite chain used by the eligibility gate. */
+const PREREQUISITE: Record<TofuUiStageId, TofuUiStageId | null> = {
+  format: null,
+  init: 'format',
+  validate: 'init',
+  plan: 'validate',
+  apply: 'plan',
+};
+
+const MAX_DIAGNOSTICS_RENDERED = 10;
+const FALLBACK_TAIL_CHARS = 800;
+const MAX_ATTEMPTS = 10;
+
+interface StageDiagnostic {
+  severity?: string;
+  message?: string;
+  file?: string | null;
+  line?: number | null;
+  column?: number | null;
+  snippet?: string | null;
+}
+
+interface StageArtifacts {
+  tfplan?: string;
+  planned_add?: number;
+  planned_change?: number;
+  planned_destroy?: number;
+  added?: number;
+  changed?: number;
+  destroyed?: number;
+  summary?: string;
+}
+
+/** §4.1 StageResult plus the two additive keys (session_id, files_saved). */
+export interface TofuStageResult {
+  stage?: string;
+  attempt?: number;
+  exit_code?: number | null;
+  ok?: boolean;
+  stdout_tail?: string;
+  stderr_tail?: string;
+  duration_ms?: number;
+  diagnostics?: StageDiagnostic[];
+  artifacts?: StageArtifacts;
+  log_ref?: string;
+  session_id?: string;
+  files_saved?: number;
+}
+
+interface DeltaFile {
+  path: string;
+  content: string;
+}
+
+interface WsEnvelope {
+  type?: string;
+  session_id?: string;
+  data?: Record<string, unknown>;
+  timestamp?: string;
+  error?: string;
+  message?: string;
+}
+
+// ---------------------------------------------------------------------------
+// Pure helpers
+// ---------------------------------------------------------------------------
+
+const toFiniteNumber = (value: unknown): number | null =>
+  typeof value === 'number' && Number.isFinite(value) ? value : null;
+
+const exitLabel = (value: unknown): string => {
+  const n = toFiniteNumber(value);
+  return n === null ? 'n/a' : String(n);
+};
+
+const durationLabel = (value: unknown): string => {
+  const n = toFiniteNumber(value);
+  return n === null ? 'unknown' : String(n);
+};
+
+const asString = (value: unknown): string => (typeof value === 'string' ? value : '');
+
+/** Tiny FNV-1a 32-bit — cheap change detection for the delta upload. */
+const fnv1a32 = (input: string): number => {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < input.length; i += 1) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return hash >>> 0;
+};
+
+const fingerprint = (content: string): string => `${content.length}:${fnv1a32(content)}`;
+
+const isAbortError = (err: unknown): boolean =>
+  typeof err === 'object' && err !== null && (err as { name?: unknown }).name === 'AbortError';
+
+const uiStageFromBackend = (backendStage: string): TofuUiStageId | null =>
+  FRONTEND_STAGE[backendStage] ?? null;
+
+/**
+ * Gate computation.
+ *
+ * Apply-gating deliberately approximates "plan approved": formal plan approval
+ * lives in the pipeline review flow (InlineReviewPanel), which this panel cannot
+ * observe. A successful `tofu plan` is therefore the strongest signal available
+ * here.
+ */
+export function computeEligibility(
+  results: Partial<Record<TofuUiStageId, 'success' | 'failed'>>,
+  running: ReadonlySet<TofuUiStageId>,
+  hasSession: boolean,
+  hasToken: boolean
+): Record<TofuUiStageId, StageGate> {
+  const gates = {} as Record<TofuUiStageId, StageGate>;
+  for (const stage of STAGE_ORDER) {
+    if (!hasSession) {
+      gates[stage] = { enabled: false, reason: 'No workspace session connected' };
+      continue;
+    }
+    if (!hasToken) {
+      gates[stage] = { enabled: false, reason: 'Sign in required' };
+      continue;
+    }
+    if (running.has(stage)) {
+      gates[stage] = { enabled: false, reason: 'Currently running' };
+      continue;
+    }
+    const prerequisite = PREREQUISITE[stage];
+    if (prerequisite && results[prerequisite] !== 'success') {
+      gates[stage] = { enabled: false, reason: `Requires ${LABELS[prerequisite]} to succeed first` };
+      continue;
+    }
+    gates[stage] = { enabled: true };
+  }
+  return gates;
+}
+
+/** Success prose built exclusively from server-reported fields. */
+export function describeSuccess(backendStage: string, body: TofuStageResult): string {
+  const timing = `(exit ${exitLabel(body.exit_code)}, ${durationLabel(body.duration_ms)} ms)`;
+  const artifacts: StageArtifacts = body.artifacts && typeof body.artifacts === 'object' ? body.artifacts : {};
+
+  switch (backendStage) {
+    case 'fmt': {
+      const printed = asString(body.stdout_tail).trim();
+      return printed
+        ? `tofu fmt finished ${timing}\nFormatted: ${printed}`
+        : `tofu fmt finished ${timing}`;
+    }
+    case 'validate':
+      return `tofu validate: configuration valid ${timing}`;
+    case 'plan': {
+      const add = toFiniteNumber(artifacts.planned_add);
+      const change = toFiniteNumber(artifacts.planned_change);
+      const destroy = toFiniteNumber(artifacts.planned_destroy);
+      if (add !== null && change !== null && destroy !== null) {
+        return `tofu plan: ${add} to add, ${change} to change, ${destroy} to destroy (${durationLabel(
+          body.duration_ms
+        )} ms)`;
+      }
+      return `tofu plan finished ${timing}; resource summary unavailable`;
+    }
+    case 'apply': {
+      const summary = asString(artifacts.summary).trim();
+      if (summary) return `tofu apply: ${summary}`;
+      const added = toFiniteNumber(artifacts.added);
+      const changed = toFiniteNumber(artifacts.changed);
+      const destroyed = toFiniteNumber(artifacts.destroyed);
+      if (added !== null && changed !== null && destroyed !== null) {
+        return `tofu apply: ${added} added, ${changed} changed, ${destroyed} destroyed (${durationLabel(
+          body.duration_ms
+        )} ms)`;
+      }
+      return `tofu apply finished ${timing}`;
+    }
+    default:
+      return `tofu ${backendStage} finished ${timing}`;
+  }
+}
+
+/** Failure rendering for a StageResult-shaped body (diagnostics first). */
+export function renderFailure(body: TofuStageResult, backendStage?: string): string {
+  const stage = backendStage || asString(body.stage) || 'stage';
+  const lines: string[] = [
+    `tofu ${stage} failed (exit ${exitLabel(body.exit_code)}, ${durationLabel(body.duration_ms)} ms)`,
+  ];
+
+  const diagnostics = Array.isArray(body.diagnostics) ? body.diagnostics.slice(0, MAX_DIAGNOSTICS_RENDERED) : [];
+  for (const diag of diagnostics) {
+    if (!diag || typeof diag !== 'object') continue;
+    const severity = asString(diag.severity).trim() || 'diagnostic';
+    const message = asString(diag.message).trim() || '(no message reported)';
+    const locatorParts = [diag.file, diag.line, diag.column]
+      .filter((part) => part !== null && part !== undefined && part !== '')
+      .map((part) => String(part));
+    const locator = locatorParts.join(':');
+    lines.push(locator ? `[${severity}] ${message} (${locator})` : `[${severity}] ${message}`);
+    const snippet = asString(diag.snippet).trim();
+    if (snippet) lines.push(`    ↳ ${asString(diag.snippet)}`);
+  }
+
+  if (diagnostics.length === 0) {
+    const stderr = asString(body.stderr_tail);
+    const stdout = asString(body.stdout_tail);
+    const tail = stderr.trim() ? stderr : stdout;
+    lines.push(tail.trim() ? `stderr:${tail.slice(-FALLBACK_TAIL_CHARS)}` : 'no output captured');
+  }
+
+  return lines.join('\n');
+}
+
+/** Transport-level (non-2xx) description. Never invents a reason. */
+async function describeTransportError(res: Response, backendStage: string): Promise<string> {
+  let detail = '';
+  try {
+    const parsed = (await res.json()) as Record<string, unknown> | null;
+    if (parsed && typeof parsed === 'object') {
+      const raw = parsed.detail;
+      if (typeof raw === 'string') {
+        detail = raw;
+      } else if (raw && typeof raw === 'object') {
+        const shaped = raw as { message?: unknown; error?: unknown };
+        if (typeof shaped.message === 'string') detail = shaped.message;
+        else if (typeof shaped.error === 'string') detail = shaped.error;
+      }
+      if (!detail && typeof parsed.error === 'string') detail = parsed.error;
+      if (!detail && typeof parsed.message === 'string') detail = parsed.message;
+    }
+  } catch (parseErr) {
+    console.debug('[tofu] non-JSON error body:', parseErr);
+  }
+
+  if (!detail) detail = res.statusText || `HTTP ${res.status}`;
+  if (res.status === 401) detail = `${detail} — sign in again`;
+  if (res.status === 403 && detail === res.statusText) detail = 'Not authorized for this tofu session';
+
+  let suffix = '';
+  if (res.status === 429) {
+    const retryAfter = typeof res.headers?.get === 'function' ? res.headers.get('Retry-After') : null;
+    if (retryAfter) suffix = ` — retry after ${retryAfter}s`;
+  }
+
+  return `tofu ${backendStage} request failed (HTTP ${res.status}): ${detail}${suffix}`;
+}
+
+const readAuthToken = (): string | null => {
+  try {
+    const token = localAuthService.getAuthToken();
+    if (token) return token;
+  } catch (err) {
+    console.debug('[tofu] auth service lookup failed:', err);
+  }
+  try {
+    return localStorage.getItem('iacgenie_token');
+  } catch (err) {
+    console.debug('[tofu] localStorage unavailable:', err);
+    return null;
+  }
+};
+
+// ---------------------------------------------------------------------------
+// Hook
+// ---------------------------------------------------------------------------
+
+export function useTofuStages(options: UseTofuStagesOptions): UseTofuStagesReturn {
+  const { sessionId = null, wsMirror = true } = options;
+
+  const [stages, setStages] = useState<TofuStage[]>(() =>
+    STAGE_ORDER.map((id) => ({ id, label: LABELS[id], status: 'idle' as const }))
+  );
+  const [isExecuting, setIsExecuting] = useState(false);
+  const [wsMirrored, setWsMirrored] = useState(false);
+  // Bumped whenever the observation ledger changes so the gate map recomputes.
+  const [, setLedgerRevision] = useState(0);
+
+  const mountedRef = useRef(true);
+  const resultsRef = useRef<Partial<Record<TofuUiStageId, 'success' | 'failed'>>>({});
+  const localRunningRef = useRef<Set<TofuUiStageId>>(new Set());
+  const sentFingerprintsRef = useRef<Map<string, string>>(new Map());
+  const attemptRef = useRef<Partial<Record<TofuUiStageId, number>>>({});
+  const controllersRef = useRef<Map<TofuUiStageId, AbortController>>(new Map());
+  const cancelRequestedRef = useRef(false);
+  const execDepthRef = useRef(0);
+  const wsRef = useRef<WebSocket | null>(null);
+
+  // Read-only mirror of the latest options so the imperative callbacks below can
+  // stay referentially stable without ever acting on a stale snapshot.
+  const optionsRef = useRef(options);
+  optionsRef.current = options;
+
+  const token = readAuthToken();
+  const hasSession = Boolean(sessionId);
+  const hasToken = Boolean(token);
+  const ready = hasSession && hasToken;
+
+  const emitLog = useCallback((entry: TofuStageLogEntry) => {
+    const sink = optionsRef.current.onLog;
+    if (!sink) return;
+    try {
+      sink(entry);
+    } catch (err) {
+      console.debug('[tofu] log sink threw:', err);
+    }
+  }, []);
+
+  const bumpLedger = useCallback(() => {
+    if (!mountedRef.current) return;
+    setLedgerRevision((revision) => revision + 1);
+  }, []);
+
+  const patchStage = useCallback(
+    (stage: TofuUiStageId, status: TofuStage['status'], errorLog?: string) => {
+      if (!mountedRef.current) return;
+      setStages((previous) =>
+        previous.map((item) => (item.id === stage ? { ...item, status, errorLog } : item))
+      );
+    },
+    []
+  );
+
+  /** Stale successes below the observed stage are no longer trustworthy. */
+  const invalidateDownstream = useCallback((stage: TofuUiStageId) => {
+    const index = STAGE_ORDER.indexOf(stage);
+    if (index < 0) return;
+    const downstream = STAGE_ORDER.slice(index + 1);
+    for (const later of downstream) {
+      delete resultsRef.current[later];
+    }
+    if (downstream.length === 0 || !mountedRef.current) return;
+    setStages((previous) =>
+      previous.map((item) =>
+        downstream.includes(item.id as TofuUiStageId) ? { ...item, status: 'idle', errorLog: undefined } : item
+      )
+    );
+  }, []);
+
+  const recordOutcome = useCallback(
+    (stage: TofuUiStageId, outcome: 'success' | 'failed') => {
+      resultsRef.current[stage] = outcome;
+      invalidateDownstream(stage);
+      bumpLedger();
+    },
+    [bumpLedger, invalidateDownstream]
+  );
+
+  const beginLocalRun = useCallback((stage: TofuUiStageId) => {
+    localRunningRef.current.add(stage);
+    execDepthRef.current += 1;
+    if (mountedRef.current) setIsExecuting(true);
+  }, []);
+
+  const endLocalRun = useCallback(
+    (stage: TofuUiStageId) => {
+      localRunningRef.current.delete(stage);
+      execDepthRef.current = Math.max(0, execDepthRef.current - 1);
+      if (mountedRef.current) setIsExecuting(execDepthRef.current > 0);
+      bumpLedger();
+    },
+    [bumpLedger]
+  );
+
+  /** Cheap status read; seeds the ledger only where we have no local evidence. */
+  const refresh = useCallback(async (): Promise<void> => {
+    const sid = optionsRef.current.sessionId ?? null;
+    const authToken = readAuthToken();
+    if (!sid || !authToken) return;
+    try {
+      const res = await fetch(`${API_BASE}/api/tofu/${encodeURIComponent(sid)}/status`, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${authToken}` },
+      });
+      if (!res.ok) return;
+      const body = (await res.json()) as { last_stage?: TofuStageResult | null } | null;
+      const last = body && typeof body === 'object' ? body.last_stage : null;
+      if (!last || typeof last !== 'object') return;
+      const uiStage = uiStageFromBackend(asString(last.stage));
+      if (!uiStage) return;
+      // Never overwrite an observation made in this mount — server truth only fills gaps.
+      if (Object.prototype.hasOwnProperty.call(resultsRef.current, uiStage)) return;
+      resultsRef.current[uiStage] = last.ok === true ? 'success' : 'failed';
+      bumpLedger();
+    } catch (err) {
+      console.debug('[tofu] status refresh failed:', err);
+    }
+  }, [bumpLedger]);
+
+  /** Delta flush-save payload: only files the editor knows about AND that changed. */
+  const buildDeltaPayload = useCallback(
+    (stage: TofuUiStageId): { entries: DeltaFile[]; oversize: boolean } => {
+      let raw: Array<{ path: string; content: string }>;
+      try {
+        raw = optionsRef.current.getFiles() || [];
+      } catch (err) {
+        console.debug('[tofu] getFiles threw:', err);
+        raw = [];
+      }
+
+      const known = new Map<string, string>();
+      let unloaded = 0;
+      for (const entry of raw) {
+        if (!entry || !entry.path || entry.content === '') {
+          // Unknown buffer: the sandbox copy stays authoritative for this path.
+          unloaded += 1;
+          continue;
+        }
+        known.set(entry.path, entry.content); // duplicate paths: last writer wins
+      }
+      if (unloaded > 0) {
+        emitLog({
+          stage: `tofu_${BACKEND_STAGE[stage]}`,
+          status: 'info',
+          message: `Skipping ${unloaded} file(s) not loaded in the editor — server-side copies kept.`,
+        });
+      }
+
+      const entries: DeltaFile[] = [];
+      let bytes = 0;
+      known.forEach((content, path) => {
+        if (sentFingerprintsRef.current.get(path) === fingerprint(content)) return;
+        entries.push({ path, content });
+        bytes += content.length;
+      });
+
+      if (entries.length > MAX_FILES || bytes > MAX_TOTAL_BYTES) {
+        return { entries, oversize: true };
+      }
+      return { entries, oversize: false };
+    },
+    [emitLog]
+  );
+
+  const runStage = useCallback(
+    async (stage: TofuUiStageId): Promise<boolean> => {
+      const sid = optionsRef.current.sessionId ?? null;
+      const authToken = readAuthToken();
+      const backend = BACKEND_STAGE[stage];
+
+      if (!sid || !authToken) {
+        emitLog({
+          stage: `tofu_${backend}`,
+          status: 'error',
+          message: 'No workspace session connected — cannot run OpenTofu stages.',
+        });
+        return false;
+      }
+      if (localRunningRef.current.has(stage)) return false;
+
+      const gate = computeEligibility(resultsRef.current, localRunningRef.current, true, true)[stage];
+      if (!gate.enabled) {
+        emitLog({
+          stage: `tofu_${backend}`,
+          status: 'info',
+          message: gate.reason || `${LABELS[stage]} is not runnable right now.`,
+        });
+        return false;
+      }
+
+      beginLocalRun(stage);
+      patchStage(stage, 'running');
+      emitLog({ stage: `tofu_${backend}`, status: 'running', message: `Running tofu ${backend} …` });
+
+      const { entries, oversize } = buildDeltaPayload(stage);
+      if (oversize) {
+        emitLog({
+          stage: `tofu_${backend}`,
+          status: 'error',
+          message: 'Editor payload exceeds the 500-file / 5 MB limit — stage not run.',
+        });
+        patchStage(stage, 'idle');
+        endLocalRun(stage);
+        return false;
+      }
+
+      const previousAttempt = attemptRef.current[stage] ?? 0;
+      const attempt = Math.min(MAX_ATTEMPTS, previousAttempt + 1);
+      attemptRef.current[stage] = attempt;
+
+      const payload: Record<string, unknown> = { attempt };
+      if (entries.length > 0) payload.files = entries;
+
+      const controller = new AbortController();
+      controllersRef.current.set(stage, controller);
+
+      let ok = false;
+      try {
+        const res = await fetch(`${API_BASE}/api/tofu/${encodeURIComponent(sid)}/${backend}`, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${authToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify(payload),
+          signal: controller.signal,
+        });
+
+        if (res.ok) {
+          let body: TofuStageResult | null = null;
+          try {
+            body = (await res.json()) as TofuStageResult;
+          } catch (parseErr) {
+            console.debug('[tofu] unreadable stage result:', parseErr);
+          }
+
+          if (!body || typeof body !== 'object') {
+            recordOutcome(stage, 'failed');
+            const message = `tofu ${backend} returned no parsable stage result (HTTP ${res.status}).`;
+            patchStage(stage, 'failed', message);
+            emitLog({ stage: `tofu_${backend}`, status: 'error', message });
+          } else {
+            // These buffers are now acknowledged by the sandbox.
+            for (const sent of entries) {
+              sentFingerprintsRef.current.set(sent.path, fingerprint(sent.content));
+            }
+
+            if (body.ok === true) {
+              attemptRef.current[stage] = 0;
+              recordOutcome(stage, 'success');
+              patchStage(stage, 'success');
+              emitLog({
+                stage: `tofu_${backend}`,
+                status: 'success',
+                message: describeSuccess(backend, body),
+              });
+              ok = true;
+            } else {
+              const failure = renderFailure(body, backend);
+              recordOutcome(stage, 'failed');
+              patchStage(stage, 'failed', failure);
+              const diagnostics = Array.isArray(body.diagnostics) ? body.diagnostics : [];
+              const firstReported = diagnostics.find(
+                (diag) => diag && typeof diag.message === 'string' && diag.message.trim()
+              );
+              emitLog({
+                stage: `tofu_${backend}`,
+                status: 'error',
+                message:
+                  firstReported && typeof firstReported.message === 'string'
+                    ? firstReported.message
+                    : failure.split('\n')[0],
+              });
+            }
+          }
+        } else {
+          const message = await describeTransportError(res, backend);
+          recordOutcome(stage, 'failed');
+          patchStage(stage, 'failed', message);
+          emitLog({ stage: `tofu_${backend}`, status: 'error', message });
+        }
+      } catch (err) {
+        if (isAbortError(err)) {
+          patchStage(stage, 'idle');
+          emitLog({ stage: `tofu_${backend}`, status: 'info', message: 'Run cancelled.' });
+        } else {
+          const reason = err instanceof Error ? err.message : String(err);
+          recordOutcome(stage, 'failed');
+          patchStage(stage, 'failed', `Network error: ${reason}`);
+          emitLog({ stage: `tofu_${backend}`, status: 'error', message: `Network error: ${reason}` });
+        }
+      } finally {
+        controllersRef.current.delete(stage);
+        endLocalRun(stage);
+        void refresh().catch((err) => console.debug('[tofu] status refresh failed:', err));
+      }
+
+      return ok;
+    },
+    [beginLocalRun, buildDeltaPayload, emitLog, endLocalRun, patchStage, recordOutcome, refresh]
+  );
+
+  const runAll = useCallback(async (): Promise<boolean> => {
+    for (const stage of STAGE_ORDER) {
+      attemptRef.current[stage] = 0;
+    }
+    cancelRequestedRef.current = false;
+
+    let stoppedAt: TofuUiStageId | null = null;
+    for (const stage of STAGE_ORDER) {
+      if (cancelRequestedRef.current) {
+        stoppedAt = stage;
+        break;
+      }
+      const ok = await runStage(stage);
+      if (!ok) {
+        stoppedAt = stage;
+        break;
+      }
+    }
+
+    const finished = stoppedAt === null;
+    emitLog({
+      stage: 'tofu_pipeline',
+      status: finished ? 'success' : 'error',
+      message: finished
+        ? 'Pipeline finished — all executed stages succeeded.'
+        : `Pipeline stopped at ${stoppedAt ? LABELS[stoppedAt] : 'unknown stage'}.`,
+    });
+    return finished;
+  }, [emitLog, runStage]);
+
+  const cancel = useCallback(() => {
+    cancelRequestedRef.current = true;
+    controllersRef.current.forEach((controller) => {
+      try {
+        controller.abort();
+      } catch (err) {
+        console.debug('[tofu] abort failed:', err);
+      }
+    });
+    controllersRef.current.clear();
+
+    const interrupted = Array.from(localRunningRef.current);
+    localRunningRef.current.clear();
+    execDepthRef.current = 0;
+    if (interrupted.length > 0 && mountedRef.current) {
+      setStages((previous) =>
+        previous.map((item) =>
+          interrupted.includes(item.id as TofuUiStageId)
+            ? { ...item, status: 'idle', errorLog: undefined }
+            : item
+        )
+      );
+      setIsExecuting(false);
+      bumpLedger();
+    }
+    // Honesty: we can abort the client request, not the remote process.
+    emitLog({
+      stage: 'tofu_pipeline',
+      status: 'info',
+      message: 'Cancellation requested — the server-side stage may still finish.',
+    });
+  }, [bumpLedger, emitLog]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    void refresh();
+  }, [refresh, sessionId]);
+
+  // --- Supplementary autonomous-mode WS mirror -----------------------------
+  useEffect(() => {
+    if (wsMirror === false) return undefined;
+    if (typeof WebSocket === 'undefined') return undefined;
+    if (!sessionId || !hasToken) return undefined;
+
+    // No reconnect logic on purpose: REST is the source of truth, GeneratorUI
+    // already owns the primary pipeline websocket, and blind retries here would
+    // only produce reconnect storms against sessions that are not workflows.
+    const proto = API_BASE.startsWith('https') ? 'wss' : 'ws';
+    const host = API_BASE.replace(/^https?:\/\//, '');
+    const url = `${proto}://${host}/api/workflow/${encodeURIComponent(sessionId)}/ws?token=${encodeURIComponent(
+      token as string
+    )}`;
+
+    let socket: WebSocket;
+    try {
+      socket = new WebSocket(url);
+    } catch (err) {
+      console.debug('[tofu] WS mirror unavailable:', err);
+      return undefined;
+    }
+    wsRef.current = socket;
+    setWsMirrored(false);
+
+    socket.onopen = () => {
+      if (mountedRef.current) setWsMirrored(true);
+    };
+
+    socket.onerror = () => {
+      if (mountedRef.current) setWsMirrored(false);
+    };
+
+    socket.onclose = () => {
+      if (mountedRef.current) setWsMirrored(false);
+    };
+
+    socket.onmessage = (event: MessageEvent) => {
+      const rawData = event && typeof event.data === 'string' ? event.data : '';
+      if (!rawData) return;
+
+      let frame: WsEnvelope;
+      try {
+        frame = JSON.parse(rawData) as WsEnvelope;
+      } catch (err) {
+        console.debug('[tofu] ignoring malformed WS frame:', err);
+        return;
+      }
+      if (!frame || typeof frame !== 'object') return;
+
+      if (frame.error) {
+        // Silent degradation: the mirrored session may simply not be a workflow session.
+        if (mountedRef.current) setWsMirrored(false);
+        try {
+          socket.close();
+        } catch (err) {
+          console.debug('[tofu] WS close after error frame failed:', err);
+        }
+        return;
+      }
+      if (frame.session_id !== sessionId) return;
+
+      const data = frame.data && typeof frame.data === 'object' ? frame.data : {};
+      const backendStage = asString(data.stage);
+      const uiStage = uiStageFromBackend(backendStage);
+
+      if (frame.type === 'stage_started') {
+        if (!uiStage) return;
+        if (localRunningRef.current.has(uiStage)) return; // our REST run owns the bar
+        patchStage(uiStage, 'running');
+        const attempt = toFiniteNumber(data.attempt);
+        emitLog({
+          stage: `tofu_${BACKEND_STAGE[uiStage]}`,
+          status: 'info',
+          message: `Autonomous pipeline: ${LABELS[uiStage]} started (attempt ${
+            attempt === null ? 'n/a' : String(attempt)
+          })`,
+        });
+        return;
+      }
+
+      if (frame.type === 'stage_finished') {
+        if (!uiStage) return;
+        if (localRunningRef.current.has(uiStage)) return;
+        const duration = durationLabel(data.duration_ms);
+        const exit = exitLabel(data.exit_code);
+        if (data.ok === true) {
+          attemptRef.current[uiStage] = 0;
+          recordOutcome(uiStage, 'success');
+          patchStage(uiStage, 'success');
+          emitLog({
+            stage: `tofu_${BACKEND_STAGE[uiStage]}`,
+            status: 'success',
+            message: `Autonomous ${LABELS[uiStage]} succeeded (exit ${exit}, ${duration} ms)`,
+          });
+        } else {
+          const message = `Autonomous ${LABELS[uiStage]} failed (exit ${exit}, ${duration} ms)`;
+          recordOutcome(uiStage, 'failed');
+          patchStage(uiStage, 'failed', message);
+          emitLog({
+            stage: `tofu_${BACKEND_STAGE[uiStage]}`,
+            status: 'error',
+            message,
+          });
+        }
+        return;
+      }
+
+      if (frame.type === 'diagnostics') {
+        if (!uiStage) return;
+        const found = toFiniteNumber(data.found);
+        emitLog({
+          stage: `tofu_${BACKEND_STAGE[uiStage]}`,
+          status: 'info',
+          message: `${found === null ? 0 : String(found)} diagnostic(s) reported for autonomous ${LABELS[uiStage]}`,
+        });
+        return;
+      }
+
+      if (frame.type === 'repair_attempt') {
+        if (!uiStage) return;
+        const n = toFiniteNumber(data.n);
+        emitLog({
+          stage: `tofu_${BACKEND_STAGE[uiStage]}`,
+          status: 'info',
+          message: `LLM self-repair attempt #${n === null ? '?' : String(n)} targeting ${LABELS[uiStage]}`,
+        });
+        if (!localRunningRef.current.has(uiStage)) {
+          patchStage(uiStage, 'running');
+        }
+      }
+    };
+
+    return () => {
+      socket.onopen = null;
+      socket.onmessage = null;
+      socket.onerror = null;
+      socket.onclose = null;
+      try {
+        socket.close();
+      } catch (err) {
+        console.debug('[tofu] WS mirror cleanup failed:', err);
+      }
+      wsRef.current = null;
+      if (mountedRef.current) setWsMirrored(false);
+    };
+  }, [emitLog, hasToken, patchStage, recordOutcome, sessionId, token, wsMirror]);
+
+  const eligibility = computeEligibility(resultsRef.current, localRunningRef.current, hasSession, hasToken);
+
+  return {
+    stages,
+    isExecuting,
+    ready,
+    wsMirrored,
+    eligibility,
+    runStage,
+    runAll,
+    cancel,
+    refresh,
+  };
+}
+
+export default useTofuStages;
