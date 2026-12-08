@@ -1,0 +1,27 @@
+============================= test session starts ==============================
+platform linux -- Python 3.11.15, pytest-9.0.3, pluggy-1.7.0
+rootdir: /app
+configfile: pytest.ini
+plugins: anyio-4.2.0, asyncio-1.3.0, platformdirs-4.14.9, langsmith-0.16.10
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+collected 204 items
+
+tests/e2e/test_vfy_phase1_e2e.py s                                       [  0%]
+tests/test_orchestrator_plan_gate.py ...                                 [  1%]
+tests/test_orchestrator_verify_loop.py .........                         [  6%]
+tests/test_plan_gate.py ........                                         [ 10%]
+tests/test_plan_pipeline.py ...........                                  [ 15%]
+tests/test_session_meta.py ..................                            [ 24%]
+tests/test_tofu_router.py ...................                            [ 33%]
+tests/test_tofu_runner.py ...........                                    [ 39%]
+tests/test_tofu_runner_sidecar.py ..........                             [ 44%]
+tests/test_tofu_snapshots.py ...............                             [ 51%]
+tests/unit/test_approve_skip_clarify_wiring.py ......................... [ 63%]
+.......................                                                  [ 75%]
+tests/unit/test_celery_model_config_fallback.py .....                    [ 77%]
+tests/unit/test_checkpoint_saver_fixfinding_a.py ..................      [ 86%]
+tests/unit/test_model_config_normalizer.py ....................          [ 96%]
+tests/unit/test_storage_config_minio_fallback.py ........                [100%]
+
+======================= 203 passed, 1 skipped in 11.30s ========================
+PYTEST_EXIT=0

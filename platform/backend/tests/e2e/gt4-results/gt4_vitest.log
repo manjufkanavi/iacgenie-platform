@@ -1,0 +1,350 @@
+
+ RUN  v3.2.7 /Users/manjunathkanavi/.hermes/git_clone_dir/iacgenie-platform/platform/frontend
+      Coverage enabled with v8
+
+ ✓ tests/diagnosticsMarkers.test.ts (11 tests) 6ms
+ ✓ tests/repairDiffUtils.test.ts (8 tests) 6ms
+ ✓ hooks/useTofuStages.vfy14.test.tsx (5 tests) 163ms
+ ✓ tests/RetiredRouteRedirects.test.tsx (11 tests) 188ms
+ ✓ hooks/useTofuStages.test.tsx (13 tests) 392ms
+ ✓ tests/ProblemsPane.test.tsx (6 tests) 894ms
+   ✓ ProblemsPane > jumps with the exact problem object when a row is clicked  606ms
+stdout | tests/GeneratorUI.sessionBinding.test.tsx > GT-3 — Generator session binding + stage-named Fix-with-AI > GT-3 CONTRACT 1 — startGeneration's session id is the id wired to the live pipeline while the job runs
+Generate Infrastructure button clicked. Starting generation process...
+
+stdout | tests/GeneratorUI.sessionBinding.test.tsx > GT-3 — Generator session binding + stage-named Fix-with-AI > GT-3 CONTRACT 1 — the workspace panel binds that exact session id and keeps it after jobId is nulled
+Generate Infrastructure button clicked. Starting generation process...
+
+stdout | tests/GeneratorUI.sessionBinding.test.tsx > GT-3 — Generator session binding + stage-named Fix-with-AI > GT-3 CONTRACT 1 — the workspace panel binds that exact session id and keeps it after jobId is nulled
+[GeneratorUI] Using code from WebSocket session_complete event: [33m1[39m files
+
+stderr | tests/GeneratorUI.sessionBinding.test.tsx > GT-3 — Generator session binding + stage-named Fix-with-AI > GT-3 CONTRACT 1 — the workspace panel binds that exact session id and keeps it after jobId is nulled
+Not implemented: Window's scrollTo() method
+
+stdout | tests/GeneratorUI.sessionBinding.test.tsx > GT-3 — Generator session binding + stage-named Fix-with-AI > GT-3 CONTRACT 2 — Fix-with-AI pre-fill carries the lowercased stage name, OpenTofu, the file and the raw error
+Generate Infrastructure button clicked. Starting generation process...
+
+stdout | tests/GeneratorUI.sessionBinding.test.tsx > GT-3 — Generator session binding + stage-named Fix-with-AI > GT-3 CONTRACT 2 — Fix-with-AI pre-fill carries the lowercased stage name, OpenTofu, the file and the raw error
+[GeneratorUI] Using code from WebSocket session_complete event: [33m1[39m files
+
+stderr | tests/GeneratorUI.sessionBinding.test.tsx > GT-3 — Generator session binding + stage-named Fix-with-AI > GT-3 CONTRACT 2 — Fix-with-AI pre-fill carries the lowercased stage name, OpenTofu, the file and the raw error
+Not implemented: Window's scrollTo() method
+
+stdout | tests/GeneratorUI.sessionBinding.test.tsx > GT-3 — Generator session binding + stage-named Fix-with-AI > GT-3 CONTRACT 2 — negative control: an unmapped stage id is echoed verbatim, never dressed up as a label
+Generate Infrastructure button clicked. Starting generation process...
+
+stdout | tests/GeneratorUI.sessionBinding.test.tsx > GT-3 — Generator session binding + stage-named Fix-with-AI > GT-3 CONTRACT 2 — negative control: an unmapped stage id is echoed verbatim, never dressed up as a label
+[GeneratorUI] Using code from WebSocket session_complete event: [33m1[39m files
+
+stderr | tests/GeneratorUI.sessionBinding.test.tsx > GT-3 — Generator session binding + stage-named Fix-with-AI > GT-3 CONTRACT 2 — negative control: an unmapped stage id is echoed verbatim, never dressed up as a label
+Not implemented: Window's scrollTo() method
+
+ ✓ tests/GeneratorUI.sessionBinding.test.tsx (4 tests) 1103ms
+   ✓ GT-3 — Generator session binding + stage-named Fix-with-AI > GT-3 CONTRACT 1 — startGeneration's session id is the id wired to the live pipeline while the job runs  520ms
+ ✓ tests/TofuPlanOutput.test.tsx (11 tests) 2027ms
+   ✓ TofuPlanOutput — structured real-plan mode > renders the resource table grouped by category with addresses  390ms
+   ✓ TofuPlanOutput — structured real-plan mode > shows the awaiting-approval banner and fires onApprove  844ms
+ ✓ tests/RepairDiffModal.test.tsx (10 tests) 2200ms
+   ✓ RepairDiffModal > feeds the reused DiffPanel with the mapped resources  667ms
+   ✓ RepairDiffModal > lists every changed file and switches selection without breaking  428ms
+   ✓ RepairDiffModal > fires the four footer callbacks  314ms
+   ✓ RepairDiffModal > disables Revert/Retry with honest labels while busy  459ms
+ ✓ tests/MonacoWorkspacePanel.tofuFlow.test.tsx (9 tests) 2108ms
+   ✓ MonacoWorkspacePanel — OpenTofu flow against a mocked API > scenario 1 — happy path: stages run on the real session, drawer opens, approve unlocks apply  1583ms
+
+ Test Files  10 passed (10)
+      Tests  88 passed (88)
+   Start at  23:31:03
+   Duration  8.28s (transform 2.66s, setup 5.64s, collect 6.47s, tests 9.09s, environment 13.63s, prepare 707ms)
+
+ % Coverage report from v8
+-------------------|---------|----------|---------|---------|-------------------
+File               | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s 
+-------------------|---------|----------|---------|---------|-------------------
+All files          |   11.23 |     62.1 |   34.41 |   11.23 |                   
+ frontend          |    8.89 |    52.82 |   26.15 |    8.89 |                   
+  App.tsx          |       0 |        0 |       0 |       0 | 1-456             
+  CodePreview.tsx  |       0 |      100 |     100 |       0 | 2-59              
+  ...ojectInfo.tsx |       0 |        0 |       0 |       0 | 1-279             
+  FileTree.tsx     |       0 |      100 |     100 |       0 | 2-127             
+  GeneratorUI.tsx  |   60.09 |    60.81 |   27.27 |   60.09 | ...1004,1053,1056 
+  ...ptOverlay.tsx |       0 |      100 |     100 |       0 | 3-116             
+  ...LogViewer.tsx |       0 |        0 |       0 |       0 |                   
+  LogConsole.tsx   |       0 |      100 |     100 |       0 | 2-97              
+  LogViewer.tsx    |       0 |      100 |     100 |       0 | 4-80              
+  ...nfigPanel.tsx |       0 |        0 |       0 |       0 | 1-617             
+  ...ingsPanel.tsx |       0 |        0 |       0 |       0 | 1-392             
+  adminService.ts  |       0 |      100 |     100 |       0 | 6-351             
+  apiBase.ts       |   85.71 |        0 |     100 |   85.71 | 21                
+  apiClient.ts     |       0 |      100 |     100 |       0 | 6-400             
+  apiKeyService.ts |       0 |        0 |       0 |       0 | 1-78              
+  ...LogService.ts |       0 |        0 |       0 |       0 | 1-65              
+  authConfig.ts    |       0 |        0 |       0 |       0 | 1-120             
+  authHeaders.ts   |       0 |        0 |       0 |       0 | 1-40              
+  authProvider.ts  |       0 |        0 |       0 |       0 | 1-13              
+  ...ingService.ts |       0 |        0 |       0 |       0 | 1-104             
+  ...ialService.ts |       0 |        0 |       0 |       0 | 1-92              
+  constants.ts     |     100 |      100 |     100 |     100 |                   
+  ...entService.ts |       0 |        0 |       0 |       0 | 1-152             
+  fix-imports.cjs  |       0 |        0 |       0 |       0 | 1-62              
+  geminiService.ts |       0 |      100 |     100 |       0 | 3-288             
+  ...ionService.ts |       0 |      100 |     100 |       0 | 7-314             
+  gitOpsService.ts |       0 |        0 |       0 |       0 | 1-169             
+  ...oryService.ts |       0 |        0 |       0 |       0 | 1-93              
+  ...nReviewApi.ts |       0 |        0 |       0 |       0 | 1-70              
+  icons.ts         |     100 |      100 |     100 |     100 |                   
+  index.tsx        |       0 |        0 |       0 |       0 | 1-19              
+  ...ionService.ts |       0 |        0 |       0 |       0 | 1-81              
+  ...uthService.ts |       0 |        0 |       0 |       0 | 1-68              
+  ...thProvider.ts |       0 |        0 |       0 |       0 | 1-37              
+  ...uthService.ts |       0 |        0 |       0 |       0 | 1-602             
+  ...figService.ts |       0 |        0 |       0 |       0 | 1-87              
+  monaco-themes.ts |       0 |        0 |       0 |       0 | 1-269             
+  ...eWebSocket.ts |       0 |        0 |       0 |       0 | 1-156             
+  ...ss.config.cjs |       0 |        0 |       0 |       0 | 1-6               
+  ...ectService.ts |       0 |        0 |       0 |       0 | 1-64              
+  ...nd.config.cjs |       0 |        0 |       0 |       0 | 1-226             
+  ...berService.ts |       0 |        0 |       0 |       0 | 1-81              
+  types.ts         |     100 |      100 |     100 |     100 |                   
+  ...oymentLogs.ts |       0 |        0 |       0 |       0 | 1-70              
+  ...eWebSocket.ts |       0 |        0 |       0 |       0 | 1-535             
+  ...ookService.ts |       0 |        0 |       0 |       0 | 1-112             
+  ...lowService.ts |       0 |        0 |       0 |       0 | 1-125             
+  ...ApiService.ts |       0 |      100 |     100 |       0 | 6-366             
+ frontend/auth     |       0 |       50 |      50 |       0 |                   
+  ...ctedRoute.tsx |       0 |        0 |       0 |       0 | 1-138             
+  ....interface.ts |       0 |        0 |       0 |       0 |                   
+ frontend/billing  |       0 |       50 |      50 |       0 |                   
+  ...toryTable.tsx |       0 |        0 |       0 |       0 | 1-132             
+  ...Container.tsx |       0 |        0 |       0 |       0 | 1-229             
+  PlanCard.tsx     |       0 |      100 |     100 |       0 | 2-88              
+  ...ogressBar.tsx |       0 |      100 |     100 |       0 | 10-50             
+ frontend/common   |       0 |       50 |      50 |       0 |                   
+  ...rBoundary.tsx |       0 |        0 |       0 |       0 | 1-79              
+  ...viewModal.tsx |       0 |      100 |     100 |       0 | 2-145             
+  ...leteState.tsx |       0 |      100 |     100 |       0 | 2-33              
+  ...ingBanner.tsx |       0 |        0 |       0 |       0 | 1-190             
+ ...tend/constants |       0 |      100 |     100 |       0 |                   
+  models.ts        |       0 |      100 |     100 |       0 | 27-451            
+  providers.ts     |       0 |      100 |     100 |       0 | 19-255            
+ ...nd/db/adapters |       0 |        0 |       0 |       0 |                   
+  ...aseAdapter.ts |       0 |        0 |       0 |       0 |                   
+ frontend/forms    |       0 |        0 |       0 |       0 |                   
+  ...tialsForm.tsx |       0 |        0 |       0 |       0 | 1-432             
+  ...itoryForm.tsx |       0 |        0 |       0 |       0 | 1-239             
+  ...ationForm.tsx |       0 |        0 |       0 |       0 | 1-365             
+  ...onfigForm.tsx |       0 |        0 |       0 |       0 | 1-239             
+  ...emberForm.tsx |       0 |        0 |       0 |       0 | 1-183             
+  ...SetupForm.tsx |       0 |        0 |       0 |       0 | 1-525             
+ frontend/hooks    |    54.2 |    70.38 |   90.47 |    54.2 |                   
+  ...oymentLogs.ts |       0 |        0 |       0 |       0 | 1-70              
+  ...eWebSocket.ts |       0 |        0 |       0 |       0 | 1-535             
+  useTofuStages.ts |   88.44 |    70.93 |     100 |   88.44 | ...-944,1029-1030 
+ frontend/landing  |       0 |    88.88 |   88.88 |       0 |                   
+  ...CodeBlock.tsx |       0 |        0 |       0 |       0 | 1-168             
+  ...onSection.tsx |       0 |      100 |     100 |       0 | 8-55              
+  FeatureCard.tsx  |       0 |      100 |     100 |       0 | 11-48             
+  ...esSection.tsx |       0 |      100 |     100 |       0 | 2-111             
+  ...TASection.tsx |       0 |      100 |     100 |       0 | 2-84              
+  ...ksSection.tsx |       0 |      100 |     100 |       0 | 16-108            
+  PricingCard.tsx  |       0 |      100 |     100 |       0 | 2-70              
+  ...ngSection.tsx |       0 |      100 |     100 |       0 | 3-119             
+  ...tLogoGrid.tsx |       0 |      100 |     100 |       0 | 13-66             
+ frontend/layout   |       0 |    27.27 |   27.27 |       0 |                   
+  Breadcrumb.tsx   |       0 |        0 |       0 |       0 | 1-78              
+  Footer.tsx       |       0 |      100 |     100 |       0 | 21-116            
+  Header.tsx       |       0 |        0 |       0 |       0 | 1-167             
+  LayoutShell.tsx  |       0 |        0 |       0 |       0 | 1-105             
+  MobileNav.tsx    |       0 |      100 |     100 |       0 | 2-50              
+  ...ationBell.tsx |       0 |        0 |       0 |       0 | 1-164             
+  PageHeader.tsx   |       0 |      100 |     100 |       0 | 2-33              
+  ...tDropdown.tsx |       0 |        0 |       0 |       0 | 1-97              
+  SearchModal.tsx  |       0 |        0 |       0 |       0 | 1-229             
+  Sidebar.tsx      |       0 |        0 |       0 |       0 | 1-191             
+  TopBar.tsx       |       0 |        0 |       0 |       0 | 1-177             
+ frontend/lib      |       0 |        0 |       0 |       0 |                   
+  utils.ts         |       0 |        0 |       0 |       0 | 1-6               
+ ...end/list-items |       0 |      100 |     100 |       0 |                   
+  ...tialsItem.tsx |       0 |      100 |     100 |       0 | 2-111             
+  ...itoryItem.tsx |       0 |      100 |     100 |       0 | 2-113             
+  ...ationItem.tsx |       0 |      100 |     100 |       0 | 2-140             
+  ...onfigItem.tsx |       0 |      100 |     100 |       0 | 2-124             
+  ...emberItem.tsx |       0 |      100 |     100 |       0 | 2-118             
+ ...d/model-config |       0 |    42.85 |   42.85 |       0 |                   
+  APIKeyInput.tsx  |       0 |        0 |       0 |       0 | 1-92              
+  ...Accordion.tsx |       0 |        0 |       0 |       0 | 1-166             
+  ...estButton.tsx |       0 |      100 |     100 |       0 | 2-96              
+  ...lCombobox.tsx |       0 |        0 |       0 |       0 | 1-149             
+  ...onfigCard.tsx |       0 |        0 |       0 |       0 | 1-170             
+  ProviderCard.tsx |       0 |      100 |     100 |       0 | 3-62              
+  ...Indicator.tsx |       0 |      100 |     100 |       0 | 14-93             
+ frontend/pages    |       0 |    17.85 |   17.85 |       0 |                   
+  AboutUsPage.tsx  |       0 |      100 |     100 |       0 | 3-88              
+  ...olicyPage.tsx |       0 |      100 |     100 |       0 | 4-66              
+  AuditLogPage.tsx |       0 |        0 |       0 |       0 | 1-385             
+  BillingPage.tsx  |       0 |        0 |       0 |       0 | 1-270             
+  ...gentPanel.tsx |       0 |        0 |       0 |       0 | 1-487             
+  ...ignupPage.tsx |       0 |      100 |     100 |       0 | 2-286             
+  ...actUsPage.tsx |       0 |        0 |       0 |       0 | 1-157             
+  ...boardPage.tsx |       0 |        0 |       0 |       0 | 1-404             
+  ...mentsPage.tsx |       0 |        0 |       0 |       0 | 1-400             
+  ...tingsPage.tsx |       0 |        0 |       0 |       0 | 1-274             
+  DocsPage.tsx     |       0 |        0 |       0 |       0 | 1-801             
+  ...swordPage.tsx |       0 |        0 |       0 |       0 | 1-345             
+  ...gentPanel.tsx |       0 |        0 |       0 |       0 | 1-417             
+  ...QueuePage.tsx |       0 |        0 |       0 |       0 | 1-409             
+  LandingPage.tsx  |       0 |        0 |       0 |       0 | 1-147             
+  ...boardPage.tsx |       0 |        0 |       0 |       0 | 1-245             
+  ...etailView.tsx |       0 |        0 |       0 |       0 | 1-889             
+  ...olicyPage.tsx |       0 |      100 |     100 |       0 | 4-82              
+  ...swordPage.tsx |       0 |        0 |       0 |       0 | 1-341             
+  SettingsPage.tsx |       0 |        0 |       0 |       0 | 1-623             
+  SignInPage.tsx   |       0 |        0 |       0 |       0 | 1-222             
+  SignUpPage.tsx   |       0 |        0 |       0 |       0 | 1-542             
+  SwaggerPage.tsx  |       0 |        0 |       0 |       0 | 1-55              
+  ...ementPage.tsx |       0 |        0 |       0 |       0 | 1-409             
+  ...rvicePage.tsx |       0 |      100 |     100 |       0 | 4-67              
+  ...yticsPage.tsx |       0 |        0 |       0 |       0 | 1-455             
+  ...EmailPage.tsx |       0 |        0 |       0 |       0 | 1-96              
+  ...fyOtpPage.tsx |       0 |        0 |       0 |       0 | 1-390             
+ frontend/pipeline |   25.86 |    65.05 |   48.23 |   25.86 |                   
+  ...eaderCard.tsx |       0 |        0 |       0 |       0 | 1-131             
+  ChatBubble.tsx   |       0 |      100 |     100 |       0 | 19-96             
+  ...gentPanel.tsx |       0 |        0 |       0 |       0 | 1-136             
+  ...viewPanel.tsx |       0 |        0 |       0 |       0 | 1-112             
+  ...rifyAgent.tsx |    4.88 |      100 |       0 |    4.88 | ...73-296,299-303 
+  ...tionPanel.tsx |       0 |        0 |       0 |       0 | 1-368             
+  ...hasePanel.tsx |       0 |        0 |       0 |       0 | 1-132             
+  ...ActionBar.tsx |       0 |      100 |     100 |       0 | 2-150             
+  ...ctSummary.tsx |       0 |        0 |       0 |       0 | 1-88              
+  DiffPanel.tsx    |   65.07 |     61.7 |   36.36 |   65.07 | ...43,446,454-462 
+  DiffTabPanel.tsx |       0 |        0 |       0 |       0 | 1-239             
+  ...Indicator.tsx |       0 |      100 |     100 |       0 | 2-80              
+  ...tailPanel.tsx |       0 |      100 |     100 |       0 | 2-135             
+  ...eviewPane.tsx |       0 |        0 |       0 |       0 | 1-137             
+  ...viewPanel.tsx |    8.82 |      100 |       0 |    8.82 | 15-86             
+  ...PromptBar.tsx |       0 |        0 |       0 |       0 | 1-57              
+  LogViewer.tsx    |       0 |        0 |       0 |       0 | 1-133             
+  ...ffPreview.tsx |      90 |    43.75 |     100 |      90 | ...,74-75,110-111 
+  ...yTabPanel.tsx |       0 |        0 |       0 |       0 | 1-245             
+  ...uTabPanel.tsx |       0 |      100 |     100 |       0 | 18-95             
+  ...ntDisplay.tsx |       0 |        0 |       0 |       0 | 1-245             
+  ...atusBadge.tsx |       0 |      100 |     100 |       0 | 2-61              
+  ...Indicator.tsx |       0 |      100 |     100 |       0 | 2-63              
+  ...owDiagram.tsx |       0 |        0 |       0 |       0 | 1-148             
+  ...neMetrics.tsx |       0 |      100 |     100 |       0 | 2-140             
+  ...PhaseFlow.tsx |       0 |        0 |       0 |       0 | 1-110             
+  PipelineRail.tsx |   85.04 |       24 |     100 |   85.04 | ...06-109,111-115 
+  PromptCanvas.tsx |       0 |        0 |       0 |       0 | 1-118             
+  ...DiffModal.tsx |   98.19 |    82.53 |   85.71 |   98.19 | 69-70,237-239     
+  ...ctSummary.tsx |       0 |        0 |       0 |       0 | 1-282             
+  ...Indicator.tsx |       0 |      100 |     100 |       0 | 3-146             
+  SessionTable.tsx |       0 |        0 |       0 |       0 | 1-438             
+  ...eTabPanel.tsx |       0 |        0 |       0 |       0 | 1-190             
+  ...lanOutput.tsx |   78.88 |    68.96 |   57.14 |   78.88 | ...97-799,827-842 
+  ...dAgentLog.tsx |    91.4 |    66.66 |      20 |    91.4 | ...6-57,59-60,136 
+  ...rDiffUtils.ts |     100 |    88.23 |     100 |     100 | 25-28,78,80       
+ frontend/routes   |     100 |      100 |     100 |     100 |                   
+  ...Redirects.tsx |     100 |      100 |     100 |     100 |                   
+ frontend/services |    9.22 |    43.87 |   22.72 |    9.22 |                   
+  adminService.ts  |       0 |      100 |     100 |       0 | 6-351             
+  apiClient.ts     |    8.88 |      100 |    6.25 |    8.88 | ...80-381,387-396 
+  apiKeyService.ts |       0 |        0 |       0 |       0 | 1-78              
+  ...LogService.ts |       0 |        0 |       0 |       0 | 1-65              
+  authConfig.ts    |       0 |        0 |       0 |       0 | 1-120             
+  authHeaders.ts   |   29.03 |       50 |      50 |   29.03 | 17-40             
+  authProvider.ts  |       0 |        0 |       0 |       0 | 1-13              
+  ...ingService.ts |       0 |        0 |       0 |       0 | 1-104             
+  ...ialService.ts |       0 |        0 |       0 |       0 | 1-92              
+  ...entService.ts |       0 |        0 |       0 |       0 | 1-152             
+  geminiService.ts |       0 |      100 |     100 |       0 | 3-288             
+  ...ionService.ts |       0 |      100 |     100 |       0 | 7-314             
+  gitOpsService.ts |       0 |        0 |       0 |       0 | 1-169             
+  ...oryService.ts |       0 |        0 |       0 |       0 | 1-93              
+  ...nReviewApi.ts |       0 |        0 |       0 |       0 | 1-70              
+  ...ionService.ts |       0 |        0 |       0 |       0 | 1-81              
+  ...uthService.ts |       0 |        0 |       0 |       0 | 1-68              
+  ...thProvider.ts |       0 |        0 |       0 |       0 | 1-37              
+  ...uthService.ts |    8.98 |       60 |   18.75 |    8.98 | ...01-574,577-597 
+  ...figService.ts |       0 |        0 |       0 |       0 | 1-87              
+  ...eWebSocket.ts |       0 |        0 |       0 |       0 | 1-156             
+  ...ectService.ts |   13.79 |      100 |       0 |   13.79 | ...38,41-57,60-63 
+  ...berService.ts |       0 |        0 |       0 |       0 | 1-81              
+  ...lanService.ts |   76.98 |    48.43 |   94.11 |   76.98 | ...59,367,372-387 
+  ...ionService.ts |   11.82 |      100 |       0 |   11.82 | ...55,158,161-279 
+  ...ookService.ts |       0 |        0 |       0 |       0 | 1-112             
+  ...lowService.ts |   27.16 |      100 |       0 |   27.16 | ...10-116,119,122 
+  ...ApiService.ts |       0 |      100 |     100 |       0 | 6-366             
+ ...es/db/adapters |       0 |        0 |       0 |       0 |                   
+  ...aseAdapter.ts |       0 |        0 |       0 |       0 |                   
+ frontend/settings |       0 |        0 |       0 |       0 |                   
+  ...sSettings.tsx |       0 |        0 |       0 |       0 | 1-500             
+  ...eSelector.tsx |       0 |        0 |       0 |       0 | 1-165             
+  ...Simulator.tsx |       0 |        0 |       0 |       0 | 1-363             
+  ...nfigPanel.tsx |       0 |        0 |       0 |       0 | 1-657             
+  ...atusBadge.tsx |       0 |        0 |       0 |       0 | 1-209             
+  ...ressPanel.tsx |       0 |        0 |       0 |       0 | 1-312             
+ frontend/src      |       0 |        0 |       0 |       0 |                   
+  index.tsx        |       0 |        0 |       0 |       0 | 1-11              
+  monaco-themes.ts |       0 |        0 |       0 |       0 | 1-269             
+ frontend/src/auth |       0 |        0 |       0 |       0 |                   
+  ....interface.ts |       0 |        0 |       0 |       0 |                   
+ frontend/store    |    9.83 |       80 |    4.76 |    9.83 |                   
+  useAppStore.ts   |   12.83 |      100 |    3.57 |   12.83 | ...22-826,828-830 
+  useAuthStore.ts  |   25.83 |      100 |   18.18 |   25.83 | ...08-131,134-148 
+  ...elineStore.ts |   26.77 |      100 |       0 |   26.77 | ...94,199,202,205 
+  ...tingsStore.ts |       0 |        0 |       0 |       0 | 1-934             
+  ...ojectStore.ts |   29.09 |       50 |       0 |   29.09 | ...52,55-72,80-81 
+ frontend/ui       |   24.69 |    69.02 |   45.05 |   24.69 |                   
+  Accordion.tsx    |       0 |        0 |       0 |       0 | 1-53              
+  ActionsBar.tsx   |       0 |        0 |       0 |       0 | 1-129             
+  ...PromptBar.tsx |       0 |        0 |       0 |       0 | 1-121             
+  Badge.tsx        |       0 |      100 |     100 |       0 | 9-29              
+  Button.tsx       |   96.87 |       50 |     100 |   96.87 | 42                
+  Card.tsx         |     100 |       20 |     100 |     100 | 46-57             
+  ChartCard.tsx    |       0 |      100 |     100 |       0 | 12-59             
+  ...ActionBar.tsx |       0 |        0 |       0 |       0 | 1-212             
+  CodeBlock.tsx    |       0 |      100 |     100 |       0 | 2-55              
+  ContextPill.tsx  |       0 |        0 |       0 |       0 | 1-78              
+  ...tatusCard.tsx |       0 |      100 |     100 |       0 | 2-173             
+  ...atusTable.tsx |       0 |        0 |       0 |       0 | 1-277             
+  ...firmModal.tsx |       0 |        0 |       0 |       0 | 1-212             
+  ...atusBadge.tsx |       0 |      100 |     100 |       0 | 2-73              
+  DiffViewer.tsx   |       0 |        0 |       0 |       0 | 1-208             
+  ...ableField.tsx |       0 |      100 |     100 |       0 | 2-73              
+  EditorTabBar.tsx |       0 |      100 |     100 |       0 | 2-179             
+  EmptyState.tsx   |       0 |        0 |       0 |       0 | 1-53              
+  ...ustBanner.tsx |       0 |      100 |     100 |       0 | 2-140             
+  ...atusBadge.tsx |       0 |        0 |       0 |       0 | 1-135             
+  FilterBar.tsx    |       0 |      100 |     100 |       0 | 2-46              
+  FormGroup.tsx    |       0 |        0 |       0 |       0 | 1-47              
+  ...atusBadge.tsx |       0 |      100 |     100 |       0 | 2-76              
+  ...hDropdown.tsx |   15.34 |       40 |   16.66 |   15.34 | ...64-103,107-226 
+  Input.tsx        |       0 |        0 |       0 |       0 | 1-87              
+  MetricCard.tsx   |       0 |      100 |     100 |       0 | 13-50             
+  Modal.tsx        |       0 |        0 |       0 |       0 | 1-125             
+  ...pacePanel.tsx |   58.81 |    61.53 |   23.07 |   58.81 | ...1271,1296-1300 
+  OTPInput.tsx     |       0 |        0 |       0 |       0 | 1-124             
+  Pagination.tsx   |       0 |      100 |     100 |       0 | 2-106             
+  ...ngthMeter.tsx |       0 |      100 |     100 |       0 | 7-85              
+  ProblemsPane.tsx |     100 |    92.85 |     100 |     100 | 35,45             
+  ResendTimer.tsx  |       0 |        0 |       0 |       0 | 1-71              
+  ...atusBadge.tsx |       0 |      100 |     100 |       0 | 2-94              
+  SSOModal.tsx     |       0 |        0 |       0 |       0 | 1-127             
+  SecureInput.tsx  |       0 |        0 |       0 |       0 | 1-173             
+  ...wordInput.tsx |       0 |        0 |       0 |       0 | 1-66              
+  Select.tsx       |       0 |      100 |     100 |       0 | 3-35              
+  Skeleton.tsx     |       0 |        0 |       0 |       0 | 1-12              
+  SocialLogin.tsx  |       0 |        0 |       0 |       0 | 1-127             
+  Spinner.tsx      |    6.66 |      100 |       0 |    6.66 | 8-38              
+  ...isualizer.tsx |       0 |        0 |       0 |       0 | 1-188             
+  ...eTimeline.tsx |       0 |      100 |     100 |       0 | 2-128             
+  StatusBadge.tsx  |       0 |      100 |     100 |       0 | 16-194            
+  Tabs.tsx         |       0 |      100 |     100 |       0 | 10-34             
+  Textarea.tsx     |      10 |      100 |       0 |      10 | 11-31             
+  Toast.tsx        |       0 |        0 |       0 |       0 | 1-68              
+  ...StatusBar.tsx |   94.83 |    87.23 |      75 |   94.83 | 57-59,82,161-164  
+  ...icsMarkers.ts |     100 |    92.15 |     100 |     100 | 92,102,143,146    
+  monaco-themes.ts |   99.02 |       40 |     100 |   99.02 | 108-109           
+-------------------|---------|----------|---------|---------|-------------------
+VITEST_EXIT=0
