@@ -159,6 +159,23 @@ export interface TofuStageResult {
   log_ref?: string;
   session_id?: string;
   files_saved?: number;
+  /**
+   * VFY-3.4 (C1): the simulated-apply footprint the server attaches to a successful
+   * `apply` stage response. Purely additive typing — nothing here drives behaviour,
+   * consumers (`ui/SimulatedApplySection`) simply read whatever arrived.
+   *
+   * `lifecycle` carries the `<sim-status state>` shape (verify checklist,
+   * destroy_due_at, retention_hours, …) so the panel can paint ground truth from
+   * Floci without a second round trip.
+   */
+  sim?: {
+    profile?: string;
+    sim_target?: string;
+    endpoint?: string;
+    skipped?: number;
+    kept?: number;
+    lifecycle?: Record<string, unknown> | null;
+  } | null;
 }
 
 interface DeltaFile {

@@ -10,6 +10,24 @@ import { useProjectStore } from '../store/useProjectStore';
 import toast from 'react-hot-toast';
 import { ICONS } from '../constants.ts';
 
+/**
+ * VFY-3.4 (C5): non-production labelling. Any audit row produced by the simulated
+ * apply machinery (or by a plain `apply` that may have targeted Floci) wears an
+ * unmistakable amber chip naming Floci — a local AWS emulator — so nobody reads a
+ * simulation trail as a real-cloud change record. CSV export is untouched.
+ */
+const SimulatedActionChip: React.FC<{ action: string }> = ({ action }) => {
+    if (!action.startsWith('sim_') && action !== 'apply') return null;
+    return (
+        <span
+            title="Runs against Floci — local AWS emulator, no real cloud"
+            className="ml-2 px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/30"
+        >
+            SIMULATED
+        </span>
+    );
+};
+
 const AuditLogPage: React.FC = () => {
     const { currentProject } = useAppStore();
     const { currentProjectId } = useProjectStore();
@@ -365,6 +383,7 @@ const AuditLogPage: React.FC = () => {
                                         </td>
                                         <td className="px-6 py-4 whitespace-nowrap text-sm text-slate-700 dark:text-slate-200">
                                             <span className="font-mono bg-slate-100 dark:bg-slate-700 px-2 py-1 rounded-md">{log.action}</span>
+                                            <SimulatedActionChip action={log.action} />
                                         </td>
                                         <td className="px-6 py-4 whitespace-nowrap text-sm text-slate-500 dark:text-slate-400">{log.resource}</td>
                                         <td className="px-6 py-4 whitespace-nowrap text-sm text-slate-500 dark:text-slate-400 font-mono">{log.ipAddress}</td>

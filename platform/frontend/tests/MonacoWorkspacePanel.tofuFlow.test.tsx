@@ -16,6 +16,12 @@
  *                    drawer reloads.
  *   5. unit        — classifyTofuHttpFailure envelope parsing.
  *
+ * VFY-3.4 note: the panel now mounts the simulated-apply section (which probes a few
+ * /sim-* endpoints) and gates DISCRETE Apply-chip clicks behind `SimApplyConfirmModal`.
+ * Consequently the apply scenarios click `[data-testid="sim-apply-confirm"]` before
+ * asserting the POST, and the fake transport answers unknown /sim-* paths with a benign
+ * 404. "Run Pipeline"/runAll stays ungated — no scenario exercises it here.
+ *
  * Mocked: monaco (jsdom-hostile), the Monaco React wrappers, FileTree, workflowService
  * and react-hot-toast (spied). Deliberately NOT mocked: tofuPlanService, useTofuStages,
  * TofuWorkflowStatusBar, TofuPlanOutput — they are the subjects under test.
@@ -281,6 +287,11 @@ const route = (url: string, method: string, state: ScenarioState, ov: ScenarioOv
       return jsonResponse(200, { session_id: SID, approved: false, revoked: true });
     }
 
+    // VFY-3.4: the simulated-apply section probes /sim-report, /sim-status,
+    // /sim-templates, … on mount. Answer every sim path we do not simulate with a
+    // BENIGN 404 — the panel must degrade to a calm inline note, never crash.
+    if (/\/sim-[a-z-]+\/?$/.test(path)) return jsonResponse(404, { detail: 'not found' });
+
     const stage = /(fmt|init|validate|plan|apply)$/.exec(path)?.[1];
     if (stage) {
       if (stage === 'apply' && ov.applyStatus) {
@@ -489,6 +500,10 @@ describe('MonacoWorkspacePanel — OpenTofu flow against a mocked API', () => {
     await waitFor(() => expect(chipIsBlocked('Apply')).toBe(false), { timeout: 4000 });
     const plansBeforeApply = tofuCalls(calls, `/${SID}/plan`, 'GET').length;
     clickChip('Apply');
+
+    // VFY-3.4: the chip click only opens the Floci confirmation dialog — the apply
+    // POST flies once the operator confirms the enumerated (simulated) actions.
+    fireEvent.click(await screen.findByTestId('sim-apply-confirm'));
 
     await waitFor(() => expect(tofuCalls(calls, `/${SID}/apply`, 'POST')).toHaveLength(1));
     expect(await screen.findByRole('alert')).toBeInTheDocument();

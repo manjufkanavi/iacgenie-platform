@@ -12,6 +12,7 @@ POST /api/tofu/{session_id}/sim-template
 POST /api/tofu/{session_id}/sim-verify
 GET  /api/tofu/{session_id}/sim-status
 POST /api/tofu/{session_id}/sim-destroy
+POST /api/tofu/{session_id}/sim-policy
 POST /api/tofu/{session_id}/plan/approve
 POST /api/tofu/{session_id}/plan/revoke
 
@@ -167,6 +168,11 @@ class TofuPlanApproveRequest(BaseModel):
 
 class SimTemplateRequest(BaseModel):
     variant: str = Field(..., min_length=1, max_length=64)
+
+
+class SimPolicyRequest(BaseModel):
+    sim_target: str = Field(..., description="'floci' to enable simulated apply, 'none' to disable")
+    sim_profile_id: Optional[str] = Field(default=None, description="floci-native | transform | plan-only")
 
 
 # ---------------------------------------------------------------------------
@@ -1073,6 +1079,91 @@ async def destroy_sim_resources(
     )
     await _audit(user, request, session_id, "sim_destroy", descriptor, 0)
     return {"session_id": session_id, **descriptor}
+
+
+@router.post("/{session_id}/sim-policy")
+async def set_sim_policy(
+    session_id: str,
+    request: Request,
+    payload: SimPolicyRequest,
+    user: dict = Depends(verify_access_token),
+) -> Dict[str, Any]:
+    """VFY-3.4: provision the simulation policy (operator intent) for a session.
+
+    Writes ``sim_target`` / ``sim_profile_id`` onto the generation-job row that shares
+    this session id, then echoes back the EFFECTIVE policy as the resolver sees it
+    (environment overlay included) so the picker never guesses. Turn-off is honoured
+    strictly: ``sim_target='none'`` always clears the profile.
+
+    Registration order is load-bearing: declared BELOW ``/sim-destroy`` and ABOVE the
+    ``POST /{session_id}/{stage}`` catch-all, otherwise the catch-all would swallow the
+    literal path as an unknown stage name.
+    """
+    _check_session_id(session_id)
+    _enforce_rate_limit(request, stage_limiter, "tofu_sim_policy")
+    await _authorize_session(session_id, user)
+
+    target = payload.sim_target
+    if target not in ("floci", "none"):
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"invalid sim_target '{target}'; "
+                "valid targets: ['floci', 'none']"
+            ),
+        )
+    profile_id = payload.sim_profile_id
+    if profile_id is not None and profile_id not in sim_profiles.PROFILES:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"unknown sim_profile_id '{profile_id}'; valid profiles: "
+                f"[{', '.join(sorted(sim_profiles.PROFILES))}]"
+            ),
+        )
+    if target == "none":
+        # Disabling simulation must leave no stale profile behind.
+        profile_id = None
+
+    try:
+        job = await db_provider.adapter.get_generation_job(session_id)
+        if not isinstance(job, dict):
+            raise HTTPException(
+                status_code=404,
+                detail=(
+                    "no generation job row for this session — "
+                    "sim policy cannot be provisioned"
+                ),
+            )
+        persisted = await db_provider.adapter.update_generation_job(
+            session_id, {"sim_target": target, "sim_profile_id": profile_id}
+        )
+        if not persisted:
+            logger.error(
+                "storage layer declined the sim policy update for session %s", session_id
+            )
+            raise HTTPException(status_code=500, detail="could not persist sim policy")
+    except HTTPException:
+        raise
+    except Exception as e:  # noqa: BLE001 - never leak internals to the caller
+        logger.exception(
+            "sim policy provisioning failed for session %s: %s", session_id, e
+        )
+        raise HTTPException(status_code=500, detail="could not persist sim policy")
+
+    policy = await sim_profiles.resolve_policy(session_id)
+    result = {
+        "session_id": session_id,
+        "updated": {"sim_target": target, "sim_profile_id": profile_id},
+        "policy": {
+            "sim_target": policy.sim_target,
+            "sim_enabled": policy.sim_enabled,
+            "sim_profile_id": policy.sim_profile_id,
+            "floci_endpoint": policy.floci_endpoint,
+        },
+    }
+    await _audit(user, request, session_id, "sim_policy", result, 0)
+    return result
 
 
 @router.post("/{session_id}/{stage}")

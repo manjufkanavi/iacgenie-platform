@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Check, AlertTriangle, Sparkles, Play, X } from 'lucide-react';
+import { SIM_WATERMARK_TOKEN } from './SimulatedWatermarkBadge';
 
 export interface TofuStage {
   id: string;
@@ -72,7 +73,7 @@ const TofuWorkflowStatusBar: React.FC<TofuWorkflowStatusBarProps> = ({
             const isFirst = index === 0;
             const gate = eligibility?.[stage.id];
             const blocked = Boolean(gate && !gate.enabled && stage.status !== 'failed');
-            const nodeTitle =
+            const stageHint =
               stage.status === 'failed'
                 ? undefined
                 : gate
@@ -80,6 +81,16 @@ const TofuWorkflowStatusBar: React.FC<TofuWorkflowStatusBarProps> = ({
                   ? `Run ${stage.label}`
                   : gate.reason
                 : undefined;
+
+            // VFY-3.4 (C2): once the SIMULATED watermark occupies the Apply node's
+            // reserved badge slot, the node tooltip leads with the honesty token and
+            // keeps the original gate/reason text behind it.
+            const nodeTitle =
+              stage.id === 'apply' && applySimulatedBadge
+                ? stageHint
+                  ? `${SIM_WATERMARK_TOKEN}. ${stageHint}`
+                  : SIM_WATERMARK_TOKEN
+                : stageHint;
 
             // Determine connector color
             let connectorBg = 'bg-slate-200 dark:bg-slate-800';

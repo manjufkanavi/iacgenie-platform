@@ -35,6 +35,11 @@ import {
   TofuPlanError,
 } from '../services/tofuPlanService';
 import type { TofuPlanResponse } from '../services/tofuPlanService';
+// VFY-3.4: the simulated-apply experience (Floci local AWS emulator) plus the single
+// shared SIMULATED watermark token consumed by BOTH reserved badge slots.
+import SimulatedApplySection from './SimulatedApplySection';
+import { SimApplyConfirmModal } from './SimulatedApplySection';
+import SimulatedWatermarkBadge from './SimulatedWatermarkBadge';
 
 /** How many retained snapshots we replay before admitting defeat (VFY-1.4). */
 const SNAPSHOT_PROBE_LIMIT = 5;
@@ -310,6 +315,8 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
   const [approvalPending, setApprovalPending] = useState(false);
   const [confirmingApprove, setConfirmingApprove] = useState(false);
   const [planPanelOpen, setPlanPanelOpen] = useState(false);
+  /** VFY-3.4: gates DISCRETE apply-chip clicks behind the Floci confirmation dialog. */
+  const [confirmApplyOpen, setConfirmApplyOpen] = useState(false);
   const planAutoOpenedRef = useRef<string | null>(null);
   const planStageSeenRef = useRef(false);
 
@@ -1168,13 +1175,9 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
 
             <div className="flex-1" />
 
-            {/* SIMULATED badge slot — VFY-3 fills this when apply targets Floci. */}
-            <span
-              className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border border-dashed border-slate-300 dark:border-slate-700 text-slate-400 dark:text-slate-500"
-              title="Apply will run against Floci (local AWS emulator, :4566). Wired in VFY-3."
-            >
-              SIMULATED · Floci — VFY-3
-            </span>
+            {/* Reserved badge slot #1 (docs/GENERATOR_TOFU_FLOW_SPEC.md §3) — VFY-3.4
+                lights it with the shared SIMULATED watermark token. */}
+            <SimulatedWatermarkBadge compact className="hidden sm:inline-flex" />
 
             <button
               type="button"
@@ -1279,6 +1282,18 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
         </div>
       )}
 
+      {/* VFY-3.4 — simulated apply (Floci local AWS emulator, :4566). Sits directly
+          under the plan drawer: same session, same plan document, same apply result. */}
+      {workspaceId && (
+        <SimulatedApplySection
+          sessionId={workspaceId}
+          planDoc={planResp?.plan ?? null}
+          applyResult={tofu.lastResults.apply ?? null}
+          applyStageStatus={tofu.stages.find((s) => s.id === 'apply')?.status}
+          onAddLog={onAddLog}
+        />
+      )}
+
       {/* Pinned OpenTofu pipeline status bar */}
       <TofuWorkflowStatusBar
         workspaceId={workspaceId}
@@ -1286,7 +1301,13 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
         isExecuting={tofu.isExecuting}
         onRunWorkflow={() => { void tofu.runAll(); }}
         onCancel={tofu.cancel}
-        onRunStage={(id) => { void tofu.runStage(id as TofuUiStageId); }}
+        // VFY-3.4: discrete Apply clicks must pass the Floci confirmation dialog.
+        // "Run Pipeline" (runAll) is deliberately LEFT ALONE — it is the advanced
+        // path and the modal only guards individual stage chips.
+        onRunStage={(id) => {
+          if (id === 'apply') { setConfirmApplyOpen(true); return; }
+          void tofu.runStage(id as TofuUiStageId);
+        }}
         eligibility={tofu.eligibility}
         runDisabled={!tofu.ready}
         runTooltip={tofu.ready ? undefined : 'Connect a workspace session to run OpenTofu stages'}
@@ -1300,6 +1321,17 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
               }
             : null
         }
+        applySimulatedBadge={<SimulatedWatermarkBadge compact />}
+      />
+
+      {/* VFY-3.4 — simulated-apply confirmation (enumerates the real planned actions) */}
+      <SimApplyConfirmModal
+        open={confirmApplyOpen}
+        sessionId={workspaceId}
+        planDoc={planResp?.plan ?? null}
+        busy={tofu.stages.find((s) => s.id === 'apply')?.status === 'running'}
+        onConfirmed={() => { setConfirmApplyOpen(false); void tofu.runStage('apply'); }}
+        onCancel={() => setConfirmApplyOpen(false)}
       />
 
       {/* AI repair review modal (VFY-1.4) */}
