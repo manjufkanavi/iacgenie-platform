@@ -1023,6 +1023,56 @@ services:
         max-file: "3"
 
   # =====================
+  # IacGenie Tofu Runner Sidecar (isolated OpenTofu execution) — VFY-2.1
+  # Dedicated container for tofu stage execution, hardened: non-root,
+  # read-only rootfs except workspace, no docker socket, internal network only.
+  # Exposes HTTP /health + /run endpoints; backend delegates via TOFU_RUNNER_MODE=sidecar.
+  # =====================
+  iacgenie-tofu-runner:
+    image: iacgenie-backend:latest
+    container_name: iacgenie_tofu_runner
+    restart: unless-stopped
+    user: "999:999"
+    environment:
+      TOFU_RUNNER_MODE: inline
+      WORKSPACE_ROOT: /workspace/sandboxes
+      TF_PLUGIN_CACHE_DIR: /tf-plugin-cache
+      PORT: "8080"
+    volumes:
+      - iacgenie_workspaces:/workspace/sandboxes
+      - iacgenie_plugin_cache:/tf-plugin-cache
+    networks:
+      - iacgenie-backend
+    depends_on:
+      iacgenie-workspace-init:
+        condition: service_completed_successfully
+    command: python services/tofu_runner_sidecar.py
+    healthcheck:
+      test: ["CMD-SHELL", "python3 -c \"import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8080/health',timeout=5).status==200 else 1)\" || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+    read_only: true
+    tmpfs:
+      - /tmp:noexec,nosuid,size=50m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    deploy:
+      resources:
+        limits:
+          memory: "512m"
+          cpus: "0.5"
+          pids: 50
+    logging:
+      driver: json-file
+      options:
+        max-size: "100m"
+        max-file: "3"
+
+  # =====================
   # Resume Platform API (resume.iacgenie.com)
   # Confidential Keycloak client + Keycloak SMTP email verification.
   # Host-mapped to 127.0.0.1:3006 (served by host-network nginx container).

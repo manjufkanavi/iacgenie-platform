@@ -619,6 +619,55 @@ services:
           pids: 200
     <<: *service-defaults
 
+  iacgenie-tofu-runner:
+    # VFY-2.1: Dedicated OpenTofu execution sidecar — isolates tofu from the
+    # backend container. Uses the same backend image (which contains tofu v1.12.5)
+    # but runs a lightweight HTTP server exposing the TofuRunner interface.
+    # Hardened: non-root, read-only rootfs except workspace, no docker.sock,
+    # internal network only (no published ports), cap_drop ALL.
+    image: ${IACGENIE_BACKEND_IMAGE:-iacgenie-backend:latest}
+    container_name: iacgenie_tofu_runner
+    restart: unless-stopped
+    user: "999:999"  # Match appuser uid/gid from backend Dockerfile
+    environment:
+      # Force inline mode INSIDE the sidecar (it IS the tofu executor)
+      TOFU_RUNNER_MODE: inline
+      WORKSPACE_ROOT: /workspace/sandboxes
+      TF_PLUGIN_CACHE_DIR: /tf-plugin-cache
+      PORT: "8080"
+    volumes:
+      - iacgenie_workspaces:/workspace/sandboxes
+      - iacgenie_plugin_cache:/tf-plugin-cache
+    networks:
+      - iacgenie-backend
+    depends_on:
+      iacgenie-workspace-init:
+        condition: service_completed_successfully
+    command:
+      - python
+      - services/tofu_runner_sidecar.py
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - python3 -c "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8080/health',timeout=5).status==200 else 1)" || exit 1
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+    read_only: true
+    tmpfs:
+      - /tmp:noexec,nosuid,size=50m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 512m
+          pids: 50
+
   iacgenie-frontend:
     image: ${IACGENIE_FRONTEND_IMAGE:-iacgenie-frontend:latest}
     container_name: iacgenie_frontend

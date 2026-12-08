@@ -14,6 +14,16 @@ SECURITY POLICY (hard requirement, do not weaken):
       stage has a hard wall-clock timeout enforced with
       :func:`asyncio.wait_for`; runaway processes are killed.
 
+TRANSPORT MODES (VFY-2.1):
+    Two transports, one interface — controlled by ``TOFU_RUNNER_MODE`` env var:
+
+    * ``inline`` (default): spawn tofu locally via subprocess (original behavior)
+    * ``sidecar``: POST to a dedicated tofu-runner sidecar container over HTTP
+
+    Both modes return identical :class:`StageResult` objects conforming to the
+    §4.1 schema. The backend chooses its mode at construction time; the sidecar
+    container itself always operates in inline mode internally.
+
 Everything here is stdlib-only on purpose: the runner sits close to the sandbox
 boundary and must stay dependency free.
 """
@@ -28,7 +38,9 @@ import re
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
+from urllib.error import URLError
+from urllib.request import Request, urlopen
 
 logger = logging.getLogger(__name__)
 
@@ -36,6 +48,9 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 # Module constants
 # ---------------------------------------------------------------------------
+
+#: Transport mode selector (inline=subprocess, sidecar=HTTP to runner container)
+TransportMode = Literal["inline", "sidecar"]
 
 #: Per-stage wall clock budgets (seconds). Overridable per call via ``timeout``.
 STAGE_TIMEOUTS: Dict[str, float] = {
@@ -50,8 +65,11 @@ STAGE_TIMEOUTS: Dict[str, float] = {
 #: Closed set of commands this runner is willing to execute.
 VALID_COMMANDS = frozenset(STAGE_TIMEOUTS)
 
-#: How much trailing output is kept in ``stdout_tail`` / ``stderr_tail``.
+#: Tail truncation limit for stdout/stderr tails in StageResult.
 TAIL_BYTES = 4096
+
+#: Default sidecar HTTP endpoint (used when mode=sidecar).
+SIDECAR_DEFAULT_URL = "http://iacgenie-tofu-runner:8080"
 
 #: Strict allow-list for session identifiers (blocks path traversal & injection).
 _SESSION_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
@@ -202,21 +220,59 @@ class TofuRunner:
         max_concurrency: int = 4,
         log_root: Optional[str] = None,
         extra_env: Optional[Dict[str, str]] = None,
+        mode: Optional[TransportMode] = None,
+        sidecar_url: Optional[str] = None,
     ) -> None:
+        """Initialize the runner.
+
+        Args:
+            workspace_root: Root directory containing session sandboxes.
+            tofu_bin: Path to tofu binary (inline mode only).
+            max_concurrency: Maximum concurrent stage executions.
+            log_root: Directory for audit logs.
+            extra_env: Additional environment variables for tofu subprocesses.
+            mode: Transport mode ("inline" or "sidecar"); defaults to TOFU_RUNNER_MODE env or "inline".
+            sidecar_url: HTTP URL of the sidecar container (sidecar mode only); defaults to SIDECAR_DEFAULT_URL.
+        """
         self.workspace_root = (
             workspace_root or os.environ.get("WORKSPACE_ROOT") or "/workspace/sandboxes"
         )
         self.tofu_bin = tofu_bin or os.environ.get("TOFU_BIN") or "tofu"
         self.log_root = log_root or os.path.join(self.workspace_root, "_logs")
         self.extra_env: Dict[str, str] = dict(extra_env or {})
+        
+        # Resolve transport mode: explicit arg > env var > default inline
+        env_mode = os.environ.get("TOFU_RUNNER_MODE", "").strip().lower()
+        if mode is not None:
+            self.mode: TransportMode = mode
+        elif env_mode in ("inline", "sidecar"):
+            self.mode = env_mode  # type: ignore[assignment]
+        else:
+            self.mode = "inline"
+        
+        # Sidecar URL (only meaningful when mode=="sidecar")
+        self.sidecar_url = (
+            sidecar_url
+            or os.environ.get("TOFU_SIDECAR_URL")
+            or SIDECAR_DEFAULT_URL
+        )
+        
         try:
             self.max_concurrency = max(1, int(max_concurrency))
         except (TypeError, ValueError):
             self.max_concurrency = 4
+        
         # Created lazily inside run(): binding a Semaphore outside of a running
         # loop is deprecated/unsafe on older interpreters.
         self._sem: Optional[asyncio.Semaphore] = None
         self._locks: Dict[str, asyncio.Lock] = {}
+        
+        logger.info(
+            "TofuRunner initialized: mode=%s workspace_root=%s%s",
+            self.mode,
+            self.workspace_root,
+            f" sidecar_url={self.sidecar_url}" if self.mode == "sidecar" else "",
+        )
 
     # -- internals ---------------------------------------------------------
 
@@ -232,6 +288,57 @@ class TofuRunner:
         if self._sem is None:
             self._sem = asyncio.Semaphore(self.max_concurrency)
         return self._sem
+
+    async def _run_via_sidecar(
+        self,
+        session_id: str,
+        command: str,
+        attempt: int,
+    ) -> StageResult:
+        """Delegate stage execution to the sidecar container via HTTP POST.
+
+        Posts to <sidecar_url>/run with JSON body {session_id, command, attempt}.
+        Returns a StageResult deserialized from the sidecar's response.
+        Raises RuntimeError on connection failure or non-2xx responses.
+        """
+        url = f"{self.sidecar_url.rstrip('/')}/run"
+        payload = json.dumps(
+            {"session_id": session_id, "command": command, "attempt": attempt}
+        ).encode("utf-8")
+        
+        req = Request(url, data=payload, headers={"Content-Type": "application/json"})
+        
+        try:
+            with urlopen(req, timeout=float(STAGE_TIMEOUTS[command])) as resp:
+                if resp.status != 200:
+                    raise RuntimeError(
+                        f"Sidecar returned HTTP {resp.status}: {resp.read().decode(errors='replace')}"
+                    )
+                body_bytes = resp.read()
+        except URLError as exc:
+            raise RuntimeError(f"Cannot reach tofu runner sidecar at {url}: {exc}") from exc
+        
+        try:
+            data = json.loads(body_bytes.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError) as exc:
+            raise RuntimeError(f"Sidecar returned invalid JSON: {exc}") from exc
+        
+        if not isinstance(data, dict):
+            raise RuntimeError(f"Sidecar returned unexpected type: {type(data).__name__}")
+        
+        # Deserialize into StageResult (tolerate missing fields gracefully)
+        return StageResult(
+            stage=data.get("stage", command),
+            attempt=data.get("attempt", attempt),
+            exit_code=int(data.get("exit_code", -1)),
+            ok=bool(data.get("ok", False)),
+            stdout_tail=str(data.get("stdout_tail", "")),
+            stderr_tail=str(data.get("stderr_tail", "")),
+            duration_ms=int(data.get("duration_ms", 0)),
+            diagnostics=list(data.get("diagnostics", [])),
+            artifacts=dict(data.get("artifacts", {})),
+            log_ref=data.get("log_ref"),
+        )
 
     def _build_argv(self, command: str, cwd: Path) -> List[str]:
         """Assemble the argv vector for ``command`` (never a shell string)."""
@@ -322,7 +429,11 @@ class TofuRunner:
         timeout: Optional[float] = None,
         extra_env: Optional[Dict[str, str]] = None,
     ) -> StageResult:
-        """Run one OpenTofu stage inside ``session_id``'s workspace directory."""
+        """Run one OpenTofu stage inside ``session_id``'s workspace directory.
+
+        Dispatches to either inline subprocess execution or sidecar HTTP depending
+        on the runner's configured transport mode (``self.mode``).
+        """
         started = time.monotonic()
 
         def elapsed_ms() -> int:
@@ -356,6 +467,19 @@ class TofuRunner:
         if not _SESSION_ID_RE.fullmatch(sid):
             raise ValueError(f"invalid session id: {session_id!r}")
 
+        # VFY-2.1: dispatch to sidecar if mode=="sidecar"
+        if self.mode == "sidecar":
+            try:
+                result = await self._run_via_sidecar(sid, command, attempt)
+                # Ensure duration reflects total time including HTTP overhead
+                result.duration_ms = elapsed_ms()
+                return result
+            except RuntimeError as exc:
+                # Connection/protocol failure → degrade to inline as fallback?
+                # For now, propagate as a failure (no automatic fallback).
+                return failure(f"Sidecar transport failed: {exc}")
+
+        # INLINE MODE BELOW (original implementation)
         # (c) workspace existence guard
         cwd = Path(self.workspace_root) / sid
         if not cwd.is_dir():
