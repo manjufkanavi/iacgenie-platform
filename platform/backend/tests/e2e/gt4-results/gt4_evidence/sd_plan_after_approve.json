@@ -1,0 +1,68 @@
+{
+  "http": 200,
+  "response": {
+    "session_id": "gt4seed-1796752747",
+    "plan": {
+      "format_version": "1.2",
+      "terraform_version": "1.12.5",
+      "timestamp": "2026-12-08T17:59:43Z",
+      "planned_add": 1,
+      "planned_change": 0,
+      "planned_destroy": 0,
+      "resource_summary": {
+        "add": 1,
+        "change": 0,
+        "destroy": 0,
+        "no_op": 0,
+        "read": 0,
+        "total": 1
+      },
+      "resources": [
+        {
+          "address": "null_resource.gt4_probe",
+          "type": "null_resource",
+          "name": "gt4_probe",
+          "provider_name": "registry.opentofu.org/hashicorp/null",
+          "mode": "managed",
+          "actions": [
+            "create"
+          ],
+          "category": "add",
+          "attributes": {
+            "added": [
+              "triggers.run_marker"
+            ],
+            "removed": [],
+            "updated": [],
+            "unchanged": 0
+          }
+        }
+      ],
+      "resources_truncated": false,
+      "output_changes": 0
+    },
+    "resource_summary": {
+      "add": 1,
+      "change": 0,
+      "destroy": 0,
+      "no_op": 0,
+      "read": 0,
+      "total": 1
+    },
+    "plan_sha256": "3fbcfde764d95828bc38374cf78425e578a9645259ac0063b265d855a006e286",
+    "approved": true,
+    "approval": {
+      "id": "2e145145-1cf9-453e-9603-3a62915684fa",
+      "session_id": "gt4seed-1796752747",
+      "plan_sha256": "3fbcfde764d95828bc38374cf78425e578a9645259ac0063b265d855a006e286",
+      "plan_run_id": "f7dde6ce-c2d1-4ec5-af13-b9548b93732f",
+      "approved_by": "d9a3f8e1-1111-4444-8888-000000000001",
+      "comment": null,
+      "approved_at": "2026-12-08T17:59:55.435690Z"
+    },
+    "artifacts": {
+      "plan_minio_key": "artifacts/sessions/gt4seed-1796752747/iter_1/plan-20261208-175945-c26c61.json",
+      "tfplan_minio_key": "artifacts/sessions/gt4seed-1796752747/iter_1/tfplan-20261208-175945-ffb9a9.bin"
+    }
+  }
+}

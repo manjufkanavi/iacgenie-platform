@@ -1,0 +1,42 @@
+[
+  {
+    "stage": "fmt",
+    "attempt": 1,
+    "status": "success",
+    "exit_code": 0,
+    "duration_ms": 482,
+    "created_at": "2026-12-08 17:59:07.405691+00:00"
+  },
+  {
+    "stage": "init",
+    "attempt": 1,
+    "status": "success",
+    "exit_code": 0,
+    "duration_ms": 6427,
+    "created_at": "2026-12-08 17:59:14.571301+00:00"
+  },
+  {
+    "stage": "validate",
+    "attempt": 1,
+    "status": "success",
+    "exit_code": 0,
+    "duration_ms": 1335,
+    "created_at": "2026-12-08 17:59:27.731473+00:00"
+  },
+  {
+    "stage": "plan",
+    "attempt": 1,
+    "status": "success",
+    "exit_code": 0,
+    "duration_ms": 5819,
+    "created_at": "2026-12-08 17:59:38.772238+00:00"
+  },
+  {
+    "stage": "apply",
+    "attempt": 1,
+    "status": "success",
+    "exit_code": 0,
+    "duration_ms": 1463,
+    "created_at": "2026-12-08 17:59:56.707491+00:00"
+  }
+]

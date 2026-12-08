@@ -1,0 +1,16 @@
+{
+  "http": 200,
+  "response": {
+    "session_id": "f8f48d35-b5eb-4737-87ab-a43d03606c74",
+    "workspace_exists": true,
+    "file_count": 0,
+    "files": [],
+    "last_stage": null,
+    "runs": [],
+    "snapshots": [],
+    "runner": {
+      "workspace_root": "/workspace/sandboxes",
+      "max_concurrency": 4
+    }
+  }
+}

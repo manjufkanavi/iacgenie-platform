@@ -1,0 +1,15 @@
+{
+  "timeline": [
+    [
+      "2026-12-08T17:59:05Z",
+      "HUMAN_REVIEW"
+    ],
+    [
+      "2026-12-08T18:04:12Z",
+      "CODING"
+    ]
+  ],
+  "last_state": "CODING",
+  "timed_out": true,
+  "elapsed_s": 132
+}

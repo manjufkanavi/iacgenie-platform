@@ -1,0 +1,18 @@
+{
+  "http": 200,
+  "response": {
+    "stage": "fmt",
+    "attempt": 1,
+    "exit_code": 0,
+    "ok": true,
+    "stdout_tail": "",
+    "stderr_tail": "",
+    "duration_ms": 482,
+    "diagnostics": [],
+    "artifacts": {},
+    "log_ref": "/workspace/sandboxes/_logs/gt4seed-1796752747/20261208-175907-fmt-a1.log",
+    "session_id": "gt4seed-1796752747",
+    "files_saved": 1,
+    "snapshot": null
+  }
+}

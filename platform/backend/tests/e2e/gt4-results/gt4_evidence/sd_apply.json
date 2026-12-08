@@ -1,0 +1,23 @@
+{
+  "http": 200,
+  "response": {
+    "stage": "apply",
+    "attempt": 1,
+    "exit_code": 0,
+    "ok": true,
+    "stdout_tail": "null_resource.gt4_probe: Creating...\nnull_resource.gt4_probe: Provisioning with 'local-exec'...\nnull_resource.gt4_probe (local-exec): Executing: [\"/bin/sh\" \"-c\" \"echo gt4 null_resource provisioned\"]\nnull_resource.gt4_probe (local-exec): gt4 null_resource provisioned\nnull_resource.gt4_probe: Creation complete after 0s [id=2524987756222788336]\n\nApply complete! Resources: 1 added, 0 changed, 0 destroyed.\n",
+    "stderr_tail": "",
+    "duration_ms": 1463,
+    "diagnostics": [],
+    "artifacts": {
+      "added": 1,
+      "changed": 0,
+      "destroyed": 0,
+      "summary": "Apply complete! Resources: 1 added, 0 changed, 0 destroyed"
+    },
+    "log_ref": "/workspace/sandboxes/_logs/gt4seed-1796752747/20261208-175958-apply-a1.log",
+    "session_id": "gt4seed-1796752747",
+    "files_saved": 0,
+    "snapshot": "20261208-175956-apply-a1-bfd6d1"
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "endpoint": "minio:9000",
+  "buckets": [
+    "artifacts",
+    "iacgenie"
+  ],
+  "session_objects": [
+    {
+      "bucket": "artifacts",
+      "key": "sessions/gt4seed-1796752747/iter_1/plan-20261208-175945-c26c61.json",
+      "size": 2208
+    },
+    {
+      "bucket": "artifacts",
+      "key": "sessions/gt4seed-1796752747/iter_1/tfplan-20261208-175945-ffb9a9.bin",
+      "size": 2934
+    }
+  ],
+  "all_object_count": 14
+}

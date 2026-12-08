@@ -1,0 +1,26 @@
+{
+  "verdict": "STALL",
+  "job": [
+    {
+      "id": "f8f48d35-b5eb-4737-87ab-a43d03606c74",
+      "status": "failed",
+      "error": "All connection attempts failed",
+      "code_len": 4
+    }
+  ],
+  "metrics_delta": {
+    "splash_requests_submitted_total": 59.0,
+    "splash_decode_output_tokens_total": 51205.0
+  },
+  "timeline": [
+    [
+      "2026-12-08T17:59:05Z",
+      "HUMAN_REVIEW"
+    ],
+    [
+      "2026-12-08T18:04:12Z",
+      "CODING"
+    ]
+  ],
+  "files_seen": null
+}

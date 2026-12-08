@@ -1,0 +1,6 @@
+{
+  "http": 409,
+  "response": {
+    "detail": "Plan approval required before apply. Review the plan (GET /api/tofu/gt4seed-1796752747/plan) then approve it (POST /api/tofu/gt4seed-1796752747/plan/approve)."
+  }
+}

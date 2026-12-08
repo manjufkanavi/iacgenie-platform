@@ -1,0 +1,6 @@
+{
+  "http": 403,
+  "response": {
+    "detail": "Not authorized for this tofu session"
+  }
+}

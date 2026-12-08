@@ -1,0 +1,10 @@
+{
+  "http": 401,
+  "response": {
+    "detail": {
+      "error": "AUTHENTICATION_REQUIRED",
+      "message": "Authorization header is required",
+      "code": "MISSING_TOKEN"
+    }
+  }
+}

@@ -1,0 +1,42 @@
+{
+  "http": 200,
+  "response": {
+    "success": true,
+    "message": "Session started and workflow launched",
+    "data": {
+      "id": "f8f48d35-b5eb-4737-87ab-a43d03606c74",
+      "build_id": "f8f48d35-b5eb-4737-87ab-a43d03606c74",
+      "user_id": "d9a3f8e1-1111-4444-8888-000000000001",
+      "prompt": "Create a minimal OpenTofu configuration containing exactly one null_resource resource named gt4_probe with a single triggers map entry. Do not include any cloud provider resources.",
+      "status": "CREATED",
+      "current_iteration": 0,
+      "max_iterations": 5,
+      "error_message": null,
+      "git_repo_url": null,
+      "git_branch": null,
+      "git_commit_sha": null,
+      "ci_provider": null,
+      "ci_run_id": null,
+      "deployment_status": null,
+      "version": 0,
+      "created_at": 1796752728.865483,
+      "updated_at": 1796752728.8654833,
+      "metadata": {
+        "provider": "aws",
+        "project_id": "18b4e3e4-8086-448c-9671-db4083902dec"
+      },
+      "state_history": []
+    },
+    "timestamp": "2026-12-08T17:58:48.873033"
+  },
+  "sent_body": {
+    "prompt": "Create a minimal OpenTofu configuration containing exactly one null_resource resource named gt4_probe with a single triggers map entry. Do not include any cloud provider resources.",
+    "provider": "aws",
+    "project_id": "18b4e3e4-8086-448c-9671-db4083902dec",
+    "model_config_id": "a821573a-4040-4c4a-b911-229ee08c8e94",
+    "metadata": {
+      "provider": "aws",
+      "project_id": "18b4e3e4-8086-448c-9671-db4083902dec"
+    }
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "http": 200,
+  "response": {
+    "session_id": "gt4seed-1796752747",
+    "approved": true,
+    "plan_sha256": "3fbcfde764d95828bc38374cf78425e578a9645259ac0063b265d855a006e286",
+    "approval": {
+      "id": "2e145145-1cf9-453e-9603-3a62915684fa",
+      "session_id": "gt4seed-1796752747",
+      "plan_sha256": "3fbcfde764d95828bc38374cf78425e578a9645259ac0063b265d855a006e286",
+      "plan_run_id": "f7dde6ce-c2d1-4ec5-af13-b9548b93732f",
+      "approved_by": "d9a3f8e1-1111-4444-8888-000000000001",
+      "comment": null,
+      "approved_at": "2026-12-08T17:59:55.435690Z"
+    }
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "rc": 0,
+  "meta": {
+    "user_id": "d9a3f8e1-1111-4444-8888-000000000001",
+    "email": "alice@example.com",
+    "project_id": "18b4e3e4-8086-448c-9671-db4083902dec",
+    "created_from_workflow": true,
+    "created_at": "2026-12-08T17:58:48.868009+00:00"
+  },
+  "stderr": ""
+}

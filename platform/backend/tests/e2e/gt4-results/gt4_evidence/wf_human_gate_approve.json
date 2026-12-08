@@ -1,0 +1,42 @@
+{
+  "http": 200,
+  "response": {
+    "success": true,
+    "message": "Session approved \u2014 resuming workflow",
+    "data": {
+      "id": "f8f48d35-b5eb-4737-87ab-a43d03606c74",
+      "build_id": "f8f48d35-b5eb-4737-87ab-a43d03606c74",
+      "user_id": "d9a3f8e1-1111-4444-8888-000000000001",
+      "prompt": "Create a minimal OpenTofu configuration containing exactly one null_resource resource named gt4_probe with a single triggers map entry. Do not include any cloud provider resources.",
+      "status": "CODING",
+      "current_iteration": 0,
+      "max_iterations": 5,
+      "error_message": null,
+      "git_repo_url": null,
+      "git_branch": null,
+      "git_commit_sha": null,
+      "ci_provider": null,
+      "ci_run_id": null,
+      "deployment_status": null,
+      "version": 1,
+      "created_at": 1796752728.865483,
+      "updated_at": 1796752745.2237487,
+      "metadata": {
+        "provider": "aws",
+        "project_id": "18b4e3e4-8086-448c-9671-db4083902dec"
+      },
+      "state_history": [
+        {
+          "session_id": "f8f48d35-b5eb-4737-87ab-a43d03606c74",
+          "from_state": "HUMAN_REVIEW",
+          "to_state": "CODING",
+          "reason": "Approved: GT-4 E2E: LGTM",
+          "timestamp": 1796752745.2237458,
+          "version": 1,
+          "metadata": {}
+        }
+      ]
+    },
+    "timestamp": "2026-12-08T17:59:05.233577"
+  }
+}

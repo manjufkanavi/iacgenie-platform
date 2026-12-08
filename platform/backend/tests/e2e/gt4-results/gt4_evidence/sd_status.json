@@ -1,0 +1,78 @@
+{
+  "http": 200,
+  "response": {
+    "session_id": "gt4seed-1796752747",
+    "workspace_exists": true,
+    "file_count": 1,
+    "files": [
+      "main.tf"
+    ],
+    "last_stage": {
+      "stage": "validate",
+      "attempt": 1,
+      "exit_code": 0,
+      "ok": true,
+      "stdout_tail": "{\n  \"format_version\": \"1.0\",\n  \"valid\": true,\n  \"error_count\": 0,\n  \"warning_count\": 0,\n  \"diagnostics\": []\n}\n",
+      "stderr_tail": "",
+      "duration_ms": 1335,
+      "diagnostics": [],
+      "artifacts": {},
+      "log_ref": "/workspace/sandboxes/_logs/gt4seed-1796752747/20261208-175929-validate-a1.log",
+      "session_id": "gt4seed-1796752747",
+      "files_saved": 0,
+      "snapshot": "20261208-175927-validate-a1-b00673"
+    },
+    "runs": [
+      {
+        "id": "a4d147a3-51cf-4082-9995-4e0afa30ab28",
+        "stage": "validate",
+        "attempt": 1,
+        "status": "success",
+        "exit_code": 0,
+        "duration_ms": 1335,
+        "created_at": "2026-12-08 17:59:27.731473+00:00",
+        "diagnostics_count": 0
+      },
+      {
+        "id": "6aa9a507-403d-496c-aa7a-e1ffe9074297",
+        "stage": "init",
+        "attempt": 1,
+        "status": "success",
+        "exit_code": 0,
+        "duration_ms": 6427,
+        "created_at": "2026-12-08 17:59:14.571301+00:00",
+        "diagnostics_count": 0
+      },
+      {
+        "id": "fb31ab34-efe5-40c9-884f-03fba29373de",
+        "stage": "fmt",
+        "attempt": 1,
+        "status": "success",
+        "exit_code": 0,
+        "duration_ms": 482,
+        "created_at": "2026-12-08 17:59:07.405691+00:00",
+        "diagnostics_count": 0
+      }
+    ],
+    "snapshots": [
+      {
+        "name": "20261208-175927-validate-a1-b00673",
+        "stage": "validate",
+        "attempt": 1,
+        "created_at": "2026-12-08T17:59:27Z",
+        "file_count": 1
+      },
+      {
+        "name": "20261208-175914-init-a1-ec93c4",
+        "stage": "init",
+        "attempt": 1,
+        "created_at": "2026-12-08T17:59:14Z",
+        "file_count": 1
+      }
+    ],
+    "runner": {
+      "workspace_root": "/workspace/sandboxes",
+      "max_concurrency": 4
+    }
+  }
+}

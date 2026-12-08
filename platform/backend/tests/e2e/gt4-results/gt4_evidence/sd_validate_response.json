@@ -1,0 +1,18 @@
+{
+  "http": 200,
+  "response": {
+    "stage": "validate",
+    "attempt": 1,
+    "exit_code": 0,
+    "ok": true,
+    "stdout_tail": "{\n  \"format_version\": \"1.0\",\n  \"valid\": true,\n  \"error_count\": 0,\n  \"warning_count\": 0,\n  \"diagnostics\": []\n}\n",
+    "stderr_tail": "",
+    "duration_ms": 1335,
+    "diagnostics": [],
+    "artifacts": {},
+    "log_ref": "/workspace/sandboxes/_logs/gt4seed-1796752747/20261208-175929-validate-a1.log",
+    "session_id": "gt4seed-1796752747",
+    "files_saved": 0,
+    "snapshot": "20261208-175927-validate-a1-b00673"
+  }
+}

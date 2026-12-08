@@ -1,0 +1,4 @@
+{
+  "http": 404,
+  "body": "{\"detail\":\"No plan recorded for this session; run POST /api/tofu/f8f48d35-b5eb-4737-87ab-a43d03606c74/plan first\"}"
+}

@@ -1,0 +1,18 @@
+[
+  {
+    "kind": "plan",
+    "minio_key": "artifacts/sessions/gt4seed-1796752747/iter_1/plan-20261208-175945-c26c61.json",
+    "sha256": "3fbcfde764d95828bc38374cf78425e578a9645259ac0063b265d855a006e286",
+    "size": 2208,
+    "stage": "plan",
+    "created_at": "2026-12-08 17:59:38.772238+00:00"
+  },
+  {
+    "kind": "tfplan",
+    "minio_key": "artifacts/sessions/gt4seed-1796752747/iter_1/tfplan-20261208-175945-ffb9a9.bin",
+    "sha256": "36fb98df6e33867b7435a69527a6269fc950076ca2aa85cd66a144073c256684",
+    "size": 2934,
+    "stage": "plan",
+    "created_at": "2026-12-08 17:59:38.772238+00:00"
+  }
+]

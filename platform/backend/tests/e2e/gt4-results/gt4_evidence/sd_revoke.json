@@ -1,0 +1,8 @@
+{
+  "http": 200,
+  "response": {
+    "session_id": "gt4seed-1796752747",
+    "approved": false,
+    "revoked": true
+  }
+}

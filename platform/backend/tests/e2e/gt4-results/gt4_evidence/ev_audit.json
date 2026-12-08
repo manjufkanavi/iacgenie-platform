@@ -1,0 +1,44 @@
+[
+  {
+    "action": "tofu.fmt",
+    "resource_id": "gt4seed-1796752747",
+    "det": "{\"stage\": \"fmt\", \"session_id\": \"gt4seed-1796752747\", \"attempt\": 1, \"exit_code\": 0, \"ok\": true, \"duration_ms\": 482, \"files_saved\": 1}",
+    "created_at": "2026-12-08 17:59:07.894247"
+  },
+  {
+    "action": "tofu.init",
+    "resource_id": "gt4seed-1796752747",
+    "det": "{\"stage\": \"init\", \"session_id\": \"gt4seed-1796752747\", \"attempt\": 1, \"exit_code\": 0, \"ok\": true, \"duration_ms\": 6427, \"files_saved\": 0}",
+    "created_at": "2026-12-08 17:59:21.002492"
+  },
+  {
+    "action": "tofu.validate",
+    "resource_id": "gt4seed-1796752747",
+    "det": "{\"stage\": \"validate\", \"session_id\": \"gt4seed-1796752747\", \"attempt\": 1, \"exit_code\": 0, \"ok\": true, \"duration_ms\": 1335, \"files_saved\": 0}",
+    "created_at": "2026-12-08 17:59:29.071043"
+  },
+  {
+    "action": "tofu.plan",
+    "resource_id": "gt4seed-1796752747",
+    "det": "{\"stage\": \"plan\", \"session_id\": \"gt4seed-1796752747\", \"attempt\": 1, \"exit_code\": 0, \"ok\": true, \"duration_ms\": 5819, \"files_saved\": 0}",
+    "created_at": "2026-12-08 17:59:45.709227"
+  },
+  {
+    "action": "tofu.plan_approve",
+    "resource_id": "gt4seed-1796752747",
+    "det": "{\"stage\": \"plan_approve\", \"session_id\": \"gt4seed-1796752747\", \"attempt\": null, \"exit_code\": 0, \"ok\": true, \"duration_ms\": null, \"files_saved\": 0}",
+    "created_at": "2026-12-08 17:59:55.439376"
+  },
+  {
+    "action": "tofu.apply",
+    "resource_id": "gt4seed-1796752747",
+    "det": "{\"stage\": \"apply\", \"session_id\": \"gt4seed-1796752747\", \"attempt\": 1, \"exit_code\": 0, \"ok\": true, \"duration_ms\": 1463, \"files_saved\": 0}",
+    "created_at": "2026-12-08 17:59:58.175088"
+  },
+  {
+    "action": "tofu.plan_revoke",
+    "resource_id": "gt4seed-1796752747",
+    "det": "{\"stage\": \"plan_revoke\", \"session_id\": \"gt4seed-1796752747\", \"attempt\": null, \"exit_code\": 0, \"ok\": true, \"duration_ms\": null, \"files_saved\": 0}",
+    "created_at": "2026-12-08 18:00:02.486278"
+  }
+]
