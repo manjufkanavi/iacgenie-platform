@@ -218,8 +218,15 @@ class RateLimiter:
                         "retry_after": max(0, reset_time - current_time),
                         "window": window,
                     }
-            # Add current request
-            self.redis_client.zadd(key, {str(current_time): current_time})
+            # Add current request. Member MUST be unique per hit: using the
+            # bare second-timestamp collapses every request within the same
+            # second into one zset entry (undercounting bursts -> limiter
+            # never trips). UUID suffix keeps scores sortable and members
+            # distinct. (Fixed in VFY-0.4.)
+            import uuid
+
+            member = f"{current_time}:{uuid.uuid4().hex}"
+            self.redis_client.zadd(key, {member: current_time})
             self.redis_client.expire(key, window)
             return {
                 "allowed": True,
