@@ -1,0 +1,24 @@
+{
+  "stage": "validate",
+  "attempt": 1,
+  "exit_code": 1,
+  "ok": false,
+  "stdout_tail": "{\n  \"format_version\": \"1.0\",\n  \"valid\": false,\n  \"error_count\": 1,\n  \"warning_count\": 0,\n  \"diagnostics\": [\n    {\n      \"severity\": \"error\",\n      \"summary\": \"Reference to undeclared input variable\",\n      \"detail\": \"An input variable with the name \\\"undefined_ref_xyz\\\" has not been declared. This variable can be declared with a variable \\\"undefined_ref_xyz\\\" {} block.\",\n      \"range\": {\n        \"filename\": \"main.tf\",\n        \"start\": {\n          \"line\": 16,\n          \"column\": 17,\n          \"byte\": 521\n        },\n        \"end\": {\n          \"line\": 16,\n          \"column\": 38,\n          \"byte\": 542\n        }\n      },\n      \"snippet\": {\n        \"context\": \"locals\",\n        \"code\": \"  bucket_name = var.undefined_ref_xyz\",\n        \"start_line\": 16,\n        \"highlight_start_offset\": 16,\n        \"highlight_end_offset\": 37,\n        \"values\": []\n      }\n    }\n  ]\n}\n",
+  "stderr_tail": "",
+  "duration_ms": 27,
+  "diagnostics": [
+    {
+      "severity": "error",
+      "message": "Reference to undeclared input variable",
+      "file": "main.tf",
+      "line": 16,
+      "column": 17,
+      "snippet": "  bucket_name = var.undefined_ref_xyz"
+    }
+  ],
+  "artifacts": {},
+  "log_ref": "/workspace/sandboxes/_logs/vfy16seed-1796733517/20261208-123857-validate-a1.log",
+  "session_id": "vfy16seed-1796733517",
+  "files_saved": 1,
+  "snapshot": "20261208-123857-validate-a1-ba8362"
+}

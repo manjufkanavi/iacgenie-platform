@@ -1,0 +1,265 @@
+[2026-12-08T11:50:20Z] E2E start base=http://127.0.0.1:3003 prompt='S3 bucket + SQS queue + DynamoDB table, us-west-2' only=s0,s1
+[2026-12-08T11:50:20Z] s0_preflight: PASS — GET /api/health -> 200 {'success': True, 'message': 'Service health check completed', 'data': {'status': 'healthy', 'timestamp': '2026-12-08T11:50:20.631388', 'duration_ms': 154.28, '
+[2026-12-08T11:50:20Z] $ docker ps --filter name=iacgenie_ --format {{.Names}} {{.Status}}
+[2026-12-08T11:50:20Z] s0_preflight: PASS — containers up: 10
+[2026-12-08T11:50:20Z] $ docker exec -i iacgenie_backend python3
+[2026-12-08T11:50:20Z] s0_preflight: PASS — iacgenie_backend LLM scaffolds: http://127.0.0.1:18000/v1/models 200 | http://127.0.0.1:8080/llm 200
+[2026-12-08T11:50:20Z] $ docker exec -i iacgenie_celery_worker python3
+[2026-12-08T11:50:21Z] s0_preflight: PASS — iacgenie_celery_worker LLM scaffolds: http://127.0.0.1:18000/v1/models 200 | http://127.0.0.1:8080/llm 200
+[2026-12-08T11:50:21Z] $ docker exec -i iacgenie_backend sh -c cat > /tmp/vfy_sql.py
+[2026-12-08T11:50:21Z] _inject: PASS — injected vfy_sql.py -> iacgenie_backend:/tmp/vfy_sql.py
+[2026-12-08T11:50:21Z] $ docker exec -i iacgenie_backend sh -c cat > /tmp/vfy_driver_walk.py
+[2026-12-08T11:50:21Z] _inject: PASS — injected vfy_driver_walk.py -> iacgenie_backend:/tmp/vfy_driver_walk.py
+[2026-12-08T11:50:21Z] $ docker exec -i iacgenie_backend sh -c cat > /tmp/vfy_event_collector.py
+[2026-12-08T11:50:21Z] _inject: PASS — injected vfy_event_collector.py -> iacgenie_backend:/tmp/vfy_event_collector.py
+[2026-12-08T11:50:21Z] $ docker exec -i iacgenie_backend sh -c cat > /tmp/vfy16_broken_main.tf
+[2026-12-08T11:50:21Z] _inject: PASS — injected broken_main.tf -> iacgenie_backend:/tmp/vfy16_broken_main.tf
+[2026-12-08T11:50:21Z] $ docker exec -i iacgenie_backend sh -c cat > /tmp/vfy16_fixed_main.tf
+[2026-12-08T11:50:21Z] _inject: PASS — injected fixed_main.tf -> iacgenie_backend:/tmp/vfy16_fixed_main.tf
+[2026-12-08T11:50:21Z] $ docker exec -i iacgenie_backend sh -c cat > /tmp/vfy16_good_main.tf
+[2026-12-08T11:50:21Z] _inject: PASS — injected good_main.tf -> iacgenie_backend:/tmp/vfy16_good_main.tf
+[2026-12-08T11:50:21Z] s1_login: PASS — primary login alice@example.com -> HTTP 200 token_len=368
+[2026-12-08T11:50:21Z] results written to /Users/manjunathkanavi/.hermes/git_clone_dir/iacgenie-platform/platform/backend/tests/e2e/e2e-results/vfy_phase1_results.json
+[2026-12-08T11:50:21Z] E2E done fails=0
+[2026-12-08T11:50:43Z] E2E start base=http://127.0.0.1:3003 prompt='S3 bucket + SQS queue + DynamoDB table, us-west-2' only=s0,s1,s2
+[2026-12-08T11:50:43Z] s0_preflight: PASS — GET /api/health -> 200 {'success': True, 'message': 'Service health check completed', 'data': {'status': 'healthy', 'timestamp': '2026-12-08T11:50:43.675077', 'duration_ms': 188.57, '
+[2026-12-08T11:50:43Z] $ docker ps --filter name=iacgenie_ --format {{.Names}} {{.Status}}
+[2026-12-08T11:50:43Z] s0_preflight: PASS — containers up: 10
+[2026-12-08T11:50:43Z] $ docker exec -i iacgenie_backend python3
+[2026-12-08T11:50:44Z] s0_preflight: PASS — iacgenie_backend LLM scaffolds: http://127.0.0.1:18000/v1/models 200 | http://127.0.0.1:8080/llm 200
+[2026-12-08T11:50:44Z] $ docker exec -i iacgenie_celery_worker python3
+[2026-12-08T11:50:44Z] s0_preflight: PASS — iacgenie_celery_worker LLM scaffolds: http://127.0.0.1:18000/v1/models 200 | http://127.0.0.1:8080/llm 200
+[2026-12-08T11:50:44Z] $ docker exec -i iacgenie_backend sh -c cat > /tmp/vfy_sql.py
+[2026-12-08T11:50:44Z] _inject: PASS — injected vfy_sql.py -> iacgenie_backend:/tmp/vfy_sql.py
+[2026-12-08T11:50:44Z] $ docker exec -i iacgenie_backend sh -c cat > /tmp/vfy_driver_walk.py
+[2026-12-08T11:50:44Z] _inject: PASS — injected vfy_driver_walk.py -> iacgenie_backend:/tmp/vfy_driver_walk.py
+[2026-12-08T11:50:44Z] $ docker exec -i iacgenie_backend sh -c cat > /tmp/vfy_event_collector.py
+[2026-12-08T11:50:44Z] _inject: PASS — injected vfy_event_collector.py -> iacgenie_backend:/tmp/vfy_event_collector.py
+[2026-12-08T11:50:44Z] $ docker exec -i iacgenie_backend sh -c cat > /tmp/vfy16_broken_main.tf
+[2026-12-08T11:50:44Z] _inject: PASS — injected broken_main.tf -> iacgenie_backend:/tmp/vfy16_broken_main.tf
+[2026-12-08T11:50:44Z] $ docker exec -i iacgenie_backend sh -c cat > /tmp/vfy16_fixed_main.tf
+[2026-12-08T11:50:44Z] _inject: PASS — injected fixed_main.tf -> iacgenie_backend:/tmp/vfy16_fixed_main.tf
+[2026-12-08T11:50:44Z] $ docker exec -i iacgenie_backend sh -c cat > /tmp/vfy16_good_main.tf
+[2026-12-08T11:50:44Z] _inject: PASS — injected good_main.tf -> iacgenie_backend:/tmp/vfy16_good_main.tf
+[2026-12-08T11:50:44Z] s1_login: PASS — primary login alice@example.com -> HTTP 200 token_len=368
+[2026-12-08T11:50:44Z] $ docker exec iacgenie_backend sh -c rm -f /tmp/vfy16_events_1796730644.jsonl
+[2026-12-08T11:50:44Z] $ docker exec -d iacgenie_backend sh -c python3 /tmp/vfy_event_collector.py 'workflow:*' /tmp/vfy16_events_1796730644.jsonl 1020
+[2026-12-08T11:50:46Z] s2_generation: PASS — POST /api/workflow/start -> HTTP 200 session_id=c29d0053-c09d-4773-9605-85dfd7b8ab03
+[2026-12-08T11:50:46Z] generation session c29d0053-c09d-4773-9605-85dfd7b8ab03; polling status every 5s (timeout 840.0s)
+[2026-12-08T11:50:52Z] s2_generation: PASS — terminal state=FAILED after polling (approved_gate=False)
+[2026-12-08T11:50:52Z] $ docker exec -i iacgenie_backend python3 /tmp/vfy_sql.py SELECT id,status,left(coalesce(error,''),300) AS error,length(coalesce(code::text,'')) AS code_len FROM generation_jobs WHERE id='c29d0053-c09d-4773-9605-85dfd7b8ab03'
+[2026-12-08T11:50:52Z] s2_generation: PASS — generation_jobs row: [{"id": "c29d0053-c09d-4773-9605-85dfd7b8ab03", "status": "FAILED", "error": "LiteLLM API error: litellm.APIConnectionError: OllamaException - All connection attempts failed", "code_len": 4}]
+[2026-12-08T11:50:54Z] $ docker exec iacgenie_backend sh -c cp /tmp/vfy16_events_1796730644.jsonl /tmp/vfy16_events_copy.jsonl 2>/dev/null; true
+[2026-12-08T11:50:54Z] $ docker exec iacgenie_backend sh -c cat /tmp/vfy16_events_1796730644.jsonl 2>/dev/null | head -400
+[2026-12-08T11:50:54Z] s2_generation: PASS — redis event types observed: []
+[2026-12-08T11:50:54Z] s2_generation: FAIL — terminal state FAILED (expected COMPLETED)
+[2026-12-08T11:50:54Z] results written to /Users/manjunathkanavi/.hermes/git_clone_dir/iacgenie-platform/platform/backend/tests/e2e/e2e-results/vfy_phase1_results.json
+[2026-12-08T11:50:54Z] E2E done fails=1
+[2026-12-08T11:51:59Z] E2E start base=http://127.0.0.1:3003 prompt='S3 bucket + SQS queue + DynamoDB table, us-west-2' only=s0,s1,s2
+[2026-12-08T11:51:59Z] s0_preflight: PASS — GET /api/health -> 200 {'success': True, 'message': 'Service health check completed', 'data': {'status': 'healthy', 'timestamp': '2026-12-08T11:51:59.444651', 'duration_ms': 121.84, '
+[2026-12-08T11:51:59Z] $ docker ps --filter name=iacgenie_ --format {{.Names}} {{.Status}}
+[2026-12-08T11:51:59Z] s0_preflight: PASS — containers up: 10
+[2026-12-08T11:51:59Z] $ docker exec -i iacgenie_backend python3
+[2026-12-08T11:51:59Z] s0_preflight: PASS — iacgenie_backend LLM scaffolds: http://127.0.0.1:18000/v1/models 200 | http://127.0.0.1:8080/llm 200
+[2026-12-08T11:51:59Z] $ docker exec -i iacgenie_celery_worker python3
+[2026-12-08T11:51:59Z] s0_preflight: PASS — iacgenie_celery_worker LLM scaffolds: http://127.0.0.1:18000/v1/models 200 | http://127.0.0.1:8080/llm 200
+[2026-12-08T11:51:59Z] $ docker exec -i iacgenie_backend sh -c cat > /tmp/vfy_sql.py
+[2026-12-08T11:51:59Z] _inject: PASS — injected vfy_sql.py -> iacgenie_backend:/tmp/vfy_sql.py
+[2026-12-08T11:51:59Z] $ docker exec -i iacgenie_backend sh -c cat > /tmp/vfy_driver_walk.py
+[2026-12-08T11:51:59Z] _inject: PASS — injected vfy_driver_walk.py -> iacgenie_backend:/tmp/vfy_driver_walk.py
+[2026-12-08T11:51:59Z] $ docker exec -i iacgenie_backend sh -c cat > /tmp/vfy_event_collector.py
+[2026-12-08T11:51:59Z] _inject: PASS — injected vfy_event_collector.py -> iacgenie_backend:/tmp/vfy_event_collector.py
+[2026-12-08T11:51:59Z] $ docker exec -i iacgenie_backend sh -c cat > /tmp/vfy16_broken_main.tf
+[2026-12-08T11:52:00Z] _inject: PASS — injected broken_main.tf -> iacgenie_backend:/tmp/vfy16_broken_main.tf
+[2026-12-08T11:52:00Z] $ docker exec -i iacgenie_backend sh -c cat > /tmp/vfy16_fixed_main.tf
+[2026-12-08T11:52:00Z] _inject: PASS — injected fixed_main.tf -> iacgenie_backend:/tmp/vfy16_fixed_main.tf
+[2026-12-08T11:52:00Z] $ docker exec -i iacgenie_backend sh -c cat > /tmp/vfy16_good_main.tf
+[2026-12-08T11:52:00Z] _inject: PASS — injected good_main.tf -> iacgenie_backend:/tmp/vfy16_good_main.tf
+[2026-12-08T11:52:00Z] s1_login: PASS — primary login alice@example.com -> HTTP 200 token_len=368
+[2026-12-08T11:52:00Z] $ docker exec iacgenie_backend sh -c rm -f /tmp/vfy16_events_1796730720.jsonl
+[2026-12-08T11:52:00Z] $ docker exec -d iacgenie_backend sh -c python3 /tmp/vfy_event_collector.py 'workflow:*' /tmp/vfy16_events_1796730720.jsonl 1020
+[2026-12-08T11:52:00Z] $ docker exec -i iacgenie_backend python3 /tmp/vfy_sql.py SELECT id FROM projects WHERE name='Demo Infrastructure Project' LIMIT 1
+[2026-12-08T11:52:01Z] s2_generation: PASS — project_id resolved: 18b4e3e4-8086-448c-9671-db4083902dec
+[2026-12-08T11:52:01Z] s2_generation: PASS — POST /api/workflow/start -> HTTP 200 session_id=661fea10-b1e9-495c-9a9a-5f9f86f4148c
+[2026-12-08T11:52:01Z] generation session 661fea10-b1e9-495c-9a9a-5f9f86f4148c; polling status every 5s (timeout 840.0s)
+[2026-12-08T11:52:16Z] clarify/human gate -> approve HTTP 422 {'success': False, 'error': {'code': 'VALIDATION_ERROR', 'message': "[{'type': 'missing', 'loc': ('body', 'action'), 'ms
+[2026-12-08T11:52:22Z] s2_generation: PASS — terminal state=HUMAN_REVIEW after polling (approved_gate=True)
+[2026-12-08T11:52:22Z] $ docker exec -i iacgenie_backend python3 /tmp/vfy_sql.py SELECT id,status,left(coalesce(error,''),300) AS error,length(coalesce(code::text,'')) AS code_len FROM generation_jobs WHERE id='661fea10-b1e9-495c-9a9a-5f9f86f4148c'
+[2026-12-08T11:52:22Z] s2_generation: PASS — generation_jobs row: [{"id": "661fea10-b1e9-495c-9a9a-5f9f86f4148c", "status": "HUMAN_REVIEW", "error": "", "code_len": 4}]
+[2026-12-08T11:52:24Z] $ docker exec iacgenie_backend sh -c cp /tmp/vfy16_events_1796730720.jsonl /tmp/vfy16_events_copy.jsonl 2>/dev/null; true
+[2026-12-08T11:52:24Z] $ docker exec iacgenie_backend sh -c cat /tmp/vfy16_events_1796730720.jsonl 2>/dev/null | head -400
+[2026-12-08T11:52:24Z] s2_generation: PASS — redis event types observed: []
+[2026-12-08T11:52:24Z] s2_generation: BLOCKED — session parked in HUMAN_REVIEW at/after apply stage — no Floci/AWS emulator on this stack (Phase-2 scope). reason: {'provider': 'aws', 'project_id': '18b4e3e4-8086-448c-9671-db4083902dec'}
+[2026-12-08T11:52:24Z] results written to /Users/manjunathkanavi/.hermes/git_clone_dir/iacgenie-platform/platform/backend/tests/e2e/e2e-results/vfy_phase1_results.json
+[2026-12-08T11:52:24Z] E2E done fails=0
+[2026-12-08T11:55:09Z] E2E start base=http://127.0.0.1:3003 prompt='S3 bucket + SQS queue + DynamoDB table, us-west-2' only=s0,s1,s2
+[2026-12-08T11:55:10Z] s0_preflight: PASS — GET /api/health -> 200 {'success': True, 'message': 'Service health check completed', 'data': {'status': 'healthy', 'timestamp': '2026-12-08T11:55:10.016000', 'duration_ms': 153.73, '
+[2026-12-08T11:55:10Z] $ docker ps --filter name=iacgenie_ --format {{.Names}} {{.Status}}
+[2026-12-08T11:55:10Z] s0_preflight: PASS — containers up: 10
+[2026-12-08T11:55:10Z] $ docker exec -i iacgenie_backend python3
+[2026-12-08T11:55:10Z] s0_preflight: PASS — iacgenie_backend LLM scaffolds: http://127.0.0.1:18000/v1/models 200 | http://127.0.0.1:8080/llm 200
+[2026-12-08T11:55:10Z] $ docker exec -i iacgenie_celery_worker python3
+[2026-12-08T11:55:10Z] s0_preflight: PASS — iacgenie_celery_worker LLM scaffolds: http://127.0.0.1:18000/v1/models 200 | http://127.0.0.1:8080/llm 200
+[2026-12-08T11:55:10Z] $ docker exec -i iacgenie_backend sh -c cat > /tmp/vfy_sql.py
+[2026-12-08T11:55:10Z] _inject: PASS — injected vfy_sql.py -> iacgenie_backend:/tmp/vfy_sql.py
+[2026-12-08T11:55:10Z] $ docker exec -i iacgenie_backend sh -c cat > /tmp/vfy_driver_walk.py
+[2026-12-08T11:55:10Z] _inject: PASS — injected vfy_driver_walk.py -> iacgenie_backend:/tmp/vfy_driver_walk.py
+[2026-12-08T11:55:10Z] $ docker exec -i iacgenie_backend sh -c cat > /tmp/vfy_event_collector.py
+[2026-12-08T11:55:10Z] _inject: PASS — injected vfy_event_collector.py -> iacgenie_backend:/tmp/vfy_event_collector.py
+[2026-12-08T11:55:10Z] $ docker exec -i iacgenie_backend sh -c cat > /tmp/vfy16_broken_main.tf
+[2026-12-08T11:55:10Z] _inject: PASS — injected broken_main.tf -> iacgenie_backend:/tmp/vfy16_broken_main.tf
+[2026-12-08T11:55:10Z] $ docker exec -i iacgenie_backend sh -c cat > /tmp/vfy16_fixed_main.tf
+[2026-12-08T11:55:10Z] _inject: PASS — injected fixed_main.tf -> iacgenie_backend:/tmp/vfy16_fixed_main.tf
+[2026-12-08T11:55:10Z] $ docker exec -i iacgenie_backend sh -c cat > /tmp/vfy16_good_main.tf
+[2026-12-08T11:55:10Z] _inject: PASS — injected good_main.tf -> iacgenie_backend:/tmp/vfy16_good_main.tf
+[2026-12-08T11:55:11Z] s1_login: PASS — primary login alice@example.com -> HTTP 200 token_len=368
+[2026-12-08T11:55:11Z] $ docker exec iacgenie_backend sh -c rm -f /tmp/vfy16_events_1796730911.jsonl
+[2026-12-08T11:55:11Z] $ docker exec -d iacgenie_backend sh -c python3 /tmp/vfy_event_collector.py 'workflow:*' /tmp/vfy16_events_1796730911.jsonl 1020
+[2026-12-08T11:55:11Z] $ docker exec -i iacgenie_backend python3 /tmp/vfy_sql.py SELECT id FROM projects WHERE name='Demo Infrastructure Project' LIMIT 1
+[2026-12-08T11:55:12Z] s2_generation: PASS — project_id resolved: 18b4e3e4-8086-448c-9671-db4083902dec
+[2026-12-08T11:55:12Z] s2_generation: PASS — POST /api/workflow/start -> HTTP 200 session_id=51ee9776-aeba-4b6f-8e21-8d3eab1685cd
+[2026-12-08T11:55:12Z] generation session 51ee9776-aeba-4b6f-8e21-8d3eab1685cd; polling status every 5s (timeout 840.0s)
+[2026-12-08T11:55:28Z] human gate -> approve HTTP 200 OK
+[2026-12-08T12:07:25Z] E2E start base=http://127.0.0.1:3003 prompt='S3 bucket + SQS queue + DynamoDB table, us-west-2' only=s0,s1,s2
+[2026-12-08T12:07:26Z] s0_preflight: PASS — GET /api/health -> 200 {'success': True, 'message': 'Service health check completed', 'data': {'status': 'healthy', 'timestamp': '2026-12-08T12:07:26.080579', 'duration_ms': 151.63, '
+[2026-12-08T12:07:26Z] $ docker ps --filter name=iacgenie_ --format {{.Names}} {{.Status}}
+[2026-12-08T12:07:26Z] s0_preflight: PASS — containers up: 10
+[2026-12-08T12:07:26Z] $ docker exec -i iacgenie_backend python3
+[2026-12-08T12:07:26Z] s0_preflight: PASS — iacgenie_backend LLM scaffolds: http://127.0.0.1:18000/v1/models 200 | http://127.0.0.1:8080/llm 200
+[2026-12-08T12:07:26Z] $ docker exec -i iacgenie_celery_worker python3
+[2026-12-08T12:07:26Z] s0_preflight: PASS — iacgenie_celery_worker LLM scaffolds: http://127.0.0.1:18000/v1/models 200 | http://127.0.0.1:8080/llm 200
+[2026-12-08T12:07:26Z] $ docker exec -i iacgenie_backend sh -c cat > /tmp/vfy_sql.py
+[2026-12-08T12:07:26Z] _inject: PASS — injected vfy_sql.py -> iacgenie_backend:/tmp/vfy_sql.py
+[2026-12-08T12:07:26Z] $ docker exec -i iacgenie_backend sh -c cat > /tmp/vfy_driver_walk.py
+[2026-12-08T12:07:26Z] _inject: PASS — injected vfy_driver_walk.py -> iacgenie_backend:/tmp/vfy_driver_walk.py
+[2026-12-08T12:07:26Z] $ docker exec -i iacgenie_backend sh -c cat > /tmp/vfy_event_collector.py
+[2026-12-08T12:07:26Z] _inject: PASS — injected vfy_event_collector.py -> iacgenie_backend:/tmp/vfy_event_collector.py
+[2026-12-08T12:07:26Z] $ docker exec -i iacgenie_backend sh -c cat > /tmp/vfy16_broken_main.tf
+[2026-12-08T12:07:26Z] _inject: PASS — injected broken_main.tf -> iacgenie_backend:/tmp/vfy16_broken_main.tf
+[2026-12-08T12:07:26Z] $ docker exec -i iacgenie_backend sh -c cat > /tmp/vfy16_fixed_main.tf
+[2026-12-08T12:07:26Z] _inject: PASS — injected fixed_main.tf -> iacgenie_backend:/tmp/vfy16_fixed_main.tf
+[2026-12-08T12:07:26Z] $ docker exec -i iacgenie_backend sh -c cat > /tmp/vfy16_good_main.tf
+[2026-12-08T12:07:26Z] _inject: PASS — injected good_main.tf -> iacgenie_backend:/tmp/vfy16_good_main.tf
+[2026-12-08T12:07:27Z] s1_login: PASS — primary login alice@example.com -> HTTP 200 token_len=368
+[2026-12-08T12:07:27Z] $ docker exec iacgenie_backend sh -c rm -f /tmp/vfy16_events_1796731647.jsonl
+[2026-12-08T12:07:27Z] $ docker exec -d iacgenie_backend sh -c python3 /tmp/vfy_event_collector.py 'workflow:*' /tmp/vfy16_events_1796731647.jsonl 960
+[2026-12-08T12:07:27Z] $ docker exec -i iacgenie_backend python3 /tmp/vfy_sql.py SELECT id FROM projects WHERE name='Demo Infrastructure Project' LIMIT 1
+[2026-12-08T12:07:28Z] s2_generation: PASS — project_id resolved: 18b4e3e4-8086-448c-9671-db4083902dec
+[2026-12-08T12:07:28Z] s2_generation: PASS — POST /api/workflow/start -> HTTP 200 session_id=b033530d-002e-419d-98a5-67e8a713aeaa
+[2026-12-08T12:07:28Z] generation session b033530d-002e-419d-98a5-67e8a713aeaa; polling status every 5s (timeout 780.0s)
+[2026-12-08T12:07:43Z] human gate -> approve HTTP 200 OK
+[2026-12-08T12:18:20Z] E2E start base=http://127.0.0.1:3003 prompt='S3 bucket + SQS queue + DynamoDB table, us-west-2' only=s0,s1,s2
+[2026-12-08T12:18:21Z] s0_preflight: PASS — GET /api/health -> 200 {'success': True, 'message': 'Service health check completed', 'data': {'status': 'healthy', 'timestamp': '2026-12-08T12:18:21.141984', 'duration_ms': 253.42, '
+[2026-12-08T12:18:21Z] $ docker ps --filter name=iacgenie_ --format {{.Names}} {{.Status}}
+[2026-12-08T12:18:21Z] s0_preflight: PASS — containers up: 10
+[2026-12-08T12:18:21Z] $ docker exec -i iacgenie_backend python3
+[2026-12-08T12:18:21Z] s0_preflight: PASS — iacgenie_backend LLM scaffolds: http://127.0.0.1:18000/v1/models 200 | http://127.0.0.1:8080/llm 200
+[2026-12-08T12:18:21Z] $ docker exec -i iacgenie_celery_worker python3
+[2026-12-08T12:18:21Z] s0_preflight: PASS — iacgenie_celery_worker LLM scaffolds: http://127.0.0.1:18000/v1/models 200 | http://127.0.0.1:8080/llm 200
+[2026-12-08T12:18:21Z] $ docker exec -i iacgenie_backend sh -c cat > /tmp/vfy_sql.py
+[2026-12-08T12:18:21Z] _inject: PASS — injected vfy_sql.py -> iacgenie_backend:/tmp/vfy_sql.py
+[2026-12-08T12:18:21Z] $ docker exec -i iacgenie_backend sh -c cat > /tmp/vfy_driver_walk.py
+[2026-12-08T12:18:21Z] _inject: PASS — injected vfy_driver_walk.py -> iacgenie_backend:/tmp/vfy_driver_walk.py
+[2026-12-08T12:18:21Z] $ docker exec -i iacgenie_backend sh -c cat > /tmp/vfy_event_collector.py
+[2026-12-08T12:18:21Z] _inject: PASS — injected vfy_event_collector.py -> iacgenie_backend:/tmp/vfy_event_collector.py
+[2026-12-08T12:18:21Z] $ docker exec -i iacgenie_backend sh -c cat > /tmp/vfy16_broken_main.tf
+[2026-12-08T12:18:21Z] _inject: PASS — injected broken_main.tf -> iacgenie_backend:/tmp/vfy16_broken_main.tf
+[2026-12-08T12:18:21Z] $ docker exec -i iacgenie_backend sh -c cat > /tmp/vfy16_fixed_main.tf
+[2026-12-08T12:18:21Z] _inject: PASS — injected fixed_main.tf -> iacgenie_backend:/tmp/vfy16_fixed_main.tf
+[2026-12-08T12:18:21Z] $ docker exec -i iacgenie_backend sh -c cat > /tmp/vfy16_good_main.tf
+[2026-12-08T12:18:21Z] _inject: PASS — injected good_main.tf -> iacgenie_backend:/tmp/vfy16_good_main.tf
+[2026-12-08T12:18:22Z] s1_login: PASS — primary login alice@example.com -> HTTP 200 token_len=368
+[2026-12-08T12:18:22Z] $ docker exec iacgenie_backend sh -c rm -f /tmp/vfy16_events_1796732302.jsonl
+[2026-12-08T12:18:22Z] $ docker exec -d iacgenie_backend sh -c python3 /tmp/vfy_event_collector.py 'workflow:*' /tmp/vfy16_events_1796732302.jsonl 960
+[2026-12-08T12:18:22Z] $ docker exec -i iacgenie_backend python3 /tmp/vfy_sql.py SELECT id FROM projects WHERE name='Demo Infrastructure Project' LIMIT 1
+[2026-12-08T12:18:23Z] s2_generation: PASS — project_id resolved: 18b4e3e4-8086-448c-9671-db4083902dec
+[2026-12-08T12:18:23Z] $ docker exec -i iacgenie_backend python3 /tmp/vfy_sql.py SELECT id, provider, model_name FROM model_configs ORDER BY created_at LIMIT 1
+[2026-12-08T12:18:24Z] s2_generation: PASS — model_config_id resolved: a821573a-4040-4c4a-b911-229ee08c8e94 (custom/unsloth/Qwen4-35B-A3B-MLX-4bit)
+[2026-12-08T12:18:24Z] s2_generation: PASS — POST /api/workflow/start -> HTTP 200 session_id=6edbf479-74f8-421f-9a00-f5702d0f1907
+[2026-12-08T12:18:24Z] generation session 6edbf479-74f8-421f-9a00-f5702d0f1907; polling status every 5s (timeout 780.0s)
+[2026-12-08T12:18:45Z] human gate -> approve HTTP 200 OK
+[2026-12-08T12:31:27Z] s2_generation: FAIL — terminal state=None after polling (approved_gate=True)
+[2026-12-08T12:31:27Z] $ docker exec -i iacgenie_backend python3 /tmp/vfy_sql.py SELECT id,status,left(coalesce(error,''),300) AS error,length(coalesce(code::text,'')) AS code_len FROM generation_jobs WHERE id='6edbf479-74f8-421f-9a00-f5702d0f1907'
+[2026-12-08T12:31:28Z] s2_generation: PASS — generation_jobs row: [{"id": "6edbf479-74f8-421f-9a00-f5702d0f1907", "status": "failed", "error": "LiteLLM API error: litellm.APIError: APIError: OpenAIException - Connection error.", "code_len": 4}]
+[2026-12-08T12:31:30Z] $ docker exec iacgenie_backend sh -c cp /tmp/vfy16_events_1796732302.jsonl /tmp/vfy16_events_copy.jsonl 2>/dev/null; true
+[2026-12-08T12:31:30Z] $ docker exec iacgenie_backend sh -c cat /tmp/vfy16_events_1796732302.jsonl 2>/dev/null | head -400
+[2026-12-08T12:31:30Z] s2_generation: PASS — redis event types observed: ['clarify_question', 'diagnostics', 'human_review_requested', 'log_entry', 'phase_transition', 'repair_attempt', 'session_failed', 'stage_finished', 'stage_started']
+[2026-12-08T12:31:30Z] s2_generation: FAIL — terminal state None (expected COMPLETED)
+[2026-12-08T12:31:30Z] results written to /Users/manjunathkanavi/.hermes/git_clone_dir/iacgenie-platform/platform/backend/tests/e2e/e2e-results/vfy_phase1_results.json
+[2026-12-08T12:31:30Z] E2E done fails=1
+[2026-12-08T12:34:28Z] E2E start base=http://127.0.0.1:3003 prompt='S3 bucket + SQS queue + DynamoDB table, us-west-2' only=ALL
+[2026-12-08T12:34:28Z] s0_preflight: PASS — GET /api/health -> 200 {'success': True, 'message': 'Service health check completed', 'data': {'status': 'healthy', 'timestamp': '2026-12-08T12:34:28.829276', 'duration_ms': 131.45, '
+[2026-12-08T12:34:28Z] $ docker ps --filter name=iacgenie_ --format {{.Names}} {{.Status}}
+[2026-12-08T12:34:28Z] s0_preflight: PASS — containers up: 10
+[2026-12-08T12:34:28Z] $ docker exec -i iacgenie_backend python3
+[2026-12-08T12:34:29Z] s0_preflight: PASS — iacgenie_backend LLM scaffolds: http://127.0.0.1:18000/v1/models 200 | http://127.0.0.1:8080/llm 200
+[2026-12-08T12:34:29Z] $ docker exec -i iacgenie_celery_worker python3
+[2026-12-08T12:34:29Z] s0_preflight: PASS — iacgenie_celery_worker LLM scaffolds: http://127.0.0.1:18000/v1/models 200 | http://127.0.0.1:8080/llm 200
+[2026-12-08T12:34:29Z] $ docker exec -i iacgenie_backend sh -c cat > /tmp/vfy_sql.py
+[2026-12-08T12:34:29Z] _inject: PASS — injected vfy_sql.py -> iacgenie_backend:/tmp/vfy_sql.py
+[2026-12-08T12:34:29Z] $ docker exec -i iacgenie_backend sh -c cat > /tmp/vfy_driver_walk.py
+[2026-12-08T12:34:29Z] _inject: PASS — injected vfy_driver_walk.py -> iacgenie_backend:/tmp/vfy_driver_walk.py
+[2026-12-08T12:34:29Z] $ docker exec -i iacgenie_backend sh -c cat > /tmp/vfy_event_collector.py
+[2026-12-08T12:34:29Z] _inject: PASS — injected vfy_event_collector.py -> iacgenie_backend:/tmp/vfy_event_collector.py
+[2026-12-08T12:34:29Z] $ docker exec -i iacgenie_backend sh -c cat > /tmp/vfy16_broken_main.tf
+[2026-12-08T12:34:29Z] _inject: PASS — injected broken_main.tf -> iacgenie_backend:/tmp/vfy16_broken_main.tf
+[2026-12-08T12:34:29Z] $ docker exec -i iacgenie_backend sh -c cat > /tmp/vfy16_fixed_main.tf
+[2026-12-08T12:34:29Z] _inject: PASS — injected fixed_main.tf -> iacgenie_backend:/tmp/vfy16_fixed_main.tf
+[2026-12-08T12:34:29Z] $ docker exec -i iacgenie_backend sh -c cat > /tmp/vfy16_good_main.tf
+[2026-12-08T12:34:29Z] _inject: PASS — injected good_main.tf -> iacgenie_backend:/tmp/vfy16_good_main.tf
+[2026-12-08T12:34:29Z] s1_login: PASS — primary login alice@example.com -> HTTP 200 token_len=368
+[2026-12-08T12:34:29Z] $ docker exec iacgenie_backend sh -c rm -f /tmp/vfy16_events_1796733269.jsonl
+[2026-12-08T12:34:29Z] $ docker exec -d iacgenie_backend sh -c python3 /tmp/vfy_event_collector.py 'workflow:*' /tmp/vfy16_events_1796733269.jsonl 420
+[2026-12-08T12:34:29Z] $ docker exec -i iacgenie_backend python3 /tmp/vfy_sql.py SELECT id FROM projects WHERE name='Demo Infrastructure Project' LIMIT 1
+[2026-12-08T12:34:30Z] s2_generation: PASS — project_id resolved: 18b4e3e4-8086-448c-9671-db4083902dec
+[2026-12-08T12:34:30Z] $ docker exec -i iacgenie_backend python3 /tmp/vfy_sql.py SELECT id, provider, model_name FROM model_configs ORDER BY created_at LIMIT 1
+[2026-12-08T12:34:32Z] s2_generation: PASS — model_config_id resolved: a821573a-4040-4c4a-b911-229ee08c8e94 (custom/unsloth/Qwen4-35B-A3B-MLX-4bit)
+[2026-12-08T12:34:32Z] s2_generation: PASS — POST /api/workflow/start -> HTTP 200 session_id=9010671a-a032-4dc5-a9f4-bc17f1971573
+[2026-12-08T12:34:32Z] $ docker exec -i iacgenie_backend sh -c mkdir -p /workspace/sandboxes/9010671a-a032-4dc5-a9f4-bc17f1971573 && cat > /workspace/sandboxes/9010671a-a032-4dc5-a9f4-bc17f1971573/.iacgenie-tofu.json
+[2026-12-08T12:34:32Z] _meta: PASS — ensure_meta(9010671a-a032-4dc5-a9f4-bc17f1971573) rc=0
+[2026-12-08T12:34:32Z] generation session 9010671a-a032-4dc5-a9f4-bc17f1971573; polling status every 5s (timeout 240.0s)
+[2026-12-08T12:34:42Z] human gate -> approve HTTP 200 OK
+[2026-12-08T12:38:34Z] _s2_poll: FAIL — terminal state=None after polling (approved_gate=True)
+[2026-12-08T12:38:34Z] $ docker exec -i iacgenie_backend python3 /tmp/vfy_sql.py SELECT id,status,left(coalesce(error,''),300) AS error,length(coalesce(code::text,'')) AS code_len FROM generation_jobs WHERE id='9010671a-a032-4dc5-a9f4-bc17f1971573'
+[2026-12-08T12:38:35Z] s2_generation: PASS — generation_jobs row: [{"id": "9010671a-a032-4dc5-a9f4-bc17f1971573", "status": "failed", "error": "LiteLLM API error: litellm.APIError: APIError: OpenAIException - Connection error.", "code_len": 4}]
+[2026-12-08T12:38:37Z] $ docker exec iacgenie_backend sh -c cp /tmp/vfy16_events_1796733269.jsonl /tmp/vfy16_events_copy.jsonl 2>/dev/null; true
+[2026-12-08T12:38:37Z] $ docker exec iacgenie_backend sh -c cat /tmp/vfy16_events_1796733269.jsonl 2>/dev/null | head -400
+[2026-12-08T12:38:37Z] s2_generation: PASS — redis event types observed: ['clarify_question', 'human_review_requested', 'log_entry', 'phase_transition', 'session_failed']
+[2026-12-08T12:38:37Z] s2_generation: BLOCKED — poll timeout; job status='failed' with worker-leg LLM failure 'LiteLLM API error: litellm.APIError: APIError: OpenAIException - Connection error.' — approve->celery resume leg product-broken (MemorySaver checkpointer => clarify re-runs in worker; task-side model_config lacks base_url). FINDINGS A/B in report; non-LLM sections proceed on a seeded workspace.
+[2026-12-08T12:38:37Z] $ docker exec -i iacgenie_backend sh -c mkdir -p /workspace/sandboxes/vfy16seed-1796733517 && cat > /workspace/sandboxes/vfy16seed-1796733517/.iacgenie-tofu.json
+[2026-12-08T12:38:37Z] _meta: PASS — ensure_meta(vfy16seed-1796733517) rc=0
+[2026-12-08T12:38:37Z] s3_seed_fallback: PASS — seeded session vfy16seed-1796733517 via flush-save fmt -> HTTP 200 ok=True files_saved=1
+[2026-12-08T12:38:37Z] s4_stages_green: PASS — POST /fmt -> HTTP 200 ok=True exit=0 duration_ms=65
+[2026-12-08T12:38:44Z] s4_stages_green: PASS — POST /init -> HTTP 200 ok=True exit=0 duration_ms=24
+[2026-12-08T12:38:51Z] s4_stages_green: PASS — POST /validate -> HTTP 200 ok=True exit=0 duration_ms=26
+[2026-12-08T12:38:57Z] s5_forced_repair: PASS — corrupt+validate -> HTTP 200 ok=False diagnostics=1 sample={"severity": "error", "message": "Reference to undeclared input variable", "file": "main.tf", "line": 16, "column": 17, "snippet": "  bucket_name = var.undefined_ref_xyz"} snapshot=20261208-123857-validate-a1-ba8362
+[2026-12-08T12:39:04Z] $ docker exec -i iacgenie_backend python3 /tmp/vfy_sql.py SELECT stage,attempt,status,exit_code,duration_ms,created_at FROM tofu_runs WHERE session_id='vfy16seed-1796733517' ORDER BY created_at
+[2026-12-08T12:39:04Z] $ docker exec -i iacgenie_backend python3 /tmp/vfy_sql.py SELECT action,resource_id,created_at FROM audit_logs WHERE resource_id='vfy16seed-1796733517' ORDER BY created_at
+[2026-12-08T12:39:05Z] s5_forced_repair: PASS — tofu_runs rows after corrupt validate: [{"stage": "fmt", "attempt": 1, "status": "success", "exit_code": 0, "duration_ms": 15, "created_at": "2026-12-08 12:38:37.591710+00:00"}, {"stage": "fmt", "attempt": 1, "status": "success", "exit_code": 0, "duration_ms": 65, "created_at": "2026-12-08 12:38:37.622720+00:00"}, {"stage": "init", "atte
+[2026-12-08T12:39:05Z] s5_forced_repair: PASS — audit_logs rows: [{"action": "tofu.fmt", "resource_id": "vfy16seed-1796733517", "created_at": "2026-12-08 12:38:37.612011"}, {"action": "tofu.fmt", "resource_id": "vfy16seed-1796733517", "created_at": "2026-12-08 12:38:37.691026"}, {"action": "tofu.init", "resource_id": "vfy16seed-1796733517", "created_at": "2026-12
+[2026-12-08T12:39:05Z] $ docker exec -i iacgenie_backend python3 /tmp/vfy_driver_walk.py --session-id vfy16seed-1796733517 ...
+[2026-12-08T12:39:08Z] s5_forced_repair: PASS — driver assert [repair_count>=1]=True
+[2026-12-08T12:39:08Z] s5_forced_repair: PASS — driver assert [repair_attempt event]=True
+[2026-12-08T12:39:08Z] s5_forced_repair: PASS — driver assert [stage_finished(validate) False->True]=True
+[2026-12-08T12:39:08Z] s5_forced_repair: PASS — driver assert [final route advance/VALIDATING]=True
+[2026-12-08T12:39:08Z] s5_forced_repair: PASS — driver assert [diagnostics event]=True
+[2026-12-08T12:39:08Z] driver trace: [{"step": 1, "node": "validating", "hint": "repair", "status": "VALIDATING", "stage_attempts": {"fmt": 1, "init": 1, "validate": 1}, "cursor": {"node": "validating", "stage": "validate"}}, {"step": 2, "node": "repair", "hint": "back_to_stage", "status": "CODING", "repair_count": 1, "stub_calls": 1}, {"step": 3, "node": "validating", "hint": "advance", "status": "VALIDATING", "stage_attempts": {"fmt": 1, "init": 1, "validate": 2}, "cursor": {}}]
+[2026-12-08T12:39:14Z] s5_forced_repair: PASS — post-repair REST validate(attempt=2) -> HTTP 200 ok=True exit=0
+[2026-12-08T12:39:14Z] $ docker exec -i iacgenie_backend python3 /tmp/vfy_sql.py SELECT stage,attempt,status,exit_code FROM tofu_runs WHERE session_id='vfy16seed-1796733517' ORDER BY created_at
+[2026-12-08T12:39:15Z] s5_forced_repair: PASS — tofu_runs final: rows=6 attempts=[1, 2]
+[2026-12-08T12:39:15Z] $ docker exec -i iacgenie_backend python3 /tmp/vfy_sql.py SELECT count(*) AS n FROM audit_logs WHERE resource_id='vfy16seed-1796733517'
+[2026-12-08T12:39:15Z] s5_forced_repair: PASS — audit_logs count: [{"n": 6}]
+[2026-12-08T12:39:15Z] $ docker exec -i iacgenie_backend sh -c mkdir -p /workspace/sandboxes/vfy16neg-1796733555 && cat > /workspace/sandboxes/vfy16neg-1796733555/.iacgenie-tofu.json
+[2026-12-08T12:39:15Z] _meta: PASS — ensure_meta(vfy16neg-1796733555) rc=0
+[2026-12-08T12:39:15Z] s6_negative: PASS — neg session vfy16neg-1796733555 seeded broken via flush-save init -> HTTP 200 ok=True
+[2026-12-08T12:39:22Z] $ docker exec -i iacgenie_backend python3 /tmp/vfy_driver_walk.py --session-id vfy16neg-1796733555 ...
+[2026-12-08T12:39:24Z] s6_negative: PASS — negative walk final_status=HUMAN_REVIEW (expected HUMAN_REVIEW, NOT FAILED); escalation_reason="no progress: identical diagnostics detected twice for stage 'validate'"
+[2026-12-08T12:39:24Z] s6_negative: PASS — negative walk events include repair_attempt: True types=['diagnostics', 'repair_attempt', 'stage_finished', 'stage_started']
+[2026-12-08T12:39:24Z] s6_negative: PASS — landing state is human_review not silent failed: HUMAN_REVIEW
+[2026-12-08T12:39:24Z] $ docker exec iacgenie_backend sh -c ls /app/tests/test_orchestrator_verify_loop.py >/dev/null 2>&1 && cd /app && python3 -m pytest tests/test_orchestrator_verify_loop.py -q 2>&1 | tail -5 || echo TESTS_NOT_IN_IMAGE
+[2026-12-08T12:39:28Z] s6_negative: PASS — pytest verify-loop suite (in-image): 'collected 9 items\n\ntests/test_orchestrator_verify_loop.py .........                         [100%]\n\n============================== 9 passed in 1.28s ==============================='
+[2026-12-08T12:39:28Z] s7_regression: PASS — GET /api/tofu/vfy16seed-1796733517/status -> HTTP 200 workspace_exists=True file_count=1 files_sample=['main.tf']
+[2026-12-08T12:39:28Z] s7_regression: PASS — GET /api/tofu/vfy16seed-1796733517/file/main.tf (Monaco source) -> HTTP 200 bytes=681
+[2026-12-08T12:39:28Z] s7_regression: PASS — frontend http://127.0.0.1:3002/ -> HTTP 200
+[2026-12-08T12:39:28Z] results written to /Users/manjunathkanavi/.hermes/git_clone_dir/iacgenie-platform/platform/backend/tests/e2e/e2e-results/vfy_phase1_results.json
+[2026-12-08T12:39:28Z] E2E done fails=0

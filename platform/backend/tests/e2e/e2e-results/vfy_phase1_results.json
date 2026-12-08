@@ -1,0 +1,93 @@
+{
+  "ran_at": "2026-12-08T12:39:28Z",
+  "base_url": "http://127.0.0.1:3003",
+  "session": null,
+  "generation_final_state": null,
+  "llm_ready": true,
+  "sections": {
+    "s0_preflight": {
+      "status": "PASS",
+      "evidence": [
+        "GET /api/health -> 200 {'success': True, 'message': 'Service health check completed', 'data': {'status': 'healthy', 'timestamp': '2026-12-08T12:34:28.829276', 'duration_ms': 131.45, '",
+        "containers up: 10",
+        "iacgenie_backend LLM scaffolds: http://127.0.0.1:18000/v1/models 200 | http://127.0.0.1:8080/llm 200",
+        "iacgenie_celery_worker LLM scaffolds: http://127.0.0.1:18000/v1/models 200 | http://127.0.0.1:8080/llm 200"
+      ],
+      "details": {}
+    },
+    "s1_login": {
+      "status": "PASS",
+      "evidence": [
+        "primary login alice@example.com -> HTTP 200 token_len=368"
+      ],
+      "details": {}
+    },
+    "s2_generation": {
+      "status": "BLOCKED",
+      "evidence": [
+        "project_id resolved: 18b4e3e4-8086-448c-9671-db4083902dec",
+        "model_config_id resolved: a821573a-4040-4c4a-b911-229ee08c8e94 (custom/unsloth/Qwen4-35B-A3B-MLX-4bit)",
+        "POST /api/workflow/start -> HTTP 200 session_id=9010671a-a032-4dc5-a9f4-bc17f1971573",
+        "generation_jobs row: [{\"id\": \"9010671a-a032-4dc5-a9f4-bc17f1971573\", \"status\": \"failed\", \"error\": \"LiteLLM API error: litellm.APIError: APIError: OpenAIException - Connection error.\", \"code_len\": 4}]",
+        "redis event types observed: ['clarify_question', 'human_review_requested', 'log_entry', 'phase_transition', 'session_failed']",
+        "poll timeout; job status='failed' with worker-leg LLM failure 'LiteLLM API error: litellm.APIError: APIError: OpenAIException - Connection error.' \u2014 approve->celery resume leg product-broken (MemorySaver checkpointer => clarify re-runs in worker; task-side model_config lacks base_url). FINDINGS A/B in report; non-LLM sections proceed on a seeded workspace."
+      ],
+      "details": {}
+    },
+    "s3_seed_fallback": {
+      "status": "PASS",
+      "evidence": [
+        "seeded session vfy16seed-1796733517 via flush-save fmt -> HTTP 200 ok=True files_saved=1"
+      ],
+      "details": {}
+    },
+    "s4_stages_green": {
+      "status": "PASS",
+      "evidence": [
+        "POST /fmt -> HTTP 200 ok=True exit=0 duration_ms=65",
+        "POST /init -> HTTP 200 ok=True exit=0 duration_ms=24",
+        "POST /validate -> HTTP 200 ok=True exit=0 duration_ms=26"
+      ],
+      "details": {}
+    },
+    "s5_forced_repair": {
+      "status": "PASS",
+      "evidence": [
+        "corrupt+validate -> HTTP 200 ok=False diagnostics=1 sample={\"severity\": \"error\", \"message\": \"Reference to undeclared input variable\", \"file\": \"main.tf\", \"line\": 16, \"column\": 17, \"snippet\": \"  bucket_name = var.undefined_ref_xyz\"} snapshot=20261208-123857-validate-a1-ba8362",
+        "tofu_runs rows after corrupt validate: [{\"stage\": \"fmt\", \"attempt\": 1, \"status\": \"success\", \"exit_code\": 0, \"duration_ms\": 15, \"created_at\": \"2026-12-08 12:38:37.591710+00:00\"}, {\"stage\": \"fmt\", \"attempt\": 1, \"status\": \"success\", \"exit_code\": 0, \"duration_ms\": 65, \"created_at\": \"2026-12-08 12:38:37.622720+00:00\"}, {\"stage\": \"init\", \"atte",
+        "audit_logs rows: [{\"action\": \"tofu.fmt\", \"resource_id\": \"vfy16seed-1796733517\", \"created_at\": \"2026-12-08 12:38:37.612011\"}, {\"action\": \"tofu.fmt\", \"resource_id\": \"vfy16seed-1796733517\", \"created_at\": \"2026-12-08 12:38:37.691026\"}, {\"action\": \"tofu.init\", \"resource_id\": \"vfy16seed-1796733517\", \"created_at\": \"2026-12",
+        "driver assert [repair_count>=1]=True",
+        "driver assert [repair_attempt event]=True",
+        "driver assert [stage_finished(validate) False->True]=True",
+        "driver assert [final route advance/VALIDATING]=True",
+        "driver assert [diagnostics event]=True",
+        "post-repair REST validate(attempt=2) -> HTTP 200 ok=True exit=0",
+        "tofu_runs final: rows=6 attempts=[1, 2]",
+        "audit_logs count: [{\"n\": 6}]"
+      ],
+      "details": {}
+    },
+    "s6_negative": {
+      "status": "PASS",
+      "evidence": [
+        "neg session vfy16neg-1796733555 seeded broken via flush-save init -> HTTP 200 ok=True",
+        "negative walk final_status=HUMAN_REVIEW (expected HUMAN_REVIEW, NOT FAILED); escalation_reason=\"no progress: identical diagnostics detected twice for stage 'validate'\"",
+        "negative walk events include repair_attempt: True types=['diagnostics', 'repair_attempt', 'stage_finished', 'stage_started']",
+        "landing state is human_review not silent failed: HUMAN_REVIEW",
+        "pytest verify-loop suite (in-image): 'collected 9 items\\n\\ntests/test_orchestrator_verify_loop.py .........                         [100%]\\n\\n============================== 9 passed in 1.28s ==============================='"
+      ],
+      "details": {}
+    },
+    "s7_regression": {
+      "status": "PASS",
+      "evidence": [
+        "GET /api/tofu/vfy16seed-1796733517/status -> HTTP 200 workspace_exists=True file_count=1 files_sample=['main.tf']",
+        "GET /api/tofu/vfy16seed-1796733517/file/main.tf (Monaco source) -> HTTP 200 bytes=681",
+        "frontend http://127.0.0.1:3002/ -> HTTP 200"
+      ],
+      "details": {}
+    }
+  },
+  "anomalies": [],
+  "fail_count": 0
+}

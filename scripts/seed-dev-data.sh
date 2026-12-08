@@ -85,12 +85,16 @@ psql_exec() {
 # -----------------------------------------------------------------------------
 info "Seeding ${POSTGRES_DB} with dummy users..."
 
-# bcrypt cost-12 hash of 'password' (dev-only throwaway; never reuse in prod)
-DUMMY_PASS_HASH='$2b$12$N4JyqvJv0mBmGc5sXsZ4y.EK2Qe0l0YQ5sZ6y8Q9c1kM3pF7hJ0xO'
+# bcrypt cost-12 hash of 'password' (dev-only throwaway; never reuse in prod).
+# VFY-1.6: previous constant was not a valid bcrypt('password') hash (login
+# failed with INVALID_CREDENTIALS); regenerated + verified with bcrypt.checkpw.
+DUMMY_PASS_HASH='$2b$12$t17OdmeqwfhnLiBZ8B66UuGU9N/ZgQnYkYKpc8GyFzy30icPKUioC'
 
 psql_exec <<SQL
 -- Dummy users for local development
-INSERT INTO users (id, email, display_name, password_hash, role, is_active, email_verified, created_at, updated_at)
+-- VFY-1.6: column is `name` in the current schema (was `display_name` — INSERT
+-- failed with UndefinedColumnError on re-seed).
+INSERT INTO users (id, email, name, password_hash, role, is_active, email_verified, created_at, updated_at)
 VALUES
     ('d9a3f8e1-1111-4444-8888-000000000001', 'alice@example.com', 'Alice Admin',   '${DUMMY_PASS_HASH}', 'admin',  TRUE,  TRUE,  NOW(), NOW()),
     ('d9a3f8e1-2222-4444-8888-000000000002', 'bob@example.com',   'Bob Developer', '${DUMMY_PASS_HASH}', 'user',   TRUE,  TRUE,  NOW(), NOW()),

@@ -1,0 +1,272 @@
+{
+  "mode": "neg",
+  "session_id": "vfy16neg-1796733555",
+  "final_status": "HUMAN_REVIEW",
+  "escalation_reason": "no progress: identical diagnostics detected twice for stage 'validate'",
+  "repair_count": 1,
+  "stage_attempts": {
+    "fmt": 1,
+    "init": 1,
+    "validate": 2
+  },
+  "stub_calls": [
+    {
+      "iteration": 1,
+      "repair": true
+    }
+  ],
+  "steps": 3,
+  "elapsed_s": 0.4,
+  "trace": [
+    {
+      "step": 1,
+      "node": "validating",
+      "hint": "repair",
+      "status": "VALIDATING",
+      "stage_attempts": {
+        "fmt": 1,
+        "init": 1,
+        "validate": 1
+      },
+      "cursor": {
+        "node": "validating",
+        "stage": "validate"
+      }
+    },
+    {
+      "step": 2,
+      "node": "repair",
+      "hint": "back_to_stage",
+      "status": "CODING",
+      "repair_count": 1,
+      "stub_calls": 1
+    },
+    {
+      "step": 3,
+      "node": "validating",
+      "hint": "human_review",
+      "status": "HUMAN_REVIEW",
+      "stage_attempts": {
+        "fmt": 1,
+        "init": 1,
+        "validate": 2
+      },
+      "cursor": {
+        "node": "validating",
+        "stage": "validate"
+      }
+    }
+  ],
+  "events": [
+    {
+      "channel": "workflow:vfy16neg-1796733555",
+      "data": {
+        "type": "stage_started",
+        "session_id": "vfy16neg-1796733555",
+        "data": {
+          "stage": "fmt",
+          "attempt": 1
+        },
+        "timestamp": "2026-12-08T12:39:24.286906+00:00"
+      },
+      "t": 1796733564.288
+    },
+    {
+      "channel": "workflow:vfy16neg-1796733555",
+      "data": {
+        "type": "stage_finished",
+        "session_id": "vfy16neg-1796733555",
+        "data": {
+          "stage": "fmt",
+          "ok": true,
+          "duration_ms": 25,
+          "exit_code": 0
+        },
+        "timestamp": "2026-12-08T12:39:24.313303+00:00"
+      },
+      "t": 1796733564.314
+    },
+    {
+      "channel": "workflow:vfy16neg-1796733555",
+      "data": {
+        "type": "stage_started",
+        "session_id": "vfy16neg-1796733555",
+        "data": {
+          "stage": "init",
+          "attempt": 1
+        },
+        "timestamp": "2026-12-08T12:39:24.313767+00:00"
+      },
+      "t": 1796733564.314
+    },
+    {
+      "channel": "workflow:vfy16neg-1796733555",
+      "data": {
+        "type": "stage_finished",
+        "session_id": "vfy16neg-1796733555",
+        "data": {
+          "stage": "init",
+          "ok": true,
+          "duration_ms": 67,
+          "exit_code": 0
+        },
+        "timestamp": "2026-12-08T12:39:24.381349+00:00"
+      },
+      "t": 1796733564.382
+    },
+    {
+      "channel": "workflow:vfy16neg-1796733555",
+      "data": {
+        "type": "stage_started",
+        "session_id": "vfy16neg-1796733555",
+        "data": {
+          "stage": "validate",
+          "attempt": 1
+        },
+        "timestamp": "2026-12-08T12:39:24.381701+00:00"
+      },
+      "t": 1796733564.382
+    },
+    {
+      "channel": "workflow:vfy16neg-1796733555",
+      "data": {
+        "type": "stage_finished",
+        "session_id": "vfy16neg-1796733555",
+        "data": {
+          "stage": "validate",
+          "ok": false,
+          "duration_ms": 15,
+          "exit_code": 1
+        },
+        "timestamp": "2026-12-08T12:39:24.397208+00:00"
+      },
+      "t": 1796733564.397
+    },
+    {
+      "channel": "workflow:vfy16neg-1796733555",
+      "data": {
+        "type": "diagnostics",
+        "session_id": "vfy16neg-1796733555",
+        "data": {
+          "stage": "validate",
+          "found": 1,
+          "items": [
+            {
+              "severity": "error",
+              "message": "Reference to undeclared input variable",
+              "file": "main.tf",
+              "line": 16,
+              "column": 17,
+              "snippet": "  bucket_name = var.undefined_ref_xyz"
+            }
+          ]
+        },
+        "timestamp": "2026-12-08T12:39:24.397539+00:00"
+      },
+      "t": 1796733564.398
+    },
+    {
+      "channel": "workflow:vfy16neg-1796733555",
+      "data": {
+        "type": "repair_attempt",
+        "session_id": "vfy16neg-1796733555",
+        "data": {
+          "n": 1,
+          "stage": "validate"
+        },
+        "timestamp": "2026-12-08T12:39:24.397874+00:00"
+      },
+      "t": 1796733564.398
+    },
+    {
+      "channel": "workflow:vfy16neg-1796733555",
+      "data": {
+        "type": "stage_started",
+        "session_id": "vfy16neg-1796733555",
+        "data": {
+          "stage": "validate",
+          "attempt": 2
+        },
+        "timestamp": "2026-12-08T12:39:24.398460+00:00"
+      },
+      "t": 1796733564.399
+    },
+    {
+      "channel": "workflow:vfy16neg-1796733555",
+      "data": {
+        "type": "stage_finished",
+        "session_id": "vfy16neg-1796733555",
+        "data": {
+          "stage": "validate",
+          "ok": false,
+          "duration_ms": 13,
+          "exit_code": 1
+        },
+        "timestamp": "2026-12-08T12:39:24.412499+00:00"
+      },
+      "t": 1796733564.413
+    },
+    {
+      "channel": "workflow:vfy16neg-1796733555",
+      "data": {
+        "type": "diagnostics",
+        "session_id": "vfy16neg-1796733555",
+        "data": {
+          "stage": "validate",
+          "found": 1,
+          "items": [
+            {
+              "severity": "error",
+              "message": "Reference to undeclared input variable",
+              "file": "main.tf",
+              "line": 16,
+              "column": 17,
+              "snippet": "  bucket_name = var.undefined_ref_xyz"
+            }
+          ]
+        },
+        "timestamp": "2026-12-08T12:39:24.412742+00:00"
+      },
+      "t": 1796733564.413
+    }
+  ],
+  "event_types": [
+    "stage_started",
+    "stage_finished",
+    "stage_started",
+    "stage_finished",
+    "stage_started",
+    "stage_finished",
+    "diagnostics",
+    "repair_attempt",
+    "stage_started",
+    "stage_finished",
+    "diagnostics"
+  ],
+  "validation_results": {
+    "fmt": {
+      "ok": true,
+      "exit_code": 0,
+      "diagnostics_count": 0,
+      "stderr_tail": ""
+    },
+    "init": {
+      "ok": true,
+      "exit_code": 0,
+      "diagnostics_count": 0,
+      "stderr_tail": ""
+    },
+    "validate": {
+      "ok": false,
+      "exit_code": 1,
+      "diagnostics_count": 1,
+      "stderr_tail": ""
+    }
+  },
+  "files_on_disk": {
+    "main.tf": {
+      "bytes": 634,
+      "sha256_12": "a611611b6e0a"
+    }
+  }
+}
