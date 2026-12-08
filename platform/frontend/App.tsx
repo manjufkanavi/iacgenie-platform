@@ -33,6 +33,7 @@ import VerifyEmailPage from './pages/VerifyEmailPage';
 import ResetPasswordPage from './pages/ResetPasswordPage';
 import PipelineDashboardPage from './pages/PipelineDashboardPage';
 import PipelineDetailView from './pages/PipelineDetailView';
+import TofuWorkbenchPage from './pages/TofuWorkbenchPage';
 import ClarifyAgentPanel from './pipeline/ClarifyAgentPanel';
 import AppErrorBoundary from './common/AppErrorBoundary';
 import MonacoWorkspacePanel from './ui/MonacoWorkspacePanel';
@@ -423,6 +424,17 @@ const App: React.FC = () => {
         <Route path="/usage-analytics" element={<ProtectedRoute>{renderDashboardLayout()}</ProtectedRoute>} />
         <Route path="/team-members" element={<ProtectedRoute>{renderDashboardLayout()}</ProtectedRoute>} />
         <Route path="/workspace-manager" element={<ProtectedRoute>{renderDashboardLayout()}</ProtectedRoute>} />
+        {/* VFY-1.4 OpenTofu workbench demo harness — same protected shell composition */}
+        <Route
+          path="/tofu-workbench"
+          element={
+            <ProtectedRoute>
+              <LayoutShell>
+                <TofuWorkbenchPage />
+              </LayoutShell>
+            </ProtectedRoute>
+          }
+        />
 
         {/* Pipeline agentic loop routes */}
         <Route path="/pipelines" element={<ProtectedRoute>{renderDashboardLayout()}</ProtectedRoute>} />

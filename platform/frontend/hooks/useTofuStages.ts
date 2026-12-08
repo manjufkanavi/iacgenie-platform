@@ -45,6 +45,17 @@ export interface UseTofuStagesOptions {
   wsMirror?: boolean;
 }
 
+export interface RepairProgress {
+  stage: TofuUiStageId;
+  attempt: number;
+  maxAttempts: number;
+}
+
+export interface LatestStageFailure {
+  stage: TofuUiStageId;
+  result: TofuStageResult;
+}
+
 export interface UseTofuStagesReturn {
   stages: TofuStage[];
   isExecuting: boolean;
@@ -55,6 +66,12 @@ export interface UseTofuStagesReturn {
   runAll: () => Promise<boolean>;
   cancel: () => void;
   refresh: () => Promise<void>;
+  /** VFY-1.4: last server/WS stage result observed per stage (immutable writes). */
+  lastResults: Partial<Record<TofuUiStageId, TofuStageResult>>;
+  /** VFY-1.4: diagnostics belonging to the most recent failing observation. */
+  diagnostics: StageDiagnostic[];
+  /** VFY-1.4: which stage the LLM self-repair loop is currently chewing on. */
+  repair: RepairProgress | null;
 }
 
 const STAGE_ORDER: TofuUiStageId[] = ['format', 'init', 'validate', 'plan', 'apply'];
@@ -96,8 +113,13 @@ const PREREQUISITE: Record<TofuUiStageId, TofuUiStageId | null> = {
 const MAX_DIAGNOSTICS_RENDERED = 10;
 const FALLBACK_TAIL_CHARS = 800;
 const MAX_ATTEMPTS = 10;
+/** Stable identity for "nothing diagnosed" so memoised consumers stay quiescent. */
+const NO_DIAGNOSTICS: StageDiagnostic[] = [];
 
-interface StageDiagnostic {
+/** Plan §5: bounded self-repair attempts per stage. Mirrors the backend budget. */
+export const REPAIR_MAX_ATTEMPTS_PER_STAGE = 3;
+
+export interface StageDiagnostic {
   severity?: string;
   message?: string;
   file?: string | null;
@@ -360,6 +382,15 @@ export function useTofuStages(options: UseTofuStagesOptions): UseTofuStagesRetur
   // Bumped whenever the observation ledger changes so the gate map recomputes.
   const [, setLedgerRevision] = useState(0);
 
+  // VFY-1.4 additive observability. Each of these is a *mirror*: a ref holding the
+  // synchronous truth (safe inside WS/REST callbacks) paired with state so React
+  // consumers actually re-render when the picture changes.
+  const [lastResults, setLastResults] = useState<Partial<Record<TofuUiStageId, TofuStageResult>>>({});
+  const lastResultsRef = useRef<Partial<Record<TofuUiStageId, TofuStageResult>>>({});
+  const [latestFailure, setLatestFailure] = useState<LatestStageFailure | null>(null);
+  const latestFailureRef = useRef<LatestStageFailure | null>(null);
+  const [repair, setRepair] = useState<RepairProgress | null>(null);
+
   const mountedRef = useRef(true);
   const resultsRef = useRef<Partial<Record<TofuUiStageId, 'success' | 'failed'>>>({});
   const localRunningRef = useRef<Set<TofuUiStageId>>(new Set());
@@ -393,6 +424,25 @@ export function useTofuStages(options: UseTofuStagesOptions): UseTofuStagesRetur
   const bumpLedger = useCallback(() => {
     if (!mountedRef.current) return;
     setLedgerRevision((revision) => revision + 1);
+  }, []);
+
+  /** Remember the newest stage result. Immutable spread so consumers can memo on it. */
+  const rememberResult = useCallback((stage: TofuUiStageId, result: TofuStageResult) => {
+    lastResultsRef.current = { ...lastResultsRef.current, [stage]: result };
+    if (!mountedRef.current) return;
+    setLastResults(lastResultsRef.current);
+  }, []);
+
+  /** Remember (or forget) the failing observation the diagnostics view reflects. */
+  const rememberFailure = useCallback((failure: LatestStageFailure | null) => {
+    latestFailureRef.current = failure;
+    if (!mountedRef.current) return;
+    setLatestFailure(failure);
+  }, []);
+
+  /** Self-repair progress belongs to exactly one stage; finishing clears it. */
+  const clearRepairFor = useCallback((stage: TofuUiStageId) => {
+    setRepair((previous) => (previous && previous.stage === stage ? null : previous));
   }, []);
 
   const patchStage = useCallback(
@@ -599,6 +649,17 @@ export function useTofuStages(options: UseTofuStagesOptions): UseTofuStagesRetur
               sentFingerprintsRef.current.set(sent.path, fingerprint(sent.content));
             }
 
+            // VFY-1.4: publish the raw server verdict for the diagnostics/markers layer.
+            rememberResult(stage, body);
+            if (body.ok === true) {
+              if (latestFailureRef.current && latestFailureRef.current.stage === stage) {
+                rememberFailure(null);
+              }
+              clearRepairFor(stage);
+            } else if (body.ok === false) {
+              rememberFailure({ stage, result: body });
+            }
+
             if (body.ok === true) {
               attemptRef.current[stage] = 0;
               recordOutcome(stage, 'success');
@@ -651,7 +712,18 @@ export function useTofuStages(options: UseTofuStagesOptions): UseTofuStagesRetur
 
       return ok;
     },
-    [beginLocalRun, buildDeltaPayload, emitLog, endLocalRun, patchStage, recordOutcome, refresh]
+    [
+      beginLocalRun,
+      buildDeltaPayload,
+      clearRepairFor,
+      emitLog,
+      endLocalRun,
+      patchStage,
+      recordOutcome,
+      refresh,
+      rememberFailure,
+      rememberResult,
+    ]
   );
 
   const runAll = useCallback(async (): Promise<boolean> => {
@@ -811,6 +883,8 @@ export function useTofuStages(options: UseTofuStagesOptions): UseTofuStagesRetur
 
       if (frame.type === 'stage_finished') {
         if (!uiStage) return;
+        // VFY-1.4: whichever driver ran it, a finished stage ends its repair loop.
+        clearRepairFor(uiStage);
         if (localRunningRef.current.has(uiStage)) return;
         const duration = durationLabel(data.duration_ms);
         const exit = exitLabel(data.exit_code);
@@ -844,6 +918,21 @@ export function useTofuStages(options: UseTofuStagesOptions): UseTofuStagesRetur
           status: 'info',
           message: `${found === null ? 0 : String(found)} diagnostic(s) reported for autonomous ${LABELS[uiStage]}`,
         });
+
+        // VFY-1.4: the frame carries the actual problems — fold them into the
+        // observable result so the editor can paint markers without polling.
+        const items = Array.isArray(data.items) ? (data.items as StageDiagnostic[]) : [];
+        if (items.length > 0) {
+          const merged: TofuStageResult = {
+            ...(lastResultsRef.current[uiStage] || {}),
+            stage: backendStage,
+            diagnostics: items,
+          };
+          rememberResult(uiStage, merged);
+          // Autonomous diagnostics frames accompany failing runs; treat them as
+          // the freshest failure evidence rather than inventing a verdict.
+          rememberFailure({ stage: uiStage, result: merged });
+        }
         return;
       }
 
@@ -858,6 +947,12 @@ export function useTofuStages(options: UseTofuStagesOptions): UseTofuStagesRetur
         if (!localRunningRef.current.has(uiStage)) {
           patchStage(uiStage, 'running');
         }
+        // VFY-1.4: surface the bounded self-repair budget for the stage chip.
+        setRepair({
+          stage: uiStage,
+          attempt: n === null ? 1 : n,
+          maxAttempts: REPAIR_MAX_ATTEMPTS_PER_STAGE,
+        });
       }
     };
 
@@ -874,9 +969,24 @@ export function useTofuStages(options: UseTofuStagesOptions): UseTofuStagesRetur
       wsRef.current = null;
       if (mountedRef.current) setWsMirrored(false);
     };
-  }, [emitLog, hasToken, patchStage, recordOutcome, sessionId, token, wsMirror]);
+  }, [
+    clearRepairFor,
+    emitLog,
+    hasToken,
+    patchStage,
+    recordOutcome,
+    rememberFailure,
+    rememberResult,
+    sessionId,
+    token,
+    wsMirror,
+  ]);
 
   const eligibility = computeEligibility(resultsRef.current, localRunningRef.current, hasSession, hasToken);
+
+  // Derived, never stored twice: the diagnostics view always mirrors the newest
+  // failure the server or the WS mirror showed us.
+  const diagnostics: StageDiagnostic[] = latestFailure?.result.diagnostics ?? NO_DIAGNOSTICS;
 
   return {
     stages,
@@ -888,6 +998,9 @@ export function useTofuStages(options: UseTofuStagesOptions): UseTofuStagesRetur
     runAll,
     cancel,
     refresh,
+    lastResults,
+    diagnostics,
+    repair,
   };
 }
 

@@ -26,6 +26,8 @@ interface TofuWorkflowStatusBarProps {
   eligibility?: Record<string, StageGate>;
   runDisabled?: boolean;
   runTooltip?: string;
+  /** VFY-1.4: optional self-repair indicator attached to one stage node. */
+  repairChip?: { stageId: string; attempt: number; maxAttempts: number } | null;
 }
 
 const TofuWorkflowStatusBar: React.FC<TofuWorkflowStatusBarProps> = ({
@@ -38,6 +40,7 @@ const TofuWorkflowStatusBar: React.FC<TofuWorkflowStatusBarProps> = ({
   eligibility,
   runDisabled,
   runTooltip,
+  repairChip,
 }) => {
   const [expandedErrorStageId, setExpandedErrorStageId] = useState<string | null>(null);
 
@@ -146,6 +149,14 @@ const TofuWorkflowStatusBar: React.FC<TofuWorkflowStatusBarProps> = ({
                   >
                     {stage.label}
                   </span>
+
+                  {/* Self-repair chip (VFY-1.4) — only on the stage being repaired */}
+                  {repairChip && repairChip.stageId === stage.id && (
+                    <span className="ml-1.5 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30 animate-pulse">
+                      <Sparkles size={10} />
+                      AI repairing · {repairChip.attempt}/{repairChip.maxAttempts}
+                    </span>
+                  )}
                 </div>
               </React.Fragment>
             );

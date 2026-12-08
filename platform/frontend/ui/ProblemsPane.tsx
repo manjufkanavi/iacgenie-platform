@@ -1,0 +1,134 @@
+/**
+ * ProblemsPane — collapsible "Problems" strip for the workspace panel (VFY-1.4).
+ *
+ * Pure presentation: everything rendered here arrives through `problems`. The
+ * pane never fetches, never infers and never invents a message — it shows the
+ * severity, the server-reported text, the locator and (optionally) the snippet.
+ */
+import React from 'react';
+import { AlertCircle, AlertTriangle, ChevronDown, ChevronUp, Info } from 'lucide-react';
+import type { NormalizedProblem, ProblemSeverity } from './diagnosticsMarkers';
+
+export interface ProblemsPaneProps {
+  problems: NormalizedProblem[];
+  open: boolean;
+  onToggle: () => void;
+  onJump: (problem: NormalizedProblem) => void;
+  className?: string;
+}
+
+const SEVERITY_GLYPH: Record<ProblemSeverity, React.ReactNode> = {
+  error: <AlertCircle size={13} className="text-red-500 shrink-0" />,
+  warning: <AlertTriangle size={13} className="text-amber-500 shrink-0" />,
+  info: <Info size={13} className="text-sky-500 shrink-0" />,
+};
+
+/** `file:line:column` with the missing tail omitted rather than padded. */
+const locate = (problem: NormalizedProblem): string => {
+  const parts: string[] = [];
+  if (typeof problem.file === 'string' && problem.file.trim()) parts.push(problem.file.trim());
+  if (typeof problem.line === 'number' && Number.isFinite(problem.line)) parts.push(String(problem.line));
+  if (typeof problem.column === 'number' && Number.isFinite(problem.column)) {
+    parts.push(String(problem.column));
+  }
+  const locator = parts.join(':');
+  return problem.source ? (locator ? `${locator} (${problem.source})` : `(${problem.source})`) : locator;
+};
+
+const ProblemsPane: React.FC<ProblemsPaneProps> = ({
+  problems,
+  open,
+  onToggle,
+  onJump,
+  className = '',
+}) => {
+  const list = Array.isArray(problems) ? problems : [];
+  const errors = list.filter((problem) => problem.severity === 'error').length;
+  const warnings = list.filter((problem) => problem.severity === 'warning').length;
+  const infos = list.filter((problem) => problem.severity === 'info').length;
+
+  return (
+    <div
+      aria-label="Problems"
+      className={`border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/90 select-none shrink-0 flex flex-col ${className}`}
+    >
+      <button
+        type="button"
+        onClick={onToggle}
+        aria-expanded={open}
+        aria-controls="problems-pane-body"
+        className="flex items-center gap-2 px-4 h-9 hover:bg-slate-100 dark:hover:bg-slate-800/60 transition-colors text-left"
+      >
+        {open ? (
+          <ChevronDown size={14} className="text-slate-500 dark:text-slate-400" />
+        ) : (
+          <ChevronUp size={14} className="text-slate-500 dark:text-slate-400" />
+        )}
+        <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">Problems</span>
+
+        {errors > 0 && (
+          <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-red-500/15 text-red-600 dark:text-red-400 border border-red-500/30">
+            {errors}
+          </span>
+        )}
+        {warnings > 0 && (
+          <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30">
+            {warnings}
+          </span>
+        )}
+        {infos > 0 && (
+          <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-sky-500/15 text-sky-600 dark:text-sky-400 border border-sky-500/30">
+            {infos}
+          </span>
+        )}
+
+        <span className="ml-auto text-[10px] font-mono text-slate-500 dark:text-slate-500">
+          {list.length} total
+        </span>
+      </button>
+
+      {open && (
+        <div
+          id="problems-pane-body"
+          className="max-h-40 overflow-y-auto border-t border-slate-200 dark:border-slate-800 divide-y divide-slate-100 dark:divide-slate-800/60"
+        >
+          {list.length === 0 ? (
+            <p className="px-4 py-3 text-xs text-slate-500 dark:text-slate-500">No problems detected</p>
+          ) : (
+            list.map((problem) => (
+              <button
+                key={problem.id}
+                type="button"
+                onClick={() => onJump(problem)}
+                aria-label={`${problem.severity}: ${problem.message}`}
+                className="w-full flex flex-col items-start gap-0.5 px-4 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800/60 transition-colors"
+              >
+                <span className="flex items-center gap-1.5 w-full min-w-0">
+                  {SEVERITY_GLYPH[problem.severity]}
+                  <span
+                    title={problem.message}
+                    className="text-xs text-slate-700 dark:text-slate-300 truncate"
+                  >
+                    {problem.message}
+                  </span>
+                  {locate(problem) && (
+                    <span className="ml-auto shrink-0 pl-2 text-[10px] font-mono text-slate-500 dark:text-slate-500">
+                      {locate(problem)}
+                    </span>
+                  )}
+                </span>
+                {typeof problem.snippet === 'string' && problem.snippet.trim() && (
+                  <span className="pl-[19px] pr-2 text-[11px] font-mono italic text-slate-500 dark:text-slate-500 truncate w-full">
+                    {problem.snippet}
+                  </span>
+                )}
+              </button>
+            ))
+          )}
+        </div>
+      )}
+    </div>
+  );
+};
+
+export default ProblemsPane;

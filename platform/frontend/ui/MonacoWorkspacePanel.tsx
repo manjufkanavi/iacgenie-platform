@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { PanelLeftClose, PanelLeftOpen } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AlertCircle, GitPullRequestArrow, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import * as monaco from 'monaco-editor';
 import Editor, { DiffEditor, loader } from '@monaco-editor/react';
 
@@ -11,8 +11,34 @@ import FileTree from '@/FileTree';
 import { workflowService } from '@/workflowService';
 import TofuWorkflowStatusBar from './TofuWorkflowStatusBar';
 import GithubPushDropdown from './GithubPushDropdown';
+import ProblemsPane from './ProblemsPane';
+import {
+  MARKER_OWNER,
+  diagnosticsToFileMarkers,
+  pickMarkerKey,
+  toProblemSeverity,
+} from './diagnosticsMarkers';
+import type { NormalizedProblem } from './diagnosticsMarkers';
+import RepairDiffModal from '../pipeline/RepairDiffModal';
+import type { RepairAttemptMeta, RepairHistoryRow } from '../pipeline/RepairDiffModal';
+import { computeFileDiffs } from '../pipeline/repairDiffUtils';
+import type { RepairFileDiff } from '../pipeline/repairDiffUtils';
+import { getTofuStatus, getSnapshotFiles, readTofuFile, revertSnapshot } from '../services/tofuSessionService';
 import { useTofuStages } from '../hooks/useTofuStages';
 import type { TofuUiStageId } from '../hooks/useTofuStages';
+
+/** How many retained snapshots we replay before admitting defeat (VFY-1.4). */
+const SNAPSHOT_PROBE_LIMIT = 5;
+/** Backend stage names accepted by the repair "Retry" button. */
+const RETRYABLE_STAGES: Record<string, TofuUiStageId> = {
+  fmt: 'format',
+  init: 'init',
+  validate: 'validate',
+  plan: 'plan',
+  apply: 'apply',
+};
+
+const MISSING_MESSAGE_PLACEHOLDER = '(diagnostic without a message)';
 
 interface MonacoWorkspacePanelProps {
   workspaceId?: string;
@@ -37,6 +63,7 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
   selectedFile,
   onFileSelect,
   onCodeChange,
+  validationIssues,
   sidebarOpen: controlledSidebarOpen,
   onToggleSidebar,
   themeMode = 'dark',
@@ -51,6 +78,15 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
   // Editor reference
   const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // VFY-1.4 mirrors. Declared up here because the (memoised) editor mount
+  // callback below reads them; the values themselves are refreshed each render.
+  const selectedFileRef = useRef<GeneratedFile | null>(selectedFile);
+  selectedFileRef.current = selectedFile;
+  const problemsRef = useRef<NormalizedProblem[]>([]);
+  const applyMarkersRef = useRef<(list: NormalizedProblem[], fileName: string | null) => void>(
+    () => undefined
+  );
 
   // States
   const [isDiffMode, setIsDiffMode] = useState(false);
@@ -149,6 +185,11 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
   const handleEditorDidMount = useCallback(
     (editor: monaco.editor.IStandaloneCodeEditor) => {
       editorRef.current = editor;
+
+      // VFY-1.4: paint the markers we already know about — this callback is
+      // memoised, so it reaches the painter and the live problem list through
+      // refs instead of capturing bindings declared further down.
+      applyMarkersRef.current(problemsRef.current, selectedFileRef.current?.name ?? null);
 
       editor.onDidChangeModelContent(() => {
         if (!selectedFile) return;
@@ -261,6 +302,320 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
     }
   };
 
+  // =========================================================================
+  // VFY-1.4 — diagnostics → Monaco markers, Problems pane, repair orchestration
+  // =========================================================================
+
+  // --- (a) Problems model -------------------------------------------------
+  const problems: NormalizedProblem[] = useMemo(() => {
+    const merged: Omit<NormalizedProblem, 'id'>[] = [];
+
+    for (const diagnostic of tofu.diagnostics) {
+      const message =
+        typeof diagnostic.message === 'string' && diagnostic.message.trim()
+          ? diagnostic.message
+          : MISSING_MESSAGE_PLACEHOLDER;
+      merged.push({
+        severity: toProblemSeverity(diagnostic.severity),
+        message,
+        file: typeof diagnostic.file === 'string' ? diagnostic.file : null,
+        line: typeof diagnostic.line === 'number' ? diagnostic.line : null,
+        column: typeof diagnostic.column === 'number' ? diagnostic.column : null,
+        snippet: typeof diagnostic.snippet === 'string' ? diagnostic.snippet : null,
+        source: 'opentofu',
+      });
+    }
+
+    for (const issue of validationIssues || []) {
+      merged.push({
+        severity: toProblemSeverity(issue.severity),
+        message: issue.message,
+        file: selectedFile?.name ?? null,
+        line: typeof issue.line === 'number' ? issue.line : null,
+        column: typeof issue.column === 'number' ? issue.column : null,
+        source: 'validator',
+      });
+    }
+
+    // Same file/line/message arriving from both sources is one problem, not two.
+    const seen = new Set<string>();
+    const deduped: NormalizedProblem[] = [];
+    merged.forEach((candidate) => {
+      const key = `${candidate.file ?? ''}|${candidate.line ?? ''}|${candidate.message}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      deduped.push({ ...candidate, id: `prob-${deduped.length}` });
+    });
+    return deduped;
+  }, [tofu.diagnostics, validationIssues, selectedFile]);
+
+  problemsRef.current = problems;
+
+  // --- (b) Monaco markers --------------------------------------------------
+  const applyMarkers = useCallback((list: NormalizedProblem[], fileName: string | null) => {
+    const model = editorRef.current?.getModel();
+    if (!model) return;
+    const byFile = diagnosticsToFileMarkers(list);
+    const key = pickMarkerKey(byFile, fileName);
+    monaco.editor.setModelMarkers(model, MARKER_OWNER, key ? byFile.get(key) || [] : []);
+  }, []);
+
+  applyMarkersRef.current = applyMarkers;
+
+  useEffect(() => {
+    applyMarkers(problems, selectedFile?.name ?? null);
+  }, [applyMarkers, problems, selectedFile]);
+
+  useEffect(
+    () => () => {
+      const model = editorRef.current?.getModel();
+      if (model) monaco.editor.setModelMarkers(model, MARKER_OWNER, []);
+    },
+    []
+  );
+
+  // --- (c) Problems pane + jump -------------------------------------------
+  const [problemsOpen, setProblemsOpen] = useState(false);
+  const problemsAutoOpenedRef = useRef(false);
+  const pendingJumpRef = useRef<{ file: string; line: number | null; column: number | null } | null>(null);
+
+  useEffect(() => {
+    if (problemsAutoOpenedRef.current) return;
+    if (problems.length === 0) return;
+    problemsAutoOpenedRef.current = true; // announce the first findings exactly once
+    setProblemsOpen(true);
+  }, [problems.length]);
+
+  /** Clamp to the model's real geometry, then park the caret and scroll. */
+  const revealPosition = useCallback((lineValue: number | null, columnValue: number | null) => {
+    const editor = editorRef.current;
+    const model = editor?.getModel();
+    if (!editor || !model) return;
+    const lineCount = Math.max(1, model.getLineCount());
+    const rawLine = typeof lineValue === 'number' && Number.isFinite(lineValue) ? Math.floor(lineValue) : 1;
+    const line = Math.min(Math.max(1, rawLine), lineCount);
+    const rawColumn =
+      typeof columnValue === 'number' && Number.isFinite(columnValue) ? Math.floor(columnValue) : 1;
+    const maxColumn = Math.max(1, model.getLineMaxColumn(line));
+    const column = Math.min(Math.max(1, rawColumn), maxColumn);
+    editor.setPosition({ lineNumber: line, column });
+    editor.revealLineInCenter(line);
+    editor.focus();
+  }, []);
+
+  const jumpToProblem = useCallback(
+    (problem: NormalizedProblem) => {
+      const target = typeof problem.file === 'string' ? problem.file.trim() : '';
+      const currentName = selectedFileRef.current?.name ?? null;
+      if (!target || target === currentName) {
+        revealPosition(problem.line ?? null, problem.column ?? null);
+        return;
+      }
+      const known = files.find((file) => file.name === target) || null;
+      // Not in the tree yet: ask the parent for a buffer we can lazily hydrate.
+      const targetFile: GeneratedFile = known || { name: target, language: 'hcl', content: '' };
+      pendingJumpRef.current = {
+        file: target,
+        line: typeof problem.line === 'number' ? problem.line : null,
+        column: typeof problem.column === 'number' ? problem.column : null,
+      };
+      onFileSelect(targetFile);
+    },
+    [files, onFileSelect, revealPosition]
+  );
+
+  // The stash is released only once the newly selected file is on screen.
+  useEffect(() => {
+    const pending = pendingJumpRef.current;
+    if (!pending || !selectedFile) return;
+    if (pending.file !== selectedFile.name) return;
+    pendingJumpRef.current = null;
+    const frame = requestAnimationFrame(() => {
+      revealPosition(pending.line, pending.column);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [selectedFile, revealPosition]);
+
+  // --- (e) Repair diff orchestration --------------------------------------
+  const [repairsOpen, setRepairsOpen] = useState(false);
+  const [repairMeta, setRepairMeta] = useState<RepairAttemptMeta | null>(null);
+  const [repairDiffs, setRepairDiffs] = useState<RepairFileDiff[] | null>(null);
+  const [repairHistory, setRepairHistory] = useState<RepairHistoryRow[]>([]);
+  const [repairBusy, setRepairBusy] = useState<'revert' | 'retry' | null>(null);
+  const probingRef = useRef(false);
+  const prevStageStatusRef = useRef<Map<string, string>>(new Map());
+
+  const appendLog = useCallback(
+    (status: 'success' | 'error' | 'info', message: string) => {
+      if (!onAddLog) return;
+      onAddLog({ stage: 'tofu_repairs', status, message });
+    },
+    [onAddLog]
+  );
+
+  /** Replay retained snapshots (newest first) until one explains the edits. */
+  const probeRepairDiff = useCallback(
+    async (stageHint?: string): Promise<void> => {
+      const sid = workspaceId;
+      if (!sid || probingRef.current) return;
+      probingRef.current = true;
+      setRepairsOpen(true);
+      setRepairDiffs(null); // null == loading; never show a stale diff as fresh
+      setRepairBusy(null);
+      if (stageHint) {
+        console.debug(`[tofu] probing repair diffs after ${stageHint} recovered`);
+      }
+      try {
+        const status = await getTofuStatus(sid);
+        setRepairHistory(status.runs || []);
+
+        const snapshots = (status.snapshots || []).slice(0, SNAPSHOT_PROBE_LIMIT);
+        const known = collectKnownFiles();
+        const knownContents = new Map(known.map((entry) => [entry.path, entry.content]));
+
+        for (const snapshot of snapshots) {
+          if (!snapshot || typeof snapshot.name !== 'string' || !snapshot.name) continue;
+          try {
+            const snapshotFiles = await getSnapshotFiles(sid, snapshot.name);
+            const afterEntries: Array<{ path: string; content: string }> = [];
+            for (const snapshotFile of snapshotFiles.files) {
+              if (!snapshotFile || typeof snapshotFile.path !== 'string') continue;
+              try {
+                // SERVER TRUTH first: an autonomous/self-healing repair rewrites
+                // files on the server while editor buffers stay stale, so the
+                // sandbox is the honest "after". Editor content is only a
+                // fallback when the sandbox read fails for another reason.
+                const fresh = await readTofuFile(sid, snapshotFile.path);
+                afterEntries.push({ path: snapshotFile.path, content: fresh });
+              } catch (err) {
+                const message = err instanceof Error ? err.message : String(err);
+                if (/not found/i.test(message)) {
+                  // Deleted by the repair: an empty body IS the truth here.
+                  afterEntries.push({ path: snapshotFile.path, content: '' });
+                } else if (knownContents.has(snapshotFile.path)) {
+                  afterEntries.push({ path: snapshotFile.path, content: knownContents.get(snapshotFile.path) || '' });
+                } else {
+                  console.warn(`[tofu] snapshot path ${snapshotFile.path} unreadable — excluded from the diff`);
+                }
+              }
+            }
+
+            const diffs = computeFileDiffs(snapshotFiles.files, afterEntries);
+            if (diffs.length > 0) {
+              setRepairMeta({
+                snapshotName: snapshot.name,
+                stage: snapshot.stage,
+                attempt: snapshot.attempt,
+                createdAt: snapshot.created_at,
+              });
+              setRepairDiffs(diffs);
+              return; // first snapshot that explains the repair wins
+            }
+          } catch (err) {
+            console.warn('[tofu] snapshot probe failed:', err);
+          }
+        }
+
+        // Probed honestly and found nothing: say so instead of inventing a diff.
+        const newest = snapshots[0];
+        setRepairMeta(
+          newest && newest.name
+            ? {
+                snapshotName: newest.name,
+                stage: newest.stage,
+                attempt: newest.attempt,
+                createdAt: newest.created_at,
+              }
+            : null
+        );
+        setRepairDiffs([]);
+      } catch (err) {
+        console.warn('[tofu] repair probe failed:', err);
+        setRepairMeta(null);
+        setRepairDiffs([]);
+      } finally {
+        probingRef.current = false;
+      }
+    },
+    [collectKnownFiles, workspaceId]
+  );
+
+  // A stage recovering from failure is exactly when the repair deserves review.
+  useEffect(() => {
+    const seen = prevStageStatusRef.current;
+    for (const stage of tofu.stages) {
+      const previous = seen.get(stage.id);
+      // Only TERMINAL observations may overwrite the memory: 'running' is
+      // transient and 'idle' is what downstream-invalidation/cancel paint —
+      // letting either erase a remembered 'failed' would make the
+      // failed -> success recovery undetectable on a full pipeline re-run.
+      if (stage.status === 'running' || stage.status === 'idle') continue;
+      seen.set(stage.id, stage.status);
+      if (previous === 'failed' && stage.status === 'success') {
+        void probeRepairDiff(stage.id);
+      }
+    }
+  }, [tofu.stages, probeRepairDiff]);
+
+  const handleRepairAccept = useCallback(() => {
+    setRepairsOpen(false);
+    appendLog('info', 'Repair accepted — edited files kept.');
+  }, [appendLog]);
+
+  const handleRepairRevert = useCallback(async () => {
+    const sid = workspaceId;
+    const snapshotName = repairMeta?.snapshotName;
+    if (!sid || !snapshotName) return;
+    setRepairBusy('revert');
+    try {
+      const reverted = await revertSnapshot(sid, snapshotName);
+      for (const path of reverted.files) {
+        contentCacheRef.current.delete(path);
+        try {
+          const fresh = await readTofuFile(sid, path);
+          contentCacheRef.current.set(path, fresh);
+          if (selectedFileRef.current?.name === path) {
+            editorRef.current?.setValue(fresh);
+          }
+        } catch (err) {
+          console.warn(`[tofu] could not reload ${path} after revert:`, err);
+        }
+      }
+      appendLog(
+        'success',
+        `Reverted to snapshot ${snapshotName} (${reverted.restored} file(s) restored).`
+      );
+      await probeRepairDiff();
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : String(err);
+      appendLog('error', `Revert failed: ${reason}`);
+    } finally {
+      setRepairBusy(null);
+    }
+  }, [appendLog, probeRepairDiff, repairMeta, workspaceId]);
+
+  const handleRepairRetry = useCallback(async () => {
+    const backendStage = repairMeta?.stage;
+    if (!backendStage) return;
+    const uiStage = RETRYABLE_STAGES[backendStage];
+    if (!uiStage) {
+      appendLog('error', `Cannot retry: "${backendStage}" is not a runnable OpenTofu stage.`);
+      return;
+    }
+    setRepairBusy('retry');
+    try {
+      const ok = await tofu.runStage(uiStage);
+      appendLog(
+        ok ? 'success' : 'error',
+        ok ? `Retried tofu ${backendStage} — succeeded.` : `Retried tofu ${backendStage} — still failing.`
+      );
+      if (ok) setRepairsOpen(false);
+    } finally {
+      setRepairBusy(null);
+    }
+  }, [appendLog, repairMeta, tofu]);
+
+
   // Determine active file content (resolve from cache for lazy-loaded files)
   const activeFile = selectedFile;
   const resolvedContent = activeFile?.content || contentCacheRef.current.get(activeFile?.name || '') || '';
@@ -309,6 +664,40 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
         </div>
         
         <div className="flex items-center gap-2">
+          {/* Problems toggle (VFY-1.4) */}
+          <button
+            onClick={() => setProblemsOpen(!problemsOpen)}
+            aria-label="Problems"
+            aria-expanded={problemsOpen}
+            className={`flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-semibold rounded-md border transition-all ${
+              problemsOpen
+                ? 'bg-orange-500/10 border-orange-500 text-orange-500'
+                : 'border-slate-200 dark:border-slate-850 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-400'
+            }`}
+          >
+            <AlertCircle size={13} />
+            Problems
+            {problems.length > 0 && (
+              <span className="px-1.5 rounded-full text-[10px] font-bold bg-red-500/15 text-red-600 dark:text-red-400 border border-red-500/30">
+                {problems.length}
+              </span>
+            )}
+          </button>
+
+          {/* Manual repair review (VFY-1.4) */}
+          <button
+            onClick={() => { void probeRepairDiff(); }}
+            className="flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-semibold rounded-md border border-slate-200 dark:border-slate-850 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-400 transition-all active:scale-95"
+          >
+            <GitPullRequestArrow size={13} />
+            Repairs
+            {repairHistory.length > 0 && (
+              <span className="px-1.5 rounded-full text-[10px] font-bold bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                {repairHistory.length}
+              </span>
+            )}
+          </button>
+
           {/* Diff Mode Toggle */}
           <button
             onClick={() => setIsDiffMode(!isDiffMode)}
@@ -491,6 +880,14 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
         </div>
       </div>
 
+      {/* Problems pane (VFY-1.4) */}
+      <ProblemsPane
+        problems={problems}
+        open={problemsOpen}
+        onToggle={() => setProblemsOpen(!problemsOpen)}
+        onJump={jumpToProblem}
+      />
+
       {/* Pinned OpenTofu pipeline status bar */}
       <TofuWorkflowStatusBar
         workspaceId={workspaceId}
@@ -503,6 +900,31 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
         runDisabled={!tofu.ready}
         runTooltip={tofu.ready ? undefined : 'Connect a workspace session to run OpenTofu stages'}
         onFixWithAi={handleFixWithAi}
+        repairChip={
+          tofu.repair
+            ? {
+                stageId: tofu.repair.stage,
+                attempt: tofu.repair.attempt,
+                maxAttempts: tofu.repair.maxAttempts,
+              }
+            : null
+        }
+      />
+
+      {/* AI repair review modal (VFY-1.4) */}
+      <RepairDiffModal
+        open={repairsOpen}
+        sessionId={workspaceId}
+        themeMode={themeMode}
+        meta={repairMeta}
+        diffs={repairDiffs}
+        history={repairHistory}
+        busy={repairBusy}
+        onClose={() => setRepairsOpen(false)}
+        onAccept={handleRepairAccept}
+        onRevert={() => { void handleRepairRevert(); }}
+        onRetry={() => { void handleRepairRetry(); }}
+        onRefresh={() => { void probeRepairDiff(); }}
       />
     </div>
   );

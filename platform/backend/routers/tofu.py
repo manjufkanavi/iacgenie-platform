@@ -1,23 +1,44 @@
-"""Real OpenTofu stage endpoints (VFY-0.4).
+"""Real OpenTofu stage endpoints (VFY-0.4, repaired-loop extensions VFY-1.4).
 
 POST /api/tofu/{session_id}/{fmt|init|validate|plan|apply|destroy}
+POST /api/tofu/{session_id}/revert
 GET  /api/tofu/{session_id}/status
+GET  /api/tofu/{session_id}/file/{file_path}
+GET  /api/tofu/{session_id}/snapshots/{snapshot_name}/files
 
-Contract: docs/TOFU_VERIFY_LOOP_PLAN.md §4.1 / §4.1.1.
+Contract: docs/TOFU_VERIFY_LOOP_PLAN.md §4.1 / §4.1.1 / §5.
 Execution is delegated exclusively to services.tofu_runner.TofuRunner
 (argv-only, no shell). Authorization: workspace meta file or project RBAC.
 Every stage invocation writes an audit_logs entry (best effort).
+
+Repair-loop support (§5: "each attempt = new tofu_runs row + workspace snapshot
+dir; revert = restore snapshot"):
+
+  * every stage run copies the PRE-flush ``*.tf`` / ``*.tfvars`` tree of the
+    session into an immutable snapshot dir below
+    ``<workspace_root>/_snapshots/<session_id>/<snapname>/`` so the UI can show
+    the before/after of an AI repair and roll it back;
+  * stage outcomes are mirrored into the ``tofu_runs`` table (best effort);
+  * ``POST /{session_id}/revert`` restores a snapshot over the live sandbox.
+
+Snapshots, run persistence and run history are STRICTLY best effort: none of
+them may ever turn a healthy stage execution into an HTTP error, and file
+CONTENTS are never logged (paths and counts only).
 """
 
 import asyncio
 import json
 import logging
 import re
+import shutil
+import time
+import uuid
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field
 
 from middleware.auth_middleware import verify_access_token
@@ -41,6 +62,27 @@ MAX_FILES = 500
 MAX_LISTED_FILES = 200
 AUDIT_TIMEOUT_S = 2.0
 
+# --- workspace snapshots (VFY-1.4) -----------------------------------------
+#: Snapshot roots live UNDER the runner workspace root, i.e. siblings of the
+#: session sandboxes: ``<workspace_root>/_snapshots/<session_id>/<snapname>/``.
+SNAPSHOT_DIRNAME = "_snapshots"
+#: Number of snapshot dirs kept per session; older ones are garbage collected.
+SNAPSHOT_KEEP = 10
+#: Glob set deciding which sandbox files end up inside a snapshot.
+SNAPSHOT_CAPTURE_GLOBS = ("*.tf", "*.tfvars")
+#: Ceilings so a pathological sandbox can never exhaust disk / memory.
+SNAPSHOT_MAX_FILES = 200
+SNAPSHOT_MAX_FILE_BYTES = 1024 * 1024
+#: Metadata document written into every snapshot dir.
+SNAPSHOT_MANIFEST_FILENAME = "manifest.json"
+#: Allow-list for user supplied snapshot directory names (no separators).
+SNAPSHOT_NAME_RE = re.compile(r"[A-Za-z0-9._-]{1,128}")
+#: Bounds for the read-side APIs (history panel + diff UI).
+SNAPSHOT_LIST_LIMIT = 10
+SNAPSHOT_DIFF_MAX_FILES = 100
+RUN_HISTORY_LIMIT = 20
+MAX_FILE_READ_BYTES = 1024 * 1024
+
 #: Latest StageResult dicts keyed by "<session_id>:<stage>" and by session id.
 _last_results: Dict[str, Dict[str, Any]] = {}
 
@@ -59,6 +101,10 @@ class FileIn(BaseModel):
 class TofuStageRequest(BaseModel):
     files: Optional[List[FileIn]] = None
     attempt: int = Field(default=1, ge=1, le=10)
+
+
+class TofuRevertRequest(BaseModel):
+    snapshot: str = Field(..., min_length=1, max_length=128)
 
 
 # ---------------------------------------------------------------------------
@@ -138,6 +184,282 @@ def _flush_files(session_id: str, files: Optional[List[FileIn]]) -> int:
     return written
 
 
+# ---------------------------------------------------------------------------
+# Workspace snapshots (pre-stage state capture, retention, discovery)
+# ---------------------------------------------------------------------------
+
+
+def _gc_snapshots(session_snapshot_root: Path) -> None:
+    """Delete all but the newest :data:`SNAPSHOT_KEEP` snapshot dirs.
+
+    Names start with a UTC ``YYYYmmdd-HHMMSS`` prefix, so lexical order IS
+    chronological order. Purely cosmetic housekeeping: failures are logged.
+    """
+    try:
+        names = sorted(p.name for p in session_snapshot_root.iterdir() if p.is_dir())
+    except OSError as e:
+        logger.warning("tofu snapshot gc skipped (%s): %s", session_snapshot_root, e)
+        return
+    stale_count = max(len(names) - max(SNAPSHOT_KEEP, 0), 0)
+    for stale in names[:stale_count]:
+        try:
+            shutil.rmtree(session_snapshot_root / stale)
+        except OSError as e:
+            logger.warning("tofu snapshot gc failed for %s (non-fatal): %s", stale, e)
+
+
+def _capture_snapshot(workspace_root: str, session_id: str, stage: str, attempt: int) -> Optional[str]:
+    """Copy the session's current .tf/.tfvars files into a timestamped snapshot dir.
+
+    Returns the snapshot NAME (dir basename) or None when there is nothing to
+    snapshot / the workspace does not exist. Never raises: any OSError is logged
+    as a warning and returns None (snapshots are best-effort and must never
+    break a stage run). Writes manifest.json = {"session_id", "stage", "attempt",
+    "created_at" (ISO-8601 UTC), "files": [rel paths captured],
+    "skipped_large": [rel paths over the byte cap], "truncated": bool}.
+    Dir name: f"{time.strftime('%Y%m%d-%H%M%S', time.gmtime())}-{stage}-a{attempt}-{uuid.uuid4().hex[:6]}".
+    Skip dotfiles/dirs (anything whose path has a component starting with '.'),
+    enforce SNAPSHOT_MAX_FILES (mark truncated) and per-file byte cap
+    (listed in skipped_large, not copied). Afterwards garbage-collect: keep only
+    the newest SNAPSHOT_KEEP snapshot dirs for the session (sort by name — the
+    timestamp prefix sorts chronologically — delete the rest, best effort).
+    """
+    try:
+        ws = Path(workspace_root) / session_id
+        if not ws.is_dir():
+            return None
+
+        candidates: List[Tuple[str, Path]] = []
+        skipped_large: List[str] = []
+        for path in sorted(ws.rglob("*")):
+            if not path.is_file():
+                continue
+            rel_obj = path.relative_to(ws)
+            if any(part.startswith(".") for part in rel_obj.parts):
+                continue
+            if not any(rel_obj.match(pattern) for pattern in SNAPSHOT_CAPTURE_GLOBS):
+                continue
+            rel = rel_obj.as_posix()
+            try:
+                size = path.stat().st_size
+            except OSError:
+                continue
+            if size > SNAPSHOT_MAX_FILE_BYTES:
+                skipped_large.append(rel)
+                continue
+            candidates.append((rel, path))
+        if not candidates:
+            return None
+
+        truncated = len(candidates) > SNAPSHOT_MAX_FILES
+        if truncated:
+            candidates = candidates[:SNAPSHOT_MAX_FILES]
+
+        name = (
+            f"{time.strftime('%Y%m%d-%H%M%S', time.gmtime())}"
+            f"-{stage}-a{attempt}-{uuid.uuid4().hex[:6]}"
+        )
+        snap_dir = Path(workspace_root) / SNAPSHOT_DIRNAME / session_id / name
+        snap_dir.mkdir(parents=True, exist_ok=True)
+
+        captured: List[str] = []
+        for rel, src in candidates:
+            dest = snap_dir / rel
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(src, dest)
+            captured.append(rel)
+
+        manifest = {
+            "session_id": session_id,
+            "stage": stage,
+            "attempt": attempt,
+            "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "files": captured,
+            "skipped_large": skipped_large,
+            "truncated": truncated,
+        }
+        (snap_dir / SNAPSHOT_MANIFEST_FILENAME).write_text(
+            json.dumps(manifest, indent=2, sort_keys=True), encoding="utf-8"
+        )
+        _gc_snapshots(Path(workspace_root) / SNAPSHOT_DIRNAME / session_id)
+        return name
+    except Exception as e:  # snapshots are best effort, never fatal
+        logger.warning("tofu snapshot capture failed (non-fatal): %s", e)
+        return None
+
+
+def _read_manifest(snapshot_dir: Path) -> Optional[Dict[str, Any]]:
+    """Parse ``manifest.json`` inside a snapshot dir; None when unusable."""
+    try:
+        manifest = json.loads(
+            (snapshot_dir / SNAPSHOT_MANIFEST_FILENAME).read_text(encoding="utf-8")
+        )
+    except (OSError, ValueError):
+        return None
+    return manifest if isinstance(manifest, dict) else None
+
+
+def _require_manifest(snapshot_dir: Path) -> Dict[str, Any]:
+    """Like :func:`_read_manifest` but turns a missing manifest into a 404."""
+    manifest = _read_manifest(snapshot_dir)
+    if manifest is None:
+        raise HTTPException(status_code=404, detail="Snapshot manifest not found")
+    return manifest
+
+
+def _checked_snapshot_name(snapshot_name: str) -> str:
+    """Allow-list a user supplied snapshot dir name ('.', '..' excluded)."""
+    if (
+        not isinstance(snapshot_name, str)
+        or not SNAPSHOT_NAME_RE.fullmatch(snapshot_name)
+        or set(snapshot_name) == {"."}
+    ):
+        raise HTTPException(status_code=400, detail="Invalid snapshot name")
+    return snapshot_name
+
+
+def _resolve_snapshot_dir(session_id: str, snapshot_name: str) -> Path:
+    """Resolve ``<ws>/_snapshots/<sid>/<name>`` (400 on bad names, 404 if absent)."""
+    checked = _checked_snapshot_name(snapshot_name)
+    root = Path(get_runner().workspace_root) / SNAPSHOT_DIRNAME
+    snap_dir = root / session_id / checked
+    # Defense in depth: the resolved path must stay inside the snapshot root.
+    try:
+        snap_dir.resolve().relative_to(root.resolve())
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid snapshot name")
+    if not snap_dir.is_dir():
+        raise HTTPException(status_code=404, detail="Snapshot not found")
+    return snap_dir
+
+
+def _manifest_paths(manifest: Dict[str, Any]) -> List[str]:
+    """String-only projection of a manifest's ``files`` list (never trust it)."""
+    listed = manifest.get("files")
+    if not isinstance(listed, list):
+        return []
+    return [item for item in listed if isinstance(item, str)]
+
+
+def _scan_snapshots(workspace_root: str, session_id: str) -> List[Dict[str, Any]]:
+    """Newest-first snapshot index for the status endpoint (filesystem only)."""
+    snapshots: List[Dict[str, Any]] = []
+    root = Path(workspace_root) / SNAPSHOT_DIRNAME / session_id
+    try:
+        if not root.is_dir():
+            return snapshots
+        for child in sorted(root.iterdir(), key=lambda p: p.name, reverse=True):
+            if not child.is_dir():
+                continue
+            manifest = _read_manifest(child)
+            if manifest is None:  # missing / corrupt manifest: skip the dir
+                continue
+            files = manifest.get("files")
+            snapshots.append(
+                {
+                    "name": child.name,
+                    "stage": manifest.get("stage"),
+                    "attempt": manifest.get("attempt"),
+                    "created_at": str(manifest.get("created_at") or ""),
+                    "file_count": len(files) if isinstance(files, list) else 0,
+                }
+            )
+            if len(snapshots) >= SNAPSHOT_LIST_LIMIT:
+                break
+    except Exception as e:  # never let the dashboard read kill the status call
+        logger.warning("tofu snapshot scan failed (non-fatal): %s", e)
+    return snapshots
+
+
+# ---------------------------------------------------------------------------
+# Run persistence (tofu_runs) — best effort, off the event loop
+# ---------------------------------------------------------------------------
+
+
+def _persist_run_start(session_id: str, stage: str, attempt: int) -> Optional[str]:
+    """Open a ``tofu_runs`` row for this attempt; return its id (or None).
+
+    Blocking on purpose: callers dispatch it through :func:`asyncio.to_thread`.
+    Any failure is swallowed — persistence must never affect the HTTP answer.
+    """
+    try:
+        from repositories.tofu_repository import get_tofu_repository
+
+        row = get_tofu_repository().create_run(
+            session_id=session_id,
+            stage=stage,
+            attempt=attempt,
+            status="running",
+        )
+        run_id = (row or {}).get("id")
+        return str(run_id) if run_id else None
+    except Exception as e:
+        logger.warning("tofu run start persist failed (non-fatal): %s", e)
+        return None
+
+
+def _persist_run_finish(run_id: Optional[str], result_dict: Dict[str, Any]) -> None:
+    """Close out the ``tofu_runs`` row opened by :func:`_persist_run_start`."""
+    if not run_id:
+        return
+    try:
+        from repositories.tofu_repository import get_tofu_repository
+
+        get_tofu_repository().finish_run(
+            run_id,
+            status="success" if result_dict.get("ok") else "failed",
+            exit_code=result_dict.get("exit_code"),
+            duration_ms=result_dict.get("duration_ms"),
+            diagnostics=result_dict.get("diagnostics"),
+            stdout_ref=result_dict.get("log_ref"),
+        )
+    except Exception as e:
+        logger.warning("tofu run finish persist failed (non-fatal): %s", e)
+
+
+def _diagnostics_count(raw: Any) -> int:
+    """Count stored diagnostics; anything unparsable simply counts as zero."""
+    if raw is None:
+        return 0
+    try:
+        parsed = json.loads(raw) if isinstance(raw, (str, bytes, bytearray)) else raw
+    except (TypeError, ValueError):
+        return 0
+    return len(parsed) if isinstance(parsed, (list, tuple)) else 0
+
+
+async def _recent_runs(session_id: str) -> List[Dict[str, Any]]:
+    """Newest-first run history for the status panel (empty on any failure)."""
+
+    def _fetch() -> List[Dict[str, Any]]:
+        # Lazy import: keeps the module import-light and lets tests swap the
+        # repository accessor on the module object.
+        from repositories.tofu_repository import get_tofu_repository
+
+        return get_tofu_repository().list_runs(session_id, limit=RUN_HISTORY_LIMIT)
+
+    try:
+        rows = await asyncio.to_thread(_fetch)
+        history: List[Dict[str, Any]] = []
+        for row in list(rows or [])[-RUN_HISTORY_LIMIT:][::-1]:
+            history.append(
+                {
+                    "id": str(row.get("id")),
+                    "stage": row.get("stage"),
+                    "attempt": row.get("attempt"),
+                    "status": row.get("status"),
+                    "exit_code": row.get("exit_code"),
+                    "duration_ms": row.get("duration_ms"),
+                    "created_at": str(row.get("created_at")),
+                    "diagnostics_count": _diagnostics_count(row.get("diagnostics_json")),
+                }
+            )
+        return history
+    except Exception as e:
+        logger.warning("tofu run history lookup failed (non-fatal): %s", e)
+        return []
+
+
 async def _audit(user, request, session_id, stage, result_dict, files_saved) -> None:
     """Best-effort audit_logs entry; never breaks the request."""
     try:
@@ -172,6 +494,149 @@ async def _audit(user, request, session_id, stage, result_dict, files_saved) -> 
 # ---------------------------------------------------------------------------
 # Endpoints
 # ---------------------------------------------------------------------------
+#
+# REGISTRATION ORDER MATTERS: FastAPI matches routes in declaration order, so
+# the literal-path routes below MUST sit above ``POST /{session_id}/{stage}``
+# — otherwise "/revert" would be captured as a *stage* name and answered with
+# the "unknown stage" 400.
+
+
+@router.get("/{session_id}/file/{file_path:path}")
+async def read_sandbox_file(
+    session_id: str,
+    file_path: str,
+    request: Request,
+    user: dict = Depends(verify_access_token),
+) -> PlainTextResponse:
+    """Read one file out of the session sandbox (plain text, 1 MiB ceiling)."""
+    _check_session_id(session_id)
+    _enforce_rate_limit(request, status_limiter, "tofu_file_read")
+    await _authorize_session(session_id, user)
+    rel = validate_path(file_path)
+    ws = Path(get_runner().workspace_root) / session_id
+    target = ws / rel
+    # Defense in depth: the resolved path must stay inside the session sandbox.
+    try:
+        target.resolve().relative_to(Path(ws).resolve())
+    except ValueError:
+        raise HTTPException(status_code=400, detail=f"Invalid path: {file_path!r}")
+    if not target.is_file():
+        raise HTTPException(status_code=404, detail="File not found")
+    try:
+        if target.stat().st_size > MAX_FILE_READ_BYTES:
+            raise HTTPException(
+                status_code=413,
+                detail=f"File too large (max {MAX_FILE_READ_BYTES} bytes)",
+            )
+        content = target.read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        content = target.read_bytes().decode("utf-8", errors="replace")
+    except OSError:
+        raise HTTPException(status_code=404, detail="File not found")
+    return PlainTextResponse(content, media_type="text/plain; charset=utf-8")
+
+
+@router.get("/{session_id}/snapshots/{snapshot_name}/files")
+async def read_snapshot_files(
+    session_id: str,
+    snapshot_name: str,
+    request: Request,
+    user: dict = Depends(verify_access_token),
+) -> Dict[str, Any]:
+    """Snapshot contents (path + content pairs) powering the before/after diff."""
+    _check_session_id(session_id)
+    _enforce_rate_limit(request, status_limiter, "tofu_snapshot_read")
+    await _authorize_session(session_id, user)
+    snap_dir = _resolve_snapshot_dir(session_id, snapshot_name)
+    manifest = _require_manifest(snap_dir)
+
+    listed = _manifest_paths(manifest)
+    truncated = len(listed) > SNAPSHOT_DIFF_MAX_FILES
+    files: List[Dict[str, Any]] = []
+    for rel in listed[:SNAPSHOT_DIFF_MAX_FILES]:
+        try:
+            safe_rel = validate_path(rel)
+        except HTTPException:
+            continue  # manifest authored by us, but never trust it blindly
+        src = snap_dir / safe_rel
+        try:
+            src.resolve().relative_to(snap_dir.resolve())
+            if not src.is_file():
+                continue
+            if src.stat().st_size > SNAPSHOT_MAX_FILE_BYTES:
+                truncated = True
+                continue
+            content = src.read_text(encoding="utf-8")
+        except (HTTPException, OSError, UnicodeDecodeError, ValueError):
+            continue
+        files.append({"path": safe_rel, "content": content})
+
+    return {
+        "snapshot": snapshot_name,
+        "stage": manifest.get("stage"),
+        "attempt": manifest.get("attempt"),
+        "created_at": manifest.get("created_at"),
+        "files": files,
+        "truncated": truncated,
+    }
+
+
+@router.post("/{session_id}/revert")
+async def revert_snapshot(
+    session_id: str,
+    request: Request,
+    user: dict = Depends(verify_access_token),
+    payload: Optional[TofuRevertRequest] = None,
+) -> Dict[str, Any]:
+    """Restore a workspace snapshot over the live sandbox (mutating => stage quota)."""
+    _check_session_id(session_id)
+    _enforce_rate_limit(request, stage_limiter, "tofu_revert")
+    await _authorize_session(session_id, user)
+    if payload is None:
+        raise HTTPException(status_code=422, detail="Missing revert payload")
+    snap_dir = _resolve_snapshot_dir(session_id, payload.snapshot)
+    manifest = _require_manifest(snap_dir)
+
+    ws = Path(get_runner().workspace_root) / session_id
+    ws.mkdir(parents=True, exist_ok=True)
+    restored: List[str] = []
+    skipped: List[str] = []
+    listed = _manifest_paths(manifest)
+    for rel in listed:
+        try:
+            safe_rel = validate_path(rel)
+            src = snap_dir / safe_rel
+            dest = ws / safe_rel
+            src.resolve().relative_to(snap_dir.resolve())
+            dest.resolve().relative_to(ws.resolve())
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
+        except (HTTPException, OSError, UnicodeDecodeError, ValueError):
+            skipped.append(rel)
+            continue
+        restored.append(safe_rel)
+
+    await _audit(
+        user,
+        request,
+        session_id,
+        "revert",
+        {
+            "attempt": None,
+            "exit_code": 0,
+            "ok": True,
+            "duration_ms": None,
+            "stage": "revert",
+        },
+        len(restored),
+    )
+    return {
+        "session_id": session_id,
+        "snapshot": payload.snapshot,
+        "restored": len(restored),
+        "files": restored,
+        "skipped": skipped,
+    }
 
 
 @router.post("/{session_id}/{stage}")
@@ -196,15 +661,28 @@ async def run_tofu_stage(
     if content_length and int(content_length) > MAX_PAYLOAD_BYTES:
         raise HTTPException(status_code=413, detail="Payload too large")
     await _authorize_session(session_id, user)
-    files_saved = _flush_files(session_id, payload.files if payload else None)
-    attempt = payload.attempt if payload else 1
+    # The attempt counter is taken from the body BEFORE the flush so the
+    # snapshot dir name can carry it; the snapshot itself must hold the
+    # PRE-upload state (that is the "before the AI repaired it" picture).
+    attempt_from_payload = payload.attempt if payload else 1
     try:
-        result = await get_runner().run(session_id, stage, attempt=attempt)
+        snapshot_name = _capture_snapshot(
+            get_runner().workspace_root, session_id, stage, attempt_from_payload
+        )
+    except Exception as e:  # belt and braces: snapshots never break a run
+        logger.warning("tofu snapshot capture blew up (non-fatal): %s", e)
+        snapshot_name = None
+    files_saved = _flush_files(session_id, payload.files if payload else None)
+    run_id = await asyncio.to_thread(_persist_run_start, session_id, stage, attempt_from_payload)
+    try:
+        result = await get_runner().run(session_id, stage, attempt=attempt_from_payload)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     body = result.to_dict()
+    await asyncio.to_thread(_persist_run_finish, run_id, body)
     body["session_id"] = session_id
     body["files_saved"] = files_saved
+    body["snapshot"] = snapshot_name
     _last_results[f"{session_id}:{stage}"] = body
     _last_results[session_id] = body  # latest wins for the status endpoint
     await _audit(user, request, session_id, stage, body, files_saved)
@@ -236,6 +714,8 @@ async def tofu_status(
         "file_count": len(files),
         "files": files,
         "last_stage": _last_results.get(session_id),
+        "runs": await _recent_runs(session_id),
+        "snapshots": _scan_snapshots(runner.workspace_root, session_id),
         "runner": {
             "workspace_root": runner.workspace_root,
             "max_concurrency": runner.max_concurrency,
