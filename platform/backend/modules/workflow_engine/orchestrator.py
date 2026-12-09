@@ -1537,7 +1537,12 @@ class WorkflowOrchestrator:
                 logger.warning("Failed to update in-memory session status: %s", e)
 
             db_payload: Dict[str, Any] = {"status": status}
-            if status == SessionState.COMPLETED.value and file_list:
+            # Persist generated code whenever we HAVE it, independent of the
+            # terminal-vs-pause status.  A session that pauses at HUMAN_REVIEW
+            # straight after CODING used to leave db_payload["code"] unset, so
+            # GET /api/workflow/<sid>/code answered [] and the Monaco workspace
+            # had nothing to display until (if ever) the run reached COMPLETED.
+            if file_list:
                 db_payload["code"] = file_list
             if error_msg:
                 db_payload["error"] = error_msg

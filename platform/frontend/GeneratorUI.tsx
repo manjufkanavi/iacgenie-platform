@@ -1,4 +1,4 @@
-import React, { useState, useCallback, useEffect } from 'react';
+import React, { useState, useCallback, useEffect, useRef } from 'react';
 import { CloudProvider, GeneratedCode, GeneratedFile, LogEntry, GenerationStatus, ValidationStepLog, PipelinePhase, PhaseStatus } from './types';
 import { startGeneration, pollGenerationStatus, downloadProject, submitClarifyAnswer } from './services/geminiService';
 import Button from './ui/Button';
@@ -21,6 +21,70 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { workflowService } from './services/workflowService';
 
 
+
+// ---------------------------------------------------------------------------
+// REST fallback for generated code
+//
+// The WS `session_complete` frame is the PRIMARY carrier of generated files,
+// but frames get lost (subscription race, proxy coalescing, reconnect). The
+// worker persists the same list to the job row, so GET /api/workflow/<sid>/code
+// is the safety net that keeps Monaco from starving on a missed frame.
+// ---------------------------------------------------------------------------
+
+/** Dig the file array out of whichever REST envelope we were handed. */
+const pickFileList = (payload: unknown): unknown[] => {
+  if (Array.isArray(payload)) return payload;
+  if (!payload || typeof payload !== 'object') return [];
+  const obj = payload as Record<string, unknown>;
+  for (const key of ['files', 'code']) {
+    if (Array.isArray(obj[key])) return obj[key] as unknown[];
+  }
+  if (obj.data) return pickFileList(obj.data);
+  return [];
+};
+
+/** Coerce raw entries into the WS `session_complete` shape ({name,content,language}). */
+const toGeneratedFiles = (entries: unknown[]): GeneratedCode =>
+  entries
+    .filter((entry): entry is Record<string, unknown> => !!entry && typeof entry === 'object')
+    .map((entry) => {
+      const name = String(entry.name ?? entry.filename ?? '');
+      const language =
+        (typeof entry.language === 'string' && entry.language) ||
+        (name.toLowerCase().endsWith('.md') ? 'markdown' : 'hcl');
+      return {
+        ...(entry as Partial<GeneratedFile>),
+        name,
+        content: typeof entry.content === 'string' ? entry.content : String(entry.content ?? ''),
+        language,
+      } as GeneratedFile;
+    })
+    .filter((file) => Boolean(file.name));
+
+/** Fetch + normalise the persisted file list for one session/job id. */
+const fetchPersistedCode = async (sessionId: string): Promise<GeneratedCode> => {
+  // Preferred: the typed service (central auth / token-refresh / error envelope).
+  try {
+    const response = (await workflowService.getSessionCode(sessionId)) as unknown;
+    const files = toGeneratedFiles(pickFileList((response as any)?.data ?? response));
+    if (files.length > 0) return files;
+  } catch (err) {
+    console.warn('[GeneratorUI] workflowService.getSessionCode failed; retrying via fetch:', err);
+  }
+  // Safety net: same-origin fetch with the bearer token, like the other ad-hoc
+  // REST calls in this component (covers apiClient envelope/token mismatches).
+  try {
+    const token = localStorage.getItem('iacgenie_token');
+    const res = await fetch(`/api/workflow/${sessionId}/code`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) return [];
+    return toGeneratedFiles(pickFileList(await res.json()));
+  } catch (err) {
+    console.warn('[GeneratorUI] REST code fallback failed:', err);
+    return [];
+  }
+};
 
 const GeneratorUI: React.FC = () => {
   const { generatorConfig, setGeneratorConfig, modelConfigs, lastGenerationMetadata } = useAppStore();
@@ -89,7 +153,7 @@ const GeneratorUI: React.FC = () => {
   const [phaseStartTimes, setPhaseStartTimes] = useState<Record<string, number>>({});
 
   // Interrupt modal state
-  const [interruptModalOpen, setInterruptModalOpen] = useState(false);
+  const [_interruptModalOpen, setInterruptModalOpen] = useState(false);
   const [loadingApproval, setLoadingApproval] = useState(false);
 
   // Clarification UI state
@@ -184,6 +248,55 @@ const GeneratorUI: React.FC = () => {
       setInterruptModalOpen(true);
     }
   }, [wsStatus, wsRawStatus, validationLogs, wsClarifyQuestions]);
+
+  // F1 — REST fallback for generated code.
+  // Fires once when a job id appears and again whenever the raw WS status
+  // enters HUMAN_REVIEW / COMPLETED (the two moments the worker has already
+  // persisted the file list). Never clobbers files the WS did deliver.
+  const codeFallbackRef = useRef({
+    opened: new Set<string>(),
+    transitions: new Set<string>(),
+    inflight: new Set<string>(),
+  });
+  const activeJobIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    activeJobIdRef.current = jobId;
+  }, [jobId]);
+
+  useEffect(() => {
+    if (!jobId) return;
+    // Nothing to recover when the socket already handed us the file list.
+    const wsDelivered =
+      Array.isArray(wsGeneratedCode) && (wsGeneratedCode as GeneratedCode).length > 0;
+    if (wsDelivered) return;
+    if (generatedCode && generatedCode.length > 0) return;
+
+    const trackers = codeFallbackRef.current;
+    const openingOnce = !trackers.opened.has(jobId);
+    const transitionKey = `${jobId}:${wsRawStatus}`;
+    const statusFlip =
+      (wsRawStatus === 'HUMAN_REVIEW' || wsRawStatus === 'COMPLETED') &&
+      !trackers.transitions.has(transitionKey);
+    if (!openingOnce && !statusFlip) return;
+
+    if (openingOnce) trackers.opened.add(jobId);
+    if (statusFlip) trackers.transitions.add(transitionKey);
+    if (trackers.inflight.has(jobId)) return; // one pull per job at a time
+
+    trackers.inflight.add(jobId);
+    void (async () => {
+      try {
+        const files = await fetchPersistedCode(jobId);
+        // Drop the result if the job moved on, or if the WS beat us to it.
+        if (files.length === 0 || activeJobIdRef.current !== jobId) return;
+        setGeneratedCode((prev) => (prev && prev.length > 0 ? prev : files));
+        setSelectedFile((prev) => prev ?? files[0] ?? null);
+      } finally {
+        trackers.inflight.delete(jobId);
+      }
+    })();
+  }, [jobId, wsRawStatus, generatedCode, wsGeneratedCode]);
 
   // Log WebSocket connection state transitions
   useEffect(() => {
@@ -874,7 +987,11 @@ const GeneratorUI: React.FC = () => {
           )}
 
           {/* Human Review UI */}
-          {wsRawStatus === 'HUMAN_REVIEW' && clarifyQuestions.length === 0 && interruptModalOpen && (
+          {/* F2: gated purely on the OBSERVED status. `interruptModalOpen` is
+              driven by an effect that watches the same status flip, so it is
+              redundant here and fatal when the frame precedes the subscription
+              or gets coalesced away — the review gate then never appeared. */}
+          {wsRawStatus === 'HUMAN_REVIEW' && clarifyQuestions.length === 0 && (
             <InlineReviewPanel
               key="review"
               onApprove={handleApproveResumption}

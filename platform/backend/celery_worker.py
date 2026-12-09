@@ -29,6 +29,34 @@ redis_url = os.getenv("REDIS_URL", "redis://localhost:6379/0")
 celery_app = Celery("iacgenie", broker=redis_url, backend=redis_url)
 
 
+# Effective minimum output budget for the inline CODER call. Configured
+# values below this are raised (never lowered) so a stale model-config row
+# cannot silently truncate multi-file generations.
+CODER_MAX_TOKENS_FLOOR = 16384
+_CODER_DEFAULT_MAX_TOKENS = 4000
+
+
+def _coder_max_tokens(model_config: Optional[Dict[str, Any]]) -> int:
+    """Effective coder max_tokens = max(configured-or-default, floor)."""
+    cfg = model_config or {}
+    try:
+        configured = int(cfg.get("max_tokens") or _CODER_DEFAULT_MAX_TOKENS)
+    except (TypeError, ValueError):
+        configured = _CODER_DEFAULT_MAX_TOKENS
+    return max(configured, CODER_MAX_TOKENS_FLOOR)
+
+
+def _coder_finish_reason(completion: Dict[str, Any]) -> str:
+    """Read ``choices[0].finish_reason`` from an OpenAI-shaped completion."""
+    try:
+        choices = completion.get("choices") or []
+        if not choices:
+            return ""
+        return str(choices[0].get("finish_reason", "") or "")
+    except (AttributeError, IndexError, TypeError):
+        return ""
+
+
 def _make_direct_executor():
     """AgentExecutor stand-in for dev stacks without a queue consumer.
 
@@ -107,7 +135,11 @@ def _make_direct_executor():
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt},
             ],
-            "max_tokens": int(mcfg.get("max_tokens") or 4000),
+            # Multi-file generations (providers + variables + outputs) blow past
+            # the legacy 4k ceiling: locals.tf/variables.tf were observed cut
+            # mid-write live. Floor the coder budget at CODER_MAX_TOKENS_FLOOR
+            # while still honouring a larger configured value.
+            "max_tokens": _coder_max_tokens(mcfg),
             "temperature": float(mcfg.get("temperature", 0.2) or 0.2),
         }
         timeout = float(mcfg.get("timeout") or 300)
@@ -125,9 +157,18 @@ def _make_direct_executor():
                 f"model={payload['model']}): {type(exc).__name__}: {exc}"
             ) from exc
         if data.get("choices"):
-            code = data["choices"][0].get("message", {}).get("content", "") or ""
+            code = (data["choices"][0] or {}).get("message", {}).get("content", "") or ""
         else:
             code = data.get("text", "")
+        # Truncation detector: a non-empty body stopped by the token cap yields
+        # syntactically half-written HCL (unterminated blocks). Warn loudly so
+        # the operator can raise the budget instead of debugging tofu errors.
+        truncated = bool(code.strip()) and _coder_finish_reason(data) == "length"
+        if truncated:
+            logger.warning(
+                "coder output truncated (finish_reason=length) for session %s",
+                session_id,
+            )
         if not code.strip():
             finish = ""
             try:
@@ -151,10 +192,16 @@ def _make_direct_executor():
             with open(fp, "w") as fh:
                 fh.write(finfo["content"])
         logger.info("Direct coder execution produced %d files", len(files))
+        result: Dict[str, Any] = {"files": files}
+        if truncated:
+            # Additive flag only; downstream readers use .get() so nothing
+            # breaks. Full DB-metadata plumbing lives in the orchestrator's
+            # finalize path and is deliberately left untouched here.
+            result["truncated"] = True
         return {
             "task_id": f"direct-{session_id}",
             "status": "completed",
-            "result": {"files": files},
+            "result": result,
         }
 
     ex.run_agent_task = _direct_run_agent_task

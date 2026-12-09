@@ -1,6 +1,7 @@
 """Process pool for agent execution."""
 
 import asyncio
+import re
 
 import json
 
@@ -514,10 +515,39 @@ def _sanitize_hcl_content(filename: str, content: str) -> str:
     return content
 
 
+# Transport-level framing some models/providers wrap the FILE: blocks in.
+# These lines are protocol noise, never Terraform.
+_TRANSPORT_SENTINEL_LINES = frozenset({"BEGIN_FILE", "END_FILE"})
+
+# Lone markdown fence lines (``` or ```hcl) used to delimit file bodies.
+_LONE_FENCE_LINE = re.compile(r"^`{3,}[A-Za-z0-9_+-]*$")
+
+
+def _strip_transport_sentinels(lines: List[str]) -> List[str]:
+    """Remove LLM transport sentinels before the FILE: parser sees them.
+
+    Observed live: a provider echoed BEGIN_FILE / END_FILE around each file
+    block, so the closing marker leaked verbatim into the written .tf
+    ('END_FILE' at dynamodb.tf:44) and 'tofu fmt' rejected the document with
+    'Argument or block definition required'.  Dropping the marker lines (plus
+    the lone fences that surround them) leaves the HCL body byte-identical.
+    """
+    kept: List[str] = []
+    for line in lines:
+        stripped = line.strip()
+        if stripped in _TRANSPORT_SENTINEL_LINES:
+            continue
+        if _LONE_FENCE_LINE.match(stripped):
+            continue
+        kept.append(line)
+    return kept
+
+
 def _parse_generated_code(code: str) -> list:
     """Parse generated code into files."""
     files = []
-    lines = code.split("\n")
+    # Sentinels/fences stripped FIRST so they can never reach a written file.
+    lines = _strip_transport_sentinels(code.split("\n"))
     current_file = {"name": "generated_file.tf", "content": ""}
     in_code_block = False
 
