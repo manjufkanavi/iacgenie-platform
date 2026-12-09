@@ -14,6 +14,10 @@ feed the approval flow, so anonymity buys nothing here):
   ephemeral Floci sandbox, smoke-verify every resource with real probes, then
   tear the sandbox down automatically. Optionally attaches the verdict to a
   remediation proposal (``proposal_id``).
+* ``POST /api/gates/critique`` — the DUAL-MODEL critique (F7.7): the same local
+  endpoint as the drafting agent, under an adversarial reviewer persona, asked
+  "what could go wrong?". Judgement by proposal id (loaded from the store) or
+  by inline payload; attached to ``gate_results`` best-effort.
 * ``GET /api/gates/policies/status`` — the SEPARATE policies-repo contract:
   resolved path, bundle version, git HEAD, available bundles, and whether the
   service can (spoiler: it should not be able to) write there.
@@ -42,10 +46,15 @@ from pydantic import BaseModel, Field
 
 from middleware.auth_middleware import verify_access_token
 from services.gates import (
+    CritiqueInputError,
     GateInputError,
     attach_gate_report,
+    load_proposal_payload,
+    normalize_inline_proposal,
     policies_dir,
     policies_status,
+    proposal_has_draft_content,
+    run_critique,
     run_g3,
     run_g4,
     run_gates,
@@ -128,6 +137,28 @@ class GateG4Request(BaseModel):
             "ATTACHED to the proposal (gate_results, best effort — failure never "
             "changes the gate verdict, it is disclosed in the response)"
         ),
+    )
+
+
+class GateCritiqueRequest(BaseModel):
+    """Body of ``POST /api/gates/critique`` (the dual-model critique, F7.7).
+
+    Supply EXACTLY ONE source for the proposal under review:
+
+    * ``proposal_id`` — the persisted draft is loaded from the store (404 when
+      absent, 422 when it carries no drafted content yet); or
+    * ``proposal`` — an inline drafted-proposal payload (title/summary/
+      reasoning/expected_outcome/unified_diff/diff_files/blast_radius), for
+      ad-hoc judgements that never touched the proposals table.
+    """
+
+    proposal_id: Optional[str] = Field(
+        default=None,
+        description="Persisted proposal to critique; its verdict is attached to gate_results (best effort)",
+    )
+    proposal: Optional[Dict[str, Any]] = Field(
+        default=None,
+        description="Inline drafted-proposal payload (mutually exclusive with proposal_id)",
     )
 
 
@@ -357,6 +388,81 @@ async def run_sandbox_gate(
         "proposal_id": (request.proposal_id or "").strip() or None,
     }
     return payload
+
+
+@router.post("/critique")
+async def run_dual_model_critique(
+    request: GateCritiqueRequest,
+    user: Dict[str, Any] = Depends(verify_access_token),
+) -> Dict[str, Any]:
+    """Adversarial second pass over a drafted proposal (F7.7).
+
+    The SAME local endpoint as the drafting agent answers under a critic
+    persona — "what could go wrong?" — and the judgement is folded into the
+    house verdict ladder (worst of declared risk level and recommendation).
+    Model-side faults never raise: they come back as an honest ERROR verdict
+    (inconclusive, fail-closed), because a critique that cannot run must not
+    masquerade as a clean bill of health.
+
+    Source rules: exactly ONE of ``proposal_id`` / ``proposal``. With
+    ``proposal_id`` the persisted draft is loaded (404 when missing, 422 when
+    it has no drafted content) and the verdict is ATTACHED to the proposal
+    (``gate_results``, best effort — attachment problems are disclosed in
+    ``attachment`` and never alter the verdict).
+    """
+    proposal_id = str(request.proposal_id or "").strip() or None
+    inline = request.proposal
+    if proposal_id and inline is not None:
+        raise HTTPException(
+            status_code=422,
+            detail="supply EITHER 'proposal_id' OR an inline 'proposal', not both — the critic must judge one known artefact",
+        )
+    if not proposal_id and inline is None:
+        raise HTTPException(
+            status_code=422,
+            detail="'proposal_id' or an inline 'proposal' is required — there is nothing to critique",
+            # Structured code, not prose to regex: every consumer of this API
+            # parses codes (house rule from routers.remediation).
+        )
+
+    if proposal_id:
+        payload = await load_proposal_payload(proposal_id)
+        if payload is None:
+            raise HTTPException(status_code=404, detail=f"No remediation proposal with id '{proposal_id}'.")
+        if not proposal_has_draft_content(payload):
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"Proposal '{proposal_id}' carries no drafted content yet — "
+                    "drafting (F7.3) must succeed before a critique means anything."
+                ),
+            )
+    else:
+        payload = normalize_inline_proposal(inline or {})
+        if not proposal_has_draft_content(payload):
+            raise HTTPException(
+                status_code=422,
+                detail="inline proposal carries no drafted content (need title/summary/reasoning and/or a diff)",
+            )
+
+    try:
+        # proposal_id travels INSIDE the payload (loader/inline normaliser put
+        # it there); run_critique itself stays DB-free.
+        report = await run_critique(payload)
+    except CritiqueInputError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception:  # noqa: BLE001 - never leak a traceback into the proposal flow
+        logger.exception("dual-model critique failed for proposal %s", proposal_id or "<inline>")
+        raise HTTPException(status_code=500, detail="critique execution failed; see controller logs") from None
+
+    out = serialise_reports([report])
+    out["attachment"] = await attach_gate_report(report, proposal_id=proposal_id)
+    out["requested"] = {
+        "proposal_id": proposal_id,
+        "inline_proposal_supplied": inline is not None,
+        "source": "persisted" if proposal_id else "inline",
+    }
+    return out
 
 
 @router.get("/policies/status")

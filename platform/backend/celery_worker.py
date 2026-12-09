@@ -2193,12 +2193,18 @@ async def _remediation_draft(adapter: Any, proposal_id: str, row: Dict[str, Any]
         available,
         len(manifest),
     )
+    # F7.7: the drafted proposal immediately earns its adversarial second
+    # pass. Best effort BY DEFINITION - a broker hiccup here must not spoil a
+    # successfully drafted proposal; the descriptor says whether the critique
+    # was queued, and POST /api/gates/critique remains the manual retry path.
+    critique_queued = _queue_remediation_critique(proposal_id)
     return {
         "proposal_id": proposal_id,
         "status": "drafted",
         "files": len(proposal.get("diff_files") or []),
         "context_sections_available": available,
         "context_sections_total": len(manifest),
+        "critique_queued": critique_queued,
     }
 
 
@@ -2237,6 +2243,85 @@ def remediation_draft(proposal_id: str) -> Dict[str, Any]:
         return asyncio.run(_remediation_draft(adapter, pid, row))
     except Exception as exc:  # noqa: BLE001 - one bad proposal must not kill the beat
         logger.warning("remediation draft task crashed for %s: %s", pid, exc)
+        return {"proposal_id": pid, "status": "failed", "error": str(exc)}
+
+
+def _queue_remediation_critique(proposal_id: str) -> bool:
+    """Best-effort enqueue of the F7.7 critique pass; True iff it was queued.
+
+    Called from inside the worker right after a successful draft. A broker
+    fault here is logged and REPORTED (the draft result carries
+    ``critique_queued``), never raised: the proposal is already durably
+    drafted and must not be spoiled by the insurance policy that follows it.
+    """
+    try:
+        remediation_critique.delay(proposal_id)
+        return True
+    except Exception as exc:  # noqa: BLE001 - see docstring
+        logger.warning("critique pass not queued for proposal %s: %s", proposal_id, exc)
+        return False
+
+
+@celery_app.task(name="celery_worker.remediation_critique")
+def remediation_critique(proposal_id: str) -> Dict[str, Any]:
+    """Dual-model critique (F7.7) of ONE drafted proposal, logged with it.
+
+    Loads the persisted draft, runs the adversarial critic over it (SAME local
+    endpoint as the drafter, critic persona) and ATTACHES the resulting
+    ``gate='critique'`` verdict to ``gate_results`` (best effort; the
+    attachment descriptor discloses what happened). Containment style copied
+    from :func:`remediation_draft`: this body never raises - a missing row, an
+    absent database, a dead model endpoint and a schema-refusing model all
+    come back as summaries, because one bad critique must never redden the
+    beat and the verdict itself is fail-closed (ERROR, never a fake PASS).
+    """
+    pid = str(proposal_id or "").strip()
+    if not pid:
+        logger.warning("remediation critique skipped: no proposal_id")
+        return {"proposal_id": "", "status": "skipped", "error": "missing proposal_id"}
+
+    # Lazy imports throughout: importing celery_worker must never require a
+    # database, a broker or an LLM client.
+    try:
+        from services.gates import critique as critique_service
+
+        adapter = _get_optional_adapter()
+        if adapter is None:
+            return {"proposal_id": pid, "status": "skipped", "error": "no database adapter"}
+
+        row = asyncio.run(_remediation_load(adapter, pid))
+        if row is None:
+            logger.info("remediation critique skipped: proposal %s not found", pid)
+            return {"proposal_id": pid, "status": "skipped", "error": "proposal row not found"}
+
+        payload = critique_service.proposal_payload_from_columns(row)
+        if not critique_service.proposal_has_draft_content(payload):
+            # Nothing drafted to judge (row still wears its NULL columns):
+            # skipping is honest; manufacturing a verdict about NOTHING is not.
+            return {"proposal_id": pid, "status": "skipped", "error": "proposal has no drafted content yet"}
+
+        result = asyncio.run(
+            critique_service.run_critique_with_attachment(payload, proposal_id=pid, adapter=adapter)
+        )
+        report = result.get("report") or {}
+        crit = ((report.get("meta") or {}).get("critique")) or {}
+        logger.info(
+            "remediation critique for %s: verdict=%s risk=%s recommendation=%s",
+            pid,
+            report.get("verdict"),
+            crit.get("risk_level") or "?",
+            crit.get("recommendation") or "?",
+        )
+        return {
+            "proposal_id": pid,
+            "status": "critiqued",
+            "verdict": report.get("verdict"),
+            "risk_level": crit.get("risk_level"),
+            "recommendation": crit.get("recommendation"),
+            "attachment": result.get("attachment"),
+        }
+    except Exception as exc:  # noqa: BLE001 - one bad critique must not kill the beat
+        logger.warning("remediation critique task crashed for %s: %s", pid, exc)
         return {"proposal_id": pid, "status": "failed", "error": str(exc)}
 
 
