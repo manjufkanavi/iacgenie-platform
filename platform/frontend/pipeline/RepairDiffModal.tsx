@@ -8,6 +8,12 @@
  *
  * The already-shipped {@link DiffPanel} renders the summary counts — this modal
  * is its first consumer.
+ *
+ * VARIANT: `decisionMode` retargets the same shell at a remediation-proposal
+ * decision (F7.11) — the header reads "Remediation proposal", the primary
+ * action becomes "Approve", and the repair-cycle Retry/Revert controls drop out
+ * because a proposal has neither. Everything else (Esc-close, diff pane, file
+ * picker) is identical, so there is ONE diff-review overlay in the app.
  */
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Check, Play, RefreshCw, RotateCcw, X } from 'lucide-react';
@@ -49,11 +55,19 @@ export interface RepairDiffModalProps {
   diffs: RepairFileDiff[] | null;
   history: RepairHistoryRow[];
   busy?: 'revert' | 'retry' | null;
+  /**
+   * Proposal-decision flavour (F7.11): proposal title, "Approve" as the single
+   * affirmative action, and no Retry/Revert (a proposal is not a repair run).
+   * Omitted ⇒ classic repair-review behaviour, byte-for-byte as before.
+   */
+  decisionMode?: boolean;
   onClose: () => void;
   onAccept: () => void;
-  onRevert: () => void;
-  onRetry: () => void;
-  onRefresh: () => void;
+  /** Optional so decision-mode callers (proposals) need not invent a no-op. */
+  onRevert?: () => void;
+  onRetry?: () => void;
+  /** Optional for the same reason: a caller with nothing to re-probe omits it. */
+  onRefresh?: () => void;
 }
 
 const LANGUAGE_OF_PATH = (path: string): string =>
@@ -80,6 +94,7 @@ const RepairDiffModal: React.FC<RepairDiffModalProps> = ({
   diffs,
   history,
   busy = null,
+  decisionMode = false,
   onClose,
   onAccept,
   onRevert,
@@ -128,7 +143,7 @@ const RepairDiffModal: React.FC<RepairDiffModalProps> = ({
       <div
         role="dialog"
         aria-modal="true"
-        aria-label="Repair diff"
+        aria-label={decisionMode ? 'Remediation proposal' : 'Repair diff'}
         onClick={(event) => event.stopPropagation()}
         className="w-full max-w-6xl max-h-[92vh] overflow-y-auto rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl flex flex-col"
       >
@@ -136,7 +151,11 @@ const RepairDiffModal: React.FC<RepairDiffModalProps> = ({
         <div className="flex items-start justify-between gap-4 px-5 py-3 border-b border-slate-200 dark:border-slate-700">
           <div className="min-w-0">
             <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
-              AI repair{meta && meta.stage ? ` — ${meta.stage}` : ''}
+              {decisionMode ? (
+                'Remediation proposal'
+              ) : (
+                <>AI repair{meta && meta.stage ? ` — ${meta.stage}` : ''}</>
+              )}
             </h2>
             <p className="mt-0.5 text-[11px] font-mono text-slate-500 dark:text-slate-400 truncate">
               {meta ? (
@@ -280,39 +299,46 @@ const RepairDiffModal: React.FC<RepairDiffModalProps> = ({
 
         {/* Footer */}
         <div className="flex flex-wrap items-center justify-end gap-2 px-5 py-3 border-t border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/60">
-          <button
-            type="button"
-            onClick={onRefresh}
-            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
-          >
-            <RefreshCw size={12} />
-            Refresh
-          </button>
-          <button
-            type="button"
-            onClick={onRetry}
-            disabled={busy === 'retry'}
-            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md bg-blue-600 text-white hover:bg-blue-500 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-          >
-            <Play size={12} />
-            {busy === 'retry' ? 'Retrying…' : 'Retry'}
-          </button>
-          <button
-            type="button"
-            onClick={onRevert}
-            disabled={busy === 'revert'}
-            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md bg-red-600 text-white hover:bg-red-500 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-          >
-            <RotateCcw size={12} />
-            {busy === 'revert' ? 'Reverting…' : 'Revert'}
-          </button>
+          {/* Only offer a control somebody wired up: an inert Refresh lies. */}
+          {onRefresh && (
+            <button
+              type="button"
+              onClick={onRefresh}
+              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+            >
+              <RefreshCw size={12} />
+              Refresh
+            </button>
+          )}
+          {!decisionMode && (
+            <>
+              <button
+                type="button"
+                onClick={() => onRetry?.()}
+                disabled={busy === 'retry' || !onRetry}
+                className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md bg-blue-600 text-white hover:bg-blue-500 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+              >
+                <Play size={12} />
+                {busy === 'retry' ? 'Retrying…' : 'Retry'}
+              </button>
+              <button
+                type="button"
+                onClick={() => onRevert?.()}
+                disabled={busy === 'revert' || !onRevert}
+                className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md bg-red-600 text-white hover:bg-red-500 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+              >
+                <RotateCcw size={12} />
+                {busy === 'revert' ? 'Reverting…' : 'Revert'}
+              </button>
+            </>
+          )}
           <button
             type="button"
             onClick={onAccept}
             className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md bg-emerald-600 text-white hover:bg-emerald-500 transition-colors"
           >
             <Check size={12} />
-            Accept
+            {decisionMode ? 'Approve' : 'Accept'}
           </button>
         </div>
       </div>
