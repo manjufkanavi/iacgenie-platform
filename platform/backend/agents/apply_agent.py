@@ -110,6 +110,11 @@ class ApplyAgent(BaseAgent):
                     }
             # Apply succeeded
             self.log_message("Apply completed successfully")
+            # EVOLUTION-PLAN F2.3: this agent finalizes applies OUTSIDE
+            # routers/tofu.py (the pipeline engine drives it directly), so the
+            # post-apply state snapshot is hooked here too - identical
+            # best-effort discipline, no refactoring of either path.
+            await self._capture_state_version()
             # Update state
             self.state.completed_at = __import__("datetime").datetime.utcnow()  # type: ignore[union-attr]
             # EVOLUTION-PLAN F1.3: a project that elected a configuration manager
@@ -140,6 +145,30 @@ class ApplyAgent(BaseAgent):
                 "error_class": error_result["error_class"],
                 "next_phase": PipelinePhase.ESCALATE,
             }
+
+    async def _capture_state_version(self) -> None:
+        """Best-effort F2.3 snapshot of the post-apply remote state. NEVER fatal.
+
+        Mirrors ``routers.tofu._capture_state_version``: the ledger write is
+        insurance, not a precondition of a successful apply, so every fault -
+        remote state disabled, no project on the state, unreachable MinIO - is
+        logged and ignored. Automated applies carry no ``actor_uid``: the ledger
+        column stays NULL for machine-triggered snapshots by design.
+        """
+        try:
+            from services import state_versions
+
+            project_id = getattr(self.state, "project_id", None)
+            session_id = getattr(self.state, "session_id", "")
+            if not project_id or not session_id:
+                return
+            await state_versions.state_versions_service.capture_snapshot(
+                project_id=str(project_id),
+                session_id=str(session_id),
+                triggered_by=state_versions.TRIGGER_APPLY,
+            )
+        except Exception as e:  # noqa: BLE001 - a snapshot must never fail an apply
+            logger.warning("state snapshot capture failed (non-fatal): %s", e)
 
     def _is_plan_approved(self) -> bool:
         """Check if the plan has been approved."""

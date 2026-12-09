@@ -32,6 +32,7 @@ from sqlalchemy import (
     MetaData,
     Table,
     Column,
+    BigInteger,
     Integer,
     String,
     DateTime,
@@ -198,6 +199,42 @@ class PostgreSQLAdapter:
                 default=datetime.utcnow,
                 onupdate=datetime.utcnow,
             ),
+        )
+        # Per-project OpenTofu state version ledger (migration 028,
+        # EVOLUTION-PLAN F2.3): one APPENDED row per captured snapshot, binding
+        # a durable copy of the state bytes to a per-project sequence number,
+        # its SHA-256 and the trigger/actor that caused it. Queryable index over
+        # the MinIO versioning F2.1 switched on; retention (30d daily + 12
+        # monthly anchors) prunes rows and objects together. Mirrored here
+        # rather than queried through raw SQL alone so the adapter owns the
+        # schema shape like every other core table; PostgresAdapter only -
+        # SupabaseAdapter parity is not required, matching the F2.1/F2.2
+        # precedent.
+        self.state_versions_table = Table(
+            "state_versions",
+            self.metadata,
+            Column("id", String, primary_key=True),
+            Column("project_id", String, nullable=False),
+            # Originating sandbox, nullable: manual snapshots and restores are
+            # not tied to any one session.
+            Column("session_id", String),
+            # Dense, monotonic per project (UNIQUE (project_id, version_seq)).
+            Column("version_seq", Integer, nullable=False),
+            Column("bucket", String, nullable=False, default="state"),
+            Column("object_key", String, nullable=False),
+            # Hex digest of the snapshot bytes - the only proof a restore put
+            # the intended state back.
+            Column("sha256", String(length=64), nullable=False),
+            Column("size_bytes", BigInteger, nullable=False),
+            # 'apply' | 'manual' | 'pre_restore' (pinned by a CHECK constraint).
+            Column("triggered_by", String, nullable=False),
+            # NULL for automated applies.
+            Column("actor_uid", String),
+            # Promoted monthly anchor: kept indefinitely.
+            Column("is_archive", Boolean, nullable=False, default=False),
+            # Pruning horizon; NULL means "archive, never expires".
+            Column("retained_until", DateTime),
+            Column("created_at", DateTime, default=datetime.utcnow),
         )
         # AI Generations table
         self.generations_table = Table(

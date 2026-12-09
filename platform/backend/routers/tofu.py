@@ -402,6 +402,46 @@ def _capture_snapshot(workspace_root: str, session_id: str, stage: str, attempt:
         return None
 
 
+async def _capture_state_version(session_id: str, user: dict) -> Optional[Dict[str, Any]]:
+    """Snapshot the POST-APPLY remote state into the F2.3 ledger (best effort).
+
+    Adjacent to - and deliberately modeled on - :func:`_capture_snapshot` above:
+    that one freezes the sandbox HCL BEFORE a stage so a repair loop can revert
+    it, this one freezes the AUTHORITATIVE STATE in MinIO AFTER a successful
+    apply so an operator can browse, roll back or export it later. Both share the
+    same contract: a failure is LOGGED and SWALLOWED, because losing a snapshot
+    must never cost somebody their apply.
+
+    The project id comes from the sandbox ownership meta (``.iacgenie-tofu.json``,
+    written by ``services.session_meta``); a session without it has no project to
+    attribute state to, and inventing one would poison the ledger. Projects on
+    LOCAL state (no ``project_state_backends`` row, F2.1 disabled) are answered
+    with ``None`` by the service - there is no remote object to copy.
+    """
+    try:
+        from services import state_backend
+        from services import state_versions
+
+        project_id: Optional[str] = None
+        try:
+            workspace = Path(get_runner().workspace_root) / session_id
+            project_id = state_backend._read_session_meta(workspace).get("project_id")
+        except Exception as e:  # noqa: BLE001 - an unreadable meta just means no project
+            logger.debug("state snapshot: cannot resolve project for %s: %s", session_id, e)
+        if not project_id:
+            return None
+        actor = str((user or {}).get("uid") or (user or {}).get("sub") or "")
+        return await state_versions.state_versions_service.capture_snapshot(
+            project_id=str(project_id),
+            session_id=session_id,
+            triggered_by=state_versions.TRIGGER_APPLY,
+            actor_uid=actor or None,
+        )
+    except Exception as e:  # noqa: BLE001 - snapshots never break a run
+        logger.warning("state snapshot capture failed (non-fatal): %s", e)
+        return None
+
+
 def _read_manifest(snapshot_dir: Path) -> Optional[Dict[str, Any]]:
     """Parse ``manifest.json`` inside a snapshot dir; None when unusable."""
     try:
@@ -1633,6 +1673,13 @@ async def run_tofu_stage(
         # lifecycle bookkeeping below stays best-effort as before).
         _record_sim_apply_metric("success" if body.get("ok") else "failure")
     await asyncio.to_thread(_persist_run_finish, run_id, body)
+    if stage == "apply" and body.get("ok"):
+        # EVOLUTION-PLAN F2.3: the state that just became authoritative is worth
+        # keeping. Captured AFTER the run (a pre-run snapshot would describe the
+        # world the apply was ABOUT to change) and only on success - a failed
+        # apply leaves the previous state untouched, so re-snapshotting it would
+        # fill the ledger with duplicates of the same bytes.
+        await _capture_state_version(session_id, user)
     if stage == "apply" and body.get("ok") and sim_extra:
         try:
             lifecycle = await sim_lifecycle.record_apply_lifecycle(

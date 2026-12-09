@@ -1,4 +1,8 @@
-from fastapi import APIRouter, HTTPException, Depends, Path, Body
+import asyncio
+
+from fastapi import APIRouter, HTTPException, Depends, Path, Body, Query
+
+from fastapi.responses import StreamingResponse
 
 from typing import Dict, Any, List, Optional
 
@@ -19,6 +23,12 @@ from services import state_backend
 # import discipline (and the same reason): tests swap the singleton, never the
 # module, and the module stays stdlib-only at import time.
 from services import state_encryption
+
+# F2.3: state version ledger (capture / retention / restore / locks / DR export).
+# Identical module-import discipline: the router talks to the SINGLETON through
+# the module, so tests swap ``state_versions.state_versions_service`` and never
+# the module itself.
+from services import state_versions
 
 # F2.1: the same project-level RBAC helper routers/code.py uses for mutations -
 # flipping a project's state backend is a mutation with operational blast radius.
@@ -78,6 +88,34 @@ class BackendSettingRequest(BaseModel):
     )
     key_prefix: Optional[str] = Field(
         default=None, description="Object-prefix namespace inside the bucket"
+    )
+
+
+class SnapshotRequest(BaseModel):
+    session_id: Optional[str] = Field(
+        default=None,
+        description=(
+            "Sandbox whose state should be snapshotted; omit to let the service "
+            "pick the newest live state object of the project"
+        ),
+    )
+
+
+class RestoreConfirmRequest(BaseModel):
+    confirm_project_name: str = Field(
+        ...,
+        min_length=1,
+        max_length=255,
+        description="Exact project name, typed by the operator (server-checked)",
+    )
+
+
+class ForceUnlockRequest(BaseModel):
+    reason: str = Field(
+        ...,
+        min_length=10,
+        max_length=1000,
+        description="Why a wedged lock is being broken (mandatory, audited)",
     )
 
 
@@ -621,6 +659,381 @@ async def rotate_project_encryption(
             status_code=500,
             detail={"error": str(e), "error_class": "state_encryption_rotation_failed"},
         )
+
+
+# -----------------------------------------------------------------------
+# F2.3 - state versions: ledger, snapshots, restore, locks, DR bundles
+# -----------------------------------------------------------------------
+# Declaration order once more: every route below is TWO segments deep
+# (``/{project_id}/...``), so it cannot collide with the single-segment
+# ``GET /{session_id}`` catch-all further down - but placing the whole block
+# ABOVE it keeps that guarantee obvious rather than incidental.
+
+#: Error classes this block answers with. Kept as literals next to their
+#: raisers so a typo cannot silently turn a 400 into a 500.
+_VERSION_ERROR_CLASSES = {
+    state_versions.ERROR_CONFIRMATION_MISMATCH: (
+        400,
+        "state_restore_confirmation_mismatch",
+    ),
+    state_versions.ERROR_PROJECT_NOT_FOUND: (404, "state_version_project_not_found"),
+    state_versions.ERROR_VERSION_NOT_FOUND: (404, "state_version_not_found"),
+    state_versions.ERROR_LOCKED: (409, "state_locked_restore_refused"),
+    state_versions.ERROR_BACKUP_FAILED: (500, "state_restore_backup_failed"),
+    state_versions.ERROR_VERIFICATION_FAILED: (
+        500,
+        "state_restore_verification_failed",
+    ),
+    state_versions.ERROR_STORAGE_UNAVAILABLE: (503, "state_storage_unavailable"),
+}
+
+
+def _version_http_exception(exc: BaseException) -> HTTPException:
+    """Translate a service sentinel into this router's structured envelope.
+
+    The service raises framework-free sentinels (``ValueError('state_locked')``
+    and friends) so it stays unit-testable and reusable from Celery; the
+    translation to HTTP lives HERE, where every other status code in the repo is
+    decided. Unknown sentinels fall through to the generic 500 handler.
+    """
+    code = str(getattr(exc, "args", ("",))[0] or "")
+    mapped = _VERSION_ERROR_CLASSES.get(code)
+    if not mapped:
+        raise exc
+    status_code, error_class = mapped
+    return HTTPException(
+        status_code=status_code,
+        detail={"error": str(exc) or code, "error_class": error_class},
+    )
+
+
+@router.get("/{project_id}/versions")
+async def list_state_versions(
+    user: Any = Depends(verify_access_token),
+    project_id: str = Path(..., description="Project ID"),
+    include_expired: bool = Query(
+        default=False, description="Include snapshots past their retention horizon"
+    ),
+    limit: int = Query(default=100, ge=1, le=1000, description="Maximum rows returned"),
+) -> Dict[str, Any]:
+    """
+    List a project's state version ledger, newest first.
+    Each row carries its sequence number, SHA-256, size, trigger, actor and a
+    ``present_in_storage`` flag proving whether the bytes are still retrievable
+    (a pruned snapshot must not look restorable).
+    Read-only, so any authenticated principal may look - the same posture the
+    F2.1/F2.2 GETs take.
+    Returns:
+        {"success": true, "project_id": ..., "versions": [...], "count": n}
+    """
+    try:
+        versions = await state_versions.state_versions_service.list_versions(
+            project_id, include_expired=include_expired, limit=limit
+        )
+        audit_logger.log_event(
+            "state_versions_listed",
+            {
+                "project_id": project_id,
+                "count": len(versions),
+                "include_expired": include_expired,
+                "actor": _backend_user_id(user),
+            },
+        )
+        return {
+            "success": True,
+            "project_id": project_id,
+            "versions": versions,
+            "count": len(versions),
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Failed to list state versions: {str(e)}")
+        raise HTTPException(
+            status_code=500,
+            detail={"error": str(e), "error_class": "state_versions_listing_failed"},
+        )
+
+
+@router.post("/{project_id}/versions/snapshot")
+async def capture_state_version(
+    payload: Optional[SnapshotRequest] = Body(default=None),
+    user: Any = Depends(verify_access_token),
+    project_id: str = Path(..., description="Project ID"),
+) -> Dict[str, Any]:
+    """
+    Take an on-demand snapshot of a project's current remote state.
+    Args:
+        project_id: Project to snapshot
+        payload: {"session_id"?: str} - which sandbox's state; omit to let the
+                 service pick the newest live object
+    Returns:
+        {"success": true, "version": {...ledger row...}}
+
+    MANUAL snapshots are a mutation with operational consequences (storage growth
+    and a rollback candidate), so they ride ``_require_can_edit`` like every
+    other F2.1/F2.2 write. A project WITHOUT a remote state backend has nothing
+    to snapshot - that is answered as a structured 400, never as a fictional 200.
+    """
+    try:
+        await _require_can_edit(project_id, user)
+        row = await state_versions.state_versions_service.capture_snapshot(
+            project_id=project_id,
+            session_id=(payload.session_id if payload else None),
+            triggered_by=state_versions.TRIGGER_MANUAL,
+            actor_uid=_backend_user_id(user),
+        )
+        if not row:
+            raise _backend_http_error(
+                f"No remote state to snapshot for project: {project_id} "
+                "(remote state disabled or not provisioned)",
+                "state_versions_no_backend",
+            )
+        audit_logger.log_event(
+            "state_version_snapshotted",
+            {
+                "project_id": project_id,
+                "version_id": row.get("id"),
+                "version_seq": row.get("version_seq"),
+                "session_id": (payload.session_id if payload else None),
+                "actor": _backend_user_id(user),
+            },
+        )
+        return {"success": True, "version": state_versions.StateVersionsService.public_view(row)}
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Failed to snapshot state version: {str(e)}")
+        raise HTTPException(
+            status_code=500,
+            detail={"error": str(e), "error_class": "state_version_capture_failed"},
+        )
+
+
+@router.post("/{project_id}/versions/{version_id}/restore")
+async def restore_state_version(
+    payload: RestoreConfirmRequest = Body(...),
+    user: Any = Depends(verify_access_token),
+    project_id: str = Path(..., description="Project ID"),
+    version_id: str = Path(..., description="State version ID"),
+) -> Dict[str, Any]:
+    """
+    Roll a project's live state back to one stored version.
+    Args:
+        project_id: Project whose state is replaced
+        version_id: Ledger row to restore
+        payload: {"confirm_project_name": "<exact project name>"}
+    Returns:
+        {"success": true, "restored": true, "restored_version": {...},
+         "backup_version": {...}, "sha256": "..."}
+
+    THE TYPED CONFIRMATION IS SERVER-SIDE AND CASE SENSITIVE: the operator must
+    reproduce the project's exact name, and the SERVICE enforces it. A wizard in
+    a browser can be scripted around; this check cannot, which is why the
+    confirmation lives behind the API rather than in a dialog.
+
+    The rollback is itself reversible - a ``pre_restore`` backup row is captured
+    BEFORE the copy - and refused outright while another apply holds the native
+    lock. Success is only reported after the restored bytes are re-hashed and
+    matched against the ledger's SHA-256.
+    """
+    actor = _backend_user_id(user)
+    try:
+        await _require_can_edit(project_id, user)
+        audit_logger.log_event(
+            "state_version_restore_requested",
+            {
+                "project_id": project_id,
+                "version_id": version_id,
+                "confirmation_supplied": bool(payload.confirm_project_name),
+                "actor": actor,
+            },
+        )
+        result = await state_versions.state_versions_service.restore_version(
+            project_id=project_id,
+            version_id=version_id,
+            confirm_project_name=payload.confirm_project_name,
+            actor_uid=actor,
+        )
+        audit_logger.log_event(
+            "state_version_restore_completed",
+            {
+                "project_id": project_id,
+                "version_id": version_id,
+                "backup_version_id": (result.get("backup_version") or {}).get("id"),
+                "sha256": result.get("sha256"),
+                "actor": actor,
+            },
+        )
+        return {"success": True, **result}
+    except HTTPException:
+        raise
+    except (ValueError, RuntimeError) as e:
+        audit_logger.log_event(
+            "state_version_restore_failed",
+            {
+                "project_id": project_id,
+                "version_id": version_id,
+                "reason": str(getattr(e, "args", ("",))[0] or e),
+                "actor": actor,
+            },
+        )
+        raise _version_http_exception(e)
+    except Exception as e:
+        logger.error(f"Failed to restore state version: {str(e)}")
+        raise HTTPException(
+            status_code=500,
+            detail={"error": str(e), "error_class": "state_version_restore_failed"},
+        )
+
+
+@router.get("/{project_id}/versions/{version_id}/bundle")
+async def export_state_version_bundle(
+    user: Any = Depends(verify_access_token),
+    project_id: str = Path(..., description="Project ID"),
+    version_id: str = Path(..., description="State version ID"),
+) -> StreamingResponse:
+    """
+    Stream one version as a disaster-recovery tar.gz.
+    Contents: manifest.json (provenance + backend coordinates, NO credentials),
+    terraform.tfstate (the version's bytes) and README.txt (restore instructions).
+    Nothing is staged in the bucket and no bundle table exists: the archive is
+    streamed straight to the client, so an abandoned download leaves no debris.
+    Returns:
+        application/gzip stream with a Content-Disposition attachment name.
+    """
+    try:
+        await _require_can_edit(project_id, user)
+        chunks, filename, manifest = await state_versions.state_versions_service.export_bundle(
+            project_id, version_id
+        )
+        audit_logger.log_event(
+            "state_dr_bundle_downloaded",
+            {
+                "project_id": project_id,
+                "version_id": version_id,
+                "version_seq": manifest.get("version_seq"),
+                "sha256": manifest.get("sha256"),
+                "actor": _backend_user_id(user),
+            },
+        )
+        return StreamingResponse(
+            chunks,
+            media_type="application/gzip",
+            headers={
+                "Content-Disposition": f'attachment; filename="{filename}"',
+                "Cache-Control": "no-store",
+            },
+        )
+    except HTTPException:
+        raise
+    except (ValueError, RuntimeError) as e:
+        raise _version_http_exception(e)
+    except Exception as e:
+        logger.error(f"Failed to export state bundle: {str(e)}")
+        raise HTTPException(
+            status_code=500,
+            detail={"error": str(e), "error_class": "state_dr_export_failed"},
+        )
+
+
+@router.get("/{project_id}/locks")
+async def get_state_locks(
+    user: Any = Depends(verify_access_token),
+    project_id: str = Path(..., description="Project ID"),
+) -> Dict[str, Any]:
+    """
+    Report whether this project's state is currently locked, and by whom.
+    OpenTofu's native locking (``use_lockfile = true``) IS an S3 object beside
+    the state key, so this is a storage read - no database, no lease table.
+    Read-only: any authenticated principal may look. ``force_unlock_available``
+    tells the UI whether to render the (admin-only) break-glass affordance.
+    The RAW lockfile body is deliberately NOT echoed: it carries the holder's
+    workstation hostname, and the parsed ``holder`` fields already answer every
+    question an operator has.
+    Returns:
+        {"success": true, "project_id": ..., "locked": bool, "lock_key": ...,
+         "holder": {...}|null, "last_modified": ..., "force_unlock_available": bool}
+    """
+    try:
+        from config.roles import is_admin
+
+        status = await asyncio.to_thread(
+            state_versions.state_versions_service.lock_status, project_id
+        )
+        role = str((user or {}).get("role") or "user")
+        return {
+            "success": True,
+            "project_id": project_id,
+            "locked": bool(status.get("locked")),
+            "lock_key": status.get("lock_key"),
+            "holder": status.get("holder"),
+            "last_modified": status.get("last_modified"),
+            "force_unlock_available": bool(is_admin(role)),
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Failed to inspect state locks: {str(e)}")
+        raise HTTPException(
+            status_code=500,
+            detail={"error": str(e), "error_class": "state_lock_inspection_failed"},
+        )
+
+
+@router.post("/{project_id}/locks/force-unlock")
+async def force_unlock_state(
+    payload: ForceUnlockRequest = Body(...),
+    user: Any = Depends(verify_access_token),
+    project_id: str = Path(..., description="Project ID"),
+) -> Dict[str, Any]:
+    """
+    Break a wedged state lock (ADMIN ONLY, reason mandatory, audited).
+    Args:
+        project_id: Project whose lock object is deleted
+        payload: {"reason": "<why>"} - 10..1000 characters, persisted in the audit trail
+    Returns:
+        {"success": true, "unlocked": bool, "removed_key": ..., "previous_holder": {...}|null}
+
+    Breaking a lock lets a SECOND apply proceed while the first may still be
+    running, which is how state gets corrupted; that is why this is admin-gated
+    and why the reason is mandatory rather than optional decoration. Unlocking a
+    project that is NOT locked is an idempotent SUCCESS answering
+    ``unlocked: false`` - the operator's goal is satisfied either way, and a 404
+    here would only teach people to distrust the endpoint.
+    """
+    actor = _backend_user_id(user)
+    try:
+        _require_admin_principal(user)
+        result = await asyncio.to_thread(
+            state_versions.state_versions_service.force_unlock,
+            project_id,
+            admin_uid=actor,
+            reason=payload.reason,
+        )
+        audit_logger.log_event(
+            "state_lock_force_unlocked",
+            {
+                "project_id": project_id,
+                "reason": payload.reason,
+                "actor": actor,
+                "unlocked": bool(result.get("unlocked")),
+                "removed_key": result.get("removed_key"),
+                "previous_holder": result.get("previous_holder"),
+            },
+        )
+        return {"success": True, **result}
+    except HTTPException:
+        raise
+    except (ValueError, RuntimeError) as e:
+        raise _version_http_exception(e)
+    except Exception as e:
+        logger.error(f"Failed to force-unlock state: {str(e)}")
+        raise HTTPException(
+            status_code=500,
+            detail={"error": str(e), "error_class": "state_force_unlock_failed"},
+        )
+
 
 
 @router.get("/{session_id}", response_model=StateResponse)

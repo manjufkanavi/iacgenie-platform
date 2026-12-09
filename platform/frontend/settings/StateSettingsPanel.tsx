@@ -12,6 +12,11 @@ import {
   type EncryptionDescription,
   type StateBackend,
 } from '../services/stateService';
+// F2.3: the version ledger, restore wizard and lock controls live in their own
+// component (they own modals and busy-state of their own) and are mounted here
+// as the fourth layer of the same story: where state lives, whether it is
+// sealed, what can be acted on - and what history exists to roll back to.
+import StateVersionsPanel from './StateVersionsPanel';
 
 /**
  * Settings ▸ State & Encryption — EVOLUTION-PLAN F2.2.
@@ -385,7 +390,10 @@ const StateSettingsPanel: React.FC<StateSettingsPanelProps> = ({ projectId }) =>
         )}
       </Card>
 
-      {/* 3. Rotation confirmation ------------------------------------------- */}
+      {/* 3. What history exists to roll back to (F2.3) ---------------------- */}
+      <StateVersionsPanel projectId={projectId} projectName={projectName} />
+
+      {/* 4. Rotation confirmation ------------------------------------------- */}
       <Modal
         isOpen={confirmRotate}
         onClose={() => setConfirmRotate(false)}

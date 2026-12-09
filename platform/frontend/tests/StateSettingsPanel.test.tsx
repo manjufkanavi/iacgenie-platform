@@ -27,6 +27,15 @@ const state = vi.hoisted(() => ({
   provisionEncryption: vi.fn(),
   toggleEncryption: vi.fn(),
   rotateKey: vi.fn(),
+  // F2.3: this panel now mounts <StateVersionsPanel />, which reads the version
+  // ledger and the lock status. Stubbed here so the F2.2 assertions stay about
+  // F2.2 - the versions surface has its own test file.
+  listVersions: vi.fn(),
+  snapshotVersion: vi.fn(),
+  restoreVersion: vi.fn(),
+  getLocks: vi.fn(),
+  forceUnlock: vi.fn(),
+  downloadBundle: vi.fn(),
 }));
 
 vi.mock('../services/stateService', () => ({
@@ -37,6 +46,12 @@ vi.mock('../services/stateService', () => ({
     provisionEncryption: (...args: unknown[]) => state.provisionEncryption(...args),
     toggleEncryption: (...args: unknown[]) => state.toggleEncryption(...args),
     rotateKey: (...args: unknown[]) => state.rotateKey(...args),
+    listVersions: (...args: unknown[]) => state.listVersions(...args),
+    snapshotVersion: (...args: unknown[]) => state.snapshotVersion(...args),
+    restoreVersion: (...args: unknown[]) => state.restoreVersion(...args),
+    getLocks: (...args: unknown[]) => state.getLocks(...args),
+    forceUnlock: (...args: unknown[]) => state.forceUnlock(...args),
+    downloadBundle: (...args: unknown[]) => state.downloadBundle(...args),
   },
   default: {
     listBackends: (...args: unknown[]) => state.listBackends(...args),
@@ -87,6 +102,13 @@ function seedStores(opts: { editable?: boolean; admin?: boolean } = {}) {
 describe('StateSettingsPanel', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    // Benign defaults for the mounted F2.3 panel: no ledger, no lock.
+    state.listVersions.mockResolvedValue([]);
+    state.getLocks.mockResolvedValue({
+      project_id: PROJECT_ID,
+      locked: false,
+      force_unlock_available: false,
+    });
     seedStores();
     state.listBackends.mockResolvedValue([BACKEND]);
     state.getEncryption.mockResolvedValue({ ...ENCRYPTED });

@@ -1829,7 +1829,57 @@ DRIFT_BEAT_SCHEDULE: Dict[str, Dict[str, Any]] = {
     },
 }
 
-celery_app.conf.beat_schedule = DRIFT_BEAT_SCHEDULE
+#: Registered beat entries for the F2.3 state-version retention sweep. Declared
+#: as DATA (same habit as DRIFT_BEAT_SCHEDULE) so the cadence is inspectable by
+#: tests and printable at startup instead of hiding in imperative calls.
+#:
+#: Cadence: nightly, at 02:17 UTC. Off the hour ON PURPOSE - the top of every
+#: hour is when the rest of the fleet fires, and a prune that deletes thousands
+#: of ledger rows should not compete with them for the same database. The lease
+#: stops a slow sweep from stacking duplicates when the broker is unhappy.
+STATE_RETENTION_HOUR = 2
+STATE_RETENTION_MINUTE = 17
+STATE_RETENTION_LEASE_SECONDS = 3600
+
+STATE_BEAT_SCHEDULE: Dict[str, Dict[str, Any]] = {
+    "state-retention-cleanup": {
+        "task": "celery_worker.state_retention_cleanup",
+        "schedule": crontab(hour=STATE_RETENTION_HOUR, minute=STATE_RETENTION_MINUTE),
+        "options": {"expires": STATE_RETENTION_LEASE_SECONDS},
+    },
+}
+
+# MERGED, not reassigned: parallel workstreams register their own beats, and a
+# plain second assignment would silently unregister the drift sweep.
+celery_app.conf.beat_schedule = {**DRIFT_BEAT_SCHEDULE, **STATE_BEAT_SCHEDULE}
+
+
+@celery_app.task(name="celery_worker.state_retention_cleanup")
+def state_retention_cleanup() -> Dict[str, Any]:
+    """Prune state snapshots past their retention horizon (F2.3, nightly).
+
+    Delegates the whole policy to
+    :meth:`services.state_versions.StateVersionsService.run_retention_cleanup`
+    (30 days daily + twelve monthly anchors) and reports its tally. Contained BY
+    DEFINITION: a missing table, an unreachable bucket or a dead database comes
+    back as a summary with ``errors`` counted, never as a propagated exception -
+    one bad night of pruning must not show up as a red beat, and the next tick
+    simply reconsiders everything that is still overdue.
+
+    Queuing note: this repo defines NO named task queues (every task, including
+    the drift sweep and the CM convergence work, runs on the default queue), so
+    no ``queue=`` argument is set here either - inventing a ``maintenance``
+    queue would strand the task on workers that never subscribe to it.
+    """
+    try:
+        from services.state_versions import state_versions_service
+
+        result = asyncio.run(state_versions_service.run_retention_cleanup())
+        logger.info("state retention cleanup: %s", result)
+        return result
+    except Exception as exc:  # noqa: BLE001 - housekeeping never reddens the beat
+        logger.warning("state retention cleanup failed: %s", exc)
+        return {"deleted": 0, "archived": 0, "errors": 1, "error": str(exc)}
 
 
 def _get_drift_runner() -> Any:
