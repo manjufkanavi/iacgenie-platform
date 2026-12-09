@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { useAppStore } from '../store/useAppStore';
-import { ChevronDown, ChevronRight, ChevronLeft, LayoutDashboard, Wrench, Rocket, BarChart3, Workflow, Settings, CreditCard, Code2, FileText, CheckCircle2, Book, FileCode, LogOut } from 'lucide-react';
+import { ChevronDown, ChevronRight, ChevronLeft, LayoutDashboard, Wrench, Rocket, BarChart3, Workflow, Settings, CreditCard, Code2, FileText, CheckCircle2, Book, FileCode, LogOut, Compass } from 'lucide-react';
 
 interface NavItemProps {
   icon: React.ReactNode;
@@ -57,6 +58,12 @@ const Sidebar: React.FC<SidebarProps> = ({
   onToggleSidebar 
 }) => {
   const { currentView, navigate, signOut } = useAppStore();
+  // The Architect stage is addressed by URL (/architect) rather than by a store
+  // view name, so its highlight tracks the router location like every other
+  // direct-link destination does.
+  const location = useLocation();
+  const routerNavigate = useNavigate();
+  const isArchitectActive = location.pathname.startsWith('/architect');
 
   // Subsection expansion states
   const [sections, setSections] = useState({
@@ -134,6 +141,7 @@ const Sidebar: React.FC<SidebarProps> = ({
             <nav className="space-y-1" data-testid="sidebar-section-workspace">
               <NavItem viewName="dashboard" icon={<LayoutDashboard className="h-4 w-4" />} label="Dashboard" isCollapsed={isSidebarCollapsed} isActive={currentView === 'dashboard'} onClick={() => navigate('dashboard')} />
               <NavItem viewName="generator" icon={<Wrench className="h-4 w-4" />} label="Generator" isCollapsed={isSidebarCollapsed} isActive={currentView === 'generator'} onClick={() => navigate('generator')} />
+              <NavItem viewName="architect" icon={<Compass className="h-4 w-4" />} label="Architect" isCollapsed={isSidebarCollapsed} isActive={isArchitectActive} onClick={() => routerNavigate('/architect')} />
               <NavItem viewName="deployments" icon={<Rocket className="h-4 w-4" />} label="Deployments" isCollapsed={isSidebarCollapsed} isActive={currentView === 'deployments'} onClick={() => navigate('deployments')} />
               <NavItem viewName="usage-analytics" icon={<BarChart3 className="h-4 w-4" />} label="Usage Analytics" isCollapsed={isSidebarCollapsed} isActive={currentView === 'usage-analytics'} onClick={() => navigate('usage-analytics')} />
             </nav>

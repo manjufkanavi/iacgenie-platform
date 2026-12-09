@@ -34,6 +34,7 @@ import ResetPasswordPage from './pages/ResetPasswordPage';
 import PipelineDashboardPage from './pages/PipelineDashboardPage';
 import PipelineDetailView from './pages/PipelineDetailView';
 import RetiredRouteRedirects from './routes/RetiredRouteRedirects';
+import ArchitectPage from './pages/ArchitectPage';
 import ClarifyAgentPanel from './pipeline/ClarifyAgentPanel';
 import AppErrorBoundary from './common/AppErrorBoundary';
 import MonacoWorkspacePanel from './ui/MonacoWorkspacePanel';
@@ -424,6 +425,11 @@ const App: React.FC = () => {
         <Route path="/usage-analytics" element={<ProtectedRoute>{renderDashboardLayout()}</ProtectedRoute>} />
         <Route path="/team-members" element={<ProtectedRoute>{renderDashboardLayout()}</ProtectedRoute>} />
         <Route path="/workspace-manager" element={<ProtectedRoute>{renderDashboardLayout()}</ProtectedRoute>} />
+        {/* F3.5 — Architect stage: priced design proposals, compared and selected
+            before anything reaches the Generator. Protected exactly like its
+            siblings; rendered directly (rather than through renderContent) because
+            it is a destination of its own, not a pipeline sub-view. */}
+        <Route path="/architect" element={<ProtectedRoute><LayoutShell><ArchitectPage /></LayoutShell></ProtectedRoute>} />
         {/* Pipeline agentic loop routes */}
         <Route path="/pipelines" element={<ProtectedRoute>{renderDashboardLayout()}</ProtectedRoute>} />
         <Route path="/pipelines/new" element={<ProtectedRoute>{renderDashboardLayout()}</ProtectedRoute>} />

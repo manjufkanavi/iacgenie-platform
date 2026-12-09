@@ -1,7 +1,9 @@
-import React, { useState, useEffect } from 'react';
-import { Cpu, HardDrive, Database, Key, RefreshCw, ChevronDown, ChevronUp, Tag } from 'lucide-react';
+import React, { useState, useEffect, useMemo } from 'react';
+import { Cpu, HardDrive, Database, Key, RefreshCw, ChevronDown, ChevronUp, Tag, Receipt, TriangleAlert, X } from 'lucide-react';
 import { CostEstimationData } from '../types';
 import type { DiffResource } from './DiffPanel';
+import { estimate as estimateCost } from '../services/costService';
+import type { CostBreakdownRow, CostEstimateResponse } from '../services/costService';
 
 interface CostEstimationPanelProps {
   metrics?: CostEstimationData;
@@ -9,6 +11,14 @@ interface CostEstimationPanelProps {
   currency?: 'USD' | 'EUR' | 'GBP';
   compact?: boolean;
   className?: string;
+  /**
+   * F3.5 — when a parsed `tofu show -json` plan is handed in, the panel ALSO asks
+   * the pricing service for a PLAN-LEVEL breakdown (real catalogue prices, honest
+   * coverage counters). Absent = the legacy simulation view, byte for byte.
+   */
+  planJson?: Record<string, unknown>;
+  /** Owner of the plan; its pinned usage assumptions refine the estimate. */
+  projectId?: string;
 }
 
 // Generate static heuristic costs based on resources
@@ -107,10 +117,55 @@ export const CostEstimationPanel: React.FC<CostEstimationPanelProps> = ({
   currency = 'USD',
   compact = false,
   className = '',
+  planJson,
+  projectId,
 }) => {
   const [isExpanded, setIsExpanded] = useState(!compact);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [pulseBadge, setPulseBadge] = useState(false);
+
+  // --- F3.5: plan-level breakdown (ADDITIVE — legacy rendering is untouched) -----
+  const [planDoc, setPlanDoc] = useState<CostEstimateResponse | null>(null);
+  const [planLoading, setPlanLoading] = useState(false);
+  const [planError, setPlanError] = useState<string | null>(null);
+  const [planWarningDismissed, setPlanWarningDismissed] = useState(false);
+  const [planSectionOpen, setPlanSectionOpen] = useState(!compact);
+
+  // Content-addressed dependency: a parent that rebuilds the plan object every
+  // render must not turn this into a request storm.
+  const planSignature = useMemo(
+    () => (planJson && typeof planJson === 'object' ? JSON.stringify(planJson) : ''),
+    [planJson]
+  );
+
+  useEffect(() => {
+    if (!planJson || !planSignature) {
+      setPlanDoc(null);
+      return;
+    }
+    let cancelled = false;
+    setPlanLoading(true);
+    setPlanError(null);
+    estimateCost({ planJson, projectId: projectId || undefined })
+      .then((doc) => {
+        if (cancelled) return;
+        setPlanDoc(doc);
+        setPlanSectionOpen(true);
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        // Degradation, not a crash: the legacy content below still renders.
+        setPlanDoc(null);
+        setPlanError(err instanceof Error ? err.message : String(err));
+      })
+      .finally(() => {
+        if (!cancelled) setPlanLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [planSignature, projectId]);
   
   // Use heuristic costs if resources are provided, otherwise use provided metrics or generate empty heuristics
   const initialCostData = metrics || generateHeuristicCosts(resources);
@@ -130,6 +185,25 @@ export const CostEstimationPanel: React.FC<CostEstimationPanelProps> = ({
       currency: currency,
     }).format(value);
   };
+
+  // Plan money arrives as a fixed-precision STRING; unparseable means UNKNOWN,
+  // which is rendered as such rather than coerced to $0.
+  const planMoney = (value: unknown): string | null => {
+    if (value === null || value === undefined || value === '') return null;
+    const num = typeof value === 'number' ? value : Number.parseFloat(String(value));
+    return Number.isFinite(num) ? formatCost(num) : null;
+  };
+
+  const planRowLabel = (row: CostBreakdownRow): string =>
+    (typeof row.address === 'string' && row.address) ||
+    (typeof row.resource_type === 'string' && row.resource_type) ||
+    (typeof row.spec?.service === 'string' && row.spec.service) ||
+    'unnamed resource';
+
+  const planRowType = (row: CostBreakdownRow): string =>
+    (typeof row.resource_type === 'string' && row.resource_type) ||
+    (typeof row.spec?.service === 'string' && row.spec.service) ||
+    '—';
 
   // Simulating live refresh with pulse badges and micro updates based on current resources
   const handleRefresh = async () => {
@@ -244,6 +318,142 @@ export const CostEstimationPanel: React.FC<CostEstimationPanelProps> = ({
           Estimated Savings: {formatCost(costData.savings)} ({costData.savingsPercent}%)
         </span>
       </div>
+
+      {/* ===== F3.5 — PLAN-LEVEL BREAKDOWN (renders only when a plan was supplied) =====
+          Fail-closed accounting made visible: a resource the catalogue cannot price
+          shows an amber "unknown" chip and contributes NOTHING to the total, and the
+          coverage line says exactly how much of the plan was actually priced. */}
+      {planJson ? (
+        planError && !planWarningDismissed ? (
+          <div
+            data-testid="plan-breakdown-warning"
+            role="status"
+            className="flex items-start justify-between gap-3 border-b border-amber-200 bg-amber-50 px-5 py-3 dark:border-amber-900 dark:bg-amber-950/30"
+          >
+            <p className="flex items-start gap-2 text-[11px] font-semibold text-amber-800 dark:text-amber-300">
+              <TriangleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>
+                Plan-level pricing is unavailable — the simulation estimate below is all you
+                have right now. {planError}
+              </span>
+            </p>
+            <button
+              type="button"
+              aria-label="Dismiss plan pricing warning"
+              data-testid="dismiss-plan-warning"
+              onClick={() => setPlanWarningDismissed(true)}
+              className="rounded p-1 text-amber-700 hover:bg-amber-100 dark:text-amber-300 dark:hover:bg-amber-950/60"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        ) : (
+          <section
+            data-testid="plan-breakdown"
+            aria-label="Plan-level cost breakdown"
+            className="border-b border-slate-100 dark:border-slate-700/50"
+          >
+            <div className="flex items-center justify-between gap-3 px-5 py-3">
+              <h4 className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+                <Receipt className="h-3.5 w-3.5 text-brand-primary" aria-hidden="true" />
+                Plan-level breakdown
+                {planDoc?.prices_as_of ? (
+                  <span
+                    data-testid="plan-prices-as-of"
+                    className="rounded-full border border-slate-200 px-2 py-0.5 text-[9px] font-mono font-medium normal-case text-slate-400 dark:border-slate-700"
+                  >
+                    prices as of {planDoc.prices_as_of}
+                  </span>
+                ) : null}
+              </h4>
+              <button
+                type="button"
+                onClick={() => setPlanSectionOpen((open) => !open)}
+                aria-expanded={planSectionOpen}
+                aria-label={planSectionOpen ? 'Collapse plan-level breakdown' : 'Expand plan-level breakdown'}
+                data-testid="toggle-plan-breakdown"
+                className="rounded-lg border border-slate-200 p-1.5 text-slate-400 hover:text-slate-600 dark:border-slate-700 dark:hover:text-slate-200"
+              >
+                {planSectionOpen ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+              </button>
+            </div>
+
+            {planSectionOpen ? (
+              <div className="px-5 pb-4">
+                {planLoading ? (
+                  <p data-testid="plan-breakdown-loading" className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Pricing the plan against the current catalogue…
+                  </p>
+                ) : planDoc ? (
+                  <>
+                    <table className="min-w-full text-left text-[11px]" data-testid="plan-breakdown-table">
+                      <caption className="sr-only">Per-resource monthly cost from the pricing catalogue</caption>
+                      <thead>
+                        <tr className="text-[10px] uppercase tracking-wide text-slate-400">
+                          <th scope="col" className="py-1 pr-3 font-bold">Address</th>
+                          <th scope="col" className="py-1 pr-3 font-bold">Type</th>
+                          <th scope="col" className="py-1 pr-3 text-right font-bold">Monthly</th>
+                          <th scope="col" className="py-1 font-bold">Confidence</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 dark:divide-slate-700/60">
+                        {(planDoc.breakdown || []).map((row, index) => {
+                          const amount = planMoney(row.quote?.monthly_usd ?? row.monthly_usd);
+                          const confidence =
+                            (typeof row.quote?.confidence === 'string' && row.quote.confidence) ||
+                            (typeof row.confidence === 'string' && row.confidence) ||
+                            '—';
+                          return (
+                            <tr key={`${planRowLabel(row)}-${index}`} data-testid="plan-breakdown-row">
+                              <td className="py-1.5 pr-3 font-mono text-slate-700 dark:text-slate-200">{planRowLabel(row)}</td>
+                              <td className="py-1.5 pr-3 text-slate-500 dark:text-slate-400">{planRowType(row)}</td>
+                              <td className="py-1.5 pr-3 text-right">
+                                {amount === null ? (
+                                  <span
+                                    data-testid="plan-breakdown-unknown"
+                                    className="rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[9px] font-bold uppercase tracking-wide text-amber-700 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-300"
+                                  >
+                                    unknown
+                                  </span>
+                                ) : (
+                                  <span className="font-mono font-bold text-slate-800 dark:text-slate-100">{amount}</span>
+                                )}
+                              </td>
+                              <td className="py-1.5 text-slate-500 dark:text-slate-400">{confidence}</td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                      <tfoot>
+                        <tr className="border-t border-slate-200 dark:border-slate-700">
+                          <td className="py-2 pr-3 text-[11px] font-bold uppercase tracking-wide text-slate-600 dark:text-slate-300" colSpan={2}>
+                            Total (priced resources)
+                          </td>
+                          <td className="py-2 pr-3 text-right" data-testid="plan-breakdown-total">
+                            <span className="font-mono text-sm font-black text-slate-800 dark:text-slate-100">
+                              {planMoney(planDoc.total_monthly_usd) ?? '—'}
+                            </span>
+                          </td>
+                          <td className="py-2" />
+                        </tr>
+                      </tfoot>
+                    </table>
+
+                    <p
+                      data-testid="plan-breakdown-coverage"
+                      className="mt-2 text-[11px] font-semibold text-slate-500 dark:text-slate-400"
+                    >
+                      {(planDoc.coverage?.priced ?? 0)} of{' '}
+                      {(planDoc.coverage?.priced ?? 0) + (planDoc.coverage?.unknown ?? 0)} resources priced —{' '}
+                      {planDoc.coverage?.unknown ?? 0} unknown (fail-closed, not $0)
+                    </p>
+                  </>
+                ) : null}
+              </div>
+            ) : null}
+          </section>
+        )
+      ) : null}
 
       {/* Expanded Breakdown area */}
       {isExpanded && !compact && (
