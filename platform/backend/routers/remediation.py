@@ -8,14 +8,19 @@ Three verbs, and pointedly NOT the rest of the loop:
 ``GET  /api/remediation/proposals/{proposal_id}``                             One proposal in full.
 =========================================================================  ==========================
 
-WHAT F7.3 DOES NOT OWN
-----------------------
-Approving, rejecting and rolling back are F7.8 and F7.9. Their routes are
-DELIBERATELY ABSENT rather than stubbed: an ``/approve`` endpoint that flips a
-status without role checks, change windows or an audit entry would be the most
-dangerous no-op in the platform, and a stub invites a caller to wire it up before
-the gates (F7.4-F7.7) exist to judge what it approves. Likewise there is no
-"gates" writer here - the gate checklist in the UI is empty until those waves land.
+WHAT F7.3 DOES NOT OWN (UPDATED BY F7.8)
+----------------------------------------
+Rolling back is F7.9 and its route remains DELIBERATELY ABSENT rather than
+stubbed: a stub invites a caller to wire it up before the artefacts exist.
+Approving and rejecting LANDED with F7.8 — but they live in
+:mod:`routers.approvals`, mounted underneath this router at the bottom of this
+file, because the decision path drags in role checks, change windows, gate
+verdicts, the audit ledger and the escalation hookup. An ``/approve`` endpoint
+that flips a status without those would be the most dangerous no-op in the
+platform; keeping them apart is what makes each reviewable. Likewise there is
+no "gates" writer here - the gate checklist in the UI is filled by
+``services/gates/result_store`` and read back through
+``GET /proposals/{id}/approval-context``.
 
 A DRAFTED ROW IS VISIBLY UNFINISHED
 -----------------------------------
@@ -229,6 +234,10 @@ _PROPOSAL_COLUMNS = (
     "approved_by",
     "approved_at",
     "window_ok",
+    # F7.8 (migration 029): WHO commissioned the draft — the lineage the
+    # approver!=author rule reads. Deliberately NOT in _proposal_view: the
+    # frontend contract is frozen and routers/approvals.py serves it there.
+    "requested_by",
 )
 
 _SELECT_COLUMNS_SQL = "SELECT " + ", ".join(_PROPOSAL_COLUMNS) + " FROM remediation_proposals"
@@ -239,11 +248,11 @@ _INSERT_PROPOSAL_SQL = (
     "INSERT INTO remediation_proposals (id, project_id, drift_event_id, status, "
     "title, summary, reasoning, expected_outcome, diff_unified, diff_files_json, "
     "blast_radius_json, context_manifest_json, draft_error, created_by_agent, "
-    "created_at, updated_at) VALUES (%(id)s, %(project_id)s, %(drift_event_id)s, "
-    "%(status)s, %(title)s, %(summary)s, %(reasoning)s, %(expected_outcome)s, "
-    "%(diff_unified)s, %(diff_files_json)s, %(blast_radius_json)s, "
-    "%(context_manifest_json)s, %(draft_error)s, %(created_by_agent)s, "
-    "%(created_at)s, %(updated_at)s)"
+    "created_at, updated_at, requested_by) VALUES (%(id)s, %(project_id)s, "
+    "%(drift_event_id)s, %(status)s, %(title)s, %(summary)s, %(reasoning)s, "
+    "%(expected_outcome)s, %(diff_unified)s, %(diff_files_json)s, "
+    "%(blast_radius_json)s, %(context_manifest_json)s, %(draft_error)s, "
+    "%(created_by_agent)s, %(created_at)s, %(updated_at)s, %(requested_by)s)"
 )
 
 
@@ -505,6 +514,10 @@ async def create_proposal(
         "created_by_agent": DEFAULT_AGENT,
         "created_at": stamp,
         "updated_at": None,
+        # F7.8 lineage: WHO commissioned this draft. The approval flow
+        # (routers/approvals.py) enforces approver != requester against this;
+        # storing it at birth is the only honest moment to know.
+        "requested_by": _user_id(user) or None,
     }
 
     try:
@@ -606,3 +619,17 @@ async def get_proposal(
     if not rows:
         raise _http(404, "PROPOSAL_NOT_FOUND", f"No remediation proposal with id '{ident}'.")
     return _proposal_view(rows[0], detail=True)
+
+
+# ---------------------------------------------------------------------------
+# F7.8 mount point
+# ---------------------------------------------------------------------------
+# routers.approvals carries the decision verbs (/approve, /reject), the
+# escalation ledger and the change-window administration under the SAME
+# /api/remediation prefix. Imported HERE (bottom of module) because approvals
+# is written to stand alone — it imports nothing from this module — so the
+# pair has no import cycle in either direction. app_factory keeps registering
+# exactly one router: this one.
+from routers.approvals import router as approvals_router  # noqa: E402
+
+router.include_router(approvals_router)

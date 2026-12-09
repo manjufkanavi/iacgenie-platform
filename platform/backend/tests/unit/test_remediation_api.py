@@ -512,11 +512,18 @@ def test_detail_tolerates_corrupt_json_cells(adapter: FakeRemediationAdapter, cl
     assert view["blast_radius"] is None
 
 
-def test_router_never_exposes_approval_routes():
-    """F7.8/F7.9 own approve/reject/rollback; a stub here would be dangerous."""
+def test_router_mounts_f78_decisions_but_still_no_rollback():
+    """F7.8 LANDED: approve/reject/escalate/change-windows ride underneath
+    routers.remediation via routers.approvals (included at the bottom of that
+    module). F7.9's rollback route remains DELIBERATELY ABSENT — a stub flipping
+    status without rollback artefacts would be the dangerous no-op this file's
+    header warns about. Also guards the prefix-concatenation trap: every route
+    lives on exactly ONE /api/remediation surface."""
     paths = {route.path for route in remediation.router.routes}
-    assert paths == {
-        "/api/remediation/proposals",
-        "/api/remediation/proposals/{proposal_id}",
-    }
-    assert not any(word in path for path in paths for word in ("approve", "reject", "rollback"))
+    assert "/api/remediation/proposals/{proposal_id}/approve" in paths
+    assert "/api/remediation/proposals/{proposal_id}/reject" in paths
+    assert "/api/remediation/proposals/{proposal_id}/escalate" in paths
+    assert "/api/remediation/change-windows" in paths
+    assert not any("rollback" in path for path in paths)
+    assert all(path.startswith("/api/remediation/") for path in paths)
+    assert not any("/api/remediation/api/" in path for path in paths)
