@@ -317,6 +317,7 @@ For detailed webhook documentation, see the Webhooks section.
     from routers.cm import router as cm_router
     from routers.monitoring import router as monitoring_router
     from routers.monitoring_webhooks import router as monitoring_webhooks_router
+    from routers.gates import router as gates_router
 
     app.include_router(auth_router)
     app.include_router(team_members_router)
@@ -364,6 +365,10 @@ For detailed webhook documentation, see the Webhooks section.
     # ingestion plus the operator status/template surfaces. Shares the
     # /api/monitoring prefix with the schedules router above; distinct paths.
     app.include_router(monitoring_webhooks_router)
+    # F7.4: deterministic G1 (syntax/format) + G2 (policy vs the SEPARATE
+    # iacgenie-policies bundle) gates with explainable denials; stateless so
+    # the F7.3 proposal flow, Celery and ad-hoc API calls share one engine.
+    app.include_router(gates_router)
 
     # Prometheus metrics endpoint
     @app.get("/api/metrics", tags=["metrics"])

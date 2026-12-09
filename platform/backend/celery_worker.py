@@ -1712,6 +1712,41 @@ def cm_verify(self: Any, run_id: str) -> Dict[str, Any]:
     return _run_cm_with_events("cm_verify", run_id)
 
 
+@celery_app.task(
+    bind=True,
+    name="celery_worker.gate_run",
+    max_retries=2,
+    retry_backoff=True,
+    retry_backoff_max=120,
+)
+def gate_run(
+    self: Any,
+    workspace_path: str,
+    severity: Optional[str] = None,
+    category: Optional[str] = None,
+    bundle: Optional[str] = None,
+    kinds: Optional[list] = None,
+) -> Dict[str, Any]:
+    """Run the deterministic G1/G2 gates over a materialised workspace (F7.4).
+
+    Side-effect-free (read-only judgement of files + runner containers), so
+    transient docker/broker faults ARE safely retried — same doctrine as
+    cm_verify. The F7.3 proposal flow calls this to populate a proposal's
+    gate checklist; the API can equally call the engine in-process.
+    """
+    del self  # bound; retry policy lives in the decorator, not by hand
+    from services.gates import run_gates, serialise_reports  # lazy: keeps worker imports lean
+
+    reports = run_gates(
+        workspace_path,
+        kinds=kinds,
+        severity=severity,
+        category=category,
+        bundle=bundle,
+    )
+    return serialise_reports(reports)
+
+
 # ══ Continuous drift detection (EVOLUTION-PLAN F2.4, Layer A) ═══════════════
 
 #: Period of the sweeping beat. Deliberately FINER than the fastest legal cadence
