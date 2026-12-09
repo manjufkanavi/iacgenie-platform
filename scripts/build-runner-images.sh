@@ -7,8 +7,10 @@
 #   iacgenie-runner-base:<RUNNER_VERSION>        tofu/git/ssh/awscli/openbao/
 #                                                conftest/trivy (common base)
 #   iacgenie-runner-cm-ansible:<RUNNER_VERSION>  ansible-core + pinned galaxy
-#   iacgenie-runner-cm-chef:<RUNNER_VERSION>     chef-bin(knife) + inspec
-#                                                (BYO licence — nothing baked in)
+#   iacgenie-runner-cm-chef:<RUNNER_VERSION>     chef/inspec gem LIBRARIES +
+#                                                chef-bin binstubs — NO
+#                                                knife/inspec CLI (upstream
+#                                                19.x/7.x gap; BYO licence)
 #   iacgenie-runner-cm-puppet:<RUNNER_VERSION>   bolt + puppet-agent
 #   iacgenie-runner-scan:<RUNNER_VERSION>        vendored aws2tf generator
 #                                                + python3.12 venv + tofu shim
@@ -380,8 +382,22 @@ run_smoke() {
 
   if ! skip_section "$chef" "cm-chef"; then
     info "SMOKE — cm-chef ($chef)"
-    smoke_run    "$chef" "knife present"                       knife --version
-    smoke_grep "$chef" "inspec == $INSPEC_VERSION"             "$INSPEC_VERSION" inspec --version
+    # CONTRACT CHANGE (card t_7b5f8634): upstream chef 19.x removed Knife from
+    # the chef repo (chef/chef#15847) and inspec 7.x gems ship no executable;
+    # the official knife channel (Workstation 26 natives) needs a licence key
+    # at DOWNLOAD time — incompatible with the BYO/air-gap stance. Assert
+    # library presence, ruby-loadability, the key-free chef-client binstub,
+    # and the POSITIVE absence of knife/inspec. See
+    # infra/runner-images/cm-chef/LICENSE-README.md § "The CLI gap".
+    smoke_grep "$chef" "chef library gem == $CHEF_BIN_VERSION" "chef \(${CHEF_BIN_VERSION//./\\.}\)" gem list --local '^chef$'
+    smoke_grep "$chef" "inspec library gem == $INSPEC_VERSION" "inspec \(${INSPEC_VERSION//./\\.}\)" gem list --local '^inspec$'
+    smoke_grep "$chef" "chef + inspec libs load via ruby" "^${CHEF_BIN_VERSION//./\\.} ${INSPEC_VERSION//./\\.}$" \
+      sh -c 'ruby -e "require %(chef/version); require %(inspec); print Chef::VERSION, %( ), Gem::Specification.find_by_name(%(inspec)).version, $/"'
+    smoke_run    "$chef" "chef-client binstub answers --version (key-free)" \
+      sh -c 'chef-client --version 2>/dev/null'
+    smoke_run    "$chef" "knife/inspec CLIs absent by design (documented)" \
+      sh -c '! command -v knife >/dev/null 2>&1 && ! command -v inspec >/dev/null 2>&1'
+    smoke_grep "$chef" "CLI gap disclosed in build provenance" "LIBRARY-ONLY" cat /opt/iacgenie/build-info.txt
     smoke_grep "$chef" "licence dir exists and is EMPTY (BYO)" "^0$" sh -c 'ls -A /etc/chef | wc -l'
     smoke_grep "$chef" "CHEF_LICENSE_PATH advertised"         "^/etc/chef/license\.json$" sh -c 'echo "$CHEF_LICENSE_PATH"'
     smoke_grep "$chef" "inherits base tofu"                   "$TOFU_VERSION" tofu version
@@ -438,6 +454,8 @@ run_smoke() {
     smoke_label "$chef" "io.iacgenie.runner.role"             "cm-chef"
     smoke_label "$chef" "io.iacgenie.tool.chef-bin.version"   "$CHEF_BIN_VERSION"
     smoke_label "$chef" "io.iacgenie.tool.inspec.version"     "$INSPEC_VERSION"
+    smoke_label "$chef" "io.iacgenie.cli.knife.bundled"       "false"
+    smoke_label "$chef" "io.iacgenie.cli.inspec.bundled"      "false"
     smoke_label "$chef" "io.iacgenie.license.mount-point"     "/etc/chef/license.json"
   fi
 

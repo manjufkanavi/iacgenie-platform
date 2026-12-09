@@ -27,7 +27,7 @@ scripts/build-runner-images.sh ← build + --refresh-checksums + --smoke
 | --- | --- | --- | --- |
 | `iacgenie-runner-base` | `:1.0.0` | opentofu, git, openssh-client, awscli v2, openbao-cli, conftest, trivy | `io.iacgenie.runner.role=common-base` |
 | `iacgenie-runner-cm-ansible` | `:1.0.0` | ansible-core + pinned galaxy collections | `role=cm-ansible` |
-| `iacgenie-runner-cm-chef` | `:1.0.0` | chef-bin (`knife`) + inspec (**BYO licence**) | `role=cm-chef` |
+| `iacgenie-runner-cm-chef` | `:1.0.0` | chef/inspec gem **libraries** + chef-bin binstubs — **no knife/inspec CLI** (upstream gap, t_7b5f8634; **BYO licence**) | `role=cm-chef` |
 | `iacgenie-runner-cm-puppet` | `:1.0.0` | bolt + puppet-agent + Puppetfile template | `role=cm-puppet` |
 | `iacgenie-runner-scan` | `:1.0.0` | discovery/import runner — vendored aws-samples/aws2tf (pinned tag, MIT) + CPython 3.12 venv (boto3/requests/tqdm pinned) + disclosing terraform→tofu shim + `iacgenie-scan` / `iacgenie-scan-converge` / `iacgenie-scan-selftest` wrappers | `role=scan` (lineage `F6.2`) |
 
@@ -75,6 +75,7 @@ live one level down but need `checksums.sha256`, which sits beside them).
 docker run --rm -it iacgenie-runner-base:1.0.0 tofu version
 docker run --rm -it iacgenie-runner-cm-ansible:1.0.0 ansible-galaxy collection list
 docker run --rm -it iacgenie-runner-cm-puppet:1.0.0 /opt/puppetlabs/bin/puppet --version
+docker run --rm -it iacgenie-runner-cm-chef:1.0.0 chef-client --version   # libs-only image: no knife/inspec CLI (see cm-chef/LICENSE-README.md)
 docker image inspect iacgenie-runner-cm-chef:1.0.0 \
   --format '{{index .Config.Labels "io.iacgenie.tool.inspec.version"}}'
 ```
@@ -157,6 +158,13 @@ Nothing licence-bearing is baked in. `/etc/chef` ships empty,
 their own credential at run time. Full procedure, compose/Kubernetes snippets and house rules:
 [`cm-chef/LICENSE-README.md`](cm-chef/LICENSE-README.md).
 
+Related hard truth (card t_7b5f8634): the image is **library-only** for
+chef/inspec — upstream 19.x/7.x gems ship no `knife`/`inspec` executables and
+the official CLI channel needs a licence key at download time. The smoke
+contract asserts library presence + the disclosed gap instead of binaries;
+full rationale and options matrix in [`cm-chef/LICENSE-README.md`](cm-chef/LICENSE-README.md)
+§ "The CLI gap".
+
 ## Relation to the legacy tofu sidecar
 
 The compose service `iacgenie-tofu-runner`
@@ -183,6 +191,12 @@ services here; `images.compose.yml` is inert (profile-guarded) and starts nothin
   (`io.iacgenie.tool.git.version=apt:bookworm-slim`); the exact dpkg versions are
   recorded inside the image at `/opt/iacgenie/build-info.txt` and
   `/opt/iacgenie/tool-versions.txt`.
+* **cm-chef is library-only for chef/inspec.** Upstream chef 19.x removed
+  Knife (chef/chef#15847) and inspec 7.x ships no executable; the official
+  CLI channel requires a licence key at download time (incompatible with the
+  BYO/air-gap stance). The smoke contract therefore asserts gem-library
+  presence, ruby-loadability and the POSITIVE absence of the CLIs
+  (card t_7b5f8634) — supply knife/inspec at run time, licensed.
 
 ## Troubleshooting
 
@@ -192,7 +206,7 @@ services here; `images.compose.yml` is inert (profile-guarded) and starts nothin
 | `pin drift: requirements.yml has X Y but versions.env says Z` | update both, or revert one — they must agree |
 | smoke `FAIL label io.iacgenie.tool.…` | stale image from before a bump → rebuild (`--no-cache` if suspicious) |
 | `docker build` fails resolving `apt.puppet.com` | corporate proxy/offline builder — see limitations above |
-| `inspec`/`knife` missing in `cm-chef` | the gem builder stage failed; rerun with `--no-cache` and read the gem output |
+| `knife`/`inspec` commands missing in `cm-chef` | **expected** — upstream ships no CLI in chef 19.x / inspec 7.x; see `cm-chef/LICENSE-README.md` § "The CLI gap". If `chef-client` is ALSO missing, the gem builder stage failed — rerun with `--no-cache` and read the gem output |
 
 
 ## The scan image (F6.2)
