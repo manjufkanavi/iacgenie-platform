@@ -59,6 +59,9 @@ jobs:
           unzip -o /tmp/tofu.zip -d "$RUNNER_TEMP/bin" tofu
           chmod +x "$RUNNER_TEMP/bin/tofu"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          # $GITHUB_PATH only applies to SUBSEQUENT steps — export inline so
+          # the sanity check below (and anything else in this step) resolves.
+          export PATH="$RUNNER_TEMP/bin:$PATH"
           tofu version
 
       - name: Smoke fmt -> init -> validate -> plan -> apply -> destroy
