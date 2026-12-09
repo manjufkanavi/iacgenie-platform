@@ -104,8 +104,10 @@ def run_gates(
     category: Optional[str] = None,
     bundle: Optional[str] = None,
     allow_local: Optional[bool] = None,
+    include_g3: bool = False,
+    destroy_confirmed: bool = False,
 ) -> List[GateReport]:
-    """Run G1 (syntax) + G2 (policy) over ``workspace_path``.
+    """Run G1 (syntax) + G2 (policy) over ``workspace_path`` (plus opt-in G3).
 
     Parameters
     ----------
@@ -123,6 +125,14 @@ def run_gates(
     allow_local:
         Permit host-binary fallback when docker/images are unavailable
         (default: ``$IACGENIE_GATES_ALLOW_LOCAL``, else True).
+    include_g3:
+        Also run the G3 semantic plan check (F7.5) and append it as a THIRD
+        report. Off by default: G3 burns a full ``tofu plan`` (minutes of runner
+        compute) and callers that only need static judgement should not pay it.
+    destroy_confirmed:
+        Passed to G3 — whether an administrator already typed the destroy
+        confirmation. Turns G3's destroys hard stop into a disclosed WARN; it
+        grants no permission to apply (F7.8 owns that).
     """
     workspace = Path(workspace_path).expanduser()
     if not workspace.exists():
@@ -159,7 +169,20 @@ def run_gates(
         meta={"workspace": str(workspace)},
     )
 
-    return [g1_report, g2_report]
+    reports: List[GateReport] = [g1_report, g2_report]
+    if include_g3:
+        # Imported lazily: G3 drags in the pricing seam and the ephemeral-clone
+        # machinery, which a caller asking only for G1/G2 should not pay for.
+        from . import semantic_g3
+
+        reports.append(
+            semantic_g3.run_g3(
+                workspace,
+                destroy_confirmed=destroy_confirmed,
+                allow_local=allow_local,
+            )
+        )
+    return reports
 
 
 def _run_g1(launcher: ToolLauncher, images: Dict[str, str], *, kinds: Optional[Sequence[str]]) -> List[Any]:

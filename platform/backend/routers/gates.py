@@ -1,4 +1,4 @@
-"""REST surface for the deterministic G1/G2 gates (EVOLUTION-PLAN F7.4).
+"""REST surface for the deterministic gates (EVOLUTION-PLAN F7.4 + F7.5).
 
 Endpoints (all authenticated — gates burn runner compute and their verdicts
 feed the approval flow, so anonymity buys nothing here):
@@ -7,6 +7,9 @@ feed the approval flow, so anonymity buys nothing here):
   remediation proposal would apply, or any candidate IaC tree). Returns the
   two aggregated gate reports with explainable per-check reasons, plus the
   policies-bundle version the verdict was made against.
+* ``POST /api/gates/g3`` — the SEMANTIC plan check (F7.5): what would this change
+  actually do? Destroys are a hard stop that only an administrator can wave
+  through by typing an exact phrase.
 * ``GET /api/gates/policies/status`` — the SEPARATE policies-repo contract:
   resolved path, bundle version, git HEAD, available bundles, and whether the
   service can (spoiler: it should not be able to) write there.
@@ -28,7 +31,7 @@ import asyncio
 import logging
 import os
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -38,6 +41,7 @@ from services.gates import (
     GateInputError,
     policies_dir,
     policies_status,
+    run_g3,
     run_gates,
     serialise_reports,
 )
@@ -56,6 +60,18 @@ KNOWN_SEVERITIES = ("low", "medium", "high", "critical")
 #: Drift categories that escalate to the strict bundle.
 KNOWN_CATEGORIES = ("security", "cosmetic", "functional", "compliance")
 
+#: Typed phrase an administrator must submit to acknowledge destroys (F7.5).
+#: Matched CASE-SENSITIVELY against the trimmed submission: a confirmation a
+#: button click can satisfy is not a confirmation — the retyping friction IS the
+#: deliberation the design asks for.
+DESTROY_CONFIRMATION_PHRASE = "APPLY CHANGES THAT DESTROY RESOURCES"
+
+#: Roles allowed to acknowledge a destroy. ``verify_access_token`` returns the
+#: JWT's ``role`` claim verbatim, so the tier test is a plain membership check —
+#: deliberately tighter than routers.monitoring's per-project manager guard,
+#: because waving through a destroy is a platform-level act, not a project one.
+ADMIN_ROLES = frozenset({"admin", "owner"})
+
 
 class GateRunRequest(BaseModel):
     """Body of ``POST /api/gates/run``."""
@@ -68,6 +84,27 @@ class GateRunRequest(BaseModel):
     severity: Optional[str] = Field(default=None, description="Drift severity: low|medium|high|critical (high/critical ⇒ strict bundle)")
     category: Optional[str] = Field(default=None, description="Drift category; 'security' ⇒ strict bundle")
     bundle: Optional[str] = Field(default=None, description="Explicit policy bundle override: baseline|strict")
+
+
+class GateG3Request(BaseModel):
+    """Body of ``POST /api/gates/g3`` (the semantic plan check)."""
+
+    workspace_path: str = Field(..., description="Candidate IaC tree to plan (confined to the allowed gate roots)")
+    diff: Optional[str] = Field(
+        default=None,
+        description="Unified diff of the proposal; applied inside the ephemeral workspace before planning",
+    )
+    state_file: Optional[str] = Field(
+        default=None,
+        description="tfstate snapshot staged as terraform.tfstate; omitted => plan runs against EMPTY state (disclosed)",
+    )
+    destroy_confirmation: Optional[str] = Field(
+        default=None,
+        description=(
+            "Administrator acknowledgement of destroys — must equal "
+            "'APPLY CHANGES THAT DESTROY RESOURCES' exactly (case-sensitive)"
+        ),
+    )
 
 
 def _allowed_roots() -> List[Path]:
@@ -87,13 +124,17 @@ def _allowed_roots() -> List[Path]:
     return resolved
 
 
-def _confine_workspace(workspace_path: str) -> Path:
-    """Resolve + confine a caller-supplied workspace path to the allow-list."""
-    candidate = Path(workspace_path).expanduser()
+def _confined_path(candidate: str, *, label: str) -> Path:
+    """Resolve a caller-supplied path and prove it lives under an allowed root.
+
+    Shared by the workspace and the state-file confinement so both are judged by
+    ONE rule: a gate request may only ever point the engine at territory the
+    deployment explicitly opened up.
+    """
     try:
-        resolved = candidate.resolve()
+        resolved = Path(candidate).expanduser().resolve()
     except OSError as exc:
-        raise HTTPException(status_code=422, detail=f"workspace_path is not resolvable: {exc}") from exc
+        raise HTTPException(status_code=422, detail=f"{label} is not resolvable: {exc}") from exc
     roots = _allowed_roots()
     if not roots:
         raise HTTPException(status_code=403, detail="no workspace roots configured (IACGENIE_GATE_WORKSPACE_ROOTS)")
@@ -103,10 +144,46 @@ def _confine_workspace(workspace_path: str) -> Path:
     raise HTTPException(
         status_code=403,
         detail=(
-            "workspace_path escapes the allowed gate roots "
+            f"{label} escapes the allowed gate roots "
             f"({[str(r) for r in roots]}); set IACGENIE_GATE_WORKSPACE_ROOTS to extend"
         ),
     )
+
+
+def _confine_workspace(workspace_path: str) -> Path:
+    """Resolve + confine a caller-supplied workspace path to the allow-list."""
+    return _confined_path(workspace_path, label="workspace_path")
+
+
+def _confine_state_file(state_file: str) -> Path:
+    """Confine a tfstate snapshot by its PARENT DIRECTORY (same roots as workspaces).
+
+    A state file is credential-shaped — resource ids, endpoints and occasionally
+    plaintext secrets — so it earns the same confinement as the code beside it
+    rather than arriving as a free-form absolute path.
+    """
+    confined = _confined_path(state_file, label="state_file")
+    if not confined.is_file():
+        raise HTTPException(status_code=422, detail=f"state_file is not a readable file: {confined}")
+    return confined
+
+
+def _destroy_confirmation_state(submission: Optional[str]) -> Tuple[bool, bool]:
+    """``(presented, valid)`` for a typed destroy confirmation.
+
+    Trimmed but CASE-SENSITIVE: whitespace tolerance spares an accidental newline
+    from ruining an otherwise deliberate act, while casing keeps the phrase from
+    becoming a formality anyone can satisfy programmatically.
+    """
+    text = (submission or "").strip()
+    if not text:
+        return False, False
+    return True, text == DESTROY_CONFIRMATION_PHRASE
+
+
+def _is_admin(user: Dict[str, Any]) -> bool:
+    """ADMIN-tier test on the JWT role claim (see :data:`ADMIN_ROLES`)."""
+    return str((user or {}).get("role") or "").strip().lower() in ADMIN_ROLES
 
 
 def _normalise_choices(request: GateRunRequest) -> Dict[str, Any]:
@@ -162,6 +239,63 @@ async def run_gate_suite(
         payload["policies"] = policies_status().to_dict()
     except PoliciesRepoError:  # pragma: no cover - pre-validated above
         payload["policies"] = {"error": "policies repository became unreadable mid-run"}
+    return payload
+
+
+@router.post("/g3")
+async def run_semantic_gate(
+    request: GateG3Request,
+    user: Dict[str, Any] = Depends(verify_access_token),
+) -> Dict[str, Any]:
+    """Judge a workspace SEMANTICALLY: what would this change actually do? (F7.5).
+
+    Authorisation happens BEFORE the expensive plan run — a malformed confirmation
+    phrase answers 422 and a non-administrator presenting one answers 403, so
+    neither burns runner compute. With no confirmation supplied the engine still
+    runs and ANSWERS WITH THE HARD STOP (``verdict: fail`` + reason code
+    ``g3_destroy_hard_stop``): the refusal is the response, and re-submitting the
+    same request with the exact phrase turns it into a disclosed WARN.
+
+    The response echoes WHICH inputs were supplied, never the confirmation text
+    itself — an audit trail does not need a copy of the incantation.
+    """
+    workspace = _confine_workspace(request.workspace_path)
+    presented, valid = _destroy_confirmation_state(request.destroy_confirmation)
+    if presented and not valid:
+        raise HTTPException(
+            status_code=422,
+            detail=f"destroy_confirmation does not match; type exactly: '{DESTROY_CONFIRMATION_PHRASE}'",
+        )
+    if presented and not _is_admin(user):
+        raise HTTPException(
+            status_code=403,
+            detail="acknowledging resource destruction requires an administrator (admin/owner) role",
+        )
+
+    state_file = _confine_state_file(request.state_file) if request.state_file else None
+    try:
+        report = await asyncio.to_thread(
+            run_g3,
+            workspace,
+            diff=request.diff,
+            state_file=state_file,
+            destroy_confirmed=valid,
+        )
+    except GateInputError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception:  # noqa: BLE001 - never leak a traceback into the proposal flow
+        logger.exception("G3 semantic plan check failed on workspace %s", workspace)
+        raise HTTPException(status_code=500, detail="gate execution failed; see controller logs") from None
+
+    payload = serialise_reports([report])
+    payload["classification"] = (report.meta or {}).get("classification")
+    payload["requested"] = {
+        "workspace_path": str(workspace),
+        "diff_supplied": bool(request.diff and request.diff.strip()),
+        "state_file_supplied": state_file is not None,
+        "destroy_confirmation_supplied": presented,
+        "destroy_confirmation_accepted": valid,
+    }
     return payload
 
 
