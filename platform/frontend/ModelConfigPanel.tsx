@@ -13,6 +13,7 @@ import { APIKeyInput } from './model-config/APIKeyInput';
 import { AdvancedConfigAccordion } from './model-config/AdvancedConfigAccordion';
 import { ConnectionTestButton, TestStatus, TestResult } from './model-config/ConnectionTestButton';
 import { StepIndicator, Step } from './model-config/StepIndicator';
+import { DEFAULT_LOCAL_LLM_BASE_URL } from './services/llmHealth';
 import { ModelConfigCard } from './model-config/ModelConfigCard';
 
 interface ModelConfigFormData {
@@ -374,9 +375,14 @@ const ModelConfigPanel: React.FC = () => {
               type="text"
               value={formData.base_url}
               onChange={(e) => setFormData(p => ({ ...p, base_url: e.target.value }))}
+              placeholder={`Default: ${DEFAULT_LOCAL_LLM_BASE_URL}`}
+              data-testid="model-base-url-input"
               className="w-full px-3 py-2 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 rounded-md text-sm text-slate-900 dark:text-white focus:ring-1 focus:ring-brand-primary"
             />
-            <p className="mt-1 text-xs text-slate-500">Edit only if using a custom proxy or endpoint.</p>
+            <p className="mt-1 text-xs text-slate-500">
+              Leave blank to use the provider default, or point at a custom proxy. Local servers usually listen on{' '}
+              <span className="font-mono">{DEFAULT_LOCAL_LLM_BASE_URL}</span>.
+            </p>
           </div>
 
           <div className="pt-2">
@@ -534,8 +540,13 @@ const ModelConfigPanel: React.FC = () => {
                 </svg>
               </div>
               <h3 className="text-lg font-bold text-slate-900 dark:text-white mb-2">No model configurations</h3>
-              <p className="text-sm text-slate-500 max-w-sm mx-auto mb-6">
+              <p className="text-sm text-slate-500 max-w-sm mx-auto mb-2">
                 Connect your first AI provider to start generating infrastructure code.
+              </p>
+              <p data-testid="model-default-endpoint-hint" className="text-xs text-slate-400 max-w-md mx-auto mb-6">
+                Nothing configured yet? The documented default is a local OpenAI-compatible server at{' '}
+                <span className="font-mono">{DEFAULT_LOCAL_LLM_BASE_URL}</span>. Reachability is checked against that
+                base URL’s <span className="font-mono">/models</span> route.
               </p>
               <Button onClick={() => setShowModal(true)} variant="primary">
                 + Add Model Configuration

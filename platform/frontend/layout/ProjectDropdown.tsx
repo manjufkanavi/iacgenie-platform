@@ -50,7 +50,7 @@ const ProjectDropdown: React.FC = () => {
           role="menu"
         >
           <div className="px-3 py-2 text-xs font-semibold text-gray-400 border-b border-gray-100">
-            Workspaces
+            Projects
           </div>
           <div className="max-h-60 overflow-y-auto">
             {projects.map((project) => (
@@ -72,7 +72,7 @@ const ProjectDropdown: React.FC = () => {
             ))}
             {projects.length === 0 && (
               <div className="px-4 py-3 text-xs text-gray-400 italic text-center">
-                No workspaces available
+                No projects yet
               </div>
             )}
           </div>
@@ -85,7 +85,7 @@ const ProjectDropdown: React.FC = () => {
               className="w-full flex items-center gap-2 px-4 py-2.5 text-sm text-gray-600 hover:text-gray-900 transition-colors"
             >
               <Plus className="h-4 w-4 text-gray-400" />
-              <span>Create New Workspace</span>
+              <span>Create New Project</span>
             </button>
           </div>
         </div>

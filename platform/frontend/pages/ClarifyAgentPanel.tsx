@@ -13,7 +13,7 @@ function PageBreadcrumb({ pipelineId }: { pipelineId: string }): React.ReactElem
     <div className="flex items-center gap-2 text-sm text-slate-500 dark:text-slate-400 mb-4" data-testid="clarify-breadcrumb">
       <Home className="w-4 h-4 hover:text-brand-primary cursor-pointer" />
       <ChevronRight className="w-3 h-3" />
-      <span>Pipelines</span>
+      <span>Runs</span>
       <ChevronRight className="w-3 h-3" />
       <span className="hover:text-brand-primary cursor-pointer">{pipelineId}</span>
       <ChevronRight className="w-3 h-3" />

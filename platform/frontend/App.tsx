@@ -253,7 +253,7 @@ const App: React.FC = () => {
       'usage-analytics': 'Usage Analytics',
       'team-members': 'Team Members',
       // Pipeline agentic loop views
-      'pipeline-dashboard': 'Pipeline Dashboard',
+      'pipeline-dashboard': 'Runs',
       'clarify-agent': 'Clarify Agent',
       'generator-agent': 'Generator Agent',
       'static-analysis': 'Static Analysis',
@@ -262,8 +262,8 @@ const App: React.FC = () => {
       'escalation-handler': 'Escalation Handler',
       'session-manager': 'Session Manager',
       'reset-password': 'Reset Password',
-      'pipeline-detail': 'Pipeline Detail',
-      'workspace-manager': 'Workspace Manager',
+      'pipeline-detail': 'Run Detail',
+      'workspace-manager': 'Project Editor',
       'agent-configuration': 'Agent Configuration',
     };
     document.title = `${viewTitles[currentView] || 'App'} - Iacgenie AI`;

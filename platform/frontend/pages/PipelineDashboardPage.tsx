@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import Card from '../ui/Card';
 import Button from '../ui/Button';
-import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Play } from 'lucide-react';
+import GlossaryTooltip from '../components/GlossaryTooltip';
 import { workflowService as workflowService } from '../workflowService';
 import type { PipelineListItem, PipelineStatus, PipelinePhase, PipelineFilters } from '../types';
 
@@ -86,7 +87,7 @@ const PipelineDashboardPage: React.FC = () => {
         totalPages: Math.max(1, Math.ceil(total / prev.itemsPerPage)),
       }));
     } catch (err: any) {
-      setError(err.message || 'Failed to load pipelines');
+      setError(err.message || 'Failed to load runs');
     } finally {
       setLoading(false);
     }
@@ -107,32 +108,39 @@ const PipelineDashboardPage: React.FC = () => {
       {/* Header */}
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-2xl font-bold text-slate-900 dark:text-slate-50">Pipeline Dashboard</h1>
+          <h1 className="text-2xl font-bold text-slate-900 dark:text-slate-50">Runs</h1>
           <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-            Monitor and manage your Iacgenie pipeline sessions
+            Monitor and manage your runs — each one streams a generation session.
           </p>
         </div>
         <Button onClick={() => { window.location.href = '/pipelines/new'; }}>
-          New Pipeline
+          <Play className="h-4 w-4 mr-2" /> New run
         </Button>
       </div>
 
       {/* Filters */}
       <Card padding="lg">
+        <p className="text-xs text-slate-500 dark:text-slate-400 mb-3">
+          Filter by <GlossaryTooltip term="Run" />, then drill into any <GlossaryTooltip term="Session" /> it produced.
+        </p>
         <div className="flex flex-col sm:flex-row gap-3">
+          <label className="sr-only" htmlFor="runs-search">Search runs</label>
           <input
+            id="runs-search"
             type="text"
-            placeholder="Search pipelines..."
+            placeholder="Search runs..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             className="flex-1 px-3 py-2 text-sm border border-slate-300 dark:border-slate-500 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-50 focus:outline-none focus:ring-2 focus:ring-brand-primary"
           />
+          <label className="sr-only" htmlFor="runs-status-filter">Run status</label>
           <select
+            id="runs-status-filter"
             value={filters.status || ''}
             onChange={(e) => setFilters((prev) => ({ ...prev, status: e.target.value as PipelineStatus || undefined }))}
             className="px-3 py-2 text-sm border border-slate-300 dark:border-slate-500 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-50 focus:outline-none focus:ring-2 focus:ring-brand-primary"
           >
-            <option value="">All Statuses</option>
+            <option value="">All statuses</option>
             <option value="running">Running</option>
             <option value="paused">Paused</option>
             <option value="completed">Completed</option>
@@ -157,8 +165,15 @@ const PipelineDashboardPage: React.FC = () => {
           </div>
         </Card>
       ) : pipelines.length === 0 ? (
-        <Card variant="empty-state" padding="lg">
-          <p className="text-slate-500 dark:text-slate-400">No pipelines found</p>
+        <Card variant="empty-state" padding="lg" data-testid="runs-empty-state">
+          <div className="text-center space-y-3">
+            <p className="text-slate-700 dark:text-slate-300 font-semibold">No runs yet</p>
+            <p className="text-sm text-slate-500 dark:text-slate-400 max-w-md mx-auto">
+              A <GlossaryTooltip term="Run" /> is one end-to-end pipeline execution. Start one and watch its{' '}
+              <GlossaryTooltip term="Session" /> stream the <GlossaryTooltip term="Generation" /> here.
+            </p>
+            <Button onClick={() => { window.location.href = '/pipelines/new'; }}>Start a run</Button>
+          </div>
         </Card>
       ) : (
         /* Pipeline table */

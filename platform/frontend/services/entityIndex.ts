@@ -1,0 +1,232 @@
+/**
+ * Entity index backing the ⌘K command palette — EVOLUTION-PLAN §5 U1.4.
+ *
+ * Two PURE functions carry the interesting behaviour so they can be unit-tested
+ * without a DOM:
+ *   buildEntityGroups()  normalises heterogeneous service payloads into groups
+ *   searchEntities()     scores/groups/caps them deterministically
+ *
+ * Ordering is deterministic on purpose: score descending, then the ORIGINAL
+ * insertion index ascending. Two identical scores never flip-flop between
+ * renders, which keeps keyboard navigation predictable.
+ */
+
+export type EntityGroupId = 'pages' | 'projects' | 'runs' | 'generations' | 'actions' | 'recents';
+
+export interface EntityItem {
+  /** Stable identity, unique inside its group (also the React key). */
+  id: string;
+  title: string;
+  subtitle?: string;
+  /** Extra searchable tokens (route, status, model, provider…). */
+  keywords?: string[];
+  /** Destination for pages/actions/entities with a route. */
+  href?: string;
+  /** Free-form activation payload for actions. */
+  actionId?: string;
+}
+
+export interface EntityGroup {
+  id: EntityGroupId;
+  label: string;
+  items: EntityItem[];
+}
+
+export interface ScoredEntityItem extends EntityItem {
+  score: number;
+  /** Index the item had before scoring — the deterministic tie-breaker. */
+  order: number;
+}
+
+export interface ScoredEntityGroup extends EntityGroup {
+  items: ScoredEntityItem[];
+}
+
+/** Results ceiling per group (spec: 8). */
+export const MAX_RESULTS_PER_GROUP = 8;
+
+export interface ProjectLike {
+  id: string;
+  name?: string | null;
+  description?: string | null;
+}
+
+export interface RunLike {
+  id: string;
+  name?: string | null;
+  status?: string | null;
+  created_at?: string | null;
+}
+
+export interface GenerationLike {
+  id: string;
+  prompt?: string | null;
+  status?: string | null;
+  modelId?: string | null;
+  provider?: string | null;
+  createdAt?: string | null;
+}
+
+export interface EntityIndexInput {
+  projects?: ProjectLike[] | null;
+  runs?: RunLike[] | null;
+  generations?: GenerationLike[] | null;
+}
+
+/**
+ * Static route inventory mirroring App.tsx. Kept here (not imported from the
+ * router) so the palette works on any screen and never drags the router graph
+ * into a hot path.
+ */
+export const STATIC_PAGES: EntityItem[] = [
+  { id: 'page:dashboard', title: 'Dashboard', subtitle: 'Overview of activity', keywords: ['home'], href: '/dashboard' },
+  { id: 'page:generator', title: 'Generator', subtitle: 'Turn a prompt into infrastructure', keywords: ['new', 'prompt'], href: '/generator' },
+  { id: 'page:architect', title: 'Architect', subtitle: 'Compare priced designs', keywords: ['design'], href: '/architect' },
+  { id: 'page:runs', title: 'Runs', subtitle: 'Every pipeline execution', keywords: ['workflows', 'history'], href: '/pipelines' },
+  { id: 'page:sessions', title: 'Session Manager', subtitle: 'Live generation sessions', keywords: ['stream'], href: '/pipelines' },
+  { id: 'page:deployments', title: 'Deployments', subtitle: 'Applied infrastructure', keywords: ['apply'], href: '/deployments' },
+  { id: 'page:analytics', title: 'Usage Analytics', subtitle: 'Cost and usage', keywords: ['spend'], href: '/usage-analytics' },
+  { id: 'page:settings', title: 'Project Settings', subtitle: 'Project, models, Git', keywords: ['configure'], href: '/settings' },
+  { id: 'page:model-config', title: 'AI Models', subtitle: 'Connect a provider', keywords: ['llm', 'provider'], href: '/settings#model-config' },
+  { id: 'page:developer', title: 'Developer Settings', subtitle: 'Keys and webhooks', keywords: ['api'], href: '/developer' },
+  { id: 'page:billing', title: 'Billing', subtitle: 'Plans and invoices', keywords: ['pro'], href: '/billing' },
+  { id: 'page:audit', title: 'Audit Log', subtitle: 'Who did what', keywords: ['compliance'], href: '/audit-log' },
+  { id: 'page:review', title: 'Human Review', subtitle: 'Approval queue', keywords: ['approval'], href: '/human-review' },
+  { id: 'page:team', title: 'Team Members', subtitle: 'Access and roles', keywords: ['rbac'], href: '/team-members' },
+  { id: 'page:docs', title: 'Documentation', subtitle: 'Guides and glossary', keywords: ['help'], href: '/docs' },
+  { id: 'page:apidocs', title: 'API Reference', subtitle: 'REST endpoints', keywords: ['swagger'], href: '/api-docs' },
+];
+
+const GROUP_LABELS: Record<EntityGroupId, string> = {
+  pages: 'Pages',
+  projects: 'Projects',
+  runs: 'Runs',
+  generations: 'Generations',
+  actions: 'Actions',
+  recents: 'Recently opened',
+};
+
+const asArray = <T,>(value?: T[] | null): T[] => (Array.isArray(value) ? value : []);
+
+const trim = (value: unknown, fallback: string): string => {
+  const text = typeof value === 'string' ? value.trim() : '';
+  return text || fallback;
+};
+
+/** Normalises raw service rows into ordered, capped groups. Pure. */
+export function buildEntityGroups(input: EntityIndexInput): EntityGroup[] {
+  const projects = asArray(input?.projects).map<ProjectLike>((project, index) => ({
+    id: trim(project?.id, `project-${index}`),
+    name: project?.name,
+    description: project?.description,
+  }));
+
+  const runs = asArray(input?.runs).map<RunLike>((run, index) => ({
+    id: trim(run?.id, `run-${index}`),
+    name: run?.name,
+    status: run?.status,
+    created_at: run?.created_at,
+  }));
+
+  const generations = asArray(input?.generations).map<GenerationLike>((generation, index) => ({
+    id: trim(generation?.id, `generation-${index}`),
+    prompt: generation?.prompt,
+    status: generation?.status,
+    modelId: generation?.modelId,
+    provider: generation?.provider,
+    createdAt: generation?.createdAt,
+  }));
+
+  const groups: EntityGroup[] = [
+    { id: 'pages', label: GROUP_LABELS.pages, items: STATIC_PAGES.slice() },
+    {
+      id: 'projects',
+      label: GROUP_LABELS.projects,
+      items: projects.map((project) => ({
+        id: `project:${project.id}`,
+        title: trim(project.name, 'Untitled project'),
+        subtitle: trim(project.description, 'Project'),
+        keywords: ['project', project.id],
+        href: `/settings#${encodeURIComponent(project.id)}`,
+      })),
+    },
+    {
+      id: 'runs',
+      label: GROUP_LABELS.runs,
+      items: runs.map((run) => ({
+        id: `run:${run.id}`,
+        title: trim(run.name, `Run ${run.id}`),
+        subtitle: trim(run.status, 'Run'),
+        keywords: ['run', run.status || '', run.created_at || ''],
+        href: `/pipelines/${encodeURIComponent(run.id)}`,
+      })),
+    },
+    {
+      id: 'generations',
+      label: GROUP_LABELS.generations,
+      items: generations.map((generation) => ({
+        id: `generation:${generation.id}`,
+        title: trim(generation.prompt, `Generation ${generation.id}`),
+        subtitle: trim(generation.modelId || generation.provider, 'Generation'),
+        keywords: ['generation', generation.status || '', generation.provider || '', generation.modelId || ''],
+        href: `/pipelines/${encodeURIComponent(generation.id)}`,
+      })),
+    },
+  ];
+
+  return groups.map((group) => ({ ...group, items: group.items.slice(0, MAX_RESULTS_PER_GROUP) }));
+}
+
+const tokenize = (value: string): string[] =>
+  value
+    .toLowerCase()
+    .split(/[^a-z0-9]+/i)
+    .filter(Boolean);
+
+/** Scores one item against a lower-cased query. Higher is better. */
+export function scoreEntityItem(item: EntityItem, query: string): number {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return 0;
+
+  const title = item.title.toLowerCase();
+  const haystackParts = [item.subtitle || '', ...(item.keywords || [])].join(' ').toLowerCase();
+
+  let best = 0;
+  if (title === needle) best = Math.max(best, 120);
+  if (title.startsWith(needle)) best = Math.max(best, 100 - Math.min(title.indexOf(needle), 20));
+  if (tokenize(title).some((word) => word.startsWith(needle))) best = Math.max(best, 80);
+
+  const titleIdx = title.indexOf(needle);
+  if (titleIdx > 0) best = Math.max(best, 60 - Math.min(titleIdx, 20));
+
+  if (haystackParts.includes(needle)) best = Math.max(best, 30);
+
+  return best;
+}
+
+/**
+ * Filters + ranks every group. Groups that lose all their items disappear so
+ * the palette never renders hollow headers.
+ */
+export function searchEntities(groups: EntityGroup[], query: string): ScoredEntityGroup[] {
+  const trimmed = (query || '').trim();
+
+  return groups
+    .map((group) => {
+      const scored: ScoredEntityItem[] = group.items
+        .map((item, order) => ({ ...item, order, score: scoreEntityItem(item, trimmed) }))
+        .filter((item) => (trimmed ? item.score > 0 : true))
+        .sort((a, b) => (b.score - a.score) || (a.order - b.order))
+        .slice(0, MAX_RESULTS_PER_GROUP);
+
+      return { ...group, items: scored };
+    })
+    .filter((group) => group.items.length > 0);
+}
+
+/** Flattens scored groups into a single keyboard-navigation sequence. */
+export function flattenScoredGroups(groups: ScoredEntityGroup[]): ScoredEntityItem[] {
+  return groups.flatMap((group) => group.items);
+}
+
+export { GROUP_LABELS as ENTITY_GROUP_LABELS };

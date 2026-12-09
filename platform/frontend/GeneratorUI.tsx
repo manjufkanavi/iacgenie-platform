@@ -19,8 +19,10 @@ import InlineReviewPanel from './pipeline/InlineReviewPanel';
 import UnifiedAgentLog from './pipeline/UnifiedAgentLog';
 import { motion, AnimatePresence } from 'framer-motion';
 import { workflowService } from './services/workflowService';
-
-
+// U1.1/U1.2 — first-run starter prompt hand-off + provider pre-flight gate.
+import ProviderUnreachableDialog from './components/ProviderUnreachableDialog';
+import { useGenerationPreflight } from './hooks/useGenerationPreflight';
+import { takeStarterPrompt } from './components/firstRunState';
 
 // ---------------------------------------------------------------------------
 // REST fallback for generated code
@@ -172,7 +174,7 @@ const GeneratorUI: React.FC = () => {
   const { currentProjectId } = useProjectStore();
   const { model, provider } = generatorConfig;
 
-  const [prompt, setPrompt] = useState<string>('Deploy an EKS cluster with Redis and install OpenLiteSpeed with Helm and cert-manager in us-west-2');
+  const [prompt, setPrompt] = useState<string>(() => takeStarterPrompt() || 'Deploy an EKS cluster with Redis and install OpenLiteSpeed with Helm and cert-manager in us-west-2');
   
   const [generationStatus, setGenerationStatus] = useState<GenerationStatus>('pending');
   const [validationLogs, setValidationLogs] = useState<ValidationStepLog[]>([]);
@@ -864,6 +866,23 @@ const GeneratorUI: React.FC = () => {
   const configuredModel = modelConfigs.length > 0 ? modelConfigs[0] : null;
   const canGenerate = !!configuredModel || isLocalModel;
 
+  // U1.2 — pre-flight the provider before spending a run on it. Healthy probe:
+  // silent pass-through. Unreachable: blocking dialog that STILL lets the user
+  // continue (their call, logged) instead of a dead end.
+  const generationPreflight = useGenerationPreflight({
+    baseUrl: configuredModel?.base_url,
+    model,
+    onProceed: () => { void handleGenerate(); },
+  });
+
+  const requestGeneration = () => {
+    if (!canGenerate) {
+      toast.error('Please configure a model in Project Settings or select a local Ollama model before generating.');
+      return;
+    }
+    void generationPreflight.request();
+  };
+
   if (!currentProjectId) {
     return (
       <div className="space-y-8">
@@ -1041,13 +1060,7 @@ const GeneratorUI: React.FC = () => {
           }}
           provider={provider}
           setProvider={(val) => setGeneratorConfig({ provider: val as CloudProvider })}
-          onSubmit={() => {
-            if (!canGenerate) {
-              toast.error('Please configure a model in Project Settings or select a local Ollama model before generating.');
-              return;
-            }
-            handleGenerate();
-          }}
+          onSubmit={requestGeneration}
           isLoading={isLoading}
           modelOptions={[
             ...modelConfigs.map(cfg => {
@@ -1320,6 +1333,17 @@ const GeneratorUI: React.FC = () => {
             </motion.div>
           )}
         </AnimatePresence>
+
+      {/* U1.2 — provider reachability gate (blocking, but skippable) */}
+      <ProviderUnreachableDialog
+        isOpen={generationPreflight.isBlocked}
+        endpoint={generationPreflight.endpoint}
+        detail={generationPreflight.blockedResult?.detail || ''}
+        isRetrying={generationPreflight.isChecking}
+        onRetry={() => { void generationPreflight.retry(); }}
+        onContinueAnyway={generationPreflight.continueAnyway}
+        onCancel={generationPreflight.cancel}
+      />
       </div>
     </div>
   );

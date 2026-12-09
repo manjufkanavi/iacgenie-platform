@@ -11,6 +11,14 @@ import { useProjectStore } from '../store/useProjectStore';
 import { generationService } from '../services/generationService';
 import { deploymentService, DeploymentRecord } from '../services/deploymentService';
 import { billingService, BillingInfo } from '../services/billingService';
+import { projectService } from '../services/projectService';
+import FirstRunWizard from '../components/FirstRunWizard';
+import {
+  hasSuccessfulGeneration,
+  markFirstRunCompleted,
+  shouldAutoOpenFirstRun,
+  shouldShowBillingUpsell,
+} from '../components/firstRunState';
 import toast from 'react-hot-toast';
 
 // Error boundary for dashboard section
@@ -111,6 +119,13 @@ const DashboardPage: React.FC = () => {
   const [errorDeployments, setErrorDeployments] = useState<string | null>(null);
   const [errorBilling, setErrorBilling] = useState<string | null>(null);
 
+  // U1.1 onboarding signals.
+  // `knownProjects === null` means "we have not heard back yet" — every CTA
+  // decision below treats UNKNOWN as "do not claim anything".
+  const [projectIds, setProjectIds] = useState<string[] | null>(null);
+  const [isWizardOpen, setIsWizardOpen] = useState(false);
+  const wizardAutoOpened = React.useRef(false);
+
   // Data loading hooks (granular, robust)
   useEffect(() => {
     if (noProject) return;
@@ -156,6 +171,38 @@ const DashboardPage: React.FC = () => {
       })
       .finally(() => setIsLoadingBilling(false));
   }, [projectId, noProject]);
+
+  // How many projects exist at all? Drives the first-run hero + auto-tour.
+  useEffect(() => {
+    let cancelled = false;
+    projectService
+      .listProjects()
+      .then((rows) => {
+        if (cancelled) return;
+        setProjectIds(Array.isArray(rows) ? rows.map((row: any) => row?.id).filter(Boolean) : []);
+      })
+      .catch(() => {
+        if (!cancelled) setProjectIds(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (wizardAutoOpened.current) return;
+    if (projectIds === null) return;
+    // NB: the predicate takes "does this account HAVE projects", not isEmpty.
+    if (!shouldAutoOpenFirstRun(projectIds.length > 0)) return;
+    wizardAutoOpened.current = true;
+    setIsWizardOpen(true);
+  }, [projectIds]);
+
+  const hasNoProjects = projectIds !== null && projectIds.length === 0;
+  // Secondary CTA rides on the SAME honesty predicate as the upsell: it appears
+  // until a generation has actually succeeded (unknown data counts as "not yet").
+  const hasProducedAnything = hasSuccessfulGeneration(recentGenerations);
+  const showBillingUpsell = shouldShowBillingUpsell(recentGenerations);
 
   const lastRunCandidate = recentGenerations && recentGenerations.length > 0
     ? new Date((recentGenerations[0] as any).createdAt || (recentGenerations[0] as any).created_at)
@@ -211,8 +258,28 @@ const DashboardPage: React.FC = () => {
       <div className="space-y-8" data-testid="dashboard-page">
         <PageHeader 
           title="Dashboard" 
-          subtitle="No project selected." 
+          subtitle={hasNoProjects ? 'Nothing here yet — let’s set up your first project.' : 'No project selected.'} 
         />
+
+        {/* U1.1 primary CTA — only claimed when we KNOW there are zero projects */}
+        {hasNoProjects && (
+          <Card data-testid="dashboard-onboarding-hero" className="p-6 sm:p-8 border-brand-primary/20 bg-brand-primary/5">
+            <h2 className="text-xl font-bold text-slate-900 dark:text-slate-50">Create your first project</h2>
+            <p className="mt-2 text-sm text-slate-600 dark:text-slate-400 max-w-2xl">
+              A project holds your runs, generations and environments. The guided tour takes you from an empty account
+              to a first generated artefact in four short steps.
+            </p>
+            <div className="mt-5 flex flex-wrap items-center gap-3">
+              <Button variant="primary" size="md" data-testid="dashboard-create-project-cta" onClick={() => setIsWizardOpen(true)}>
+                Create your first project
+              </Button>
+              <Button variant="secondary" size="md" onClick={() => navigate('/settings')}>
+                Open project settings
+              </Button>
+            </div>
+          </Card>
+        )}
+
         <Card data-testid="no-project-alert" className="p-6 border-orange-200 bg-orange-50">
           <div className="flex items-center space-x-3">
             <div className="flex-shrink-0">
@@ -225,6 +292,8 @@ const DashboardPage: React.FC = () => {
             <Button variant="primary" size="sm" onClick={() => navigate('/settings')}>Go to Project Settings</Button>
           </div>
         </Card>
+
+        <FirstRunWizard isOpen={isWizardOpen} onClose={() => { markFirstRunCompleted(); setIsWizardOpen(false); }} />
       </div>
     );
   }
@@ -240,6 +309,21 @@ const DashboardPage: React.FC = () => {
             subtitle={`Welcome back! Here's an overview of your ${currentProject?.name || 'project'}.`} 
           />
         </div>
+
+        {/* U1.1 secondary CTA — projects exist, but nothing has been generated yet */}
+        {!hasProducedAnything && (
+          <Card data-testid="dashboard-first-generation-cta" className="p-5 border-brand-primary/20 bg-brand-primary/5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <div>
+              <h3 className="text-base font-bold text-slate-900 dark:text-slate-50">Run your first generation</h3>
+              <p className="text-sm text-slate-600 dark:text-slate-400 mt-0.5">
+                Describe the infrastructure you want and Iacgenie turns it into reviewable code.
+              </p>
+            </div>
+            <Button variant="primary" size="md" onClick={() => navigate('generator')}>
+              Start a generation
+            </Button>
+          </Card>
+        )}
 
         {/* Summary Cards Grid */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 md:gap-6">
@@ -299,7 +383,7 @@ const DashboardPage: React.FC = () => {
                                 <Badge variant={getStatusVariant(displayGen.status)}>{displayGen.status}</Badge>
                               </td>
                               <td className="px-6 py-4 whitespace-nowrap text-sm text-slate-600 dark:text-slate-400">
-                                <div><span className="font-semibold text-slate-500 dark:text-slate-400">Provider:</span> {displayGen.provider.toUpperCase()}</div>
+                                <div><span className="font-semibold text-slate-500 dark:text-slate-400">Provider:</span> {(displayGen.provider || '').toUpperCase()}</div>
                                 <div><span className="font-semibold text-slate-500 dark:text-slate-400">Output:</span> {displayGen.output}</div>
                               </td>
                               <td className="px-6 py-4 whitespace-nowrap text-right text-sm font-medium">
@@ -348,7 +432,9 @@ const DashboardPage: React.FC = () => {
               </Card>
             )}
  
-            {/* Upgrade to Pro */}
+            {/* Upgrade to Pro — suppressed until a generation actually succeeded
+                (unknown data hides it too: no fabricated success). */}
+            {showBillingUpsell && (
             <Card data-testid="upgrade-card" className="bg-gradient-to-br from-orange-100 to-white">
               <div className="flex items-center mb-4">
                 <div className="p-2 rounded-full bg-orange-500 text-white"><ICONS.UPGRADE size={16} /></div>
@@ -357,6 +443,7 @@ const DashboardPage: React.FC = () => {
               <p className="text-slate-600 dark:text-slate-400 mb-5">Upgrade to Pro for unlimited generations, advanced models, and priority support.</p>
               <Button variant="primary" size="md" data-testid="upgrade-pro-button" className="w-full" onClick={() => navigate('/billing')}>Upgrade to Pro</Button>
             </Card>
+            )}
 
             {/* Recent Deployments */}
             <Card>
@@ -396,6 +483,8 @@ const DashboardPage: React.FC = () => {
             </Card>
           </div>
         </div>
+
+        <FirstRunWizard isOpen={isWizardOpen} onClose={() => { markFirstRunCompleted(); setIsWizardOpen(false); }} />
       </div>
     </DashboardErrorBoundary>
   );

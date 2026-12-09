@@ -12,7 +12,7 @@ function PageBreadcrumb({ pipelineId }: { pipelineId: string }): React.ReactElem
     <div className="flex items-center gap-2 text-sm text-gray-500 dark:text-slate-400 mb-4" data-testid="generator-breadcrumb">
       <Home className="w-4 h-4 hover:text-orange-500 cursor-pointer" />
       <ChevronRight className="w-3 h-3" />
-      <span>Pipelines</span>
+      <span>Runs</span>
       <ChevronRight className="w-3 h-3" />
       <span className="hover:text-orange-500 cursor-pointer">{pipelineId}</span>
       <ChevronRight className="w-3 h-3" />
@@ -248,7 +248,7 @@ Generated automatically by Iacgenie AI Generator Agent.
             <div className="flex items-center justify-between mb-5">
               <h2 className="text-sm font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider flex items-center gap-2">
                 <FileCode className="w-4 h-4 text-brand-primary" />
-                HCL File Tree Workspace
+                Generated file tree
               </h2>
             </div>
 
@@ -366,7 +366,7 @@ Generated automatically by Iacgenie AI Generator Agent.
         {/* Global Action matrix card */}
         <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-lg p-6 border border-gray-100 flex flex-col justify-between h-64">
           <div>
-            <h3 className="text-sm font-bold text-gray-400 uppercase tracking-wider mb-2">Workspace Actions</h3>
+            <h3 className="text-sm font-bold text-gray-400 uppercase tracking-wider mb-2">Project actions</h3>
             <p className="text-xs text-gray-500 font-medium">Download zip bundles or dry-run and inspect details.</p>
           </div>
 

@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import CodeBlock from '../ui/CodeBlock';
+import { GLOSSARY } from '../constants/glossary';
 
 const DOC_SECTIONS = [
     { id: 'getting-started', title: 'Getting Started' },
@@ -15,6 +16,7 @@ const DOC_SECTIONS = [
     { id: 'error-handling', title: 'Error Handling' },
     { id: 'billing-plans', title: 'Billing & Plans' },
     { id: 'security-compliance', title: 'Security & Compliance' },
+    { id: 'glossary', title: 'Glossary' },
 ];
 
 const DocsPage: React.FC = () => {
@@ -755,6 +757,20 @@ Retry-After: 3600`
                     <li><strong>Monitoring:</strong> 24/7 security monitoring and alerting</li>
                     <li><strong>Incident Response:</strong> Rapid response to security incidents</li>
                 </ul>
+            </section>
+
+            {/* U1.3 — one glossary, rendered from the same source the tooltips use */}
+            <section id="glossary" ref={el => assignRef(el, DOC_SECTIONS.length - 1)}>
+                <h2>Glossary</h2>
+                <p>Iacgenie uses five nouns consistently. Older screens sometimes said “workflow”, “pipeline” or “workspace”; the meaning never changed, only the wording.</p>
+                <dl data-testid="docs-glossary" className="not-prose space-y-3 mt-4">
+                    {Object.entries(GLOSSARY).map(([term, definition]) => (
+                        <div key={term}>
+                            <dt className="font-semibold text-slate-900 dark:text-slate-50">{term}</dt>
+                            <dd className="text-slate-600 dark:text-slate-300">{definition}</dd>
+                        </div>
+                    ))}
+                </dl>
             </section>
         </article>
     );

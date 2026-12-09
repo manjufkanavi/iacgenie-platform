@@ -37,7 +37,7 @@ const GenerativePreviewPane: React.FC<GenerativePreviewPaneProps> = ({ files, is
     <div className="flex flex-col h-full bg-[#0d1117] rounded-2xl border border-slate-800 shadow-xl overflow-hidden font-mono">
       <div className="flex items-center gap-2 px-4 py-3 bg-[#161b22] border-b border-slate-800 shrink-0">
         <Terminal className="w-4 h-4 text-slate-400" />
-        <span className="text-xs font-medium text-slate-400">Workspace Preview</span>
+        <span className="text-xs font-medium text-slate-400">Project preview</span>
       </div>
       
       <div className="flex flex-1 overflow-hidden">

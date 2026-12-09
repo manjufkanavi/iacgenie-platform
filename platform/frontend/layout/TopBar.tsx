@@ -2,7 +2,8 @@ import React, { useState, useRef, useEffect } from 'react';
 import { useAppStore } from '../store/useAppStore';
 import ProjectDropdown from './ProjectDropdown';
 import NotificationBell from './NotificationBell';
-import SearchModal from './SearchModal';
+import { openCommandPalette } from '../components/CommandPalette';
+import ModelHealthPill from '../components/ModelHealthPill';
 import { Search, Sun, Moon, LogOut, User, Menu } from 'lucide-react';
 
 interface TopBarProps {
@@ -11,7 +12,6 @@ interface TopBarProps {
 
 const TopBar: React.FC<TopBarProps> = ({ onToggleMobileSidebar }) => {
   const { user, signOut, navigate, currentView } = useAppStore();
-  const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [isProfileOpen, setIsProfileOpen] = useState(false);
   const profileRef = useRef<HTMLDivElement>(null);
   
@@ -28,17 +28,8 @@ const TopBar: React.FC<TopBarProps> = ({ onToggleMobileSidebar }) => {
 
   const toggleDark = () => setIsDark((prev) => !prev);
 
-  // Handle Cmd+K global key binding for search
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
-        e.preventDefault();
-        setIsSearchOpen((prev) => !prev);
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, []);
+  // NOTE (U1.4): the ⌘K binding moved into components/CommandPalette, which
+  // LayoutShell mounts once. Keeping a second listener here would fight it.
 
   // Handle profile dropdown click outside
   useEffect(() => {
@@ -70,16 +61,19 @@ const TopBar: React.FC<TopBarProps> = ({ onToggleMobileSidebar }) => {
 
         {/* Right Side: Search, Theme, Notifications, User Menu */}
         <div className="flex items-center gap-2">
+          {/* U1.2 — model health dot; opens the existing model config panel */}
+          <ModelHealthPill />
+
           {currentView !== 'generator' && (
             <>
               {/* Spotlight Search Activator */}
               <button
-                onClick={() => setIsSearchOpen(true)}
+                onClick={openCommandPalette}
                 data-testid="top-bar-search-trigger"
                 className="hidden sm:flex items-center gap-2.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-600 hover:border-slate-300 dark:hover:border-slate-500 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-400 hover:text-slate-600 dark:hover:text-slate-300 transition text-xs font-semibold w-48 text-left mr-2 bg-white dark:bg-slate-900"
               >
                 <Search className="h-4 w-4 text-slate-400 dark:text-slate-500" />
-                <span className="flex-1">Search settings...</span>
+                <span className="flex-1 truncate">Search pages, projects, runs…</span>
                 <kbd className="px-1.5 py-0.5 bg-slate-100 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded font-sans text-[10px] text-slate-400 dark:text-slate-500 uppercase tracking-widest font-bold">
                   ⌘K
                 </kbd>
@@ -87,9 +81,9 @@ const TopBar: React.FC<TopBarProps> = ({ onToggleMobileSidebar }) => {
               
               {/* Mobile search icon */}
               <button
-                onClick={() => setIsSearchOpen(true)}
+                onClick={openCommandPalette}
                 className="sm:hidden p-2 rounded-lg text-slate-500 hover:text-slate-700 dark:hover:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 border border-transparent hover:border-slate-200 dark:hover:border-slate-600 transition"
-                aria-label="Open search menu"
+                aria-label="Open search (⌘K)"
               >
                 <Search className="h-5 w-5" />
               </button>
@@ -168,8 +162,7 @@ const TopBar: React.FC<TopBarProps> = ({ onToggleMobileSidebar }) => {
         </div>
       </header>
 
-      {/* Cmd+K modal launcher portal */}
-      <SearchModal isOpen={isSearchOpen} onClose={() => setIsSearchOpen(false)} />
+      {/* U1.4: the ⌘K palette is mounted by LayoutShell; this bar only opens it. */}
     </>
   );
 };

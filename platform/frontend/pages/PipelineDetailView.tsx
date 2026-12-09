@@ -494,7 +494,7 @@ const PipelineDetailView: React.FC = () => {
       {/* Page Header with Stream Indicator */}
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 select-none">
         <PageHeader
-          title={`Pipeline ${activePipeline ? ` — ${activePipeline.name}` : ''}`}
+          title={`Run ${activePipeline ? ` — ${activePipeline.name}` : ''}`}
           subtitle={`Session ID: ${pipelineId}`}
         />
         <SessionStreamIndicator
@@ -512,7 +512,7 @@ const PipelineDetailView: React.FC = () => {
       <Card className="p-6 border border-slate-100 dark:border-slate-800 shadow-md">
         <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
           <div>
-            <h3 className="text-sm font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider mb-1">Pipeline Orchestration Options</h3>
+            <h3 className="text-sm font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider mb-1">Run orchestration options</h3>
             <p className="text-xs text-slate-500 dark:text-slate-400 font-semibold">Manually alter the current execution state or escalate issues.</p>
           </div>
           <div className="flex flex-wrap gap-2 w-full sm:w-auto justify-end">

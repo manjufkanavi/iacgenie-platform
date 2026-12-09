@@ -5,6 +5,7 @@ import MobileNav from './MobileNav';
 import { X } from 'lucide-react';
 import { useAppStore } from '../store/useAppStore';
 import SandboxWarningBanner from '../common/SandboxWarningBanner';
+import CommandPalette from '../components/CommandPalette';
 
 interface LayoutShellProps {
   children: React.ReactNode;
@@ -98,6 +99,10 @@ const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
 
       {/* Mobile bottom quick nav menu */}
       <MobileNav />
+
+      {/* U1.4 — global ⌘K entity search. Mounted once here so every routed
+          screen shares one palette instance and one keyboard binding. */}
+      <CommandPalette />
     </div>
   );
 };

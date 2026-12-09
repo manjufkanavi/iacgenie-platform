@@ -1,6 +1,11 @@
 import React, { useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useAppStore } from '../store/useAppStore';
+import {
+  NAV_ITEM_LABELS,
+  SIDEBAR_ARIA_LABEL,
+  SIDEBAR_SECTION_LABELS,
+} from '../constants/navigation';
 import { ChevronDown, ChevronRight, ChevronLeft, LayoutDashboard, Wrench, Rocket, BarChart3, Workflow, Settings, CreditCard, Code2, FileText, CheckCircle2, Book, FileCode, LogOut, Compass } from 'lucide-react';
 
 interface NavItemProps {
@@ -102,7 +107,7 @@ const Sidebar: React.FC<SidebarProps> = ({
   return (
     <aside 
       data-testid="sidebar"
-      aria-label="Workspace navigation"
+      aria-label={SIDEBAR_ARIA_LABEL}
       className={`hidden md:flex flex-col bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-700 transition-all duration-300 relative select-none h-screen ${
         isSidebarCollapsed ? 'w-20' : 'w-64'
       }`}
@@ -135,8 +140,8 @@ const Sidebar: React.FC<SidebarProps> = ({
       {/* Main Nav Items Viewport */}
       <div className="flex-1 flex flex-col justify-between overflow-y-auto p-3">
         <div>
-          {/* Workspace Group */}
-          {renderSectionHeader('workspace', 'Workspace')}
+          {/* Build group (was labelled "Workspace" — killed as a Project synonym) */}
+          {renderSectionHeader('workspace', SIDEBAR_SECTION_LABELS.workspace)}
           {(isSidebarCollapsed || sections.workspace) && (
             <nav className="space-y-1" data-testid="sidebar-section-workspace">
               <NavItem viewName="dashboard" icon={<LayoutDashboard className="h-4 w-4" />} label="Dashboard" isCollapsed={isSidebarCollapsed} isActive={currentView === 'dashboard'} onClick={() => navigate('dashboard')} />
@@ -147,17 +152,17 @@ const Sidebar: React.FC<SidebarProps> = ({
             </nav>
           )}
 
-          {/* Workflows Group */}
-          {renderSectionHeader('pipelines', 'Workflows')}
+          {/* Runs group (user-facing name for workflows/pipelines; ROUTES unchanged) */}
+          {renderSectionHeader('pipelines', SIDEBAR_SECTION_LABELS.pipelines)}
           {(isSidebarCollapsed || sections.pipelines) && (
             <nav className="space-y-1" data-testid="sidebar-section-pipelines">
-              <NavItem viewName="pipeline-dashboard" icon={<Workflow className="h-4 w-4" />} label="Runs" isCollapsed={isSidebarCollapsed} isActive={currentView === 'pipeline-dashboard'} onClick={() => navigate('pipeline-dashboard')} />
-              <NavItem viewName="session-manager" icon={<Workflow className="h-4 w-4" />} label="Session Manager" isCollapsed={isSidebarCollapsed} isActive={currentView === 'session-manager'} onClick={() => navigate('session-manager')} />
+              <NavItem viewName="pipeline-dashboard" icon={<Workflow className="h-4 w-4" />} label={NAV_ITEM_LABELS.runs} isCollapsed={isSidebarCollapsed} isActive={currentView === 'pipeline-dashboard'} onClick={() => navigate('pipeline-dashboard')} />
+              <NavItem viewName="session-manager" icon={<Workflow className="h-4 w-4" />} label={NAV_ITEM_LABELS.sessions} isCollapsed={isSidebarCollapsed} isActive={currentView === 'session-manager'} onClick={() => navigate('session-manager')} />
             </nav>
           )}
 
           {/* Manage Group */}
-          {renderSectionHeader('manage', 'Manage')}
+          {renderSectionHeader('manage', SIDEBAR_SECTION_LABELS.manage)}
           {(isSidebarCollapsed || sections.manage) && (
             <nav className="space-y-1" data-testid="sidebar-section-manage">
               <NavItem viewName="settings" icon={<Settings className="h-4 w-4" />} label="Project Settings" isCollapsed={isSidebarCollapsed} isActive={currentView === 'settings'} onClick={() => navigate('settings')} />
@@ -169,7 +174,7 @@ const Sidebar: React.FC<SidebarProps> = ({
           )}
 
           {/* Resources Group */}
-          {renderSectionHeader('resources', 'Resources')}
+          {renderSectionHeader('resources', SIDEBAR_SECTION_LABELS.resources)}
           {(isSidebarCollapsed || sections.resources) && (
             <nav className="space-y-1" data-testid="sidebar-section-resources">
               <NavItem viewName="docs" icon={<Book className="h-4 w-4" />} label="Documentation" isCollapsed={isSidebarCollapsed} isActive={currentView === 'docs'} onClick={() => navigate('docs')} />

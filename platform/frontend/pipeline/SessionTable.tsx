@@ -136,16 +136,16 @@ function EmptyState({ message, onAction }: EmptyStateProps): React.ReactElement 
           <line x1="15" y1="9" x2="9" y2="15" />
         </svg>
       </div>
-      <p className="text-sm font-medium text-gray-600 dark:text-slate-400 mb-1">No pipelines found</p>
+      <p className="text-sm font-medium text-gray-600 dark:text-slate-400 mb-1">No runs found</p>
       <p className="text-xs text-gray-400 dark:text-slate-500 mb-4 text-center max-w-xs">
-        {message || 'Try adjusting your filters or create a new pipeline to get started.'}
+        {message || 'Try adjusting your filters or start a new run to get started.'}
       </p>
       {onAction && (
         <button
           onClick={onAction}
           className="px-4 py-2 bg-brand-primary text-white rounded-lg text-xs font-medium hover:bg-brand-primary/90 transition-colors"
         >
-          + New Pipeline
+          + New run
         </button>
       )}
     </div>
@@ -273,7 +273,7 @@ const SessionTable: React.FC<SessionTableProps> = ({
 
   if (loading) {
     return (
-      <div className="overflow-x-auto" role="table" aria-label="Pipeline sessions">
+      <div className="overflow-x-auto" role="table" aria-label="Sessions">
         <table className="w-full text-sm">
           <thead>
             <tr className="border-b border-gray-200 dark:border-slate-700">
@@ -298,7 +298,7 @@ const SessionTable: React.FC<SessionTableProps> = ({
   }
 
   return (
-    <div className={`overflow-x-auto ${className}`} role="table" aria-label="Pipeline sessions">
+    <div className={`overflow-x-auto ${className}`} role="table" aria-label="Sessions">
       <table className="w-full text-sm">
         <thead>
           <tr className="border-b border-gray-200 dark:border-slate-700 bg-gray-50/50 dark:bg-slate-800/50">

@@ -19,11 +19,11 @@ const Breadcrumb: React.FC = () => {
       case 'usage-analytics':
         return [...base, { label: 'Usage Analytics' }];
       case 'pipeline-dashboard':
-        return [...base, { label: 'Pipelines' }];
+        return [...base, { label: 'Runs' }];
       case 'clarify-agent':
-        return [...base, { label: 'Pipelines', view: 'pipeline-dashboard' as View }, { label: 'Clarify' }];
+        return [...base, { label: 'Runs', view: 'pipeline-dashboard' as View }, { label: 'Clarify' }];
       case 'generator-agent':
-        return [...base, { label: 'Pipelines', view: 'pipeline-dashboard' as View }, { label: 'Generator Agent' }];
+        return [...base, { label: 'Runs', view: 'pipeline-dashboard' as View }, { label: 'Generator Agent' }];
       case 'settings':
         return [...base, { label: 'Settings' }];
       case 'team-members':

@@ -198,7 +198,7 @@ describe('PipelineDetailView — HUMAN_REVIEW session with a recorded tofu plan'
 
     // Shell + always-mounted furniture survived the sparse store.
     expect(screen.getByTestId('pipeline-detail-view')).toBeInTheDocument();
-    expect(screen.getAllByText('Pipeline Orchestration Options').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Run orchestration options').length).toBeGreaterThan(0); // U1.3 copy sweep
     expect(screen.getByText('Agent Reasoning Stream')).toBeInTheDocument();
   });
 
