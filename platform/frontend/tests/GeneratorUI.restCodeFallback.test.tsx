@@ -175,6 +175,9 @@ vi.mock('../ui/AiChatPromptBar', async () => {
   };
 });
 
+/** Shaped like a real Keycloak access token (ApiClient only forwards JWT-looking ones). */
+const REALISTIC_KEYCLOAK_JWT = `eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.${'payload'.repeat(12)}.sig-${'signature'.repeat(8)}`;
+
 const jsonResponse = (body: unknown, ok = true) => ({
   ok,
   status: ok ? 200 : 500,
@@ -193,7 +196,12 @@ const mountAndStart = async () => {
 
 describe('GeneratorUI — REST code fallback (F1) + relaxed review gate (F2)', () => {
   beforeEach(() => {
-    localStorage.setItem('iacgenie_token', 'test.jwt.token');
+    // Three-segment, >100-char credential on purpose: `ApiClient.request`
+    // rejects anything shorter and WIPES the stored token, which would strip
+    // the Authorization header this suite asserts on. GeneratorUI now probes
+    // GET /api/workflow on mount (reload continuity) through that same client,
+    // so the fixture has to look like the real Keycloak JWT it stands in for.
+    localStorage.setItem('iacgenie_token', REALISTIC_KEYCLOAK_JWT);
 
     vi.stubGlobal(
       'fetch',

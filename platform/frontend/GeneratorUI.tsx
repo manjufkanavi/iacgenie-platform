@@ -86,6 +86,87 @@ const fetchPersistedCode = async (sessionId: string): Promise<GeneratedCode> => 
   }
 };
 
+// ---------------------------------------------------------------------------
+// Reload continuity — adopt the newest STILL-LIVE workflow session
+//
+// `jobId` is component-local state, so a page reload / tab recycle forgets the
+// live session pointer while the backend pipeline keeps running underneath
+// (parked at HUMAN_REVIEW, mid-CODING, ...). GET /api/workflow is user-scoped,
+// so the freshest ACTIVE row can only belong to the signed-in user; handing its
+// id to the very same `setJobId` path handleGenerate uses reattaches
+// usePipelineWebSocket(jobId) and every downstream status / phase / clarify
+// effect — no duplicated transport logic anywhere.
+//
+// Terminal rows are left behind on purpose: a finished run belongs to the
+// results + download path, not to a resumed live session.
+// ---------------------------------------------------------------------------
+
+/** Non-terminal workflow states worth reattaching to after a reload. */
+const RESUMABLE_SESSION_STATES = new Set([
+  'CLARIFY',
+  'HUMAN_REVIEW',
+  'CODING',
+  'VALIDATING',
+  'PLANNING',
+  'APPLYING',
+  'APPLING', // historical spelling still emitted by older workers
+  'TESTING',
+]);
+
+/** Hard dead ends — never adopted, whatever their timestamps claim. */
+const TERMINAL_SESSION_STATES = new Set(['COMPLETED', 'FAILED', 'ABORTED']);
+
+/**
+ * Epoch millis for either timestamp flavour the API ships: POSIX seconds
+ * (Session.created_at is `time.time()`) or an ISO-8601 string.
+ */
+const toEpochMillis = (value: unknown): number => {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return value < 1e11 ? value * 1000 : value;
+  }
+  if (typeof value === 'string' && value.trim() !== '') {
+    const parsedIso = Date.parse(value);
+    if (!Number.isNaN(parsedIso)) return parsedIso;
+    const parsedNumeric = Number(value);
+    if (Number.isFinite(parsedNumeric)) {
+      return parsedNumeric < 1e11 ? parsedNumeric * 1000 : parsedNumeric;
+    }
+  }
+  return Number.NEGATIVE_INFINITY;
+};
+
+/** Same id precedence geminiService applies to POST /api/workflow/start. */
+const sessionRowId = (item: Record<string, unknown>): string =>
+  String(item.id ?? item.session_id ?? item.build_id ?? '').trim();
+
+/** Newest resumable session id inside one GET /api/workflow page, else null. */
+const pickMostRecentResumableSession = (rows: unknown): string | null => {
+  if (!Array.isArray(rows)) return null;
+
+  let pickedId: string | null = null;
+  let pickedTimestamp = Number.NEGATIVE_INFINITY;
+
+  for (const row of rows) {
+    if (!row || typeof row !== 'object') continue;
+    const item = row as Record<string, unknown>;
+    const state = String(item.status ?? '').trim().toUpperCase();
+    if (!RESUMABLE_SESSION_STATES.has(state) || TERMINAL_SESSION_STATES.has(state)) continue;
+
+    const id = sessionRowId(item);
+    if (!id) continue;
+
+    const stamp = Math.max(toEpochMillis(item.updated_at), toEpochMillis(item.created_at));
+    // Strict `>` keeps the API's own ordering (newest first) as the tie-break
+    // when timestamps are missing or unparsable.
+    if (pickedId === null || stamp > pickedTimestamp) {
+      pickedId = id;
+      pickedTimestamp = stamp;
+    }
+  }
+
+  return pickedId;
+};
+
 const GeneratorUI: React.FC = () => {
   const { generatorConfig, setGeneratorConfig, modelConfigs, lastGenerationMetadata } = useAppStore();
   const { currentProjectId } = useProjectStore();
@@ -297,6 +378,53 @@ const GeneratorUI: React.FC = () => {
       }
     })();
   }, [jobId, wsRawStatus, generatedCode, wsGeneratedCode]);
+
+  // Reload continuity — one-shot probe for a session that outlived the tab.
+  // Deliberately guarded twice: `jobId` present means a run already owns the
+  // screen, and the settled latch stops the post-completion `setJobId(null)`
+  // hand-off from dragging the user back onto a session they just watched end.
+  const sessionProbeSettledRef = useRef(false);
+  useEffect(() => {
+    if (jobId || sessionProbeSettledRef.current) return;
+    sessionProbeSettledRef.current = true;
+
+    let cancelled = false;
+    const adoptLatestSession = async () => {
+      try {
+        const response = await workflowService.getPipelines({ limit: 50 });
+        if (cancelled) return;
+
+        // Envelope first (`{success,data}`), bare page second, junk last.
+        const payload: any = (response as any)?.data ?? response;
+        const rows = Array.isArray(payload)
+          ? payload
+          : Array.isArray(payload?.sessions)
+            ? payload.sessions
+            : [];
+
+        const resumableId = pickMostRecentResumableSession(rows);
+        if (!resumableId) return;
+        // A generation started while we were fetching owns the screen now.
+        if (activeJobIdRef.current) return;
+
+        setJobId(resumableId);
+        setGenerationStatus('running');
+        addLog({
+          stage: 'generate',
+          status: 'running',
+          message: `Reattached to the in-progress session ${resumableId} — resuming where it left off.`,
+        });
+      } catch (err) {
+        // Probe is opportunistic: any failure leaves the intro screen intact.
+        console.warn('[GeneratorUI] session continuity probe failed:', err);
+      }
+    };
+
+    void adoptLatestSession();
+    return () => {
+      cancelled = true;
+    };
+  }, [jobId, addLog]);
 
   // Log WebSocket connection state transitions
   useEffect(() => {
