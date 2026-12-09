@@ -1215,6 +1215,17 @@ async def approve_proposal(
         )
 
     logger.info("proposal %s approved by %s (window_ok=%s)", proposal_id, uid, window_ok)
+
+    # F7.10: bookkeep the earned-trust streak for this proposal's class (when
+    # classified). Best effort — the human decision above is already durable
+    # and audited; the ledger that FOLLOWs it must never spoil it.
+    try:
+        from services.remediation import autonomy as autonomy_engine
+
+        await autonomy_engine.record_human_decision_for_proposal(adapter, str(proposal_id), approved=True)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("streak bookkeeping degraded for approved proposal %s: %s", proposal_id, exc)
+
     return {
         "item": _proposal_view(stored_record or record, detail=True),
         "decision": {
@@ -1312,6 +1323,16 @@ async def reject_proposal(
         )
 
     logger.info("proposal %s rejected by %s", proposal_id, uid)
+
+    # F7.10: a rejection RESETS the class's earned-trust streak (trust is
+    # re-earned, not averaged). Best effort, same doctrine as the approve hook.
+    try:
+        from services.remediation import autonomy as autonomy_engine
+
+        await autonomy_engine.record_human_decision_for_proposal(adapter, str(proposal_id), approved=False)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("streak bookkeeping degraded for rejected proposal %s: %s", proposal_id, exc)
+
     return {
         "item": _proposal_view(stored_record or record, detail=True),
         "decision": {"rejected_by": uid, "rejected_at": _timestamp(stamp), "reason": body.reason},

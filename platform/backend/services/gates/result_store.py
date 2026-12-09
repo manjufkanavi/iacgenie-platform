@@ -136,7 +136,32 @@ async def attach_gate_report(
         logger.warning("result_store: attachment to proposal %s degraded: %s", proposal_id, reason)
         return {"attached": False, "reason": reason}
     logger.info("result_store: attached %s report to proposal %s (row %s)", report.gate, proposal_id, result_id)
-    return {"attached": True, "result_id": result_id, "proposal_id": proposal_id, "gate": report.gate}
+    descriptor: Dict[str, Any] = {
+        "attached": True,
+        "result_id": result_id,
+        "proposal_id": proposal_id,
+        "gate": report.gate,
+    }
+
+    # F7.10: every gate attachment is a chance for the autonomy engine to tip
+    # an ELIGIBLE proposal over (the last gate to land decides). Best effort by
+    # definition — the engine never raises and a declined evaluation changes
+    # nothing here; the descriptor merely discloses what happened.
+    try:
+        from services.remediation import autonomy as autonomy_engine
+
+        auto = await autonomy_engine.maybe_auto_approve(proposal_id, adapter=db)
+        if auto.get("auto_approved"):
+            logger.info(
+                "result_store: autonomy engine auto-approved proposal %s after %s gate",
+                proposal_id,
+                report.gate,
+            )
+        descriptor["auto_approval"] = auto
+    except Exception as exc:  # noqa: BLE001 - attachment must never spoil gates
+        logger.warning("result_store: autonomy evaluation degraded for %s: %s", proposal_id, exc)
+        descriptor["auto_approval"] = {"auto_approved": False, "reason": f"error: {exc}"[:200]}
+    return descriptor
 
 
 async def fetch_gate_results(proposal_id: str, *, adapter: Any = None) -> List[Dict[str, Any]]:

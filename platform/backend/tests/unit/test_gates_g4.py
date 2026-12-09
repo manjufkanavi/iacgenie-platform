@@ -520,14 +520,18 @@ def test_attach_writes_row():
     descriptor = asyncio.run(result_store.attach_gate_report(_sample_report(), proposal_id="prop-1", adapter=adapter))
     assert descriptor["attached"] is True
     assert descriptor["result_id"]
-    assert len(adapter.calls) == 1
-    sql = adapter.calls[0][1]
-    assert "INSERT INTO gate_results" in sql
-    params = adapter.calls[0][2]
+    # F7.10: a successful attach now follows with a BEST-EFFORT autonomy-engine
+    # probe (one extra SELECT against remediation_proposals); the gate write
+    # itself remains the first call and the descriptor discloses the probe.
+    inserts = [call for call in adapter.calls if "INSERT INTO gate_results" in call[1]]
+    assert len(inserts) == 1
+    sql = inserts[0][1]
+    params = inserts[0][2]
     assert params["proposal_id"] == "prop-1"
     assert params["gate"] == "g4"
     assert params["verdict"] == "pass"
     assert json.loads(params["reasons_json"])[0]["code"] == "g4_smoke_all_found"
+    assert descriptor["auto_approval"]["auto_approved"] is False
 
 
 def test_attach_without_proposal_discloses():

@@ -248,11 +248,12 @@ _INSERT_PROPOSAL_SQL = (
     "INSERT INTO remediation_proposals (id, project_id, drift_event_id, status, "
     "title, summary, reasoning, expected_outcome, diff_unified, diff_files_json, "
     "blast_radius_json, context_manifest_json, draft_error, created_by_agent, "
-    "created_at, updated_at, requested_by) VALUES (%(id)s, %(project_id)s, "
-    "%(drift_event_id)s, %(status)s, %(title)s, %(summary)s, %(reasoning)s, "
-    "%(expected_outcome)s, %(diff_unified)s, %(diff_files_json)s, "
-    "%(blast_radius_json)s, %(context_manifest_json)s, %(draft_error)s, "
-    "%(created_by_agent)s, %(created_at)s, %(updated_at)s, %(requested_by)s)"
+    "created_at, updated_at, requested_by, class_key, class_category) "
+    "VALUES (%(id)s, %(project_id)s, %(drift_event_id)s, %(status)s, %(title)s, "
+    "%(summary)s, %(reasoning)s, %(expected_outcome)s, %(diff_unified)s, "
+    "%(diff_files_json)s, %(blast_radius_json)s, %(context_manifest_json)s, "
+    "%(draft_error)s, %(created_by_agent)s, %(created_at)s, %(updated_at)s, "
+    "%(requested_by)s, %(class_key)s, %(class_category)s)"
 )
 
 
@@ -464,6 +465,14 @@ class CreateProposalRequest(BaseModel):
     )
     trigger: Optional[str] = Field(default=None, description="Free-text trigger description.")
     notes: Optional[str] = Field(default=None, description="Operator notes for the reviewer.")
+    # F7.10: OPTIONAL drift class this proposal addresses (e.g. 'tag-drift').
+    # When it matches a LIVE whitelist entry, the category is snapshotted and
+    # the proposal becomes a candidate for the autonomy engine's earned
+    # auto-approval (level >= 2). Unlisted/unknown classes classify as NULL
+    # category and stay auto-INELIGIBLE — the engine never guesses.
+    class_key: Optional[str] = Field(
+        default=None, description="Drift/violation class key for whitelist matching."
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -518,7 +527,26 @@ async def create_proposal(
         # (routers/approvals.py) enforces approver != requester against this;
         # storing it at birth is the only honest moment to know.
         "requested_by": _user_id(user) or None,
+        # F7.10: optional drift class + the whitelist category snapshotted at
+        # birth (NULL when unlisted — the autonomy engine fails closed on
+        # unclassified proposals). Lookup failure must NOT spoil creation.
+        "class_key": None,
+        "class_category": None,
     }
+
+    raw_class_key = str(body.class_key).strip() if body.class_key else ""
+    if raw_class_key:
+        try:
+            from services.remediation import autonomy as autonomy_engine
+
+            params["class_key"] = autonomy_engine.normalize_class_key(raw_class_key)
+            entry = await autonomy_engine.find_whitelist_entry(adapter, pid, params["class_key"])
+            if entry and entry.get("category"):
+                params["class_category"] = str(entry["category"]).lower()
+        except Exception as exc:  # noqa: BLE001 - classification is additive, never load-bearing
+            logger.warning("class_key intake degraded for project %s: %s", pid, exc)
+            params["class_key"] = None
+            params["class_category"] = None
 
     try:
         await _query(adapter, _INSERT_PROPOSAL_SQL, params, write=True)
@@ -633,3 +661,11 @@ async def get_proposal(
 from routers.approvals import router as approvals_router  # noqa: E402
 
 router.include_router(approvals_router)
+
+# F7.10 mount point: routers.autonomy carries the autonomy-ladder dial, the
+# whitelist administration and the proposal classification verb under the SAME
+# /api/remediation prefix. Bottom-of-module import for the same cycle-free
+# reason as approvals: autonomy imports nothing from this module.
+from routers.autonomy import router as autonomy_router  # noqa: E402
+
+router.include_router(autonomy_router)
