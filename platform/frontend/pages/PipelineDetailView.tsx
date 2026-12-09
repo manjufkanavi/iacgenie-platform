@@ -199,8 +199,24 @@ const PipelineDetailView: React.FC = () => {
   const errorMessage = usePipelineStore((s) => s.errorMessage);
   
   // App store roles
+  // ROUND-2 CRASH SITE #1 (the one the error boundary actually reports):
+  // `hasPermission` used to call `useAppStore(...)` INSIDE a ternary, so the hook
+  // COUNT of this component changed whenever `currentProject` hydrated
+  // (null -> project, the normal async project-list landing) or cleared. Every
+  // hook declared below then sat in the wrong slot and React compared the
+  // previous render's dependency arrays positionally —
+  // `areHookInputsEqual(prevDeps, nextDeps)` read `prevDeps.length` off
+  // `undefined` and threw
+  //     TypeError: Cannot read properties of undefined (reading 'length')
+  // out of `usePipelineStore((s) => s.reconnects)` (this component's first
+  // zustand subscription after the conditional one). That is why EVERY
+  // /pipelines/<id>/... route rendering this view tripped the boundary while
+  // /dashboard, /generator and /pipelines stayed healthy — they never mount it.
+  // Fix: subscribe unconditionally, then DERIVE the permission. Hook order is
+  // now invariant for the lifetime of the mount.
   const currentProject = useAppStore((s) => s.currentProject);
-  const hasPermission = currentProject ? useAppStore((s) => s.hasProjectEditAccess(currentProject.id)) : true;
+  const hasProjectEditAccess = useAppStore((s) => s.hasProjectEditAccess);
+  const hasPermission = currentProject ? hasProjectEditAccess(currentProject.id) : true;
   const deploymentMode = useAppStore((s) => s.deploymentMode);
 
   // Real-time connection states from Zustand store
@@ -254,8 +270,15 @@ const PipelineDetailView: React.FC = () => {
     }
   };
 
+  // Manual-stream-reconnect counter. Hooks may only run during render, so the
+  // "Reconnect" affordance in SessionStreamIndicator bumps this signal instead of
+  // calling `usePipelineWebSocket` from its click handler (an illegal hook call —
+  // the dispatcher is null outside render). The hook re-dials on signal change.
+  const [reconnectSignal, setReconnectSignal] = useState(0);
+  const handleManualReconnect = () => setReconnectSignal((signal) => signal + 1);
+
   // Connect WebSocket for real-time updates
-  usePipelineWebSocket(pipelineId);
+  usePipelineWebSocket(pipelineId, reconnectSignal);
 
   // Auto-trigger human review modal if active state enters clarify escalate or validate interrupt state
   useEffect(() => {
@@ -457,6 +480,15 @@ const PipelineDetailView: React.FC = () => {
   const isTofuPhase = activePipeline && ['init', 'validate', 'plan_review', 'plan', 'apply_review', 'apply', 'complete'].includes(activePipeline.phase);
   const execState = getExecutionState();
 
+  // Defensive: the file preview indexes a static list with interaction state.
+  // Clamp instead of trusting the index — `MOCK_FILES[i].name` on a stale/out-of-range
+  // pointer dereferences undefined straight out of the render body.
+  const safeFileIdx =
+    Number.isInteger(selectedFileIdx) && selectedFileIdx >= 0 && selectedFileIdx < MOCK_FILES.length
+      ? selectedFileIdx
+      : 0;
+  const activeFile = MOCK_FILES[safeFileIdx];
+
   return (
     <div className="space-y-8" data-testid="pipeline-detail-view">
       {/* Page Header with Stream Indicator */}
@@ -471,7 +503,7 @@ const PipelineDetailView: React.FC = () => {
           eventsReceived={eventsReceived}
           reconnects={reconnects}
           errorMessage={errorMessage}
-          onReconnect={() => usePipelineWebSocket(pipelineId)}
+          onReconnect={handleManualReconnect}
           size="md"
         />
       </div>
@@ -680,11 +712,11 @@ const PipelineDetailView: React.FC = () => {
                     {/* Right File Preview editor (span 7) */}
                     <div className="md:col-span-7 flex flex-col p-4 overflow-y-auto">
                       <div className="text-[10px] font-black text-slate-500 font-mono mb-2 uppercase select-none flex justify-between">
-                        <span>PREVIEW AREA: {MOCK_FILES[selectedFileIdx].name}</span>
+                        <span>PREVIEW AREA: {activeFile.name}</span>
                         <span className="text-green-500 font-bold">READY</span>
                       </div>
                       <pre className="text-xs font-mono text-green-400 leading-relaxed whitespace-pre-wrap select-text max-h-[300px] overflow-y-auto pr-2">
-                        <code>{MOCK_FILES[selectedFileIdx].content}</code>
+                        <code>{activeFile.content}</code>
                       </pre>
                     </div>
 
@@ -789,11 +821,11 @@ const PipelineDetailView: React.FC = () => {
                 </div>
                 <div className="md:col-span-7 flex flex-col p-4 overflow-y-auto">
                   <div className="text-[10px] font-black text-slate-500 font-mono mb-2 uppercase select-none flex justify-between">
-                    <span>PREVIEW AREA: {MOCK_FILES[selectedFileIdx].name}</span>
+                    <span>PREVIEW AREA: {activeFile.name}</span>
                     <span className="text-green-500 font-bold">READY</span>
                   </div>
                   <pre className="text-xs font-mono text-green-400 leading-relaxed whitespace-pre-wrap select-text max-h-[300px] overflow-y-auto pr-2">
-                    <code>{MOCK_FILES[selectedFileIdx].content}</code>
+                    <code>{activeFile.content}</code>
                   </pre>
                 </div>
               </div>

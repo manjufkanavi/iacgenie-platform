@@ -103,7 +103,10 @@ export const usePipelineStore = create<PipelineState>((set) => ({
           ...state.activePipeline,
           phase: newPhase,
           status: status === 'failed' ? 'failed' : status === 'escalated' ? 'escalated' : state.activePipeline.status,
-          errorCount: status === 'failed' ? state.activePipeline.errorCount + 1 : state.activePipeline.errorCount,
+          errorCount:
+            status === 'failed'
+              ? (state.activePipeline.errorCount ?? 0) + 1
+              : (state.activePipeline.errorCount ?? 0),
         },
         // Guard: a frame/fetch hydration can leave this slice undefined — never poison it.
         phaseHistory: [...(Array.isArray(state.phaseHistory) ? state.phaseHistory : []), entry],
@@ -165,29 +168,29 @@ export const usePipelineStore = create<PipelineState>((set) => ({
   setClarifyConversation: (pipelineId, messages) =>
     set((state) => ({
       clarifyConversations: {
-        ...state.clarifyConversations,
-        [pipelineId]: messages,
+        ...(state.clarifyConversations ?? {}),
+        [pipelineId]: Array.isArray(messages) ? messages : [],
       },
     })),
 
   addClarifyMessage: (pipelineId, message) =>
     set((state) => {
-      const currentMessages = state.clarifyConversations[pipelineId] || [];
+      const currentMessages = state.clarifyConversations?.[pipelineId] || [];
       return {
         clarifyConversations: {
-          ...state.clarifyConversations,
-          [pipelineId]: [...currentMessages, message],
+          ...(state.clarifyConversations ?? {}),
+          [pipelineId]: [...(Array.isArray(currentMessages) ? currentMessages : []), message],
         },
       };
     }),
 
   addSpecDraft: (pipelineId, draft) =>
     set((state) => {
-      const currentDrafts = state.specDrafts[pipelineId] || [];
+      const currentDrafts = state.specDrafts?.[pipelineId] || [];
       return {
         specDrafts: {
-          ...state.specDrafts,
-          [pipelineId]: [...currentDrafts, draft],
+          ...(state.specDrafts ?? {}),
+          [pipelineId]: [...(Array.isArray(currentDrafts) ? currentDrafts : []), draft],
         },
       };
     }),

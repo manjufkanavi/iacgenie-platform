@@ -45,7 +45,9 @@ export const ResourceImpactSummary: React.FC<ResourceImpactSummaryProps> = ({
     return 'text-[var(--color-impact-cost-neutral)]';
   };
 
-  const columnCount = totalCount !== undefined ? totalCount : resources.length;
+  // `??` (not `!== undefined`): a null totalCount from a healed session record
+  // used to leak straight into the copy/grid arithmetic.
+  const columnCount = totalCount ?? resources.length;
 
   return (
     <Card padding="none" className={`overflow-hidden border border-slate-200 dark:border-slate-800 shadow-md ${className}`}>

@@ -149,20 +149,79 @@ const SummaryChip: React.FC<SummaryChipProps> = ({ label, count, meta }) => {
   );
 };
 
+// ---------------------------------------------------------------------------
+// ROUND-2 hardening — bucket-proof readers for recorded plan documents.
+//
+// `GET /api/tofu/<sid>/plan` rows are persisted verbatim from `tofu show -json`:
+// a resource can legitimately carry `attributes: {}` (no diff worth reporting),
+// a half-populated diff (`{ added: [...] }` only), a non-array `actions`, or no
+// `resource_summary` at all. A `?? {}` fallback only rescues the NULLISH case —
+// a truthy-but-partial object sails straight through and the first
+// `.length` read on a missing bucket detonates the render.
+// ---------------------------------------------------------------------------
+
+const EMPTY_ATTRIBUTE_LIST: string[] = [];
+const EMPTY_UPDATED_ROWS: Array<Record<string, unknown>> = [];
+const EMPTY_RESOURCE_ROWS: PlanResource[] = [];
+
+const finiteNumber = (value: unknown, fallback = 0): number =>
+  typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+
+const toStringArray = (value: unknown): string[] =>
+  Array.isArray(value) ? (value as string[]).filter((entry) => typeof entry === 'string') : EMPTY_ATTRIBUTE_LIST;
+
+const toUpdateRows = (value: unknown): Array<Record<string, unknown>> =>
+  Array.isArray(value)
+    ? (value as unknown[]).filter(
+        (row): row is Record<string, unknown> => Boolean(row) && typeof row === 'object'
+      )
+    : EMPTY_UPDATED_ROWS;
+
+/** Every attribute bucket normalised independently — never trust the container alone. */
+const readAttributes = (resource?: PlanResource | null): PlanAttributeDiff => {
+  const raw =
+    resource && typeof resource.attributes === 'object' && resource.attributes !== null
+      ? (resource.attributes as Partial<PlanAttributeDiff>)
+      : {};
+  return {
+    added: toStringArray(raw.added),
+    removed: toStringArray(raw.removed),
+    updated: toUpdateRows(raw.updated).map((row) => ({
+      attribute: typeof row.attribute === 'string' ? row.attribute : '',
+      before: typeof row.before === 'string' ? row.before : null,
+      after: typeof row.after === 'string' ? row.after : null,
+    })),
+    unchanged: finiteNumber(raw.unchanged),
+  };
+};
+
+const readActions = (resource?: PlanResource | null): string[] =>
+  Array.isArray(resource?.actions) ? (resource?.actions as string[]) : EMPTY_ATTRIBUTE_LIST;
+
+const readSummary = (value: unknown): PlanResourceSummary => {
+  const raw = value && typeof value === 'object' ? (value as Record<string, unknown>) : {};
+  return {
+    add: finiteNumber(raw.add),
+    change: finiteNumber(raw.change),
+    destroy: finiteNumber(raw.destroy),
+    no_op: finiteNumber(raw.no_op),
+    read: finiteNumber(raw.read),
+    total: finiteNumber(raw.total),
+  };
+};
+
 interface AttributeDiffListProps {
   resource: PlanResource;
 }
 
 /** Collapsed-by-parent per-resource attribute diff (added / removed / updated). */
 const AttributeDiffList: React.FC<AttributeDiffListProps> = ({ resource }) => {
-  // Defensive: a plan document recorded before the flattener landed can carry rows
-  // without an attribute diff — never read `.length` off a missing bucket.
-  const attributes: PlanAttributeDiff = resource.attributes ?? {
-    added: [],
-    removed: [],
-    updated: [],
-    unchanged: 0,
-  };
+  // ROUND-2 CRASH SITE #2 — `resource.attributes ?? {...}` only rescued the NULLISH
+  // shape. Rows persisted as `attributes: {}` (or with a single bucket filled) are
+  // TRUTHY, so the fallback never engaged and `attributes.added.length` threw
+  //     TypeError: Cannot read properties of undefined (reading 'length')
+  // the moment an operator expanded the row. Normalise each bucket instead.
+  const attributes: PlanAttributeDiff = readAttributes(resource);
   const hasAny =
     attributes.added.length > 0 ||
     attributes.removed.length > 0 ||
@@ -254,10 +313,9 @@ interface ResourceRowProps {
 const ResourceRow: React.FC<ResourceRowProps> = ({ resource, expanded, onToggle, onSelect }) => {
   const meta = CATEGORY_META[resource.category] ?? CATEGORY_META.other;
   const Icon = meta.icon;
-  const attrCount =
-    (resource.attributes?.added?.length ?? 0) +
-    (resource.attributes?.removed?.length ?? 0) +
-    (resource.attributes?.updated?.length ?? 0);
+  const attributes = readAttributes(resource);
+  const actions = readActions(resource);
+  const attrCount = attributes.added.length + attributes.removed.length + attributes.updated.length;
 
   return (
     <div className="border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
@@ -286,9 +344,9 @@ const ResourceRow: React.FC<ResourceRowProps> = ({ resource, expanded, onToggle,
         >
           {resource.address}
         </code>
-        {(resource.actions?.length ?? 0) > 0 && (
+        {actions.length > 0 && (
           <span className="hidden sm:inline text-[10px] font-mono text-slate-400 shrink-0">
-            [{(resource.actions ?? []).join(',')}]
+            [{actions.join(',')}]
           </span>
         )}
         {attrCount > 0 && (
@@ -336,18 +394,17 @@ const TofuStructuredPlan: React.FC<TofuStructuredPlanProps> = ({
   const [collapsedGroups, setCollapsedGroups] = useState<Set<PlanCategory>>(new Set());
   const [expandedResources, setExpandedResources] = useState<Set<string>>(new Set());
 
-  // Defensive: `GET /api/tofu/<sid>/plan` answers 200 with a plan whose resource list
-  // or summary can be absent (HUMAN_REVIEW session, plan still recording). Fall back to
-  // empties/zeros instead of dereferencing undefined.
-  const resources = Array.isArray(plan.resources) ? plan.resources : [];
-  const summary: PlanResourceSummary = plan.resource_summary ?? {
-    add: 0,
-    change: 0,
-    destroy: 0,
-    no_op: 0,
-    read: 0,
-    total: 0,
-  };
+  // Defensive: `GET /api/tofu/<sid>/plan` answers 200 with a plan whose resource list,
+  // summary or individual rows can be absent/half-built (HUMAN_REVIEW session parked
+  // before the plan finished recording, destroyed session replayed from archive).
+  // Stable identities matter too: the empty fallbacks are module constants so the
+  // grouping memo does not rebuild on every keystroke.
+  const safePlan: PlanDocument =
+    plan && typeof plan === 'object' ? plan : ({} as PlanDocument);
+  const resources: PlanResource[] = Array.isArray(safePlan.resources)
+    ? safePlan.resources.filter((row): row is PlanResource => Boolean(row) && typeof row === 'object')
+    : EMPTY_RESOURCE_ROWS;
+  const summary: PlanResourceSummary = readSummary(safePlan.resource_summary);
   const groups = useMemo(() => {
     const map = new Map<PlanCategory, PlanResource[]>();
     for (const category of CATEGORY_ORDER) map.set(category, []);
@@ -466,21 +523,21 @@ const TofuStructuredPlan: React.FC<TofuStructuredPlanProps> = ({
             <Braces size={13} /> Raw JSON
           </button>
         </div>
-        {plan.terraform_version && (
+        {safePlan.terraform_version && (
           <span className="text-[10px] font-mono text-slate-400 dark:text-slate-500">
-            tofu {plan.terraform_version}
+            tofu {safePlan.terraform_version}
           </span>
         )}
-        {plan.timestamp && (
+        {safePlan.timestamp && (
           <span className="text-[10px] font-mono text-slate-400 dark:text-slate-500">
-            {formatTime(plan.timestamp)}
+            {formatTime(safePlan.timestamp)}
           </span>
         )}
       </div>
 
       {view === 'json' ? (
         <pre className="overflow-auto p-4 font-mono text-[11px] leading-relaxed text-slate-700 dark:text-slate-300 bg-[var(--color-tofu-bg)] max-h-[520px] select-text">
-          <code>{JSON.stringify(plan, null, 2)}</code>
+          <code>{JSON.stringify(safePlan, null, 2)}</code>
         </pre>
       ) : (
         <div className="p-4 space-y-4">
@@ -493,7 +550,7 @@ const TofuStructuredPlan: React.FC<TofuStructuredPlanProps> = ({
             <SummaryChip label="Read" count={summary.read} meta={CATEGORY_META.read} />
           </div>
 
-          {plan.resources_truncated && (
+          {safePlan.resources_truncated && (
             <p className="text-[11px] font-mono text-[var(--color-severity-warning)]">
               Showing the first {resources.length} resources — the full plan contains more.
             </p>
@@ -534,15 +591,23 @@ const TofuStructuredPlan: React.FC<TofuStructuredPlanProps> = ({
                     </button>
                     {!collapsed && (
                       <div className="space-y-1.5 pl-1">
-                        {items.map((resource) => (
-                          <ResourceRow
-                            key={resource.address}
-                            resource={resource}
-                            expanded={expandedResources.has(resource.address)}
-                            onToggle={() => toggleResource(resource.address)}
-                            onSelect={onResourceClick}
-                          />
-                        ))}
+                        {items.map((resource, rowIndex) => {
+                          // Archived/truncated rows can lose their address — keep a
+                          // stable key + toggle target regardless.
+                          const rowAddress =
+                            typeof resource.address === 'string' && resource.address
+                              ? resource.address
+                              : `${category}#${rowIndex}`;
+                          return (
+                            <ResourceRow
+                              key={rowAddress}
+                              resource={resource}
+                              expanded={expandedResources.has(rowAddress)}
+                              onToggle={() => toggleResource(rowAddress)}
+                              onSelect={onResourceClick}
+                            />
+                          );
+                        })}
                       </div>
                     )}
                   </div>

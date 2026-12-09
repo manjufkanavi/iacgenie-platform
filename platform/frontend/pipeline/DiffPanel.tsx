@@ -54,7 +54,9 @@ interface SummaryViewProps {
   showCostImpact?: boolean;
 }
 
-function SummaryView({ resources, selectedResource, onResourceSelect, showCostImpact }: SummaryViewProps): React.ReactElement {
+function SummaryView({ resources: incomingResources, selectedResource, onResourceSelect, showCostImpact }: SummaryViewProps): React.ReactElement {
+  // Defensive: a session with no materialised plan hands over no resource list.
+  const resources = Array.isArray(incomingResources) ? incomingResources : [];
   const createResources = resources.filter(r => r.action === 'create');
   const updateResources = resources.filter(r => r.action === 'update');
   const destroyResources = resources.filter(r => r.action === 'destroy');
@@ -345,7 +347,7 @@ function InlineDiffView({ resource }: SideBySideViewProps): React.ReactElement {
 // ============================================================
 
 const DiffPanel: React.FC<DiffPanelProps> = ({
-  resources,
+  resources: incomingResources,
   effectiveViewMode: _effectiveViewMode,
   selectedResource,
   onResourceSelect,
@@ -353,6 +355,8 @@ const DiffPanel: React.FC<DiffPanelProps> = ({
   className = '',
 }) => {
   const effectiveViewMode = _effectiveViewMode ?? 'summary';
+  // Defensive: never iterate/find a missing resource list.
+  const resources = Array.isArray(incomingResources) ? incomingResources : [];
   const [expandedResources, setExpandedResources] = useState<Set<string>>(new Set());
 
   const toggleExpand = (address: string) => {

@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Cpu, HardDrive, Database, Key, RefreshCw, ChevronDown, ChevronUp, Tag } from 'lucide-react';
-import { CostEstimationData, CostMetric } from '../types';
+import { CostEstimationData } from '../types';
 import type { DiffResource } from './DiffPanel';
 
 interface CostEstimationPanelProps {
@@ -23,7 +23,9 @@ const generateHeuristicCosts = (resources: DiffResource[] = []): CostEstimationD
   let rdsCount = 0;
   let apiCount = 0;
 
-  resources.forEach(r => {
+  // Defensive: archived/healed rows can lack a resource type entirely.
+  (Array.isArray(resources) ? resources : []).forEach(r => {
+    if (typeof r?.type !== 'string') return;
     if (r.type === 'aws_lambda_function') {
       lambdaCount++;
       computeCost += 2.50; // $2.50 base per lambda
@@ -248,8 +250,8 @@ export const CostEstimationPanel: React.FC<CostEstimationPanelProps> = ({
         <div className="p-5 space-y-5 animate-[console-log-enter_300ms_var(--ease-default)_forwards]">
           {/* 2x2 responsive Grid */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {(Object.keys(costData.metrics) as CostMetric[]).map((key) => {
-              const metric = costData.metrics[key];
+            {Object.entries(costData?.metrics ?? {}).map(([key, metric]) => {
+              const items = Array.isArray(metric?.items) ? metric!.items : [];
               
               return (
                 <div
@@ -280,7 +282,7 @@ export const CostEstimationPanel: React.FC<CostEstimationPanelProps> = ({
 
                     {/* Category Items */}
                     <div className="space-y-2 select-text">
-                      {metric.items.map((item, idx) => (
+                      {items.map((item, idx) => (
                         <div key={idx} className="flex justify-between items-center text-xs font-sans leading-relaxed">
                           <span className="text-slate-500 dark:text-slate-400 font-semibold">
                             {item.label}

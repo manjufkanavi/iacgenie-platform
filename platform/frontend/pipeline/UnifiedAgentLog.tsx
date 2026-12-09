@@ -24,7 +24,9 @@ const UnifiedAgentLog: React.FC<UnifiedAgentLogProps> = ({
 }) => {
   // Defensive: PipelineDetailView maps a store slice that can hydrate as undefined
   // (HUMAN_REVIEW session with no streamed log batch) — never filter/map a missing list.
-  const logs = Array.isArray(incomingLogs) ? incomingLogs : [];
+  const logs = (Array.isArray(incomingLogs) ? incomingLogs : []).filter(
+    (entry): entry is NonNullable<typeof entry> => Boolean(entry) && typeof entry === 'object'
+  );
   const [internalExpanded, setInternalExpanded] = useState(isExpanded);
   const [severityFilter, setSeverityFilter] = useState<string>('all');
   const [agentFilter, setAgentFilter] = useState<string>('all');

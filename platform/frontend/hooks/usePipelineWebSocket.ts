@@ -37,13 +37,23 @@ export interface UsePipelineWebSocketReturn {
   error: string | null;
 }
 
-export function usePipelineWebSocket(pipelineId: string | null): UsePipelineWebSocketReturn {
+/**
+ * @param pipelineId      session whose workflow stream to mirror.
+ * @param reconnectSignal   opaque counter; any change tears the socket down and re-dials.
+ *                          Exists so hosts can offer a manual "Reconnect" affordance
+ *                          WITHOUT invoking this hook from an event handler.
+ */
+export function usePipelineWebSocket(
+  pipelineId: string | null,
+  reconnectSignal: number = 0
+): UsePipelineWebSocketReturn {
   const wsRef = useRef<WebSocket | null>(null);
   const storeLogs = usePipelineStore((s) => s.pipelineLogs);
   const [logs, setLogs] = useState<ValidationStepLog[]>([]);
   
   useEffect(() => {
-    if (storeLogs) {
+    // Guard: the store slice can hydrate as undefined/non-array before the first frame.
+    if (Array.isArray(storeLogs)) {
       setLogs(storeLogs.map(log => ({
         stage: log.phase,
         status: log.level === 'error' ? 'error' : log.level === 'warning' ? 'retrying' : 'success',
@@ -104,7 +114,14 @@ export function usePipelineWebSocket(pipelineId: string | null): UsePipelineWebS
       clearTimeout(reconciliationTimerRef.current);
       reconciliationTimerRef.current = null;
     }
-    const { type, data } = event;
+    const type = event?.type;
+    // Guard: terse frames (heartbeats, `session_complete` without a body, proxies that
+    // strip `data`) used to explode on `data.<field>` below. Default to an empty record
+    // so every branch degrades to "nothing reported" instead of throwing.
+    const data: Record<string, unknown> =
+      event && typeof event.data === 'object' && event.data !== null
+        ? (event.data as Record<string, unknown>)
+        : {};
 
     // Latency ping response
     if (type === 'pong') {
@@ -225,8 +242,8 @@ export function usePipelineWebSocket(pipelineId: string | null): UsePipelineWebS
         });
         setPipelineStatus('completed');
         setPipelineState('COMPLETED');
-        if (data.files) {
-          console.log('[WS] session_complete: received', (data.files as any[]).length, 'files via WebSocket', data.files);
+        if (Array.isArray(data.files)) {
+          console.log('[WS] session_complete: received', data.files.length, 'files via WebSocket', data.files);
           setGeneratedCode(data.files as any);
         } else {
           console.log('[WS] session_complete: no files in event payload');
@@ -267,10 +284,10 @@ export function usePipelineWebSocket(pipelineId: string | null): UsePipelineWebS
 
     // Clarify question (real-time questions from backend)
     if (type === 'clarify_question') {
-      const questions = data.questions as string[];
-      const options = (data.options as any[]) || [];
-      
-      if (questions && questions.length > 0) {
+      const questions = Array.isArray(data.questions) ? (data.questions as string[]) : [];
+      const options = Array.isArray(data.options) ? (data.options as any[]) : [];
+
+      if (questions.length > 0) {
         setClarifyQuestions(questions);
         setClarifyOptions(options);
         addLogEntry({
@@ -498,7 +515,7 @@ export function usePipelineWebSocket(pipelineId: string | null): UsePipelineWebS
       if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
       if (reconciliationTimerRef.current) clearTimeout(reconciliationTimerRef.current);
     };
-  }, [pipelineId, connect, clearConnectionMetrics, setConnectionState]);
+  }, [pipelineId, reconnectSignal, connect, clearConnectionMetrics, setConnectionState]);
 
   const subscribeToPhase = useCallback((phase: PipelinePhase) => {
     if (wsRef.current?.readyState === WebSocket.OPEN) {

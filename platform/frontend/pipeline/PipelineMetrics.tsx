@@ -7,11 +7,16 @@ interface PipelineMetricsProps {
   pipelineId?: string;
 }
 
+/** Archive-restored session records can omit timings — never render NaN. */
+const finiteSeconds = (seconds: unknown): number =>
+  typeof seconds === 'number' && Number.isFinite(seconds) ? seconds : 0;
+
 const formatDuration = (seconds: number): string => {
-  if (seconds < 60) return `${seconds}s`;
-  if (seconds < 3600) return `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
-  const hours = Math.floor(seconds / 3600);
-  const mins = Math.floor((seconds % 3600) / 60);
+  const value = finiteSeconds(seconds);
+  if (value < 60) return `${value}s`;
+  if (value < 3600) return `${Math.floor(value / 60)}m ${value % 60}s`;
+  const hours = Math.floor(value / 3600);
+  const mins = Math.floor((value % 3600) / 60);
   return `${hours}h ${mins}m`;
 };
 
@@ -58,7 +63,7 @@ const PipelineMetrics: React.FC<PipelineMetricsProps> = (_props) => {
 
   const completedPhases = safePhaseHistory.filter((e) => e.status === 'success').length;
   const failedPhases = safePhaseHistory.filter((e) => e.status === 'failed').length;
-  const totalRetries = activePipeline.retryCount;
+  const totalRetries = finiteSeconds(activePipeline.retryCount);
 
   // Calculate phase timing breakdown
   const lastPhase = safePhaseHistory[safePhaseHistory.length - 2];
@@ -79,8 +84,8 @@ const PipelineMetrics: React.FC<PipelineMetricsProps> = (_props) => {
         />
         <MetricCard
           label="Errors"
-          value={activePipeline.errorCount}
-          variant={activePipeline.errorCount > 0 ? 'error' : 'default'}
+          value={finiteSeconds(activePipeline.errorCount)}
+          variant={finiteSeconds(activePipeline.errorCount) > 0 ? 'error' : 'default'}
         />
         <MetricCard
           label="Completed"

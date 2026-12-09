@@ -27,12 +27,15 @@ const DEFAULT_STATE_HISTORY: StateTransition[] = [
   { fromState: 'TESTING', toState: 'COMPLETED', timestamp: new Date('2026-03-08T10:45:00Z').toISOString(), duration: 60, eventDescription: 'All tests passed, generation completed' },
 ];
 
-const TimelineTabPanel: React.FC<TimelineTabPanelProps> = ({ pipelineId, stateHistory = DEFAULT_STATE_HISTORY }) => {
+const TimelineTabPanel: React.FC<TimelineTabPanelProps> = ({ pipelineId, stateHistory: incomingHistory }) => {
+  // Defensive: an explicit `null`/non-array bypasses the default-parameter fallback.
+  const stateHistory = Array.isArray(incomingHistory) ? incomingHistory : DEFAULT_STATE_HISTORY;
   const [selectedStateIndex, setSelectedStateIndex] = useState<number | null>(null);
   const [isDetailsModalOpen, setIsDetailsModalOpen] = useState(false);
 
-  const totalDuration = stateHistory.reduce((sum, transition) => sum + (transition.duration || 0), 0);
-  const avgDuration = totalDuration / stateHistory.length;
+  const totalDuration = stateHistory.reduce((sum, transition) => sum + (transition?.duration || 0), 0);
+  // Guard the divisor: an empty history must render 0s, not NaN.
+  const avgDuration = stateHistory.length > 0 ? totalDuration / stateHistory.length : 0;
 
   const handleStateClick = (index: number) => {
     setSelectedStateIndex(index);

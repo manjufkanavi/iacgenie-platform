@@ -36,7 +36,12 @@ const CurrentPhasePanel: React.FC<CurrentPhasePanelProps> = (_props) => {
   }
 
   const currentPhase = activePipeline.phase;
-  const progress = activePipeline.currentPhaseProgress;
+  // Defensive: a restored/archived session record can omit progress entirely.
+  const progress =
+    typeof activePipeline.currentPhaseProgress === 'number' &&
+    Number.isFinite(activePipeline.currentPhaseProgress)
+      ? activePipeline.currentPhaseProgress
+      : 0;
 
   // Get current phase entry from history
   const currentHistoryEntry = safePhaseHistory[safePhaseHistory.length - 1];
@@ -123,7 +128,9 @@ const CurrentPhasePanel: React.FC<CurrentPhasePanelProps> = (_props) => {
           <div className="space-y-1 max-h-32 overflow-y-auto">
             {recentLogs.map((log, idx) => (
               <div key={idx} className="flex items-start gap-2 text-xs font-mono">
-                <span className={levelColors[log.level]}>{log.level.toUpperCase()}</span>
+                <span className={levelColors[log.level] ?? levelColors.info}>
+                  {typeof log.level === 'string' ? log.level.toUpperCase() : 'INFO'}
+                </span>
                 <span className="text-gray-400 dark:text-gray-500">{log.message}</span>
               </div>
             ))}
