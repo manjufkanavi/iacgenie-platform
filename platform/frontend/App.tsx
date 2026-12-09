@@ -35,6 +35,7 @@ import PipelineDashboardPage from './pages/PipelineDashboardPage';
 import PipelineDetailView from './pages/PipelineDetailView';
 import RetiredRouteRedirects from './routes/RetiredRouteRedirects';
 import ArchitectPage from './pages/ArchitectPage';
+import ImportWizardPage from './pages/ImportWizardPage';
 import ClarifyAgentPanel from './pipeline/ClarifyAgentPanel';
 import AppErrorBoundary from './common/AppErrorBoundary';
 import MonacoWorkspacePanel from './ui/MonacoWorkspacePanel';
@@ -435,6 +436,9 @@ const App: React.FC = () => {
             siblings; rendered directly (rather than through renderContent) because
             it is a destination of its own, not a pipeline sub-view. */}
         <Route path="/architect" element={<ProtectedRoute><LayoutShell><ArchitectPage /></LayoutShell></ProtectedRoute>} />
+        {/* F6.6 — Brownfield import wizard: Connect -> Discover -> Generate -> Review -> Adopt.
+            Like /architect it is a destination of its own, rendered directly under LayoutShell. */}
+        <Route path="/import" element={<ProtectedRoute><LayoutShell><ImportWizardPage /></LayoutShell></ProtectedRoute>} />
         {/* Pipeline agentic loop routes */}
         <Route path="/pipelines" element={<ProtectedRoute>{renderDashboardLayout()}</ProtectedRoute>} />
         <Route path="/pipelines/new" element={<ProtectedRoute>{renderDashboardLayout()}</ProtectedRoute>} />

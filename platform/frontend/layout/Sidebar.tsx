@@ -6,7 +6,7 @@ import {
   SIDEBAR_ARIA_LABEL,
   SIDEBAR_SECTION_LABELS,
 } from '../constants/navigation';
-import { ChevronDown, ChevronRight, ChevronLeft, LayoutDashboard, Wrench, Rocket, BarChart3, Workflow, Settings, CreditCard, Code2, FileText, CheckCircle2, Book, FileCode, LogOut, Compass } from 'lucide-react';
+import { ChevronDown, ChevronRight, ChevronLeft, LayoutDashboard, Wrench, Rocket, BarChart3, Workflow, Settings, CreditCard, Code2, FileText, CheckCircle2, Book, FileCode, LogOut, Compass, PackageSearch } from 'lucide-react';
 
 interface NavItemProps {
   icon: React.ReactNode;
@@ -69,6 +69,7 @@ const Sidebar: React.FC<SidebarProps> = ({
   const location = useLocation();
   const routerNavigate = useNavigate();
   const isArchitectActive = location.pathname.startsWith('/architect');
+  const isImportActive = location.pathname.startsWith('/import');
 
   // Subsection expansion states
   const [sections, setSections] = useState({
@@ -148,6 +149,8 @@ const Sidebar: React.FC<SidebarProps> = ({
               <NavItem viewName="generator" icon={<Wrench className="h-4 w-4" />} label="Generator" isCollapsed={isSidebarCollapsed} isActive={currentView === 'generator'} onClick={() => navigate('generator')} />
               <NavItem viewName="architect" icon={<Compass className="h-4 w-4" />} label="Architect" isCollapsed={isSidebarCollapsed} isActive={isArchitectActive} onClick={() => routerNavigate('/architect')} />
               <NavItem viewName="deployments" icon={<Rocket className="h-4 w-4" />} label="Deployments" isCollapsed={isSidebarCollapsed} isActive={currentView === 'deployments'} onClick={() => navigate('deployments')} />
+              {/* F6.6 — brownfield import wizard; URL-addressed exactly like Architect. */}
+              <NavItem viewName="import" icon={<PackageSearch className="h-4 w-4" />} label="Import" isCollapsed={isSidebarCollapsed} isActive={isImportActive} onClick={() => routerNavigate('/import')} />
               <NavItem viewName="usage-analytics" icon={<BarChart3 className="h-4 w-4" />} label="Usage Analytics" isCollapsed={isSidebarCollapsed} isActive={currentView === 'usage-analytics'} onClick={() => navigate('usage-analytics')} />
             </nav>
           )}
