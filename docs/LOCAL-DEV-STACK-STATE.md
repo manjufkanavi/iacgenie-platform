@@ -1,5 +1,10 @@
 # IaCGenie Platform — Local Dev Stack: State & Fixes (2026-12-06)
 
+> **Historical snapshot (2026-12-06).** The "10 services" scope below predates the VFY
+> initiative; the current dev stack adds `iacgenie-celery-worker`, `iacgenie-tofu-runner`,
+> `iacgenie-floci` and the one-shot `iacgenie-workspace-init`. Live reference:
+> `platform/docs/DEV-STACK.md`. Kept for the fix rationale/gotchas, which still hold.
+
 ## Status: COMPLETE & VERIFIED
 All 10 core `platform/` services healthy via `./platform/run_local.sh up` → `verify` passes.
 Splash LLM server on host :8000 (pid varies) was NEVER touched.

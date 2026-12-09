@@ -1,7 +1,22 @@
 # IaCGenie — OpenTofu Verify → Self-Repair → Simulated Apply (Floci)
 
-Status: APPROVED PLAN · Board: `iacgenie-platform` · Task prefix: `VFY-*`
+Status: **IMPLEMENTED** (closed out 2026-12-09) · Board: `iacgenie-platform` · Task prefix: `VFY-*`
 Owner: platform-architect (persona `.agent/personas/platform-architect.md`)
+
+> **This plan is fully shipped.** All phases VFY-0 … VFY-4 landed on `main`; the §2
+> "current-state audit" below is a **historical pre-implementation snapshot** — every item
+> listed there as theatre/dead/broken has since been fixed (annotations inline).
+>
+> Verification & evidence:
+> - `docs/QA-VFY-PHASE1-REPORT.md` — VFY-1.6 Phase-1 E2E (real stages + forced repair cycle)
+> - `docs/QA-VFY-ACCEPTANCE-REPORT.md` — VFY-3.5 master acceptance E2E (verify → repair → plan → sim-apply → destroy)
+> - `docs/QA-INTEGRATED-TOFU-FLOW-REPORT.md` — GT-4 integrated single-surface flow E2E
+> - `docs/SECURITY-VFY-REVIEW.md` — VFY-4.1 security review + hardening verification
+> - `docs/CHANGELOG-VFY.md` — full shipped-change ledger (VFY-0.1 … VFY-4.2, GT-1 … GT-4, GEN-BUG)
+> - Runtime guide: `platform/docs/DEV-STACK.md` (§ "OpenTofu verify loop")
+>
+> Normative UX contract: `docs/GENERATOR_TOFU_FLOW_SPEC.md` (single-surface OpenTofu flow;
+> `/tofu-workbench` retired with redirect to `/generator`).
 
 ## 1. Goal & acceptance criteria
 
@@ -37,23 +52,29 @@ Real and reusable:
 - `human_loop/` (approval, escalation, interrupt) + `InterruptOverlay.tsx`; deployments subsystem
   with WS log streaming; `DiffPanel`/`TofuPlanOutput`/`OpenTofuTabPanel` built but unused.
 
-Theatre / dead / broken (must fix):
+Theatre / dead / broken at audit time — **all resolved, kept as a historical record**:
 
-- **Plan & Apply stages are hardcoded fiction** — `MonacoWorkspacePanel.tsx:346-359` logs
-  "3 resources to add" and flips to success with no API call. Init stage is `setTimeout(1200)`.
-- `/api/code/format|validate` (`routers/code.py`) spawn `hashicorp/terraform` + `tflint`
-  containers via `docker.from_env()` — backend has **no docker socket** → always fails; and
-  `/validate` returns `{"status":"success","diagnostics":[]}` even when both tools errored
-  (silent-success trap that would poison any repair loop).
-- **LangGraph rear half is orphaned**: `_default_route` maps `"coding": END`; runtime graph
-  confirms coding exits only to `{__end__, fail}`. Validating/planning/applying/testing nodes are
-  registered but unreachable. Pipeline today ends at file generation.
-- `src/sandbox_manager/` is a **stub** (provisioner no-ops; executor returns fake success).
-- Wrong-binary smell: `code.py` uses `hashicorp/terraform` while everything else targets `tofu`.
-- Operational gaps proven 2026-12-08: no persistent workspace volume, no Celery worker in compose,
-  provider downloads need registry egress, tmpfs scaffolds die on container recreate.
+- ~~**Plan & Apply stages are hardcoded fiction**~~ — **FIXED (VFY-1.3, `e98fa63`)**: the
+  stage-bar theatre in `MonacoWorkspacePanel.tsx` (canned success log lines, no API call;
+  init faked with a timer) was deleted; `useTofuStages` now drives the real `/api/tofu/*`
+  endpoints. See `docs/GENERATOR_TOFU_FLOW_SPEC.md` for the shipped contract.
+- ~~**`/api/code/format|validate` docker-spawn sims**~~ — **FIXED (VFY-0.4, `fdda381`)**:
+  they are now thin `TofuRunner` ad-hoc wrappers (no docker socket dependency); the
+  silent-success trap is gone — tool errors map onto diagnostics (plan §4.1 legacy note).
+- ~~**LangGraph rear half orphaned**~~ — **FIXED (VFY-1.1, `936591b`)**: coding → validating
+  rewired; stage factory + repair node + stage events landed; the autonomous loop walks
+  validating/planning/applying with human gates.
+- ~~**`src/sandbox_manager/` stub**~~ — superseded: execution goes through the argv-only
+  `TofuRunner` service (VFY-0.3, `d04b969`) + hardened sidecar (VFY-2.1, `ba50c8c`).
+- ~~**Wrong-binary smell (`hashicorp/terraform`)**~~ — **FIXED**: everything targets the
+  `tofu` v1.12.5 binary in the backend image; docker-spawn format/validate paths removed.
+- ~~**Operational gaps**~~ — **FIXED**: persistent `iacgenie_workspaces` +
+  `iacgenie_plugin_cache` named volumes, celery worker in compose, disk-backed `TMPDIR`
+  staging for provider installs (VFY-0.2 `ffddd55`, VFY-2.2 `8ac44a8`); see
+  `platform/docs/DEV-STACK.md`. Registry egress in airgapped prod still requires the
+  mirrored plugin cache (§9 risk — unchanged).
 
-## 3. Target architecture
+## 3. Target architecture *(shipped — see `platform/docs/DEV-STACK.md` § "OpenTofu verify loop" for the runtime picture)*
 
 ```
 Generator UI (Monaco + TofuStageRunner)
@@ -164,7 +185,7 @@ tool errored — it maps runner diagnostics onto the Monaco marker shape and syn
 one error marker from `stderr` when the tool complains without structured diagnostics.
 The docker-based `/api/code/lsp` websocket was removed (no docker socket in the backend
 image, no callers); tflint is likewise absent until VFY-1.x reintroduces it behind the
-runner sidecar. Frontend migration onto `/api/tofu/*` lands in VFY-1.3.
+runner sidecar. Frontend migration onto `/api/tofu/*` **landed in VFY-1.3** (`e98fa63`).
 
 ### 4.2 WS event taxonomy (Redis → `/api/workflow/{id}/ws`)
 
@@ -219,15 +240,19 @@ container: read-only rootfs except workspace, non-root, no docker socket, droppe
 segmented (registry + floci only). RBAC via existing `check_edit_permissions`; audit-log every
 invocation; WS auth via existing token query param.
 
-## 8. Milestones ↔ board phases
+## 8. Milestones ↔ board phases *(all complete — 2026-12-09)*
 
-| Phase | Theme | Tasks |
-|-------|-------|-------|
-| VFY-0 | Foundation: land fixes, compose services, TofuRunner abstraction, plan doc | 0.1–0.4 |
-| VFY-1 | Real verify stages + repair loop + UI truth + crash sweep + E2E | 1.1–1.6 |
-| VFY-2 | Plan preview + runner sidecar + gating | 2.1–2.3 |
-| VFY-3 | Floci simulated apply (service, profiles, templates, panel, acceptance E2E) | 3.1–3.5 |
-| VFY-4 | Hardening: security review, metrics/CI, docs closeout | 4.1–4.3 |
+| Phase | Theme | Tasks | Status |
+|-------|-------|-------|--------|
+| VFY-0 | Foundation: land fixes, compose services, TofuRunner abstraction, plan doc | 0.1–0.4 | ✅ DONE |
+| VFY-1 | Real verify stages + repair loop + UI truth + crash sweep + E2E | 1.1–1.7 | ✅ DONE |
+| VFY-2 | Plan preview + runner sidecar + gating | 2.1–2.3 | ✅ DONE |
+| VFY-3 | Floci simulated apply (service, profiles, templates, panel, acceptance E2E) | 3.1–3.5 | ✅ DONE |
+| VFY-4 | Hardening: security review, metrics/CI, docs closeout | 4.1–4.3 | ✅ DONE |
+
+Cross-cutting GT arc (single-surface UX): GT-1 spec, GT-2 ownership meta, GT-3 workbench
+retirement, GT-4 integrated E2E — plus GEN-BUG `d5c23f2` (CODING-leg revival). Ledger:
+`docs/CHANGELOG-VFY.md`.
 
 Dependency map lives in `~/.hermes/vfy_deps.json` (machine-readable, used by the dispatch cron).
 

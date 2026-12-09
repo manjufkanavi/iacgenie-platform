@@ -6,8 +6,9 @@ The dev stack is scoped to the services `platform/` actually needs:
 
 ```
 postgres · redis · pgbouncer · minio (+bucket-init client) · openbao ·
-keycloak · gitea · iacgenie-backend · iacgenie-celery-worker · iacgenie-floci ·
-iacgenie-frontend
+keycloak · gitea · iacgenie-backend · iacgenie-celery-worker ·
+iacgenie-tofu-runner · iacgenie-floci · iacgenie-frontend
+(+ one-shot iacgenie-workspace-init)
 ```
 
 (LightSerp, resume-platform, n8n, monitoring, security scanners and the
@@ -106,6 +107,7 @@ No manual provisioning is needed on a fresh checkout:
 | IaCGenie frontend | `http://127.0.0.1:3002` | nginx SPA; proxies `/api/` → backend |
 | IaCGenie backend | `http://127.0.0.1:3003` | FastAPI; health at **`/api/health`** |
 | IaCGenie celery worker | — (no published ports) | Consumes Redis queues `generations` + `pipeline_phases` (`celery -A celery_worker:celery_app worker -c 2`); shares the workspace/plugin-cache volumes with the backend |
+| IaCGenie tofu-runner (sidecar) | — (no published ports; in-network `:8080`) | Dedicated OpenTofu execution sidecar (VFY-2.1): same backend image (tofu v1.12.5), hardened (non-root uid 999, read-only rootfs, `cap_drop: ALL`, no docker socket), on the segmented `iacgenie-runner-net` with only backend + floci as peers; `/health` healthcheck |
 | Floci (AWS emulator) | `http://127.0.0.1:4566` | Local AWS emulator for **simulated `tofu apply`** (VFY-3.1); dev-profile only — see below |
 
 (Host ports are overridable per environment via the dev `.env`.)
@@ -152,7 +154,7 @@ no cloud contact; anything an apply "creates" lives only on your machine.
 | Image | `floci/floci:2.6.0` — **pinned release tag** (override via `FLOCI_IMAGE`; never `:latest` in templates) |
 | Endpoint | `127.0.0.1:${FLOCI_PORT:-4566}` (loopback-only) · in-network: `http://iacgenie-floci:4566` (`FLOCI_ENDPOINT`) |
 | Activation | compose `profiles: [dev]` + `COMPOSE_PROFILES=dev` in the dev `.env` — **dormant in prod** deployments |
-| Feature flag | `IACGENIE_SIM_ENABLED` (plumbed into backend + celery worker; default `false`, dev `.env` sets `true`). Gates the backend sim endpoints — consumption lands in VFY-3.2 |
+| Feature flag | `IACGENIE_SIM_ENABLED` (plumbed into backend + celery worker; default `false`, dev `.env` sets `true`). Gates the sim endpoints and the apply guard (`services/sim_profiles.py::sim_enabled`) — shipped in VFY-3.2/3.3 |
 | Storage | `FLOCI_STORAGE_MODE=persistent` (default here) journals emulated state to `/app/data` on the named volume `iacgenie_floci_data`; verified to survive `--force-recreate`. Set `memory` for a fully disposable emulator |
 | Healthcheck | pure-bash `/dev/tcp` probe of `/_localstack/health` (expects HTTP 200). The native image ships bash but **no** wget/curl/python3/nc/grep, so the probe uses only bash builtins — and `$$` escapes compose interpolation inside the test script |
 | Capabilities | `cap_drop: ALL` + `cap_add: SYS_CHROOT, SETGID, SETUID` — the entrypoint drops root→uid 1001 via GNU `chroot --userspec`; without those caps the container crash-loops (`Operation not permitted`) |
@@ -194,6 +196,72 @@ Ansible parity: the service, volume, and flag plumbing are mirrored in
 `infra/ansible/roles/docker-compose-generator/templates/docker-compose.yml.j2`
 (SSOT for deployed infra) with resource defaults `floci` in the role's
 `defaults/main.yml`.
+
+### OpenTofu verify loop: services, env flags, stage-run workflow (VFY initiative)
+
+The platform's verify loop (real `tofu fmt/init/validate/plan` + **simulated** `apply`
+against Floci) is documented end-to-end in `docs/TOFU_VERIFY_LOOP_PLAN.md` (architecture +
+contracts) and `docs/GENERATOR_TOFU_FLOW_SPEC.md` (**normative** UX contract: the Generator
+screen's Monaco workspace is the ONLY surface for these stages — `/tofu-workbench` is
+retired and redirects to `/generator`). Operations view: `docs/CHANGELOG-VFY.md`.
+
+**Who runs what.**
+
+- `iacgenie-backend` — FastAPI; exposes `/api/tofu/{session_id}/{fmt|init|validate|plan|apply|destroy}`
+  plus `/status`, `/plan`, `/plan/approve`, `/plan/revoke` (contract: `TOFU_VERIFY_LOOP_PLAN.md` §4.1).
+- `iacgenie-celery-worker` — autonomous orchestrator legs (queue `pipeline_phases`), including the
+  LLM self-repair loop on stage failures.
+- `iacgenie-tofu-runner` — dedicated sidecar that actually spawns the `tofu` binary (VFY-2.1).
+  Same image as the backend; runs `services/tofu_runner_sidecar.py` on in-network `:8080`;
+  hardened: non-root (uid/gid 999), `read_only: true` rootfs (tmpfs `/tmp` 50 m),
+  `cap_drop: ALL`, `no-new-privileges`, no docker socket, cpu/mem/pids limits, and placed on
+  the **segmented** `iacgenie-runner-net` (peers: backend + floci only — VFY-4.1).
+- `iacgenie-floci` — simulated-apply substrate (section above).
+- `iacgenie-workspace-init` — one-shot chown of the shared volumes (section above).
+
+**Environment flags (backend / worker / sidecar).** All plumbed in
+`infra/docker-compose/docker-compose.base.yml`; tunables in the environment `.env`
+(template: `environments/dev/.env.example`):
+
+| Var | Default | Set on | Meaning |
+|-----|---------|--------|---------|
+| `TOFU_RUNNER_MODE` | `inline` | sidecar (forced `inline`); backend defaults to `inline`, override to `sidecar` to route stage exec over HTTP to the runner container | Selects the TofuRunner transport. Two transports, **one interface** — both return identical `StageResult`s; behaviour must never diverge |
+| `TOFU_SIDECAR_URL` | `http://iacgenie-tofu-runner:8080` | backend (when in sidecar mode) | Address of the runner sidecar RPC endpoint |
+| `TOFU_SIDECAR_TOKEN` | *(unset)* | backend + worker + sidecar | Shared secret sent as `X-Sidecar-Token` on every sidecar call; the sidecar rejects mismatches when set (VFY-4.1). Leave unset only on isolated dev nets (it warns) |
+| `WORKSPACE_ROOT` | `/workspace/sandboxes` | backend + worker + sidecar | Per-session sandbox root (volume `iacgenie_workspaces`) |
+| `TF_PLUGIN_CACHE_DIR` | `/tf-plugin-cache` | backend + worker + sidecar | Provider plugin cache (volume `iacgenie_plugin_cache`) — providers download once, reused across recreates |
+| `TMPDIR` | `/workspace/sandboxes/_tmp` | backend + worker + sidecar | Disk-backed staging for provider installs — the 50 m tmpfs `/tmp` cannot hold the ~650 MB AWS provider unpack (ENOSPC kills `tofu init`, VFY-2.2) |
+| `IACGENIE_SIM_ENABLED` | `false` (dev `.env`: `true`) | backend + worker | Gates sim endpoints + the apply guard; **without it, simulated apply refuses** |
+| `FLOCI_ENDPOINT` | `http://iacgenie-floci:4566` | backend + worker | In-network Floci address used by the sim transformer/provider overrides |
+| `SIM_RETENTION_HOURS` | `4` | backend + worker | How long simulated applies are retained before auto-`destroy` (VFY-3.3 lifecycle) |
+| `SIM_GC_INTERVAL_SECONDS` | `60` | backend + worker | Sweeper cadence for expired simulations |
+
+**Stage-run workflow (what happens per stage click / orchestrator pass).**
+
+1. UI (Generator surface only) delta-flushes changed buffers (`buildDeltaPayload`) then
+   `POST /api/tofu/<sid>/<stage>`; files are written into `$WORKSPACE_ROOT/<sid>` **before**
+   the stage executes (traversal-guarded).
+2. Authorization: session ownership meta `<root>/<sid>/.iacgenie-tofu.json` (written at
+   workflow start — GT-2) or project edit permission; otherwise **403**.
+3. The runner spawns tofu **argv-only** (no shell, closed command set, per-stage wall-clock
+   timeout) in the session dir with the sanitized env + plugin cache; result is a structured
+   `StageResult` (exit code, stdout/stderr tails, parsed diagnostics, durations) persisted to
+   `tofu_runs` (+ `tofu_artifacts` for plans/state/logs in MinIO) and audited.
+4. Failures feed the LLM self-repair loop (≤3 attempts/stage, ≤6/session; identical
+   diagnostics twice → escalate to human review). UI shows chips/markers/Problems pane and
+   offers **Fix with AI** with stage context.
+5. `plan` parses `tofu show -json`, archives artifacts, publishes `plan_ready`; `apply` is
+   **gated** on an approval bound to the semantic plan sha256 (else **409**) and executes
+   against Floci only when `IACGENIE_SIM_ENABLED=true` — always labelled **SIMULATED**;
+   retention/auto-destroy via `SIM_RETENTION_HOURS` + sweeper.
+
+**Observability (VFY-4.2).** Prometheus families `tofu_stage_duration_seconds{stage,outcome}`,
+`repair_loops_total{stage,resolved}`, `sim_apply_total{outcome}`, `sim_destroy_total{outcome}`
+are scraped from the public `GET /api/metrics`. OTel tracing is **opt-in** via
+`OTEL_EXPORTER_OTLP_ENDPOINT` (unset ⇒ spans are not exported; no collector spam). A nightly
+GitHub Actions job (`.github/workflows/nightly-tofu-compat.yml`, 03:30 UTC) smoke-tests tofu
+v1.12.5 + `floci/floci:2.6.0` (pinned identical to this dev stack) via
+`platform/backend/tests/fixtures/compat_smoke`.
 
 ### Port 8000 is reserved (Splash)
 
@@ -265,3 +333,17 @@ workstation, edit your local `.env` to match (e.g.
   `./platform/run_local.sh logs iacgenie-celery-worker`; the healthcheck is
   `celery inspect ping` via the Redis broker, so a red worker usually means
   Redis is unreachable or the worker crashed on import.
+- **Sidecar RPC rejected (`X-Sidecar-Token` mismatch)** — `TOFU_SIDECAR_TOKEN` must be
+  identical on backend, worker and `iacgenie-tofu-runner` (dev `.env`); after changing it,
+  recreate all three. Logs: `./platform/run_local.sh logs iacgenie_tofu_runner`.
+- **`tofu init` dies with ENOSPC / "no space left"** — provider installs stage under
+  `TMPDIR`; ensure it points at the disk-backed workspace volume
+  (`/workspace/sandboxes/_tmp`), not the 50 m tmpfs `/tmp` (VFY-2.2).
+- **Simulated apply refused (409 / sim guard)** — check `IACGENIE_SIM_ENABLED=true` in the
+  dev `.env` (backend **and** worker), that `iacgenie_floci` is up (requires
+  `COMPOSE_PROFILES=dev`), and that a plan is approved for the current plan sha256.
+- **Providers re-download constantly** — the `iacgenie_plugin_cache` volume is missing or
+  not shared; backend, worker and sidecar must all mount it at `TF_PLUGIN_CACHE_DIR`.
+- **Metrics look empty** — `GET /api/metrics` only reflects activity since process start;
+  trigger a stage run and re-scrape. Tracing spans are opt-in
+  (`OTEL_EXPORTER_OTLP_ENDPOINT` unset ⇒ none exported — that is intended, not a fault).
