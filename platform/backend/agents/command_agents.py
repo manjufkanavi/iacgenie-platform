@@ -192,10 +192,17 @@ class CommandAgent(BaseAgent):
         try:
             import asyncio
 
-            # Build the command
-            command = self._build_command()
+            # Build the command sequence (GIT_PUSH fans out to add/commit/push;
+            # every other type is a single argv vector — never a shell string).
+            if self.command_type == CommandType.GIT_PUSH:
+                command_seq = self._build_git_push_sequence()
+            else:
+                command_seq = [self._build_command()]
             self.log_message(
-                f"Executing command locally in {workspace_dir}: {' '.join(command)}"
+                "Executing command sequence locally in {}: {}".format(
+                    workspace_dir,
+                    " && ".join(" ".join(step) for step in command_seq),
+                )
             )
 
             # Setup Redis client for streaming if we have a deployment ID or session ID
@@ -236,16 +243,12 @@ class CommandAgent(BaseAgent):
                     f"Failed to initialize Redis streaming: {str(e)}", "warning"
                 )
 
-            # Run using asyncio.create_subprocess_exec
-            process = await asyncio.create_subprocess_exec(
-                *command,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-                cwd=workspace_dir,
-            )
-
+            # Run each argv vector with asyncio.create_subprocess_exec, in
+            # order, stopping at the first failure (preserves `&&` semantics
+            # without a shell).
             stdout_chunks: List[str] = []
             stderr_chunks: List[str] = []
+            exit_code = 0
 
             async def read_stream(
                 stream: Optional[asyncio.StreamReader], chunks_list: List[str], cb: Any
@@ -261,12 +264,20 @@ class CommandAgent(BaseAgent):
                     if cb:
                         cb(text)
 
-            await asyncio.gather(
-                read_stream(process.stdout, stdout_chunks, stream_callback),
-                read_stream(process.stderr, stderr_chunks, stream_callback),
-            )
-
-            exit_code = await process.wait()
+            for command in command_seq:
+                process = await asyncio.create_subprocess_exec(
+                    *command,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                    cwd=workspace_dir,
+                )
+                await asyncio.gather(
+                    read_stream(process.stdout, stdout_chunks, stream_callback),
+                    read_stream(process.stderr, stderr_chunks, stream_callback),
+                )
+                exit_code = await process.wait()
+                if exit_code != 0:
+                    break
 
             try:
                 if redis_client and redis_client.is_connected():
@@ -309,28 +320,45 @@ class CommandAgent(BaseAgent):
         elif self.command_type == CommandType.APPLY:
             return ["tofu", "apply", "-auto-approve", "tfplan"]
         elif self.command_type == CommandType.GIT_PUSH:
-            import shlex
-
-            state_ref: Dict[str, Any] = self.state.model_dump() if self.state else {}
-            branch = (
-                state_ref.get("git_branch", "main")
-                if isinstance(state_ref, dict)
-                else getattr(state_ref, "git_branch", "main")
-            )
-            commit_msg = (
-                state_ref.get("git_commit_msg", "Auto-commit IaC changes")
-                if isinstance(state_ref, dict)
-                else getattr(state_ref, "git_commit_msg", "Auto-commit IaC changes")
-            )
-            safe_branch = shlex.quote(branch)
-            safe_msg = shlex.quote(commit_msg)
-            return [
-                "sh",
-                "-c",
-                f"git add . && git commit -m {safe_msg} && git push origin {safe_branch}",
-            ]
+            # VFY-4.1: argv-only. The legacy `sh` + `-c` wrapper ("git add .
+            # && git commit ... && git push ...") is gone; the sequence is
+            # executed step-by-step by _execute_command_local via
+            # asyncio.create_subprocess_exec (no shell ever sees these
+            # strings). Leading '-' is rejected so a hostile branch name can
+            # never be parsed as a git option.
+            seq = self._build_git_push_sequence()
+            if not seq:
+                raise ValueError("empty git push sequence")
+            return seq[0]
         else:
             raise ValueError(f"Unknown command type: {self.command_type}")
+
+    def _build_git_push_sequence(self) -> List[List[str]]:
+        """Argv sequence replicating `git add . && git commit && git push`.
+
+        Each element is executed as its own argv-only subprocess; the caller
+        stops at the first non-zero exit, preserving the old `&&` semantics.
+        """
+        state_ref: Dict[str, Any] = self.state.model_dump() if self.state else {}
+        branch = (
+            state_ref.get("git_branch", "main")
+            if isinstance(state_ref, dict)
+            else getattr(state_ref, "git_branch", "main")
+        )
+        commit_msg = (
+            state_ref.get("git_commit_msg", "Auto-commit IaC changes")
+            if isinstance(state_ref, dict)
+            else getattr(state_ref, "git_commit_msg", "Auto-commit IaC changes")
+        )
+        branch = str(branch or "main")
+        commit_msg = str(commit_msg or "Auto-commit IaC changes")
+        if branch.startswith("-"):
+            raise ValueError(f"invalid git branch name: {branch!r}")
+        return [
+            ["git", "add", "--", "."],
+            ["git", "commit", "-m", commit_msg],
+            ["git", "push", "origin", branch],
+        ]
 
     def _classify_command_error(self, error: str) -> ErrorClass:
         """Classify command errors."""

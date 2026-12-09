@@ -94,6 +94,18 @@ class AuthMiddleware:
                         "code": "TOKEN_EXPIRED",
                     },
                 )
+            except Exception:
+                # Bad signature / issuer / audience / malformed (VFY-4.1):
+                # client errors must answer 401, never 500.
+                self._log_auth_failure(request, "Invalid token")
+                raise HTTPException(
+                    status_code=401,
+                    detail={
+                        "error": "INVALID_TOKEN",
+                        "message": "Token verification failed",
+                        "code": "INVALID_TOKEN",
+                    },
+                )
             user_id = payload.get("sub")
             email = payload.get("email")
             role = payload.get("role", "user")

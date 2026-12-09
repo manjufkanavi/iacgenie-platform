@@ -289,6 +289,21 @@ class TofuRunner:
             self._sem = asyncio.Semaphore(self.max_concurrency)
         return self._sem
 
+    def _sidecar_post_blocking(self, url: str, payload: bytes, timeout_s: float) -> bytes:
+        """Blocking HTTP POST to the sidecar (call via asyncio.to_thread)."""
+        headers = {"Content-Type": "application/json"}
+        token = os.environ.get("TOFU_SIDECAR_TOKEN", "").strip()
+        if token:
+            headers["X-Sidecar-Token"] = token
+        req = Request(url, data=payload, headers=headers)
+        with urlopen(req, timeout=timeout_s) as resp:
+            if resp.status != 200:
+                raise RuntimeError(
+                    f"Sidecar returned HTTP {resp.status}: "
+                    f"{resp.read().decode(errors='replace')}"
+                )
+            return resp.read()
+
     async def _run_via_sidecar(
         self,
         session_id: str,
@@ -297,35 +312,34 @@ class TofuRunner:
     ) -> StageResult:
         """Delegate stage execution to the sidecar container via HTTP POST.
 
-        Posts to <sidecar_url>/run with JSON body {session_id, command, attempt}.
-        Returns a StageResult deserialized from the sidecar's response.
-        Raises RuntimeError on connection failure or non-2xx responses.
+        Posts to <sidecar_url>/run with JSON body {session_id, command,
+        attempt}. The blocking socket work runs on a worker thread so the
+        event loop stays responsive for the whole stage duration. Raises
+        RuntimeError on connection failure or non-2xx responses.
         """
         url = f"{self.sidecar_url.rstrip('/')}/run"
         payload = json.dumps(
             {"session_id": session_id, "command": command, "attempt": attempt}
         ).encode("utf-8")
-        
-        req = Request(url, data=payload, headers={"Content-Type": "application/json"})
-        
+
         try:
-            with urlopen(req, timeout=float(STAGE_TIMEOUTS[command])) as resp:
-                if resp.status != 200:
-                    raise RuntimeError(
-                        f"Sidecar returned HTTP {resp.status}: {resp.read().decode(errors='replace')}"
-                    )
-                body_bytes = resp.read()
+            body_bytes = await asyncio.to_thread(
+                self._sidecar_post_blocking,
+                url,
+                payload,
+                float(STAGE_TIMEOUTS[command]),
+            )
         except URLError as exc:
             raise RuntimeError(f"Cannot reach tofu runner sidecar at {url}: {exc}") from exc
-        
+
         try:
             data = json.loads(body_bytes.decode("utf-8"))
         except (ValueError, UnicodeDecodeError) as exc:
             raise RuntimeError(f"Sidecar returned invalid JSON: {exc}") from exc
-        
+
         if not isinstance(data, dict):
             raise RuntimeError(f"Sidecar returned unexpected type: {type(data).__name__}")
-        
+
         # Deserialize into StageResult (tolerate missing fields gracefully)
         return StageResult(
             stage=data.get("stage", command),
@@ -359,9 +373,61 @@ class TofuRunner:
         # destroy (validated upstream, so this is the only remaining option)
         return [bin_arg, "destroy", "-auto-approve", "-input=false", "-no-color"]
 
+    #: Exact-match environment variables considered safe to hand to a tofu
+    #: child process (VFY-4.1 secret-exposure fix). Everything ELSE in the
+    #: backend's environment — JWT_SECRET, POSTGRES_PASSWORD, DATABASE_URL,
+    #: MINIO_SECRET_KEY, REDIS_PASSWORD, OpenBao-injected values — is
+    #: STRIPPED. Rationale: a malicious configuration can execute arbitrary
+    #: programs during plan/apply via ``data "external"``, and any inherited
+    #: secret would ride back out through plan output, logs or artifacts.
+    _SAFE_CHILD_ENV_EXACT = frozenset(
+        {
+            "PATH",
+            "HOME",
+            "USER",
+            "LOGNAME",
+            "SHELL",
+            "TERM",
+            "LANG",
+            "TZ",
+            "HOSTNAME",
+            "HTTP_PROXY",
+            "HTTPS_PROXY",
+            "NO_PROXY",
+            "http_proxy",
+            "https_proxy",
+            "no_proxy",
+            "SSL_CERT_FILE",
+            "SSL_CERT_DIR",
+            "REQUESTS_CA_BUNDLE",
+            "CURL_CA_BUNDLE",
+            "TMPDIR",
+            "TEMP",
+            "TMP",
+            "TF_PLUGIN_CACHE_DIR",
+            "TF_IN_AUTOMATION",
+            "CHECKPOINT_DISABLE",
+        }
+    )
+
+    #: Prefixes considered safe (OpenTofu knobs and locale).
+    _SAFE_CHILD_ENV_PREFIXES = ("TF_", "LC_")
+
     def _child_env(self, extra_env: Optional[Dict[str, str]]) -> Dict[str, str]:
-        env = dict(os.environ)
-        env.update({"TF_IN_AUTOMATION": "1", "CHECKPOINT_DISABLE": "1"})
+        """Build the tofu child environment from an ALLOW-LIST (VFY-4.1).
+
+        Explicit ``extra_env`` (simulation overrides such as the floci
+        endpoint) is merged LAST and always wins — callers pass only values
+        they intend the child to see.
+        """
+        env = {
+            key: val
+            for key, val in os.environ.items()
+            if key in self._SAFE_CHILD_ENV_EXACT
+            or key.startswith(self._SAFE_CHILD_ENV_PREFIXES)
+        }
+        env.setdefault("TF_IN_AUTOMATION", "1")
+        env["CHECKPOINT_DISABLE"] = "1"
         env.update(self.extra_env or {})
         env.update(extra_env or {})
         return env

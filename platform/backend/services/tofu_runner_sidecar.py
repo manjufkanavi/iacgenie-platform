@@ -31,6 +31,34 @@ from services.tofu_runner import TofuRunner, VALID_COMMANDS
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("tofu-runner-sidecar")
 
+import hmac
+
+#: Shared-secret gate (VFY-4.1). When TOFU_SIDECAR_TOKEN is set, every POST
+#: /run must present it in the X-Sidecar-Token header (constant-time
+#: compare). When unset, the container's network isolation is the only gate
+#: and a loud warning is logged at startup.
+_EXPECTED_TOKEN = os.environ.get("TOFU_SIDECAR_TOKEN", "").strip()
+
+#: Hard cap on request bodies — /run payloads are tiny JSON descriptors.
+MAX_REQUEST_BYTES = 64 * 1024
+
+
+def _authorized(headers) -> bool:
+    """Constant-time shared-secret check; True when no token configured.
+
+    Fails CLOSED on any encoding surprise (a non-ASCII configured token or
+    header would make ``hmac.compare_digest`` raise TypeError and drop the
+    connection without a response — VFY-4.1 review hardening).
+    """
+    if not _EXPECTED_TOKEN:
+        return True
+    provided = headers.get("X-Sidecar-Token", "")
+    try:
+        return hmac.compare_digest(provided.encode("utf-8"), _EXPECTED_TOKEN.encode("utf-8"))
+    except (UnicodeEncodeError, TypeError):
+        return False
+
+
 # Global runner instance (singleton)
 _runner: TofuRunner | None = None
 
@@ -73,8 +101,32 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             return
 
-        # Read request body
-        content_length = int(self.headers.get("Content-Length", 0))
+        if not _authorized(self.headers):
+            self.send_response(401)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(json.dumps({"error": "unauthorized"}).encode())
+            return
+
+        # Read request body (bounded — VFY-4.1)
+        try:
+            content_length = int(self.headers.get("Content-Length", 0))
+        except (TypeError, ValueError):
+            content_length = -1
+        if content_length < 0:
+            self.send_response(411)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(json.dumps({"error": "Content-Length required"}).encode())
+            return
+        if content_length > MAX_REQUEST_BYTES:
+            self.send_response(413)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(
+                json.dumps({"error": f"Body too large (max {MAX_REQUEST_BYTES})"}).encode()
+            )
+            return
         body = self.rfile.read(content_length)
 
         try:
@@ -142,6 +194,13 @@ def main():
     port = int(os.environ.get("PORT", "8080"))
     server = ThreadingHTTPServer(("0.0.0.0", port), Handler)
     logger.info("Starting tofu runner sidecar on port %d", port)
+
+    if not _EXPECTED_TOKEN:
+        logger.warning(
+            "TOFU_SIDECAR_TOKEN is not set — /run accepts any caller that can "
+            "reach this container's network. Set a shared secret for defence "
+            "in depth."
+        )
     try:
         server.serve_forever()
     except KeyboardInterrupt:

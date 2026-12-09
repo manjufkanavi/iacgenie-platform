@@ -120,6 +120,11 @@ SNAPSHOT_DIFF_MAX_FILES = 100
 RUN_HISTORY_LIMIT = 20
 MAX_FILE_READ_BYTES = 1024 * 1024
 
+#: Upper bound on the in-memory last-results cache (VFY-4.1): two keys per
+#: stage run ("<sid>:<stage>" plus "<sid>"); oldest entries are evicted FIFO
+#: so a long-lived process cannot accumulate unbounded dictionaries.
+MAX_CACHED_RESULTS = 2000
+
 #: Latest StageResult dicts keyed by "<session_id>:<stage>" and by session id.
 _last_results: Dict[str, Dict[str, Any]] = {}
 
@@ -1289,6 +1294,8 @@ async def run_tofu_stage(
     body["snapshot"] = snapshot_name
     _last_results[f"{session_id}:{stage}"] = body
     _last_results[session_id] = body  # latest wins for the status endpoint
+    while len(_last_results) > MAX_CACHED_RESULTS:
+        _last_results.pop(next(iter(_last_results)))
     await _audit(user, request, session_id, stage, body, files_saved)
     return body
 

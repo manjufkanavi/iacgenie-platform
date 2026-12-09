@@ -459,10 +459,16 @@ services:
       # VFY-3.3: simulated lifecycle — retention window + GC sweep cadence.
       SIM_RETENTION_HOURS: ${SIM_RETENTION_HOURS:-4}
       SIM_GC_INTERVAL_SECONDS: ${SIM_GC_INTERVAL_SECONDS:-60}
+      # VFY-4.1: shared secret presented as X-Sidecar-Token on every call to
+      # the tofu-runner sidecar. The sidecar rejects mismatches when set;
+      # leave unset only for isolated dev networks (it logs a warning).
+      TOFU_SIDECAR_TOKEN: ${TOFU_SIDECAR_TOKEN:-}
     ports:
       - "127.0.0.1:${IACGENIE_BACKEND_PORT:-3003}:8010"
     networks:
       - iacgenie-backend
+      # VFY-4.1: sidecar RPC segment (see iacgenie-runner-net definition).
+      - iacgenie-runner-net
     depends_on:
       postgres:
         condition: service_started
@@ -592,8 +598,12 @@ services:
       # VFY-3.3: simulated lifecycle — retention window + GC sweep cadence.
       SIM_RETENTION_HOURS: ${SIM_RETENTION_HOURS:-4}
       SIM_GC_INTERVAL_SECONDS: ${SIM_GC_INTERVAL_SECONDS:-60}
+      # VFY-4.1: sidecar RPC secret (worker may run tofu in sidecar mode).
+      TOFU_SIDECAR_TOKEN: ${TOFU_SIDECAR_TOKEN:-}
     networks:
       - iacgenie-backend
+      # VFY-4.1: sidecar RPC segment (worker tofu executions).
+      - iacgenie-runner-net
     depends_on:
       iacgenie-backend:
         condition: service_healthy
@@ -660,11 +670,17 @@ services:
       # VFY-2.2: disk-backed staging dir for tofu provider installs (see backend).
       TMPDIR: /workspace/sandboxes/_tmp
       PORT: "8080"
+      # VFY-4.1: shared secret for inbound /run RPC (X-Sidecar-Token).
+      TOFU_SIDECAR_TOKEN: ${TOFU_SIDECAR_TOKEN:-}
     volumes:
       - iacgenie_workspaces:/workspace/sandboxes
       - iacgenie_plugin_cache:/tf-plugin-cache
     networks:
-      - iacgenie-backend
+      # VFY-4.1 SEGMENTATION: the runner LEFT the flat iacgenie-backend
+      # bridge (postgres/redis/minio/keycloak/gitea/openbao are no longer
+      # reachable from a tofu workload) and sits on the dedicated runner
+      # segment with only its two peers: backend (RPC) + floci (sim apply).
+      - iacgenie-runner-net
     depends_on:
       iacgenie-workspace-init:
         condition: service_completed_successfully
@@ -722,6 +738,9 @@ services:
       - "127.0.0.1:${FLOCI_PORT:-4566}:4566"
     networks:
       - iacgenie-backend
+      # VFY-4.1: the tofu runner reaches floci on the runner segment during
+      # simulated applies (provider endpoint overrides point at floci:4566).
+      - iacgenie-runner-net
     healthcheck:
       # The image is a GraalVM native image with bash + a slice of coreutils
       # only — NO wget/curl/python3/nc and notably NO grep — so the probe uses
@@ -844,4 +863,13 @@ networks:
   iacgenie-frontend:
     driver: bridge
   iacgenie-backend:
+    driver: bridge
+  # VFY-4.1: dedicated segment for the tofu execution plane. The runner
+  # sidecar leaves the flat iacgenie-backend bridge (where postgres/redis/
+  # minio/keycloak/gitea/openbao also live) and joins ONLY this segment plus
+  # the two peers it legitimately needs: the backend (sidecar RPC) and floci
+  # (simulated-apply endpoint). Datastore lateral movement from a tofu
+  # workload is thereby cut; registry egress for provider downloads still
+  # works via the bridge's NAT.
+  iacgenie-runner-net:
     driver: bridge

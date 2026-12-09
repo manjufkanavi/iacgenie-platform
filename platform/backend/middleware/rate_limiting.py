@@ -71,13 +71,16 @@ class RateLimiter:
                 user_id = hashlib.md5(token.encode()).hexdigest()[:8]
         except Exception:
             pass
-        # Fallback to IP address
+        # Fallback to IP address. Only the LAST X-Forwarded-For entry is
+        # trusted (VFY-4.1): our nginx appends the real client IP via
+        # $proxy_add_x_forwarded_for, so the right-most value is the one our
+        # own proxy wrote. Entries to its left are client-forgeable — using
+        # the FIRST entry let any caller rotate forged XFF values to dodge
+        # per-client rate limits (including the login brute-force budget).
         if not user_id:
             forwarded = request.headers.get("X-Forwarded-For")
             if forwarded:
-                user_id = forwarded.split(",")[0].strip()
-            elif request.headers.get("X-Real-IP"):
-                user_id = request.headers.get("X-Real-IP")
+                user_id = forwarded.split(",")[-1].strip()
             else:
                 user_id = request.client.host if request.client else "127.0.0.1"
         # nosemgrep: python.flask.security.audit.directly-returned-format-string.directly-returned-format-string
@@ -296,7 +299,6 @@ async def rate_limit_middleware(
             request.url.path in ["/api/health", "/api/database/health"]
             or os.getenv("ENVIRONMENT") == "test"
             or os.getenv("TESTING") == "true"
-            or request.headers.get("x-testing") == "true"
         ):
             return await call_next(request)
         # Check rate limit

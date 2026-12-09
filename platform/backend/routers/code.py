@@ -19,7 +19,7 @@ from fastapi import (
 )
 import logging
 import hashlib
-import os
+import re
 import shutil
 import time
 from functools import lru_cache
@@ -45,6 +45,15 @@ FILE_VERSIONS: Dict[str, str] = {}
 
 #: Prefix used for throw-away single file workspaces served by /format,/validate.
 ADHOC_PREFIX = "adhoc-"
+
+#: Strict allow-list for workspace/project identifiers used in filesystem
+#: paths (VFY-4.1: /save previously interpolated an unvalidated workspace_id
+#: into /tmp/workspace/<id>/<path>).
+WORKSPACE_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+
+#: Upper bound on tracked ETag entries so the in-memory map cannot grow
+#: without limit (VFY-4.1).
+MAX_TRACKED_FILE_VERSIONS = 10000
 
 #: Legacy Monaco marker severities (monaco-marker-data protocol).
 SEVERITY_LEGACY = {"error": 8, "warning": 4, "notice": 4}
@@ -122,6 +131,11 @@ async def save_code(
     if not workspace_id or not filepath:
         raise HTTPException(status_code=400, detail="Missing workspace_id or filepath")
 
+    # VFY-4.1: workspace_id is interpolated into a filesystem path — validate
+    # it against the same allow-list as session ids BEFORE any use.
+    if not isinstance(workspace_id, str) or not WORKSPACE_ID_RE.fullmatch(workspace_id):
+        raise HTTPException(status_code=400, detail="Invalid workspace_id")
+
     # 3. RBAC Enforcement
     has_perm = await check_edit_permissions(workspace_id, user)
     if not has_perm:
@@ -141,15 +155,22 @@ async def save_code(
             status_code=409, detail="Conflict: File has been modified by another user"
         )
 
-    import hashlib
-
     new_etag = hashlib.md5(f"{time.time()}-{content}".encode()).hexdigest()
     FILE_VERSIONS[file_key] = new_etag
+    # Bound the ETag cache (VFY-4.1): evict oldest-inserted beyond the cap.
+    while len(FILE_VERSIONS) > MAX_TRACKED_FILE_VERSIONS:
+        FILE_VERSIONS.popitem(last=False)
 
-    # Save simulation
-    full_path = os.path.join("/tmp", "workspace", workspace_id, safe_path)
-    os.makedirs(os.path.dirname(full_path), exist_ok=True)
-    with open(full_path, "w") as f:
+    # Save simulation (VFY-4.1: resolved-path containment double-check, the
+    # same defence-in-depth pattern routers/tofu.py uses).
+    root = Path("/tmp/workspace").resolve()
+    full_path = root / workspace_id / safe_path
+    try:
+        full_path.resolve().relative_to(root)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid path: traversal detected")
+    full_path.parent.mkdir(parents=True, exist_ok=True)
+    with open(full_path, "w", encoding="utf-8") as f:
         f.write(content)
 
     return {"status": "success", "etag": new_etag, "message": "File saved successfully"}

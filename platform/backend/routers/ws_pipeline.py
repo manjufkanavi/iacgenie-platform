@@ -8,7 +8,6 @@ import logging
 
 from modules.workflow_engine.event_broadcast import EventBroadcastService
 
-from middleware.auth import verify_pipeline_token
 from utils.metrics import CONNECTION_COUNT
 
 logger = logging.getLogger(__name__)
@@ -18,28 +17,26 @@ router = APIRouter(tags=["Pipeline WebSocket"])
 broadcast_service = EventBroadcastService()
 
 
-async def _authenticate_websocket(token: Optional[str]) -> dict:
-    """Authenticate WebSocket connection via query parameter JWT token."""
-    if not token:
-        return {}
-    try:
-        payload = (
-            verify_pipeline_token.__wrapped__(token)
-            if hasattr(verify_pipeline_token, "__wrapped__")
-            else {}
-        )
-        return dict(payload) if payload else {}
-    except Exception:
-        return {}
-
-
 @router.websocket("/ws/{session_id}")
 async def pipeline_websocket(
     websocket: WebSocket, session_id: str, token: Optional[str] = Query(None)
 ) -> None:
-    """WebSocket endpoint for real-time pipeline updates."""
-    # Authenticate first, then accept
-    await _authenticate_websocket(token)
+    """WebSocket endpoint for real-time pipeline updates.
+
+    **Authentication required** (VFY-4.1): a valid JWT via ``?token=<jwt>``
+    or the ``Authorization`` header. Unauthenticated handshakes are rejected
+    with HTTP 403 BEFORE any session data is sent.
+    """
+    from fastapi import HTTPException
+
+    from utils.ws_auth import authenticate_websocket
+
+    try:
+        await authenticate_websocket(websocket)
+    except HTTPException:
+        # Reject the handshake; close() before accept() => HTTP 403, no data.
+        await websocket.close(code=1008)
+        return
     await websocket.accept()
     CONNECTION_COUNT.inc()
 

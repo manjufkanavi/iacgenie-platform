@@ -59,13 +59,21 @@ async def check_edit_permissions(workspace_id: str, user: Dict[str, Any]) -> boo
 
 
 def validate_path(path: str) -> str:
-    """Strict input sanitization to prevent path traversal. Raises HTTPException 400."""
+    """Strict input sanitization to prevent path traversal. Raises HTTPException 400.
+
+    VFY-4.1: the degenerate normalisations "." and "" are rejected outright —
+    they denote the workspace root itself, and writing 'files' onto a
+    directory raised an unhandled IsADirectoryError (HTTP 500) downstream.
+    """
+    if not isinstance(path, str) or not path.strip():
+        raise HTTPException(status_code=400, detail="Invalid path: empty")
     normalized_path = os.path.normpath(path)
     if (
         normalized_path.startswith("..")
         or "/../" in normalized_path
         or normalized_path.startswith("/")
-        or normalized_path == ".."
+        or normalized_path in ("..", ".")
+        or normalized_path == ""
     ):
         raise HTTPException(status_code=400, detail="Invalid path: Path traversal detected")
     return normalized_path

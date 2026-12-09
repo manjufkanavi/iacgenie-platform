@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { localAuthService } from '../services/localAuthService';
 
 export function useDeploymentLogs(deploymentId: string) {
   const [logs, setLogs] = useState<string>('');
@@ -12,7 +13,14 @@ export function useDeploymentLogs(deploymentId: string) {
     
     // Determine WS protocol based on current location
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const wsUrl = `${protocol}//${window.location.host}/api/deployments/ws/${deploymentId}/logs`;
+    // VFY-4.1: the deployment-log socket now requires a JWT (query param).
+    let authToken: string | null = null;
+    try {
+      authToken = localAuthService.getAuthToken() ?? localStorage.getItem('iacgenie_token');
+    } catch {
+      authToken = null;
+    }
+    const wsUrl = `${protocol}//${window.location.host}/api/deployments/ws/${deploymentId}/logs${authToken ? `?token=${encodeURIComponent(authToken)}` : ''}`;
     
     let ws: WebSocket;
     let reconnectTimeout: NodeJS.Timeout;

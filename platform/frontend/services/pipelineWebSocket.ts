@@ -1,5 +1,17 @@
 import { API_BASE } from '../apiBase';
 import type { PipelineUpdate } from './types';
+import { localAuthService } from './localAuthService';
+
+/** Append the platform JWT as ?token=<jwt> (VFY-4.1 WS auth). */
+function wsUrlWithAuth(url: string): string {
+  let token: string | null = null;
+  try {
+    token = localAuthService.getAuthToken() ?? localStorage.getItem('iacgenie_token');
+  } catch {
+    token = null;
+  }
+  return token ? `${url}?token=${encodeURIComponent(token)}` : url;
+}
 
 type MessageHandler = (message: PipelineUpdate) => void;
 type ConnectionHandler = () => void;
@@ -42,7 +54,7 @@ export class PipelineWebSocket {
     }
 
     try {
-      this.ws = new WebSocket(`${this.url}/${sessionId}`);
+      this.ws = new WebSocket(wsUrlWithAuth(`${this.url}/${sessionId}`));
 
       this.ws.onopen = () => {
         this.reconnectAttempts = 0;

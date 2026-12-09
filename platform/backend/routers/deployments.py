@@ -342,7 +342,21 @@ async def delete_deployment(
 
 @router.websocket("/ws/{dep_id}/logs")
 async def deployment_logs_websocket(websocket: WebSocket, dep_id: str) -> None:
-    """Stream deployment logs via WebSocket subscribing to Redis"""
+    """Stream deployment logs via WebSocket subscribing to Redis.
+
+    **Authentication required** (VFY-4.1): valid JWT via ``?token=<jwt>`` or
+    the ``Authorization`` header; unauthenticated handshakes are rejected
+    with HTTP 403 before any log line flows.
+    """
+    from fastapi import HTTPException
+
+    from utils.ws_auth import authenticate_websocket
+
+    try:
+        await authenticate_websocket(websocket)
+    except HTTPException:
+        await websocket.close(code=1008)
+        return
     await websocket.accept()
 
     try:
