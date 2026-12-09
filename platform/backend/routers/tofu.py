@@ -30,6 +30,15 @@ sandbox (names pinned to ``iacgenie-<session>`` for attribution/GC), ``POST
 successful simulated ``apply`` additionally carries ``sim.lifecycle`` (verification
 checklist + destruction deadline); an automatic sweeper destroys expired stacks.
 
+Budget policy gate (F3.6): ``apply`` is ALSO REFUSED with HTTP 409 when a CONFIDENT cost
+estimate exceeds ``projects.max_monthly_cost`` (migration 016). The verdict comes from
+:mod:`services.policy.budget_gate` - the same evaluator behind
+``GET /api/cost/budget-status`` - and the refusal body is structured
+(``{"gate": "budget", "card": {...}, "verdict": {...}}``) so the UI can render it without
+string surgery. Owners/admins may waive it with ``?budget_override=true``; the waiver is
+attributed and audited in ``budget_decisions``. Unknown estimates NEVER block (fail-open
+doctrine); only a definitive over-budget arithmetic refuses the apply.
+
 Simulated apply (VFY-3.2): ``apply`` is REFUSED with HTTP 409 unless
 ``services.sim_profiles.apply_guard`` approves it (``IACGENIE_SIM_ENABLED=true`` plus
 ``sim_target='floci'`` plus a profile that permits apply). Under the ``transform``
@@ -161,6 +170,22 @@ class FileIn(BaseModel):
 class TofuStageRequest(BaseModel):
     files: Optional[List[FileIn]] = None
     attempt: int = Field(default=1, ge=1, le=10)
+    # F3.6 budget gate inputs (both optional; additive to the historic body).
+    option_id: Optional[str] = Field(
+        default=None,
+        max_length=128,
+        description=(
+            "Architect option whose est_monthly_usd prices this apply for the "
+            "budget gate (falls back to the project's latest estimate)."
+        ),
+    )
+    budget_override: Optional[bool] = Field(
+        default=None,
+        description=(
+            "Waive the project budget ceiling (owners/admins only; audited). "
+            "Equivalent to ?budget_override=true."
+        ),
+    )
 
 
 class TofuRevertRequest(BaseModel):
@@ -1196,6 +1221,301 @@ async def set_sim_policy(
     return result
 
 
+# ---------------------------------------------------------------------------
+# F3.6 budget policy gate (applies to the ``apply`` stage only)
+# ---------------------------------------------------------------------------
+#
+# DOCTRINE, STATED PLAINLY: this gate is FAIL CLOSED on money and FAIL OPEN on
+# machinery. A DEFINITIVE over-budget estimate (both the ceiling and the estimate
+# known, estimate > limit) refuses the apply with a structured 409. Everything
+# else - unknown price, unpriced resource, missing project binding, unreachable
+# database, buggy lookup - logs a warning and LETS THE APPLY THROUGH. A budget
+# feature that bricks deploys because a price table is incomplete would be worse
+# than no budget feature at all.
+#
+# Placement: immediately AFTER the VFY-2.2 plan-approval digest check and BEFORE
+# any snapshot/flush/runner side effect. That ordering is deliberate - "you have
+# not reviewed the plan" is the more fundamental objection, so it is answered
+# first, and a budget refusal still leaves the sandbox untouched.
+
+#: Spellings accepted for ``?budget_override=`` / body ``budget_override``.
+TRUTHY_FLAGS = frozenset({"true", "t", "yes", "y", "on", "1"})
+
+#: Token claims that identify the caller for audit purposes, in preference order.
+PRINCIPAL_CLAIM_KEYS = ("uid", "sub", "user_id", "id", "email")
+
+#: Roles allowed to waive a budget ceiling (checked before the RBAC fallback).
+BUDGET_OVERRIDE_ROLES = frozenset({"admin", "owner"})
+
+
+def _flag_is_true(raw: Any) -> bool:
+    """Truthy parsing for query-string/body booleans (``"TRUE"``, ``1``, ``on``)."""
+    if isinstance(raw, bool):
+        return raw
+    if raw is None:
+        return False
+    return str(raw).strip().lower() in TRUTHY_FLAGS
+
+
+def _principal_label(user: Optional[Dict[str, Any]]) -> Optional[str]:
+    """Stable audit label for the caller (uid, else subject, else email)."""
+    if not isinstance(user, dict):
+        return None
+    for key in PRINCIPAL_CLAIM_KEYS:
+        value = user.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return None
+
+
+def _session_meta(session_id: str) -> Dict[str, Any]:
+    """Ownership meta written by ``services.session_meta`` ({} when absent)."""
+    try:
+        meta_path = Path(get_runner().workspace_root) / session_id / META_FILENAME
+        if not meta_path.is_file():
+            return {}
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        return meta if isinstance(meta, dict) else {}
+    except Exception as e:  # noqa: BLE001 - metadata is advisory
+        logger.debug("session meta unreadable for %s: %s", session_id, e)
+        return {}
+
+
+async def _session_project_id(session_id: str) -> Optional[str]:
+    """Which project does this tofu session belong to? ``None`` when unbound.
+
+    Sources, in order: the workspace ownership meta file (offline-friendly, no DB
+    needed) and finally the generation-job row that shares this session id. An
+    unbound session simply has no ceiling to consult - the gate says so instead
+    of guessing a project.
+    """
+    pid = _session_meta(session_id).get("project_id")
+    if isinstance(pid, str) and pid.strip():
+        return pid.strip()
+    try:
+        adapter = getattr(db_provider, "adapter", None)
+        getter = getattr(adapter, "get_generation_job", None)
+        if getter is None:
+            return None
+        job = await getter(session_id)
+        if isinstance(job, dict):
+            jpid = job.get("project_id")
+            if isinstance(jpid, str) and jpid.strip():
+                return jpid.strip()
+    except Exception as e:  # noqa: BLE001 - project discovery is best effort
+        logger.warning("project lookup failed for session %s: %s", session_id, e)
+    return None
+
+
+async def _budget_override_principal(
+    user: Optional[Dict[str, Any]], project_id: Optional[str]
+) -> Optional[str]:
+    """WHO may waive a ceiling: an admin/owner, else whoever RBAC already trusts.
+
+    Returns ``None`` when the caller has no standing to override - the caller then
+    gets the ordinary block, and the attempt is logged. Without a project binding
+    there is no roster to consult, so the authenticated principal is recorded
+    (the token claim IS the audit trail in that case).
+    """
+    label = _principal_label(user)
+    if not label:
+        return None
+    if not isinstance(user, dict):
+        return label
+
+    roles = set()
+    for key in ("role", "user_role"):
+        value = user.get(key)
+        if isinstance(value, str):
+            roles.add(value.strip().lower())
+    realm_roles = user.get("realm_access") or user.get("token_roles") or []
+    if isinstance(realm_roles, dict):
+        realm_roles = realm_roles.get("roles") or []
+    if isinstance(realm_roles, (list, tuple, set)):
+        roles.update(str(role).strip().lower() for role in realm_roles)
+    if roles & BUDGET_OVERRIDE_ROLES:
+        return label
+
+    if not project_id:
+        return label
+
+    try:
+        # The router's existing RBAC seam (utils.workspace_security) - grants
+        # admin/editor/owner equivalents for this project/workspace.
+        if await check_edit_permissions(project_id, user):
+            return label
+    except Exception as e:  # noqa: BLE001 - deny on doubt, never crash the apply
+        logger.warning("budget override RBAC probe failed for %s: %s", project_id, e)
+    return None
+
+
+async def _resolve_budget_estimate(
+    session_id: str, project_id: Optional[str], option_id: Optional[str]
+) -> Tuple[Optional[float], Optional[str]]:
+    """Best-known monthly figure for this apply, plus where it came from.
+
+    Precedence (simplest robust v1): an explicitly named architect option wins;
+    otherwise the newest persisted cost estimate / selected option for the
+    project. ``None`` means "unknowable" and travels to the rule as a fail-open.
+    """
+    try:
+        from services.policy import budget_gate
+    except Exception as e:  # noqa: BLE001 - pricing/policy import must not bite
+        logger.warning("budget policy module unavailable (apply proceeds): %s", e)
+        return None, None
+
+    adapter = getattr(db_provider, "adapter", None)
+    try:
+        if option_id:
+            estimate = await budget_gate.option_estimate(adapter, option_id)
+            if estimate is not None:
+                return estimate, f"architect-option:{option_id}"
+        estimate = await budget_gate.latest_project_estimate(
+            adapter, project_id, session_id=session_id
+        )
+        if estimate is not None:
+            return estimate, "project-estimate"
+    except Exception as e:  # noqa: BLE001 - estimation gaps fail open
+        logger.warning("budget estimate lookup failed for %s: %s", session_id, e)
+    return None, None
+
+
+async def _enforce_budget_gate(
+    session_id: str,
+    user: Optional[Dict[str, Any]],
+    *,
+    payload: Optional["TofuStageRequest"] = None,
+    query_params: Optional[Any] = None,
+) -> None:
+    """F3.6: refuse an over-budget ``apply`` with a structured, renderable 409.
+
+    Factored out of :func:`run_tofu_stage` on purpose: the whole policy lives in
+    one testable function, and the handler keeps a single readable line.
+
+    Args:
+        session_id: Session about to be applied.
+        user: Authenticated principal (audit + override authority).
+        payload: Stage body; may carry ``option_id`` / ``budget_override``.
+        query_params: Request query; ``option_id`` / ``budget_override`` honoured.
+
+    Raises:
+        HTTPException: 409 with ``{"gate": "budget", "card": {...}, "verdict": {...}}``
+            when - and ONLY when - the verdict is definitively ``blocked``. Any
+            other outcome (including every machinery fault) returns normally.
+    """
+    try:
+        from services.policy import budget_gate
+    except Exception as e:  # noqa: BLE001 - fail open on import faults
+        logger.warning("budget gate unavailable for %s (apply proceeds): %s", session_id, e)
+        return
+
+    query = query_params if query_params is not None else {}
+    project_id: Optional[str] = None
+
+    def _query_get(name: str) -> Any:
+        getter = getattr(query, "get", None)
+        return getter(name) if callable(getter) else None
+
+    try:
+        override_requested = _flag_is_true(_query_get("budget_override")) or _flag_is_true(
+            getattr(payload, "budget_override", None)
+        )
+        option_id = getattr(payload, "option_id", None) or _query_get("option_id")
+        option_id = str(option_id).strip() if isinstance(option_id, str) else None
+
+        project_id = await _session_project_id(session_id)
+        override_by = (
+            await _budget_override_principal(user, project_id) if override_requested else None
+        )
+        if override_requested and override_by is None:
+            logger.warning(
+                "budget override requested for session %s by a principal without "
+                "override standing; ignored",
+                session_id,
+            )
+
+        estimate, source = await _resolve_budget_estimate(session_id, project_id, option_id)
+        if estimate is not None:
+            logger.debug(
+                "budget gate evaluating session %s against project %s (%s=%s)",
+                session_id,
+                project_id,
+                source,
+                estimate,
+            )
+
+        verdict = await budget_gate.check_project_budget(
+            getattr(db_provider, "adapter", None),
+            project_id,
+            estimate,
+            session_id=session_id,
+            option_id=option_id,
+            override=bool(override_requested),
+            override_by=override_by,
+        )
+    except HTTPException:
+        # Never swallow a deliberate refusal on the way out of this helper.
+        raise
+    except Exception as e:  # noqa: BLE001 - FAIL OPEN on machinery faults
+        logger.warning(
+            "budget gate errored for session %s; apply proceeds (fail-open): %s",
+            session_id,
+            e,
+        )
+        return
+
+    decision = str(getattr(verdict, "decision", "") or "")
+    blocked = decision == budget_gate.DECISION_BLOCKED or (
+        getattr(verdict, "allowed", True) is False
+    )
+    if not blocked:
+        return
+
+    logger.info(
+        "apply refused by budget gate for session %s (project %s): over by %s",
+        session_id,
+        project_id,
+        getattr(verdict, "exceeded_by", None),
+    )
+
+    # Serialise defensively: the refusal must ALWAYS be a renderable structure,
+    # even if a substituted verdict object is sloppier than the real one.
+    try:
+        card = budget_gate.verdict_to_card(verdict)
+    except Exception as e:  # noqa: BLE001 - cosmetics must not mask the refusal
+        logger.warning("budget card rendering failed (%s); falling back", e)
+        card = {
+            "title": "Apply blocked by project budget",
+            "severity": "blocked",
+            "message": "The estimated monthly cost exceeds the project budget.",
+            "lines": [],
+        }
+    serializer = getattr(verdict, "to_dict", None)
+    try:
+        verdict_payload = serializer() if callable(serializer) else {"decision": decision}
+    except Exception as e:  # noqa: BLE001
+        logger.warning("budget verdict serialisation failed (%s); falling back", e)
+        verdict_payload = {
+            "decision": decision,
+            "allowed": False,
+            "reasons": [str(item) for item in (getattr(verdict, "reasons", None) or [])],
+        }
+
+    raise HTTPException(
+        status_code=409,
+        detail={
+            "gate": "budget",
+            "error": "BUDGET_EXCEEDED",
+            "card": card,
+            "verdict": verdict_payload,
+            "override_hint": (
+                "Retry with ?budget_override=true as a project owner/admin to proceed; "
+                "the waiver is recorded in budget_decisions."
+            ),
+        },
+    )
+
+
 @router.post("/{session_id}/{stage}")
 async def run_tofu_stage(
     session_id: str,
@@ -1231,6 +1551,14 @@ async def run_tofu_stage(
         if not gate_ok:
             _record_sim_apply_metric("refused")
             raise HTTPException(status_code=409, detail=gate_reason)
+        # F3.6 budget policy gate. Runs IMMEDIATELY AFTER the approval-digest check
+        # and BEFORE any snapshot/flush/runner side effect, so a budget refusal is
+        # just as inert as an unapproved-plan refusal. Structured 409, never a bare
+        # string; every machinery fault inside the helper fails OPEN (see the big
+        # comment above _enforce_budget_gate).
+        await _enforce_budget_gate(
+            session_id, user, payload=payload, query_params=request.query_params
+        )
     # The attempt counter is taken from the body BEFORE the flush so the
     # snapshot dir name can carry it; the snapshot itself must hold the
     # PRE-upload state (that is the "before the AI repaired it" picture).

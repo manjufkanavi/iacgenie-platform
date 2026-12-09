@@ -313,6 +313,7 @@ For detailed webhook documentation, see the Webhooks section.
     from routers.observability import router as observability_router
     from routers.metrics import router as metrics_router
     from routers.architect import router as architect_router
+    from routers.budget import router as budget_router
 
     app.include_router(auth_router)
     app.include_router(team_members_router)
@@ -347,6 +348,9 @@ For detailed webhook documentation, see the Webhooks section.
     # F3.2: curated architecture-recipe catalog (read half; the agent
     # flow that creates sessions/options arrives in F3.3).
     app.include_router(architect_router)
+    # F3.6: budget policy surfaces (project ceilings, decision history and the
+    # read-only "would this apply pass?" preview).
+    app.include_router(budget_router)
 
     # Prometheus metrics endpoint
     @app.get("/api/metrics", tags=["metrics"])
