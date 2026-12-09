@@ -29,6 +29,10 @@ from modules.secret_store.exceptions import (
     SecretNotFoundError,
     SecretAlreadyExistsError,
 )
+from services.cloud_adapters.registry import (
+    DEFAULT_CREDENTIAL_KIND,
+    SUPPORTED_CREDENTIAL_KINDS,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -86,6 +90,14 @@ class CloudCredentialsRequest(BaseModel):
         ..., description="Provider-specific credentials"
     )
     region: str = Field(default="", description="Default region")
+    kind: Optional[str] = Field(
+        default=None,
+        description=(
+            "Credential kind (aws_assume_role, aws_access_key, gcp_sa_key, "
+            "gcp_wif, azure_entra_fed, azure_sp_secret); defaults to "
+            "aws_access_key when omitted"
+        ),
+    )
 
 
 class CloudCredentialsResponse(BaseModel):
@@ -93,6 +105,7 @@ class CloudCredentialsResponse(BaseModel):
     name: str
     provider: str
     region: str
+    kind: Optional[str] = None
     status: str = "active"
     is_active: bool = True
     lastVerified: Optional[str] = None
@@ -138,6 +151,43 @@ def _audit_logger() -> AuditLogger:
     return AuditLogger(SecretStoreConfig.from_env())
 
 
+def _resolve_credential_kind(kind: Optional[str]) -> str:
+    """Validate the optional credential kind, applying the AWS-first default.
+
+    Args:
+        kind: Caller-supplied kind, or None/empty to fall back to
+            :data:`DEFAULT_CREDENTIAL_KIND`.
+
+    Returns:
+        A kind guaranteed to satisfy the ``cloud_credentials_kindAllowed``
+        CHECK constraint added by migration 013.
+
+    Raises:
+        HTTPException: 422 when the kind is unknown — rejected here so the
+            mistake surfaces at the boundary instead of as a Postgres
+            IntegrityError deep inside the adapter.
+    """
+    if kind is None or not str(kind).strip():
+        return DEFAULT_CREDENTIAL_KIND
+
+    candidate = str(kind).strip().lower()
+    if candidate not in SUPPORTED_CREDENTIAL_KINDS:
+        allowed = ", ".join(sorted(SUPPORTED_CREDENTIAL_KINDS))
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error": "VALIDATION_ERROR",
+                "message": (
+                    f"Unsupported credential kind '{candidate}'. "
+                    f"Allowed kinds: {allowed}."
+                ),
+                "code": "UNSUPPORTED_CREDENTIAL_KIND",
+                "allowed_kinds": sorted(SUPPORTED_CREDENTIAL_KINDS),
+            },
+        )
+    return candidate
+
+
 def _default_expires_at(provider: str) -> str:
     """Calculate a sensible default expiry date based on provider."""
     now = datetime.utcnow()
@@ -154,6 +204,7 @@ def _row_to_api(row: Dict[str, Any]) -> Dict[str, Any]:
         "id": row.get("id"),
         "name": row.get("name") or meta.get("name", ""),
         "provider": row.get("provider", ""),
+        "kind": row.get("kind") or meta.get("kind") or DEFAULT_CREDENTIAL_KIND,
         "region": meta.get("region", ""),
         "status": "active" if row.get("is_active", True) else "inactive",
         "is_active": row.get("is_active", True),
@@ -208,6 +259,7 @@ async def create_cloud_credentials(
 
         provider = creds.provider.strip().lower()
         name = creds.name.strip()
+        kind = _resolve_credential_kind(creds.kind)
 
         # Store actual credentials in OpenBao
         try:
@@ -221,6 +273,7 @@ async def create_cloud_credentials(
                     "provider": provider,
                     "project_id": project_id,
                     "region": creds.region.strip(),
+                    "kind": kind,
                 },
                 provider=provider,
             )
@@ -240,6 +293,7 @@ async def create_cloud_credentials(
         db_payload = {
             "name": name,
             "provider": provider,
+            "kind": kind,
             "credentials": {},  # never store raw creds in Postgres
             "is_active": True,
             "metadata": {
@@ -262,9 +316,16 @@ async def create_cloud_credentials(
             pass
 
         logger.info(
-            f"Cloud credentials created: user={uid} project={project_id} name={name}"
+            f"Cloud credentials created: user={uid} project={project_id} name={name} "
+            f"kind={kind}"
         )
-        return {"id": cred_id, "name": name, "provider": provider, "status": "active"}
+        return {
+            "id": cred_id,
+            "name": name,
+            "provider": provider,
+            "kind": kind,
+            "status": "active",
+        }
     except HTTPException:
         raise
     except Exception as e:
@@ -298,6 +359,7 @@ async def update_cloud_credentials(
         ).strip()
         new_name = creds.name.strip()
         provider = creds.provider.strip().lower()
+        kind = _resolve_credential_kind(creds.kind)
 
         # Update OpenBao secret
         try:
@@ -316,6 +378,7 @@ async def update_cloud_credentials(
                     "provider": provider,
                     "project_id": project_id,
                     "region": creds.region.strip(),
+                    "kind": kind,
                 },
                 provider=provider,
             )
@@ -330,6 +393,7 @@ async def update_cloud_credentials(
         update_payload = {
             "name": new_name,
             "provider": provider,
+            "kind": kind,
             "metadata": {
                 "name": new_name,
                 "region": creds.region.strip(),
@@ -355,6 +419,7 @@ async def update_cloud_credentials(
             "id": cred_id,
             "name": new_name,
             "provider": provider,
+            "kind": kind,
             "status": "active",
         }
     except HTTPException:

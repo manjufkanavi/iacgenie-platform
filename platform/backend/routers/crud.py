@@ -28,6 +28,8 @@ from db.adapters.base import IDatabaseAdapter
 
 from middleware.auth_middleware import get_user_id, require_admin
 
+from services.cloud_adapters.registry import DEFAULT_CLOUD, SUPPORTED_CLOUDS
+
 from schemas.crud_schemas import (
     ModelConfigCreate,
     ModelConfigUpdate,
@@ -828,6 +830,51 @@ async def test_integration(
 # Projects CRUD
 
 
+def _resolve_project_cloud(value: Any) -> str:
+    """Validate a caller-supplied cloud slug against SUPPORTED_CLOUDS (F5.1).
+
+    Args:
+        value: Raw ``cloud`` field from the request body, or None when omitted.
+
+    Returns:
+        A slug satisfying the ``projects_cloudSupported`` CHECK constraint added
+        by migration 013; ``DEFAULT_CLOUD`` when the caller did not specify one.
+
+    Raises:
+        HTTPException: 422 listing the supported clouds. Called OUTSIDE the
+            endpoint try/except blocks below, which would otherwise flatten an
+            HTTPException into a generic 500.
+    """
+    if value is None or str(value).strip() == "":
+        return DEFAULT_CLOUD.value
+
+    slug = str(value).strip().lower()
+    supported = [cloud.value for cloud in SUPPORTED_CLOUDS]
+    if slug not in supported:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error": "VALIDATION_ERROR",
+                "message": (
+                    f"Unsupported cloud '{value}'. Supported clouds: "
+                    f"{', '.join(supported)}."
+                ),
+                "code": "UNSUPPORTED_CLOUD",
+                "supported_clouds": supported,
+            },
+        )
+    return slug
+
+
+def _with_cloud(project: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """Make sure a project payload always advertises its cloud dimension."""
+    if not project:
+        return project
+    enriched = dict(project)
+    enriched.setdefault("cloud", DEFAULT_CLOUD.value)
+    return enriched
+
+
 @projects_router.get("/")
 async def list_projects(
     current_user_id: str = Depends(get_current_user_id),
@@ -836,7 +883,7 @@ async def list_projects(
     """List all projects for the current user"""
     try:
         projects = await db.list_projects(current_user_id)
-        return {"projects": projects}
+        return {"projects": [_with_cloud(project) for project in projects]}
     except Exception as e:
         logger.error(f"Failed to list projects: {str(e)}")
         raise HTTPException(status_code=500, detail=str(e))
@@ -849,9 +896,13 @@ async def create_project(
     db: IDatabaseAdapter = Depends(get_db),
 ) -> Any:
     """Create a new project"""
+    # Cloud dimension (F5.1): validated before the try block so a bad slug is a
+    # precise 422 instead of a flattened 500. Defaults to AWS.
+    payload = dict(project)
+    payload["cloud"] = _resolve_project_cloud(payload.pop("cloud", None))
     try:
-        result = await db.create_project(current_user_id, project)
-        return result
+        result = await db.create_project(current_user_id, payload)
+        return _with_cloud(result)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
@@ -870,7 +921,7 @@ async def get_project(
         project = await db.get_project(current_user_id, project_id)
         if not project:
             raise HTTPException(status_code=404, detail="Project not found")
-        return project
+        return _with_cloud(project)
     except HTTPException:
         raise
     except Exception as e:
@@ -886,10 +937,14 @@ async def update_project(
     db: IDatabaseAdapter = Depends(get_db),
 ) -> Any:
     """Update a project"""
+    # Partial updates: only validate the cloud dimension when it is supplied.
+    payload = dict(project)
+    if "cloud" in payload:
+        payload["cloud"] = _resolve_project_cloud(payload.pop("cloud"))
     try:
         await check_admin_or_owner(project_id, current_user_id, db)
-        result = await db.update_project(current_user_id, project_id, project)
-        return result
+        result = await db.update_project(current_user_id, project_id, payload)
+        return _with_cloud(result)
     except HTTPException:
         raise
     except ValueError as e:

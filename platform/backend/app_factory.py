@@ -283,6 +283,7 @@ For detailed webhook documentation, see the Webhooks section.
         git_repositories_router,
         cloud_credentials_router,
     )
+    from routers.clouds import router as clouds_router
     from routers.artifacts import router as artifacts_router
     from routers.webhooks import webhooks_router
     from routers.persistence import router as persistence_router
@@ -311,6 +312,7 @@ For detailed webhook documentation, see the Webhooks section.
     app.include_router(model_configs_router)
     app.include_router(git_repositories_router)
     app.include_router(cloud_credentials_router)
+    app.include_router(clouds_router)
     app.include_router(webhooks_router)
     app.include_router(persistence_router)
     app.include_router(workflow_router)

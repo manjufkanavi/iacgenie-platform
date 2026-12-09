@@ -49,6 +49,14 @@ from config.database import db_settings
 
 from config.logging import get_logger
 
+# Cloud seams (EVOLUTION-PLAN F5.1): the projects.cloud / cloud_credentials.kind
+# columns added by migration 013. Defaults come from the adapter registry so the
+# DB layer, the routers and the CHECK constraints never disagree.
+from services.cloud_adapters.registry import (
+    DEFAULT_CLOUD,
+    DEFAULT_CREDENTIAL_KIND,
+)
+
 logger = get_logger("db.postgres")
 
 
@@ -113,6 +121,8 @@ class PostgreSQLAdapter:
             Column("name", String, nullable=False),
             Column("description", String),
             Column("status", String, default="active"),
+            # Cloud dimension (migration 013): which cloud this project targets.
+            Column("cloud", String, default=DEFAULT_CLOUD.value),
             Column("created_at", DateTime, default=datetime.utcnow),
             Column(
                 "updated_at",
@@ -214,6 +224,9 @@ class PostgreSQLAdapter:
             Column("user_id", String, nullable=False),
             Column("project_id", String, nullable=False),
             Column("provider", String, nullable=False),
+            # Credential kind (migration 013): aws_assume_role / aws_access_key /
+            # gcp_sa_key / gcp_wif / azure_entra_fed / azure_sp_secret.
+            Column("kind", String, default=DEFAULT_CREDENTIAL_KIND),
             Column("credentials", JSON, nullable=False),
             Column("is_active", Boolean, default=True),
             Column("metadata", JSON),
@@ -1544,6 +1557,7 @@ class PostgreSQLAdapter:
             "user_id": user_id,
             "project_id": project_id,
             "provider": credentials.get("provider", ""),
+            "kind": credentials.get("kind") or DEFAULT_CREDENTIAL_KIND,
             "credentials": credentials.get("credentials", {}),
             "is_active": credentials.get("is_active", True),
             "metadata": {
@@ -1580,6 +1594,7 @@ class PostgreSQLAdapter:
                     "user_id": row.user_id,
                     "project_id": row.project_id,
                     "provider": row.provider,
+                    "kind": getattr(row, "kind", None) or DEFAULT_CREDENTIAL_KIND,
                     "credentials": row.credentials,
                     "is_active": row.is_active,
                     "name": metadata.get("name", "Cloud Credentials"),
@@ -1611,6 +1626,7 @@ class PostgreSQLAdapter:
                         "user_id": row.user_id,
                         "project_id": row.project_id,
                         "provider": row.provider,
+                        "kind": getattr(row, "kind", None) or DEFAULT_CREDENTIAL_KIND,
                         "credentials": row.credentials,
                         "is_active": row.is_active,
                         "name": metadata.get("name", "Cloud Credentials"),
@@ -1630,6 +1646,8 @@ class PostgreSQLAdapter:
         updates = {}
         if "provider" in credentials:
             updates["provider"] = credentials["provider"]
+        if credentials.get("kind"):
+            updates["kind"] = credentials["kind"]
         if "credentials" in credentials:
             updates["credentials"] = credentials["credentials"]
         if "is_active" in credentials:
