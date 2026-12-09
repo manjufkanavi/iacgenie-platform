@@ -81,7 +81,7 @@ const NotificationBell: React.FC = () => {
         onClick={() => setIsOpen(!isOpen)}
         data-testid="top-bar-notifications"
         aria-label={`View notifications, ${unreadCount} unread`}
-        className="relative p-2 rounded-lg text-gray-500 hover:text-gray-800 hover:bg-gray-50 border border-transparent hover:border-gray-200 transition"
+        className="relative p-2 rounded-lg text-gray-500 hover:text-gray-800 hover:bg-gray-50 border border-transparent hover:border-gray-200 transition min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0"
       >
         <Bell className="h-5 w-5" />
         {unreadCount > 0 && (
@@ -104,7 +104,7 @@ const NotificationBell: React.FC = () => {
             {unreadCount > 0 && (
               <button
                 onClick={handleMarkAllRead}
-                className="text-xs font-semibold text-brand-primary hover:text-brand-primary/80 flex items-center gap-1 transition"
+                className="min-h-[44px] text-xs font-semibold text-brand-primary hover:text-brand-primary/80 flex items-center gap-1 transition sm:min-h-0"
               >
                 <Check className="h-3.5 w-3.5" />
                 Mark all read

@@ -31,3 +31,25 @@ export const NAV_ITEM_LABELS = {
 export const SIDEBAR_ARIA_LABEL = 'Primary navigation';
 
 export const MOBILE_NAV_ARIA_LABEL = 'Mobile navigation';
+
+/**
+ * Bottom-bar destinations (EVOLUTION-PLAN §5 U1.13).
+ *
+ * The phone nav used to say "Analytics" and "Settings" while the desktop rail
+ * said "Usage Analytics" and "Project Settings" — two vocabularies for the same
+ * two rooms. These labels are pulled from the SAME constants the sidebar uses,
+ * so a rename happens once. Icons + labels + active state stay in sync with
+ * `layout/MobileNav.tsx`.
+ */
+export const MOBILE_NAV_ITEM_LABELS = {
+  dashboard: 'Dashboard',
+  generator: 'Generator',
+  runs: NAV_ITEM_LABELS.runs,
+  analytics: 'Usage Analytics',
+  settings: 'Project Settings',
+} as const;
+
+export type MobileNavItemId = keyof typeof MOBILE_NAV_ITEM_LABELS;
+
+/** Smallest comfortable thumb target (WCAG 2.5.5 / Apple HIG floor). */
+export const MIN_TOUCH_TARGET_CLASS = 'min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0';

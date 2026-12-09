@@ -29,7 +29,8 @@ const Button: React.FC<ButtonProps> = ({
   };
 
   const sizeStyles = {
-    sm: 'px-3 py-1.5 text-xs',
+    // U1.13 — small buttons stay compact on desktop but stay tappable on phones.
+    sm: 'px-3 py-1.5 text-xs min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0',
     md: 'px-4 py-2 text-sm',
     lg: 'px-6 py-3 text-base',
   };

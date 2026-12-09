@@ -4,6 +4,7 @@ import Button from '../ui/Button';
 import Badge from '../ui/Badge';
 import Select from '../ui/Select';
 import Modal from '../ui/Modal';
+import PageHeader from '../layout/PageHeader';
 import Input from '../ui/Input';
 import DeploymentPreviewModal from '../common/DeploymentPreviewModal';
 import LogViewer from '../LogViewer';
@@ -138,13 +139,24 @@ const DeploymentsPage: React.FC = () => {
   const availableGenerations = generations.filter(g => g.status === 'COMPLETED');
 
   const renderEmptyState = () => (
-    <div className="text-center p-16">
+    // U1.13 — same empty state, two densities: stacked thumb-sized actions and
+    // roomier copy on phones, the compact desktop row unchanged.
+    <div className="text-center p-8 sm:p-16">
         <ICONS.EMPTY_BOX size={48} />
-        <h2 className="mt-6 text-xl font-semibold text-slate-900 dark:text-slate-50">No Deployments Found</h2>
-        <p className="mt-2 text-slate-500 dark:text-slate-400">Get started by generating and deploying your first piece of infrastructure.</p>
-        <div className="mt-6 space-x-4">
-            <Button variant="primary" onClick={() => useAppStore.getState().navigate('generator')}>Generate Infrastructure</Button>
-            <Button variant="secondary" onClick={() => setIsCreateModalOpen(true)} disabled={availableGenerations.length === 0}>
+        <h2 className="mt-6 text-lg font-semibold text-slate-900 dark:text-slate-50 sm:text-xl">No Deployments Found</h2>
+        <p className="mt-2 text-[15px] text-slate-500 dark:text-slate-400 sm:text-base">
+          Get started by generating and deploying your first piece of infrastructure.
+        </p>
+        <div className="mt-6 flex flex-col items-stretch gap-3 sm:flex-row sm:items-center sm:justify-center sm:gap-4 sm:space-x-4">
+            <Button variant="primary" onClick={() => useAppStore.getState().navigate('generator')} className="min-h-[44px] w-full sm:w-auto">
+              Generate Infrastructure
+            </Button>
+            <Button
+              variant="secondary"
+              onClick={() => setIsCreateModalOpen(true)}
+              disabled={availableGenerations.length === 0}
+              className="min-h-[44px] w-full sm:w-auto"
+            >
               Deploy Existing Generation
             </Button>
         </div>
@@ -152,9 +164,27 @@ const DeploymentsPage: React.FC = () => {
   );
 
   // Handle missing project gracefully
+  // U1.10 — EVERY branch of this page renders the SAME single <h1>: the
+  // page-title lives in the house PageHeader, never in a branch-local snippet.
+  const pageHeader = (
+    <PageHeader
+      title="Deployments"
+      subtitle="Monitor, manage, and debug your infrastructure deployments."
+      actions={
+        currentProjectId ? (
+          <Button onClick={() => setIsCreateModalOpen(true)} disabled={availableGenerations.length === 0}>
+            Create Deployment
+          </Button>
+        ) : undefined
+      }
+    />
+  );
+
   if (!currentProjectId) {
     return (
-      <div className="text-center py-8">
+      <div className="space-y-6">
+        {pageHeader}
+        <div className="text-center py-8">
         <p className="text-slate-500 dark:text-slate-400 mb-4">No project selected</p>
         <p className="text-sm text-slate-400 dark:text-slate-500">Please create or select a project to view deployments.</p>
         <Button
@@ -163,6 +193,7 @@ const DeploymentsPage: React.FC = () => {
         >
           Go to Project Settings
         </Button>
+        </div>
       </div>
     );
   }
@@ -170,10 +201,7 @@ const DeploymentsPage: React.FC = () => {
   if (error) {
     return (
       <div className="space-y-8">
-        <div>
-          <h1 className="text-3xl font-bold text-slate-900 dark:text-slate-50">Deployments</h1>
-          <p className="mt-1 text-slate-600 dark:text-slate-300">Error loading deployments</p>
-        </div>
+        {pageHeader}
         <Card className="p-6 border-red-200 bg-red-50">
           <div className="flex items-center space-x-3">
             <div className="flex-shrink-0">
@@ -309,16 +337,8 @@ const DeploymentsPage: React.FC = () => {
           region={newDeployment.region}
         />
 
-        {/* Page Header */}
-        <div className="flex justify-between items-start">
-            <div>
-                <h1 className="text-3xl font-bold text-slate-900 dark:text-slate-50">Deployments</h1>
-                <p className="mt-1 text-slate-600 dark:text-slate-300">Monitor, manage, and debug your infrastructure deployments.</p>
-            </div>
-            <Button onClick={() => setIsCreateModalOpen(true)} disabled={availableGenerations.length === 0}>
-                Create Deployment
-            </Button>
-        </div>
+        {/* Page Header — house component, the page's only <h1> */}
+        {pageHeader}
 
         {/* Filters and Table Card */}
         <Card padding="none">

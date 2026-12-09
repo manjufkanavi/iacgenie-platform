@@ -6,7 +6,8 @@ interface ChartCardProps {
   subtitle?: string;
   trend?: 'up' | 'down' | 'neutral';
   trendValue?: number; // percentage
-  children: React.ReactNode;
+  /** Optional footnote slot — tiles can stand alone. */
+  children?: React.ReactNode;
 }
 
 export const ChartCard: React.FC<ChartCardProps> = ({

@@ -38,7 +38,7 @@ const ContextPill: React.FC<ContextPillProps> = ({ label, icon: Icon, options, v
         type="button"
         disabled={disabled}
         onClick={() => !disabled && setIsOpen(!isOpen)}
-        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-sm font-medium transition-colors
+        className={`inline-flex min-h-[44px] items-center gap-1.5 px-3 py-1.5 rounded-full text-sm font-medium transition-colors sm:min-h-0
           ${disabled ? 'opacity-50 cursor-not-allowed bg-slate-100 dark:bg-slate-800 text-slate-500' : 
             isOpen ? 'bg-orange-50 text-orange-600 dark:bg-orange-500/10 dark:text-orange-400' : 
             'bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300'}
@@ -60,7 +60,7 @@ const ContextPill: React.FC<ContextPillProps> = ({ label, icon: Icon, options, v
                   onChange(option.value);
                   setIsOpen(false);
                 }}
-                className={`w-full text-left px-4 py-2.5 text-sm flex items-center gap-2 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors
+                className={`w-full min-h-[44px] text-left px-4 py-2.5 text-sm flex items-center gap-2 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors sm:min-h-0
                   ${value === option.value ? 'bg-slate-50 dark:bg-slate-800/50 font-medium text-brand-primary' : 'text-slate-700 dark:text-slate-300'}
                 `}
               >

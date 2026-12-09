@@ -2,6 +2,8 @@ import React, { useState, useEffect } from 'react';
 import Button from '../ui/Button';
 import Input from '../ui/Input';
 import Select from '../ui/Select';
+import RoleTooltip from '../ui/RoleTooltip';
+import { ROLES, normalizeRole, roleBlurb, type Role } from '../constants/roles';
 
 interface TeamMemberFormProps {
     onSubmit: (data: any) => void;
@@ -19,7 +21,7 @@ const TeamMemberForm: React.FC<TeamMemberFormProps> = ({
     const [formData, setFormData] = useState({
         email: '',
         name: '',
-        role: 'editor',
+        role: 'member' as Role,
         avatarUrl: ''
     });
     const [errors, setErrors] = useState<Record<string, string>>({});
@@ -29,7 +31,7 @@ const TeamMemberForm: React.FC<TeamMemberFormProps> = ({
             setFormData({
                 email: initialData.email || '',
                 name: initialData.name || '',
-                role: initialData.role || 'editor',
+                role: normalizeRole(initialData.role),
                 avatarUrl: initialData.avatarUrl || ''
             });
         }
@@ -71,20 +73,8 @@ const TeamMemberForm: React.FC<TeamMemberFormProps> = ({
         }
     };
 
-    const getRoleDescription = (role: string) => {
-        switch (role) {
-            case 'owner':
-                return 'Full access to all project settings and data';
-            case 'admin':
-                return 'Can manage team members and project settings';
-            case 'editor':
-                return 'Can create and edit infrastructure code';
-            case 'viewer':
-                return 'Can view project and generated code only';
-            default:
-                return '';
-        }
-    };
+    // U1.11 — the explanation UNDER the selector IS the canonical blurb.
+    const getRoleDescription = (role: string) => roleBlurb(role);
 
     return (
         <form onSubmit={handleSubmit} className="space-y-4">
@@ -121,12 +111,15 @@ const TeamMemberForm: React.FC<TeamMemberFormProps> = ({
                     onChange={(e) => handleInputChange('role', e.target.value)}
                     disabled={isSubmitting}
                 >
-                    <option value="viewer">Viewer</option>
-                    <option value="editor">Editor</option>
-                    <option value="admin">Admin</option>
-                    <option value="owner">Owner</option>
+                    {ROLES.map((role) => (
+                        <option key={role.value} value={role.value}>{role.label}</option>
+                    ))}
                 </Select>
                 <p className="text-xs text-gray-500">
+                    <RoleTooltip role={formData.role} text={getRoleDescription(formData.role)}>
+                        <span className="underline decoration-dotted underline-offset-2">Capabilities</span>
+                    </RoleTooltip>
+                    {' '}
                     {getRoleDescription(formData.role)}
                 </p>
             </div>

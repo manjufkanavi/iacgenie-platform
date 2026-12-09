@@ -8,6 +8,7 @@ import { useProjectStore } from './useProjectStore';
 import { localAuthService } from '../services/localAuthService';
 import { usePipelineStore } from './usePipelineStore';
 import { useAuthStore } from './useAuthStore';
+import { fetchUsageAnalytics } from '../services/analyticsService';
 export interface ModelConfig {
     id: string;
     userId: string;
@@ -459,28 +460,21 @@ export const useAppStore = create<AppState>((set, get) => ({
     }),
 
     // Analytics Actions
+    // Delegates to services/analyticsService so the rolling-window maths, the
+    // endpoint and the failure contract live in ONE tested place (U1.12).
     fetchMetrics: async (projectId: string, timeRange: string = 'last-30-days') => {
         set({ isLoadingMetrics: true });
         try {
-            const token = localStorage.getItem('iacgenie_token');
-            const res = await fetch(`http://localhost:8000/api/metrics/${projectId}?range=${timeRange}`, {
-                headers: {
-                    'Authorization': `Bearer ${token}`
-                }
+            const preset = timeRange === 'last-7-days' ? '7d' : timeRange === 'last-90-days' ? '90d' : '30d';
+            const payload = await fetchUsageAnalytics({ projectId, range: preset });
+            set({
+                usageMetrics: payload.usageMetrics,
+                costMetrics: payload.costMetrics,
+                generationsOverTime: payload.generationsOverTime,
+                deploymentsOverTime: payload.deploymentsOverTime,
+                modelPerformance: payload.modelPerformance,
+                cloudProviderDistribution: payload.cloudProviderDistribution
             });
-            if (res.ok) {
-                const data = await res.json();
-                if (data.success && data.result) {
-                    set({
-                        usageMetrics: data.result.metrics,
-                        costMetrics: data.result.cost,
-                        generationsOverTime: data.result.generationsOverTime,
-                        deploymentsOverTime: data.result.deploymentsOverTime,
-                        modelPerformance: data.result.modelPerformance,
-                        cloudProviderDistribution: data.result.cloudProviderDistribution
-                    });
-                }
-            }
         } catch (error) {
             console.error("Failed to fetch metrics", error);
         } finally {

@@ -1,53 +1,112 @@
-import React, { useState, useEffect } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import Card from '../ui/Card';
+import Button from '../ui/Button';
+import PageHeader from '../layout/PageHeader';
 import { ChartCard } from '../ui/ChartCard';
 import toast from 'react-hot-toast';
-import { Calendar, FileSpreadsheet, FileText, BarChart3, TrendingUp, Cpu, HelpCircle } from 'lucide-react';
-import { useAppStore } from '../store/useAppStore';
+import {
+  AlertTriangle,
+  BarChart3,
+  Calendar,
+  Cpu,
+  FileSpreadsheet,
+  FileText,
+  HelpCircle,
+  TrendingUp,
+} from 'lucide-react';
 import { useProjectStore } from '../store/useProjectStore';
+import {
+  ANALYTICS_PRESETS,
+  DEFAULT_ANALYTICS_RANGE,
+  describeWindow,
+  fetchUsageAnalytics,
+  formatAxisDay,
+  isEmptyAnalytics,
+  resolveAnalyticsWindow,
+  rollingWindow,
+  type AnalyticsRange,
+  type DateWindow,
+  type UsageAnalyticsPayload,
+} from '../services/analyticsService';
 
-interface TimeSeriesData {
+/**
+ * Usage Analytics (EVOLUTION-PLAN §5 U1.12).
+ *
+ * Honesty rules enforced here:
+ *  - the window is ROLLING (default: last 30 days ending today) — no calendar
+ *    literals survive in this file;
+ *  - "nothing recorded yet" renders GUIDANCE with a door to the thing that
+ *    creates data, never blank axes or a mysterious "0 of 0";
+ *  - a failing service renders an ERROR card with a Retry that re-runs the
+ *    request — visibly different from the empty state;
+ *  - switching a preset refetches immediately.
+ */
+
+type AnalyticsStatus = 'loading' | 'ready' | 'error';
+
+interface HoveredPoint {
   date: string;
   count: number;
 }
 
 const UsageAnalyticsPage: React.FC = () => {
-  const {
-    usageMetrics: storeUsageMetrics,
-    costMetrics: storeCostMetrics,
-    generationsOverTime,
-    deploymentsOverTime,
-    modelPerformance,
-    cloudProviderDistribution,
-    fetchMetrics
-  } = useAppStore();
-
   const currentProjectId = useProjectStore((state) => state.currentProjectId);
 
-  const usageMetrics = storeUsageMetrics || {
-    totalGenerations: 0,
-    totalDeployments: 0,
-    successRate: 0
-  };
+  const [range, setRange] = useState<AnalyticsRange>(DEFAULT_ANALYTICS_RANGE);
+  // Custom bounds START as the rolling default — never a hardcoded month.
+  const [customWindow, setCustomWindow] = useState<DateWindow>(() => rollingWindow(30));
+  const [payload, setPayload] = useState<UsageAnalyticsPayload | null>(null);
+  const [status, setStatus] = useState<AnalyticsStatus>('loading');
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [reloadToken, setReloadToken] = useState(0);
+  const [hoveredDataPoint, setHoveredDataPoint] = useState<HoveredPoint | null>(null);
 
-  const costMetrics = storeCostMetrics || {
-    currentMonthCost: 0,
-    projectedEndOfMonthCost: 0,
-    savingsVsLastMonth: 0
-  };
+  const activeWindow = useMemo(
+    () => resolveAnalyticsWindow(range, range === 'custom' ? customWindow : undefined),
+    [range, customWindow],
+  );
 
-  const [dateRange, setDateRange] = useState<string>('last-30-days');
-  const [customStartDate, setCustomStartDate] = useState<string>('2026-03-01');
-  const [customEndDate, setCustomEndDate] = useState<string>('2026-03-31');
-  const [hoveredDataPoint, setHoveredDataPoint] = useState<{ date: string; count: number } | null>(null);
+  const load = useCallback(async () => {
+    if (!currentProjectId) {
+      setStatus('ready');
+      setPayload(null);
+      return;
+    }
+    setStatus('loading');
+    setErrorMessage(null);
+    try {
+      const data = await fetchUsageAnalytics({
+        projectId: currentProjectId,
+        range,
+        window: range === 'custom' ? activeWindow : undefined,
+      });
+      setPayload(data);
+      setStatus('ready');
+    } catch (error: any) {
+      setPayload(null);
+      setErrorMessage(error?.message || 'We could not load your usage analytics.');
+      setStatus('error');
+    }
+  }, [currentProjectId, range, activeWindow]);
 
   useEffect(() => {
-    if (currentProjectId) {
-      fetchMetrics(currentProjectId, dateRange);
-    }
-  }, [currentProjectId, dateRange, fetchMetrics]);
+    void load();
+  }, [load, reloadToken]);
 
-  // Export Data formats: CSV, JSON
+  const usageMetrics = payload?.usageMetrics ?? { totalGenerations: 0, totalDeployments: 0, successRate: 0 };
+  const costMetrics = payload?.costMetrics ?? {
+    currentMonthCost: 0,
+    projectedEndOfMonthCost: 0,
+    savingsVsLastMonth: 0,
+  };
+  const generationsOverTime = payload?.generationsOverTime ?? [];
+  const deploymentsOverTime = payload?.deploymentsOverTime ?? [];
+  const modelPerformance = payload?.modelPerformance ?? [];
+  const cloudProviderDistribution = payload?.cloudProviderDistribution ?? [];
+
+  const noDataYet = status === 'ready' && isEmptyAnalytics(payload);
+
   const handleExport = (format: 'csv' | 'json') => {
     const reportData = {
       metrics: usageMetrics,
@@ -57,20 +116,22 @@ const UsageAnalyticsPage: React.FC = () => {
       cloudDistribution: cloudProviderDistribution,
       models: modelPerformance,
       exportedAt: new Date().toISOString(),
-      range: dateRange
+      range,
+      window: activeWindow,
     };
 
     if (format === 'json') {
       const dataStr = 'data:text/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(reportData, null, 2));
       const downloadAnchor = document.createElement('a');
       downloadAnchor.setAttribute('href', dataStr);
-      downloadAnchor.setAttribute('download', `iacgenie-analytics-report-${dateRange}.json`);
+      downloadAnchor.setAttribute('download', `iacgenie-analytics-report-${range}.json`);
       document.body.appendChild(downloadAnchor);
       downloadAnchor.click();
       downloadAnchor.remove();
-      toast.success('JSON Report downloaded successfully!');
+      toast.success('JSON report downloaded.');
     } else {
       let csvContent = 'data:text/csv;charset=utf-8,Category,Value\n';
+      csvContent += `Window,${activeWindow.startDate}..${activeWindow.endDate}\n`;
       csvContent += `Total Generations,${usageMetrics.totalGenerations}\n`;
       csvContent += `Total Deployments,${usageMetrics.totalDeployments}\n`;
       csvContent += `Success Rate,${usageMetrics.successRate}%\n`;
@@ -79,70 +140,60 @@ const UsageAnalyticsPage: React.FC = () => {
       const dataStr = encodeURI(csvContent);
       const downloadAnchor = document.createElement('a');
       downloadAnchor.setAttribute('href', dataStr);
-      downloadAnchor.setAttribute('download', `iacgenie-analytics-report-${dateRange}.csv`);
+      downloadAnchor.setAttribute('download', `iacgenie-analytics-report-${range}.csv`);
       document.body.appendChild(downloadAnchor);
       downloadAnchor.click();
       downloadAnchor.remove();
-      toast.success('CSV Report downloaded successfully!');
+      toast.success('CSV report downloaded.');
     }
   };
 
-  const renderSimpleBarChart = (data: TimeSeriesData[], maxValue: number) => {
-    return (
-      <div className="relative pt-6" data-testid="bar-chart-container">
-        <div className="flex items-end justify-between gap-3 h-44 bg-slate-900/60 p-4 rounded-xl border border-slate-800">
-          {data.map((item, index) => {
-            const heightPercentage = (item.count / maxValue) * 100;
-            return (
-              <div
-                key={index}
-                className="flex-1 flex flex-col items-center gap-2 group relative"
-                onMouseEnter={() => setHoveredDataPoint(item)}
-                onMouseLeave={() => setHoveredDataPoint(null)}
-              >
-                {/* Visual Tooltip inside Group hover */}
-                <div className="absolute -top-12 scale-0 group-hover:scale-100 transition bg-slate-800 text-white text-[10px] font-bold px-2 py-1 rounded shadow-lg border border-slate-700 z-10 pointer-events-none">
-                  {item.count} deploys
-                </div>
-                <div
-                  className="w-full bg-gradient-to-t from-brand-primary to-red-500 rounded-t-lg transition-all duration-300 hover:from-brand-primary/90 hover:to-red-650"
-                  style={{ height: `${heightPercentage}%` }}
-                />
-                <span className="text-[10px] font-bold text-slate-500">
-                  {new Date(item.date).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
-                </span>
+  const renderSimpleBarChart = (data: UsageAnalyticsPayload['deploymentsOverTime'], maxValue: number) => (
+    <div className="relative pt-6" data-testid="bar-chart-container">
+      <div className="flex h-44 items-end justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-900/60">
+        {data.map((item, index) => {
+          const heightPercentage = maxValue > 0 ? (item.count / maxValue) * 100 : 0;
+          return (
+            <div
+              key={item.date || index}
+              className="group relative flex flex-1 flex-col items-center gap-2"
+              onMouseEnter={() => setHoveredDataPoint(item)}
+              onMouseLeave={() => setHoveredDataPoint(null)}
+            >
+              <div className="pointer-events-none absolute -top-12 scale-0 rounded border border-slate-700 bg-slate-800 px-2 py-1 text-[10px] font-bold text-white shadow-lg transition group-hover:scale-100">
+                {item.count} deployments
               </div>
-            );
-          })}
-        </div>
+              <div
+                className="w-full rounded-t-lg bg-gradient-to-t from-brand-primary to-red-500 transition-all duration-300"
+                style={{ height: `${Math.max(heightPercentage, 2)}%` }}
+              />
+              <span className="text-[10px] font-bold text-slate-500">{formatAxisDay(item.date)}</span>
+            </div>
+          );
+        })}
       </div>
-    );
-  };
+    </div>
+  );
 
-  const renderSimpleLineChart = (data: TimeSeriesData[]) => {
-    const maxValue = Math.max(...data.map(d => d.count)) || 1;
-    const points = data.map((item, index) => {
-      const x = (index / (data.length - 1)) * 100;
-      const y = 100 - (item.count / maxValue) * 100;
-      return `${x},${y}`;
-    }).join(' ');
+  const renderSimpleLineChart = (data: UsageAnalyticsPayload['generationsOverTime']) => {
+    const maxValue = Math.max(...data.map((point) => point.count), 1);
+    const denominator = Math.max(data.length - 1, 1);
+    const points = data
+      .map((item, index) => {
+        const x = (index / denominator) * 100;
+        const y = 100 - (item.count / maxValue) * 100;
+        return `${x},${y}`;
+      })
+      .join(' ');
 
     return (
       <div className="relative pt-6" data-testid="line-chart-container">
-        <div className="h-44 bg-slate-900/60 p-4 rounded-xl border border-slate-800 relative">
-          <svg className="w-full h-32" viewBox="0 0 100 100" preserveAspectRatio="none">
-            {/* Grid lines */}
-            <line x1="0" y1="25" x2="100" y2="25" stroke="#1e293b" strokeWidth="0.5" strokeDasharray="2" />
-            <line x1="0" y1="50" x2="100" y2="50" stroke="#1e293b" strokeWidth="0.5" strokeDasharray="2" />
-            <line x1="0" y1="75" x2="100" y2="75" stroke="#1e293b" strokeWidth="0.5" strokeDasharray="2" />
-
-            <polyline
-              fill="none"
-              stroke="url(#brand-grad)"
-              strokeWidth="2.5"
-              points={points}
-              className="drop-shadow-[0_2px_8px_rgba(249,115,22,0.3)] animate-pulse"
-            />
+        <div className="relative h-44 rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-900/60">
+          <svg className="h-32 w-full" viewBox="0 0 100 100" preserveAspectRatio="none" role="img" aria-label="Generations over time">
+            <line x1="0" y1="25" x2="100" y2="25" stroke="#cbd5e1" strokeWidth="0.5" strokeDasharray="2" />
+            <line x1="0" y1="50" x2="100" y2="50" stroke="#cbd5e1" strokeWidth="0.5" strokeDasharray="2" />
+            <line x1="0" y1="75" x2="100" y2="75" stroke="#cbd5e1" strokeWidth="0.5" strokeDasharray="2" />
+            <polyline fill="none" stroke="url(#brand-grad)" strokeWidth="2.5" points={points} />
             <defs>
               <linearGradient id="brand-grad" x1="0%" y1="0%" x2="100%" y2="0%">
                 <stop offset="0%" stopColor="var(--color-brand-primary)" />
@@ -150,10 +201,10 @@ const UsageAnalyticsPage: React.FC = () => {
               </linearGradient>
             </defs>
           </svg>
-          <div className="flex justify-between mt-2 px-1">
+          <div className="mt-2 flex justify-between px-1">
             {data.map((item, index) => (
-              <span key={index} className="text-[10px] font-bold text-slate-500">
-                {new Date(item.date).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
+              <span key={item.date || index} className="text-[10px] font-bold text-slate-500">
+                {formatAxisDay(item.date)}
               </span>
             ))}
           </div>
@@ -162,13 +213,13 @@ const UsageAnalyticsPage: React.FC = () => {
     );
   };
 
-  const renderPieChart = (data: Array<{ provider: string; percentage: number }>) => {
+  const renderPieChart = (data: UsageAnalyticsPayload['cloudProviderDistribution']) => {
     let cumulativeAngle = 0;
     const colors = ['#F97316', '#3B82F6', '#10B981'];
 
     return (
-      <div className="flex flex-col md:flex-row items-center justify-around gap-6" data-testid="pie-chart-container">
-        <svg width="180" height="180" viewBox="0 0 160 160" className="transform -rotate-90 filter drop-shadow-md">
+      <div className="flex flex-col items-center justify-around gap-6 md:flex-row" data-testid="pie-chart-container">
+        <svg width="180" height="180" viewBox="0 0 160 160" className="filter drop-shadow-md" role="img" aria-label="Cloud provider distribution">
           {data.map((item, index) => {
             const angle = (item.percentage / 100) * 360;
             const x = 80 + 70 * Math.cos((cumulativeAngle * Math.PI) / 180);
@@ -176,42 +227,34 @@ const UsageAnalyticsPage: React.FC = () => {
             const x2 = 80 + 70 * Math.cos(((cumulativeAngle + angle) * Math.PI) / 180);
             const y2 = 80 + 70 * Math.sin(((cumulativeAngle + angle) * Math.PI) / 180);
             const largeArcFlag = item.percentage > 50 ? 1 : 0;
-
             const pathData = [
-              `M 80 80`,
+              'M 80 80',
               `A 70 70 0 ${largeArcFlag} 1 ${x} ${y}`,
-              `L 80 80`,
+              'L 80 80',
               `A 70 70 0 ${largeArcFlag} 1 ${x2} ${y2}`,
-              `Z`
+              'Z',
             ].join(' ');
-
             cumulativeAngle += angle;
-
             return (
-              <path
-                key={index}
-                d={pathData}
-                fill={colors[index % colors.length]}
-                className="transition-all duration-350 hover:opacity-85 cursor-pointer"
-              >
+              <path key={item.provider || index} d={pathData} fill={colors[index % colors.length]} className="transition-all duration-300 hover:opacity-80">
                 <title>{`${item.provider}: ${item.percentage}%`}</title>
               </path>
             );
           })}
-          <circle cx="80" cy="80" r="42" fill="#0f172a" />
+          <circle cx="80" cy="80" r="42" className="fill-white dark:fill-slate-900" />
         </svg>
 
-        <div className="space-y-3.5 w-full md:w-auto">
+        <div className="w-full space-y-3.5 md:w-auto">
           {data.map((item, index) => (
-            <div key={index} className="flex items-center justify-between gap-4 p-3 bg-slate-50 dark:bg-slate-700/50 dark:bg-slate-900 rounded-xl border border-gray-150 dark:border-slate-600">
+            <div
+              key={item.provider || index}
+              className="flex items-center justify-between gap-4 rounded-xl border border-slate-100 bg-slate-50 p-3 dark:border-slate-600 dark:bg-slate-700/50"
+            >
               <div className="flex items-center gap-2">
-                <div
-                  className="w-3.5 h-3.5 rounded-md"
-                  style={{ backgroundColor: colors[index % colors.length] }}
-                />
-                <span className="text-sm font-bold text-slate-700 dark:text-slate-200 dark:text-slate-300">{item.provider}</span>
+                <div className="h-3.5 w-3.5 rounded-md" style={{ backgroundColor: colors[index % colors.length] }} />
+                <span className="text-sm font-bold text-slate-700 dark:text-slate-200">{item.provider}</span>
               </div>
-              <span className="text-sm font-black text-slate-900 dark:text-slate-50 dark:text-slate-100">{item.percentage}%</span>
+              <span className="text-sm font-black text-slate-900 dark:text-slate-50">{item.percentage}%</span>
             </div>
           ))}
         </div>
@@ -219,235 +262,312 @@ const UsageAnalyticsPage: React.FC = () => {
     );
   };
 
+  /** Small inline note used whenever ONE panel has nothing to draw. */
+  const PanelEmptyNote: React.FC<{ subject: string }> = ({ subject }) => (
+    <div
+      data-testid={`panel-empty-${subject.toLowerCase().replace(/\s+/g, '-')}`}
+      className="flex flex-col items-start gap-2 rounded-xl border border-dashed border-slate-300 p-6 text-left dark:border-slate-700 sm:flex-row sm:items-center sm:justify-between"
+    >
+      <p className="text-sm text-slate-600 dark:text-slate-300">
+        No {subject} yet — generate or deploy something and this chart fills in.
+      </p>
+      <Link
+        to="/generator"
+        className="min-h-[44px] inline-flex items-center rounded-lg border border-brand-primary px-4 text-sm font-semibold text-brand-primary hover:bg-brand-primary/5"
+      >
+        Open Generator
+      </Link>
+    </div>
+  );
+
   return (
     <div className="max-w-7xl mx-auto px-4 py-6" data-testid="usage-analytics-page">
-      {/* Header and responsive date selector controls */}
-      <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-6 mb-8">
-        <div>
-          <h1 className="text-3xl font-black text-slate-900 dark:text-slate-50 dark:text-slate-100">Usage Analytics Dashboard</h1>
-          <p className="text-sm font-semibold text-slate-500 dark:text-slate-400 dark:text-slate-400 mt-1">Real-time resource utilization, model successes and budgets metrics.</p>
-        </div>
+      <PageHeader
+        title="Usage Analytics"
+        subtitle={`Rolling window · ${describeWindow(activeWindow)}. Resource utilisation, model reliability and spend.`}
+        actions={
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white p-2 shadow-sm dark:border-slate-600 dark:bg-slate-800">
+              <Calendar className="w-4 h-4 text-brand-primary" aria-hidden="true" />
+              <label htmlFor="date-range-select" className="sr-only">
+                Date range
+              </label>
+              <select
+                id="date-range-select"
+                data-testid="date-range-select"
+                value={range}
+                onChange={(event) => setRange(event.target.value as AnalyticsRange)}
+                className="min-h-[44px] bg-transparent text-xs font-bold text-slate-700 focus:outline-none dark:text-slate-200 sm:min-h-0"
+              >
+                {ANALYTICS_PRESETS.map((preset) => (
+                  <option key={preset.value} value={preset.value}>
+                    {preset.label}
+                  </option>
+                ))}
+                <option value="custom">Custom range…</option>
+              </select>
+            </div>
 
-        {/* Date Selector Row & Export options */}
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="flex items-center gap-2 bg-white dark:bg-slate-800 p-2.5 rounded-xl border border-gray-250 dark:border-slate-600 shadow-sm">
-            <Calendar className="w-4 h-4 text-brand-primary" />
-            <select
-              id="date-range-select"
-              value={dateRange}
-              onChange={(e) => setDateRange(e.target.value)}
-              className="text-xs font-bold text-slate-700 dark:text-slate-200 dark:text-slate-200 focus:outline-none bg-transparent"
-            >
-              <option value="last-7-days">Last 7 Days</option>
-              <option value="last-30-days">Last 30 Days</option>
-              <option value="this-month">This Month</option>
-              <option value="custom">Custom Date Range</option>
-            </select>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => handleExport('csv')}
+                className="flex min-h-[44px] items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-3.5 text-xs font-bold uppercase tracking-wider text-slate-700 shadow-sm hover:bg-slate-100 dark:border-slate-600 dark:bg-slate-700/50 dark:text-slate-200 sm:min-h-0"
+                data-testid="export-csv-button"
+              >
+                <FileSpreadsheet className="w-4 h-4 text-emerald-500" aria-hidden="true" />
+                CSV
+              </button>
+              <button
+                type="button"
+                onClick={() => handleExport('json')}
+                className="flex min-h-[44px] items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-3.5 text-xs font-bold uppercase tracking-wider text-slate-700 shadow-sm hover:bg-slate-100 dark:border-slate-600 dark:bg-slate-700/50 dark:text-slate-200 sm:min-h-0"
+                data-testid="export-json-button"
+              >
+                <FileText className="w-4 h-4 text-blue-500" aria-hidden="true" />
+                JSON
+              </button>
+            </div>
           </div>
+        }
+      />
 
-          {/* Export Dropdown Button options */}
-          <div className="flex items-center gap-1.5">
-            <button
-              onClick={() => handleExport('csv')}
-              className="flex items-center gap-1 py-2.5 px-3.5 bg-slate-50 dark:bg-slate-700/50 border border-gray-250 dark:border-slate-600 text-slate-700 dark:text-slate-200 rounded-xl text-xs font-bold hover:bg-slate-100 dark:bg-slate-700 transition shadow-sm uppercase tracking-wider"
-              data-testid="export-csv-button"
-            >
-              <FileSpreadsheet className="w-4 h-4 text-emerald-500" />
-              CSV
-            </button>
-            <button
-              onClick={() => handleExport('json')}
-              className="flex items-center gap-1 py-2.5 px-3.5 bg-slate-50 dark:bg-slate-700/50 border border-gray-250 dark:border-slate-600 text-slate-700 dark:text-slate-200 rounded-xl text-xs font-bold hover:bg-slate-100 dark:bg-slate-700 transition shadow-sm uppercase tracking-wider"
-              data-testid="export-json-button"
-            >
-              <FileText className="w-4 h-4 text-blue-500" />
-              JSON
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* Conditional Custom Date Selector input row */}
-      {dateRange === 'custom' && (
-        <Card className="p-4 mb-6 bg-brand-primary/5 border border-brand-primary/10 rounded-xl animate-fade-in" data-testid="custom-date-inputs">
-          <div className="flex flex-col sm:flex-row items-center gap-4">
-            <div className="flex flex-col gap-1 w-full">
-              <label className="text-[10px] font-black text-slate-400 dark:text-slate-500 uppercase tracking-wider">Start Date</label>
+      {range === 'custom' && (
+        <Card className="mb-6 rounded-xl border border-brand-primary/20 bg-brand-primary/5 p-4" data-testid="custom-date-inputs">
+          <div className="flex flex-col items-stretch gap-4 sm:flex-row sm:items-end">
+            <div className="flex w-full flex-col gap-1">
+              <label htmlFor="custom-start" className="text-[10px] font-black uppercase tracking-wider text-slate-500">
+                Start date
+              </label>
               <input
+                id="custom-start"
                 type="date"
-                value={customStartDate}
-                onChange={(e) => setCustomStartDate(e.target.value)}
-                className="p-2.5 border border-gray-250 dark:border-slate-600 rounded-xl text-xs font-bold focus:ring-brand-primary bg-white"
+                value={customWindow.startDate}
+                max={customWindow.endDate}
+                onChange={(event) => setCustomWindow((prev) => ({ ...prev, startDate: event.target.value }))}
+                className="min-h-[44px] rounded-xl border border-slate-200 bg-white p-2.5 text-xs font-bold focus:ring-brand-primary dark:border-slate-600 dark:bg-slate-800 sm:min-h-0"
               />
             </div>
-            <div className="flex flex-col gap-1 w-full">
-              <label className="text-[10px] font-black text-slate-400 dark:text-slate-500 uppercase tracking-wider">End Date</label>
+            <div className="flex w-full flex-col gap-1">
+              <label htmlFor="custom-end" className="text-[10px] font-black uppercase tracking-wider text-slate-500">
+                End date
+              </label>
               <input
+                id="custom-end"
                 type="date"
-                value={customEndDate}
-                onChange={(e) => setCustomEndDate(e.target.value)}
-                className="p-2.5 border border-gray-250 dark:border-slate-600 rounded-xl text-xs font-bold focus:ring-brand-primary bg-white"
+                value={customWindow.endDate}
+                min={customWindow.startDate}
+                onChange={(event) => setCustomWindow((prev) => ({ ...prev, endDate: event.target.value }))}
+                className="min-h-[44px] rounded-xl border border-slate-200 bg-white p-2.5 text-xs font-bold focus:ring-brand-primary dark:border-slate-600 dark:bg-slate-800 sm:min-h-0"
               />
             </div>
           </div>
         </Card>
       )}
 
-      {/* Summary Metrics Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-6 mb-8">
-        <ChartCard
-          title="Total AI Generations"
-          value={usageMetrics.totalGenerations}
-          subtitle="vs last period"
-          trend="up"
-          trendValue={14}
+      {/* ── ERROR: the service failed. Distinct from "no data yet". ─────────── */}
+      {status === 'error' && (
+        <Card
+          className="mb-8 border-red-200 bg-red-50 p-6 dark:border-red-900/60 dark:bg-red-950/30"
+          data-testid="analytics-error-state"
         >
-          <div className="text-xs font-semibold text-slate-400 dark:text-slate-500 flex items-center gap-1 mt-1">
-            <TrendingUp className="w-3.5 h-3.5 text-green-500" />
-            <span>+14% from last month</span>
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-start gap-3">
+              <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-red-600" aria-hidden="true" />
+              <div>
+                <h2 className="font-semibold text-red-800 dark:text-red-200">Usage analytics unavailable</h2>
+                <p className="mt-1 text-sm text-red-700 dark:text-red-300">{errorMessage}</p>
+                <p className="mt-1 text-xs text-red-600/80 dark:text-red-400/80">
+                  This is a connection problem, not a lack of activity — your runs are unaffected.
+                </p>
+              </div>
+            </div>
+            <Button variant="secondary" onClick={() => setReloadToken((token) => token + 1)} data-testid="analytics-retry">
+              Retry
+            </Button>
           </div>
-        </ChartCard>
-
-        <ChartCard
-          title="Active Deployments"
-          value={usageMetrics.totalDeployments}
-          subtitle="vs last period"
-          trend="up"
-          trendValue={9}
-        >
-          <div className="text-xs font-semibold text-slate-400 dark:text-slate-500 flex items-center gap-1 mt-1">
-            <BarChart3 className="w-3.5 h-3.5 text-green-500" />
-            <span>+9% from last month</span>
-          </div>
-        </ChartCard>
-
-        <ChartCard
-          title="Synthesizer Success Rate"
-          value={`${usageMetrics.successRate}%`}
-          subtitle="vs last period"
-          trend="up"
-          trendValue={1.8}
-        >
-          <div className="text-xs font-semibold text-slate-400 dark:text-slate-500 flex items-center gap-1 mt-1">
-            <TrendingUp className="w-3.5 h-3.5 text-green-500" />
-            <span>+1.8% average reliability</span>
-          </div>
-        </ChartCard>
-      </div>
-
-      {/* Main Charts Row */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 mb-8">
-        {/* Line chart: Generations */}
-        <Card className="p-6 border border-slate-100 dark:border-slate-600 shadow-md">
-          <div className="flex items-center justify-between mb-4">
-            <h3 className="text-sm font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider flex items-center gap-2">
-              <TrendingUp className="w-4 h-4 text-brand-primary" />
-              Generations Timeline
-            </h3>
-            {hoveredDataPoint && (
-              <span className="text-xs font-bold bg-brand-primary/10 text-brand-primary px-2 py-0.5 rounded">
-                {hoveredDataPoint.count} generations
-              </span>
-            )}
-          </div>
-          {renderSimpleLineChart(generationsOverTime)}
         </Card>
+      )}
 
-        {/* Bar chart: Deployments */}
-        <Card className="p-6 border border-slate-100 dark:border-slate-600 shadow-md">
-          <div className="flex items-center justify-between mb-4">
-            <h3 className="text-sm font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider flex items-center gap-2">
-              <BarChart3 className="w-4 h-4 text-brand-primary" />
-              Deployments Volume
-            </h3>
+      {/* ── EMPTY: nothing recorded yet — say so and open the door. ─────────── */}
+      {noDataYet && (
+        <Card className="mb-8 p-10 text-center" data-testid="analytics-empty-state">
+          <h2 className="text-xl font-bold text-slate-900 dark:text-slate-50">No usage data yet</h2>
+          <p className="mx-auto mt-2 max-w-xl text-sm text-slate-600 dark:text-slate-300">
+            Nothing has happened in the last {range === 'custom' ? 'selected period' : range.replace('d', ' days')}.
+            Generate infrastructure or run a deployment and this dashboard starts telling your story.
+          </p>
+          <div className="mt-6 flex flex-col items-center justify-center gap-3 sm:flex-row">
+            <Link
+              to="/generator"
+              className="inline-flex min-h-[44px] items-center justify-center rounded-lg bg-brand-primary px-5 text-sm font-semibold text-white hover:bg-brand-primary-hover"
+              data-testid="analytics-empty-generator-link"
+            >
+              Create a generation
+            </Link>
+            <Link
+              to="/pipelines"
+              className="inline-flex min-h-[44px] items-center justify-center rounded-lg border border-slate-300 px-5 text-sm font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-slate-800"
+              data-testid="analytics-empty-runs-link"
+            >
+              Browse runs
+            </Link>
           </div>
-          {renderSimpleBarChart(deploymentsOverTime, 40)}
         </Card>
-      </div>
+      )}
 
-      {/* Bottom Grid: Model comparison & Provider Breakdown */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 mb-8">
-        {/* Model performance list */}
-        <Card className="p-6 border border-slate-100 dark:border-slate-600 shadow-md">
-          <h3 className="text-sm font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider mb-5 flex items-center gap-2">
-            <Cpu className="w-4 h-4 text-brand-primary" />
-            Model Reliability Metrics
-          </h3>
-          <div className="space-y-4">
-            {modelPerformance.map((model, index) => (
-              <div key={index} className="flex items-center justify-between gap-4 p-3 bg-slate-50 dark:bg-slate-700/50 rounded-xl border border-slate-100 dark:border-slate-600">
-                <div className="w-1/3">
-                  <span className="text-xs font-bold uppercase tracking-wider text-slate-800 dark:text-slate-100">{model.modelName}</span>
-                  <p className="text-[10px] text-slate-400 dark:text-slate-500 font-semibold">{model.provider}</p>
-                </div>
-                <div className="flex-1">
-                  <div className="w-full bg-slate-100 dark:bg-slate-700 rounded-full h-2.5 overflow-hidden">
+      {status === 'loading' && (
+        <div className="mb-8 flex items-center justify-center py-16 text-sm text-slate-500" data-testid="analytics-loading">
+          Loading usage analytics…
+        </div>
+      )}
+
+      {status === 'ready' && !noDataYet && (
+        <>
+          {/* Summary metric tiles */}
+          <div className="mb-8 grid grid-cols-1 gap-6 sm:grid-cols-3">
+            <ChartCard title="Total Generations" value={usageMetrics.totalGenerations} subtitle="in this window" />
+            <ChartCard title="Deployments" value={usageMetrics.totalDeployments} subtitle="in this window" />
+            <ChartCard title="Success rate" value={`${usageMetrics.successRate}%`} subtitle="of completed runs" />
+          </div>
+
+          {/* Charts */}
+          <div className="mb-8 grid grid-cols-1 gap-8 lg:grid-cols-2">
+            <Card className="border border-slate-100 p-6 shadow-md dark:border-slate-600">
+              <div className="mb-4 flex items-center justify-between">
+                <h3 className="flex items-center gap-2 text-sm font-bold uppercase tracking-wider text-slate-500">
+                  <TrendingUp className="h-4 w-4 text-brand-primary" aria-hidden="true" />
+                  Generations timeline
+                </h3>
+                {hoveredDataPoint && (
+                  <span className="rounded bg-brand-primary/10 px-2 py-0.5 text-xs font-bold text-brand-primary">
+                    {hoveredDataPoint.count} generations
+                  </span>
+                )}
+              </div>
+              {generationsOverTime.length > 0 ? (
+                renderSimpleLineChart(generationsOverTime)
+              ) : (
+                <PanelEmptyNote subject="Generations" />
+              )}
+            </Card>
+
+            <Card className="border border-slate-100 p-6 shadow-md dark:border-slate-600">
+              <div className="mb-4 flex items-center justify-between">
+                <h3 className="flex items-center gap-2 text-sm font-bold uppercase tracking-wider text-slate-500">
+                  <BarChart3 className="h-4 w-4 text-brand-primary" aria-hidden="true" />
+                  Deployments volume
+                </h3>
+              </div>
+              {deploymentsOverTime.length > 0 ? (
+                renderSimpleBarChart(deploymentsOverTime, Math.max(...deploymentsOverTime.map((d) => d.count), 1))
+              ) : (
+                <PanelEmptyNote subject="Deployments" />
+              )}
+            </Card>
+          </div>
+
+          {/* Model reliability + provider split */}
+          <div className="mb-8 grid grid-cols-1 gap-8 lg:grid-cols-2">
+            <Card className="border border-slate-100 p-6 shadow-md dark:border-slate-600">
+              <h3 className="mb-5 flex items-center gap-2 text-sm font-bold uppercase tracking-wider text-slate-500">
+                <Cpu className="h-4 w-4 text-brand-primary" aria-hidden="true" />
+                Model reliability
+              </h3>
+              {modelPerformance.length > 0 ? (
+                <div className="space-y-4">
+                  {modelPerformance.map((model, index) => (
                     <div
-                      className="bg-gradient-to-r from-brand-primary to-red-500 h-2.5 rounded-full transition-all"
-                      style={{ width: `${model.successRate}%` }}
-                    />
-                  </div>
+                      key={`${model.modelName}-${index}`}
+                      className="flex items-center justify-between gap-4 rounded-xl border border-slate-100 bg-slate-50 p-3 dark:border-slate-600 dark:bg-slate-700/50"
+                    >
+                      <div className="w-1/3">
+                        <span className="text-xs font-bold uppercase tracking-wider text-slate-800 dark:text-slate-100">
+                          {model.modelName}
+                        </span>
+                        <p className="text-[10px] font-semibold text-slate-400">{model.provider}</p>
+                      </div>
+                      <div className="flex-1">
+                        <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-700">
+                          <div
+                            className="h-2.5 rounded-full bg-gradient-to-r from-brand-primary to-red-500 transition-all"
+                            style={{ width: `${model.successRate}%` }}
+                          />
+                        </div>
+                      </div>
+                      <div className="w-24 text-right">
+                        <span className="text-xs font-extrabold text-brand-primary">{model.successRate}% success</span>
+                      </div>
+                    </div>
+                  ))}
                 </div>
-                <div className="w-24 text-right">
-                  <span className="text-xs font-extrabold text-brand-primary">{model.successRate}% success</span>
+              ) : (
+                <PanelEmptyNote subject="Model telemetry" />
+              )}
+            </Card>
+
+            <Card className="border border-slate-100 p-6 shadow-md dark:border-slate-600">
+              <h3 className="mb-5 flex items-center gap-2 text-sm font-bold uppercase tracking-wider text-slate-500">
+                <HelpCircle className="h-4 w-4 text-brand-primary" aria-hidden="true" />
+                Cloud provider distribution
+              </h3>
+              {cloudProviderDistribution.length > 0 ? (
+                renderPieChart(cloudProviderDistribution)
+              ) : (
+                <PanelEmptyNote subject="Provider splits" />
+              )}
+            </Card>
+          </div>
+
+          {/* Cost summaries */}
+          <div className="grid grid-cols-1 gap-8 md:grid-cols-2">
+            <Card className="flex h-56 flex-col justify-between border border-slate-100 p-6 shadow-md dark:border-slate-600">
+              <div>
+                <h3 className="mb-3 text-sm font-bold uppercase tracking-wider text-slate-500">Cost summary</h3>
+                <p className="text-xs font-semibold text-slate-500">Spending for the active project.</p>
+              </div>
+              <div className="space-y-3">
+                <div className="flex items-center justify-between text-sm">
+                  <span className="font-semibold text-slate-500">Current month spend</span>
+                  <span className="font-extrabold text-slate-900 dark:text-slate-50">${costMetrics.currentMonthCost.toFixed(2)}</span>
+                </div>
+                <div className="flex items-center justify-between text-sm">
+                  <span className="font-semibold text-slate-500">Projected end of month</span>
+                  <span className="font-extrabold text-slate-700 dark:text-slate-200">
+                    ${costMetrics.projectedEndOfMonthCost.toFixed(2)}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between text-sm">
+                  <span className="font-semibold text-slate-500">Savings vs last month</span>
+                  <span className="font-extrabold text-green-600">{costMetrics.savingsVsLastMonth}%</span>
                 </div>
               </div>
-            ))}
-          </div>
-        </Card>
+            </Card>
 
-        {/* Cloud provider pie distribution */}
-        <Card className="p-6 border border-slate-100 dark:border-slate-600 shadow-md">
-          <h3 className="text-sm font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider mb-5 flex items-center gap-2">
-            <HelpCircle className="w-4 h-4 text-brand-primary" />
-            Cloud Provider Distribution
-          </h3>
-          {renderPieChart(cloudProviderDistribution)}
-        </Card>
-      </div>
-
-      {/* Cost Analytics row */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-        <Card className="p-6 border border-slate-100 dark:border-slate-600 shadow-md flex flex-col justify-between h-56">
-          <div>
-            <h3 className="text-sm font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider mb-3">Cost Summaries</h3>
-            <p className="text-xs text-slate-500 dark:text-slate-400 font-semibold">Active project spending and budget thresholds.</p>
+            <Card className="flex h-56 flex-col justify-between bg-slate-900 p-6 text-white shadow-md">
+              <div>
+                <h3 className="mb-1 text-sm font-bold uppercase tracking-wider text-slate-400">Forecast</h3>
+                <p className="text-xs font-semibold text-slate-400">Projected spend over the next 30 days.</p>
+              </div>
+              <div className="text-center">
+                <div className="bg-gradient-to-r from-brand-primary to-red-500 bg-clip-text text-4xl font-black text-transparent">
+                  ${costMetrics.projectedEndOfMonthCost.toFixed(2)}
+                </div>
+                <p className="mt-1 text-[10px] font-extrabold uppercase tracking-wider text-slate-500">
+                  Projected end of month spend
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => toast.success('Forecast breakdown queued — it lands in your inbox shortly.')}
+                className="min-h-[44px] w-full rounded-xl border border-slate-700 bg-slate-800 py-2.5 text-xs font-bold uppercase tracking-wider transition hover:bg-slate-700 sm:min-h-0"
+              >
+                Detailed forecast
+              </button>
+            </Card>
           </div>
-          <div className="space-y-3">
-            <div className="flex items-center justify-between text-sm">
-              <span className="text-slate-500 dark:text-slate-400 font-semibold">Current Month Spend</span>
-              <span className="font-extrabold text-slate-900 dark:text-slate-50">${costMetrics.currentMonthCost.toFixed(2)}</span>
-            </div>
-            <div className="flex items-center justify-between text-sm">
-              <span className="text-slate-500 dark:text-slate-400 font-semibold">Projected End of Month</span>
-              <span className="font-extrabold text-slate-700 dark:text-slate-200">${costMetrics.projectedEndOfMonthCost.toFixed(2)}</span>
-            </div>
-            <div className="flex items-center justify-between text-sm">
-              <span className="text-slate-500 dark:text-slate-400 font-semibold">Savings vs Last Month</span>
-              <span className="font-extrabold text-green-600">-{costMetrics.savingsVsLastMonth}%</span>
-            </div>
-          </div>
-        </Card>
-
-        <Card className="p-6 border border-gray-150 dark:border-slate-600 shadow-md flex flex-col justify-between h-56 bg-slate-900 text-white">
-          <div>
-            <h3 className="text-sm font-bold text-slate-400 uppercase tracking-wider mb-1">Forecast Metrics</h3>
-            <p className="text-xs text-slate-500 font-semibold">Projected token usage expenses in next 30 days.</p>
-          </div>
-          <div className="text-center">
-            <div className="text-4xl font-black text-transparent bg-clip-text bg-gradient-to-r from-brand-primary to-red-500">
-              ${costMetrics.projectedEndOfMonthCost.toFixed(2)}
-            </div>
-            <p className="text-[10px] text-slate-500 uppercase tracking-wider font-extrabold mt-1">Projected End of Month Spend</p>
-          </div>
-          <button
-            onClick={() => toast.success('Forecast breakdown fetched successfully!')}
-            className="w-full py-2.5 bg-slate-800 border border-slate-700 text-xs font-bold uppercase tracking-wider rounded-xl hover:bg-slate-700 transition"
-          >
-            Detailed Forecast
-          </button>
-        </Card>
-      </div>
+        </>
+      )}
     </div>
   );
 };

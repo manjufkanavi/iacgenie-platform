@@ -1,4 +1,5 @@
 import React, { useState, useMemo } from 'react';
+import { PERMISSION_HINTS, ROLE_LABELS } from '../constants/roles';
 import { PlusCircle, Pencil, Trash2, ChevronDown, ChevronRight, AlertTriangle } from 'lucide-react';
 import Card from '../ui/Card';
 import type { DiffResource } from './DiffPanel';
@@ -272,7 +273,8 @@ export const ResourceImpactSummary: React.FC<ResourceImpactSummaryProps> = ({
             >
               <AlertTriangle className="w-5 h-5 text-[var(--color-permission-banner-text)] shrink-0" />
               <div className="text-xs font-semibold text-[var(--color-permission-banner-text)]">
-                Cannot deploy: insufficient permissions. Only owners or administrators can execute apply steps on this workspace.
+                Cannot deploy — {PERMISSION_HINTS.manageTeam} Applying infrastructure is reserved for the{' '}
+                {ROLE_LABELS.owner} and {ROLE_LABELS.admin} roles.
               </div>
             </div>
           )}

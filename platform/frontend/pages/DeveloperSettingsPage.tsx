@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import Card from '../ui/Card';
 import Button from '../ui/Button';
 import Modal from '../ui/Modal';
+import PageHeader from '../layout/PageHeader';
 import Input from '../ui/Input';
 import { apiKeyService, ApiKeyRecord, ApiKeyCreateRequest } from '../services/apiKeyService';
 import { useAppStore } from '../store/useAppStore';
@@ -93,9 +94,19 @@ const DeveloperSettingsPage: React.FC = () => {
         setGeneratedKey(null);
     };
 
+    // U1.10 — one page title, one <h1>, shared by every branch below.
+    const pageHeader = (
+        <PageHeader
+            title="Developer Settings"
+            subtitle="Manage API keys and webhooks for programmatic access."
+        />
+    );
+
     if (!currentProject) {
         return (
-            <div className="text-center py-8">
+            <div className="space-y-6">
+                {pageHeader}
+                <div className="text-center py-8">
                 <p className="text-slate-500 dark:text-slate-400 mb-4">No project selected</p>
                 <p className="text-sm text-slate-400 dark:text-slate-500">Please create or select a project to manage API keys.</p>
                 <Button
@@ -104,6 +115,7 @@ const DeveloperSettingsPage: React.FC = () => {
                 >
                     Go to Project Settings
                 </Button>
+                </div>
             </div>
         );
     }
@@ -111,10 +123,7 @@ const DeveloperSettingsPage: React.FC = () => {
     if (isLoading) {
         return (
             <div className="space-y-8">
-                <div>
-                    <h1 className="text-3xl font-bold text-slate-900 dark:text-slate-50">Developer Settings</h1>
-                    <p className="mt-1 text-slate-600 dark:text-slate-300">Loading API keys...</p>
-                </div>
+                {pageHeader}
                 <div className="flex items-center justify-center py-12">
                     <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-brand-primary"></div>
                 </div>
@@ -125,10 +134,7 @@ const DeveloperSettingsPage: React.FC = () => {
     if (error) {
         return (
             <div className="space-y-8">
-                <div>
-                    <h1 className="text-3xl font-bold text-slate-900 dark:text-slate-50">Developer Settings</h1>
-                    <p className="mt-1 text-slate-600 dark:text-slate-300">Error loading API keys</p>
-                </div>
+                {pageHeader}
                 <Card className="p-6 border-red-200 bg-red-50">
                     <div className="flex items-center space-x-3">
                         <div className="flex-shrink-0">
@@ -207,11 +213,8 @@ const DeveloperSettingsPage: React.FC = () => {
                 </div>
             </Modal>
 
-            {/* Page Header */}
-            <div>
-                <h1 className="text-3xl font-bold text-slate-900 dark:text-slate-50">Developer Settings</h1>
-                <p className="mt-1 text-slate-600 dark:text-slate-300">Manage API keys and webhooks for programmatic access.</p>
-            </div>
+            {/* Page Header — house component, the page's only <h1> */}
+            {pageHeader}
 
             {/* API Keys Card */}
             <Card padding="none">

@@ -29,7 +29,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
         {onClear && hasActiveFilters && (
           <button
             onClick={onClear}
-            className="flex items-center gap-1 text-sm text-gray-600 hover:text-gray-900 transition-colors"
+            className="flex min-h-[44px] items-center gap-1 text-sm text-gray-600 hover:text-gray-900 transition-colors sm:min-h-0"
           >
             <X className="w-4 h-4" />
             Clear all

@@ -68,7 +68,7 @@ const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
           </div>
           <button
             onClick={() => setIsMobileSidebarOpen(false)}
-            className="p-1 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-400 dark:text-slate-500 hover:text-slate-600 dark:hover:text-slate-300 transition"
+            className="p-1 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-400 dark:text-slate-500 hover:text-slate-600 dark:hover:text-slate-300 transition min-h-[44px] min-w-[44px]"
             aria-label="Close drawer"
           >
             <X className="h-5 w-5" />

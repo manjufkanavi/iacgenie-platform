@@ -1,6 +1,8 @@
 import React from 'react';
 import { Trash2, Settings } from 'lucide-react';
 import Button from '../ui/Button';
+import RoleTooltip from '../ui/RoleTooltip';
+import { normalizeRole, roleBlurb, roleLabel } from '../constants/roles';
 
 interface TeamMemberItemProps {
     item: any;
@@ -13,16 +15,16 @@ const TeamMemberItem: React.FC<TeamMemberItemProps> = ({
     onEdit,
     onDelete
 }) => {
+    // U1.11 — colours keyed by the CANONICAL role, label straight from the matrix.
+    const canonicalRole = normalizeRole(item.role);
     const getRoleColor = () => {
-        switch (item.role) {
+        switch (canonicalRole) {
             case 'owner':
                 return 'bg-purple-100 text-purple-800';
             case 'admin':
                 return 'bg-red-100 text-red-800';
-            case 'editor':
+            case 'member':
                 return 'bg-blue-100 text-blue-800';
-            case 'viewer':
-                return 'bg-gray-100 text-gray-800';
             default:
                 return 'bg-gray-100 text-gray-800';
         }
@@ -80,9 +82,11 @@ const TeamMemberItem: React.FC<TeamMemberItemProps> = ({
                         <h4 className="text-sm font-medium text-gray-900 truncate">
                             {item.name || item.email || 'Unknown User'}
                         </h4>
-                        <span className={`inline-flex items-center px-2 py-0.5 rounded-xl text-xs font-medium ${getRoleColor()}`}>
-                            {(item.role || 'Member').charAt(0).toUpperCase() + (item.role || 'Member').slice(1)}
-                        </span>
+                        <RoleTooltip role={canonicalRole} text={roleBlurb(canonicalRole)}>
+                          <span className={`inline-flex min-h-[24px] items-center rounded-xl px-2 py-0.5 text-xs font-medium ${getRoleColor()}`}>
+                            {roleLabel(canonicalRole)}
+                          </span>
+                        </RoleTooltip>
                         <span className={`inline-flex items-center px-2 py-0.5 rounded-xl text-xs font-medium ${getStatusColor()}`}>
                             {getStatusText()}
                         </span>
@@ -99,6 +103,8 @@ const TeamMemberItem: React.FC<TeamMemberItemProps> = ({
                     size="sm"
                     onClick={onEdit}
                     title="Edit member"
+                    aria-label="Edit member"
+                    className="min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0"
                 >
                     <Settings className="w-4 h-4" />
                 </Button>
@@ -107,6 +113,8 @@ const TeamMemberItem: React.FC<TeamMemberItemProps> = ({
                     size="sm"
                     onClick={onDelete}
                     title="Remove member"
+                    aria-label="Remove member"
+                    className="min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0"
                 >
                     <Trash2 className="w-4 h-4" />
                 </Button>

@@ -591,48 +591,36 @@ const RepoConfigPanel: React.FC = () => {
                 </div>
             </div>
 
-            {/* Webhook Configuration Steps Wizard Modal */}
-            {activeWebhookRepo && (
-                <div 
-                    className="fixed inset-0 bg-slate-900/60 backdrop-blur-md flex items-center justify-center z-[var(--z-modal)] p-4 animate-fadeIn"
-                    onClick={() => setActiveWebhookRepo(null)}
-                >
-                    <div 
-                        className="bg-white dark:bg-slate-900 rounded-3xl shadow-2xl max-w-4xl w-full p-8 border border-slate-200/50 dark:border-slate-800 overflow-hidden relative"
-                        onClick={(e) => e.stopPropagation()}
-                    >
-                        {/* Modal Header */}
-                        <div className="flex justify-between items-start mb-6">
-                            <div>
-                                <h3 className="text-2xl font-black text-slate-900 dark:text-slate-100 flex items-center gap-2">
-                                    <Terminal className="w-6 h-6 text-brand-primary" /> Setup Digger GitOps Webhook
-                                </h3>
-                                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                                    Configure push & comment notifications on <strong>{activeWebhookRepo.name}</strong> to automate OpenTofu pipelines.
-                                </p>
-                            </div>
-                            <button 
-                                onClick={() => setActiveWebhookRepo(null)}
-                                className="w-8 h-8 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 flex items-center justify-center font-bold text-slate-500 transition-colors"
-                            >
-                                ✕
-                            </button>
-                        </div>
+            {/* Webhook Configuration Steps Wizard — house ui/Modal (U1.10) */}
+            <Modal
+                isOpen={Boolean(activeWebhookRepo)}
+                onClose={() => setActiveWebhookRepo(null)}
+                title="Setup Digger GitOps Webhook"
+                subtitle={
+                    activeWebhookRepo ? (
+                        <>
+                            Configure push &amp; comment notifications on{' '}
+                            <strong>{activeWebhookRepo.name}</strong> to automate OpenTofu runs.
+                        </>
+                    ) : undefined
+                }
+                icon={<Terminal className="w-5 h-5 text-brand-primary" />}
+                size="3xl"
+            >
+                {activeWebhookRepo && (
+                    <WebhookSetupForm
+                        projectId={projectId}
+                        repoUrl={activeWebhookRepo.url}
+                        provider={activeWebhookRepo.provider}
+                        onComplete={() => {
+                            setActiveWebhookRepo(null);
+                            fetchRepositories();
+                        }}
+                        onCancel={() => setActiveWebhookRepo(null)}
+                    />
+                )}
+            </Modal>
 
-                        {/* Webhook Setup Form Wizard */}
-                        <WebhookSetupForm
-                            projectId={projectId}
-                            repoUrl={activeWebhookRepo.url}
-                            provider={activeWebhookRepo.provider}
-                            onComplete={() => {
-                                setActiveWebhookRepo(null);
-                                fetchRepositories();
-                            }}
-                            onCancel={() => setActiveWebhookRepo(null)}
-                        />
-                    </div>
-                </div>
-            )}
 
             {/* Add Git Repository Modal */}
             <Modal

@@ -96,9 +96,12 @@ const PromptCanvas: React.FC<PromptCanvasProps> = ({
         </div>
         
         <button
+          type="button"
           onClick={onSubmit}
           disabled={isLoading || !prompt.trim()}
-          className={`flex items-center justify-center w-10 h-10 rounded-full transition-all duration-300
+          aria-label="Generate"
+          data-testid="generator-submit-button"
+          className={`flex items-center justify-center min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 sm:h-10 sm:w-10 rounded-full transition-all duration-300
             ${isLoading || !prompt.trim() 
               ? 'bg-slate-200 dark:bg-slate-800 text-slate-400 cursor-not-allowed' 
               : 'bg-gradient-to-br from-orange-500 to-red-500 text-white shadow-lg shadow-orange-500/30 hover:scale-105 active:scale-95'

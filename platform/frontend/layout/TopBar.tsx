@@ -109,7 +109,7 @@ const TopBar: React.FC<TopBarProps> = ({ onToggleMobileSidebar }) => {
             <button
               onClick={() => setIsProfileOpen(!isProfileOpen)}
               data-testid="top-bar-user-menu"
-              className="flex items-center gap-2 p-1 rounded-lg border border-transparent hover:border-slate-200 dark:hover:border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-700 transition"
+              className="flex items-center gap-2 p-1 rounded-lg border border-transparent hover:border-slate-200 dark:hover:border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-700 transition min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0"
               aria-label="User avatar profile menu"
             >
               <img

@@ -1,3 +1,4 @@
+import type { Role } from '../constants/roles';
 import { create } from 'zustand';
 
 
@@ -57,7 +58,8 @@ export interface TeamMember {
     projectId: string;
     email: string;
     name: string;
-    role: 'owner' | 'admin' | 'editor' | 'viewer';
+    /** Canonical role — legacy backend spellings are normalised at the boundary. */
+    role: Role;
     avatarUrl?: string;
     status: 'active' | 'pending' | 'invited';
     createdAt: string;

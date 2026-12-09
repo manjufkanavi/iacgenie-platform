@@ -1,7 +1,17 @@
 'use client';
 
 import React, { useState } from 'react';
+import { AlertTriangle } from 'lucide-react';
+import Modal from './ui/Modal';
 
+/**
+ * Human-review interrupt (EVOLUTION-PLAN §5 U1.10).
+ *
+ * Was a hand-rolled full-screen overlay with its own invisible focus
+ * behaviour. It now rides the house `ui/Modal`: Escape, backdrop click, Tab
+ * cycling and focus-return-to-trigger come free, and the title is an <h2> that
+ * nests under the page's single <h1>.
+ */
 interface InterruptOverlayProps {
   visible: boolean;
   reason: string | null;
@@ -14,8 +24,6 @@ export function InterruptOverlay({ visible, reason, sessionId, onAction, onClose
   const [comment, setComment] = useState('');
   const [loading, setLoading] = useState(false);
   const [action, setAction] = useState<'approve' | 'clarify' | 'escalate' | null>(null);
-
-  if (!visible) return null;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -32,85 +40,77 @@ export function InterruptOverlay({ visible, reason, sessionId, onAction, onClose
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
-      <div className="w-full max-w-lg rounded-lg border border-gray-700 bg-gray-900 p-6 shadow-2xl">
-        <div className="mb-4 flex items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-full bg-yellow-500/20">
-            <svg className="h-6 w-6 text-yellow-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-              <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4c-.77-.833-1.964-.833-2.732 0L4.082 16.5c-.77.833.192 2.5 1.732 2.5z" />
-            </svg>
-          </div>
-          <div>
-            <h3 className="text-lg font-semibold text-white">Human Review Required</h3>
-            {reason && <p className="text-sm text-gray-400">{reason}</p>}
-          </div>
+    <Modal
+      isOpen={visible}
+      onClose={onClose}
+      title="Human Review Required"
+      subtitle={reason ?? undefined}
+      icon={
+        <div className="flex h-10 w-10 items-center justify-center rounded-full bg-yellow-500/20">
+          <AlertTriangle className="h-5 w-5 text-yellow-500" aria-hidden="true" />
+        </div>
+      }
+      size="lg"
+      closeOnBackdrop={!loading}
+      data-testid="interrupt-overlay"
+    >
+      <form onSubmit={handleSubmit} className="space-y-4">
+        <textarea
+          aria-label="Comment for the reviewer"
+          className="w-full rounded-md border border-slate-300 bg-white p-3 text-sm text-slate-800 placeholder-slate-400 focus:border-brand-primary focus:outline-none dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100"
+          rows={3}
+          placeholder="Add a comment (optional)..."
+          value={comment}
+          onChange={(e) => setComment(e.target.value)}
+        />
+
+        <div className="flex flex-col gap-3 sm:flex-row">
+          {(['approve', 'clarify', 'escalate'] as const).map((choice) => (
+            <button
+              key={choice}
+              type="button"
+              onClick={() => { setAction(choice); }}
+              aria-pressed={action === choice}
+              className={`min-h-[44px] flex-1 rounded-md px-4 py-2 text-sm font-medium transition-colors ${
+                action === choice
+                  ? choice === 'approve'
+                    ? 'bg-green-600 text-white'
+                    : choice === 'clarify'
+                      ? 'bg-blue-600 text-white'
+                      : 'bg-red-600 text-white'
+                  : choice === 'approve'
+                    ? 'border border-green-600 text-green-600 hover:bg-green-600/10'
+                    : choice === 'clarify'
+                      ? 'border border-blue-600 text-blue-600 hover:bg-blue-600/10'
+                      : 'border border-red-600 text-red-600 hover:bg-red-600/10'
+              }`}
+            >
+              {choice === 'approve' ? 'Approve' : choice === 'clarify' ? 'Request Clarification' : 'Escalate'}
+            </button>
+          ))}
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-4">
-          <textarea
-            className="w-full rounded-md border border-gray-700 bg-gray-800 p-3 text-sm text-gray-200 placeholder-gray-500 focus:border-blue-500 focus:outline-none"
-            rows={3}
-            placeholder="Add a comment (optional)..."
-            value={comment}
-            onChange={(e) => setComment(e.target.value)}
-          />
-
-          <div className="flex gap-3">
+        {action && (
+          <div className="flex flex-col gap-3 sm:flex-row">
             <button
-              type="button"
-              onClick={() => { setAction('approve'); }}
-              className={`flex-1 rounded-md px-4 py-2 text-sm font-medium transition-colors ${
-                action === 'approve'
-                  ? 'bg-green-600 text-white'
-                  : 'border border-green-600 text-green-400 hover:bg-green-600/10'
-              }`}
+              type="submit"
+              disabled={loading}
+              className="min-h-[44px] flex-1 rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
             >
-              Approve
+              {loading ? 'Submitting...' : `Confirm ${action}`}
             </button>
             <button
               type="button"
-              onClick={() => { setAction('clarify'); }}
-              className={`flex-1 rounded-md px-4 py-2 text-sm font-medium transition-colors ${
-                action === 'clarify'
-                  ? 'bg-blue-600 text-white'
-                  : 'border border-blue-600 text-blue-400 hover:bg-blue-600/10'
-              }`}
+              onClick={() => setAction(null)}
+              className="min-h-[44px] flex-1 rounded-md border border-slate-300 px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-100 dark:border-slate-600 dark:text-slate-300 dark:hover:bg-slate-700"
             >
-              Request Clarification
-            </button>
-            <button
-              type="button"
-              onClick={() => { setAction('escalate'); }}
-              className={`flex-1 rounded-md px-4 py-2 text-sm font-medium transition-colors ${
-                action === 'escalate'
-                  ? 'bg-red-600 text-white'
-                  : 'border border-red-600 text-red-400 hover:bg-red-600/10'
-              }`}
-            >
-              Escalate
+              Cancel
             </button>
           </div>
-
-          {action && (
-            <div className="flex gap-3">
-              <button
-                type="submit"
-                disabled={loading}
-                className="flex-1 rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
-              >
-                {loading ? 'Submitting...' : `Confirm ${action}`}
-              </button>
-              <button
-                type="button"
-                onClick={() => setAction(null)}
-                className="flex-1 rounded-md border border-gray-600 px-4 py-2 text-sm font-medium text-gray-300 hover:bg-gray-800"
-              >
-                Cancel
-              </button>
-            </div>
-          )}
-        </form>
-      </div>
-    </div>
+        )}
+      </form>
+    </Modal>
   );
 }
+
+export default InterruptOverlay;

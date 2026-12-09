@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import Button from '../ui/Button';
+import Modal from '../ui/Modal';
 import { useAppStore } from '../store/useAppStore';
 import { useProjectStore } from '../store/useProjectStore';
 import SettingsPanel from './SettingsPanel';
@@ -8,7 +9,7 @@ import EditableProjectInfo from './EditableProjectInfo'
 import TeamMemberForm from '../forms/TeamMemberForm';
 import { projectService } from '../services/projectService';
 import { toast } from 'react-hot-toast';
-import { ShieldAlert, Sliders, Cloud, Puzzle, Settings, Brain, GitCommit, Users, X, FolderPlus } from 'lucide-react';
+import { ShieldAlert, Sliders, Cloud, Puzzle, Settings, Brain, GitCommit, Users, FolderPlus } from 'lucide-react';
 import RepoConfigPanel from '../settings/RepoConfigPanel';
 import PageHeader from '../layout/PageHeader';
 import ModelConfigPanel from './ModelConfigPanel';
@@ -385,104 +386,89 @@ const SettingsPage: React.FC = () => {
             {renderSection()}
             </div>
 
-            {/* Create Project Modal */}
-            {isCreateModalOpen && (
-                <div
-                    className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50 p-4"
-                    onClick={() => !isCreatingProject && setIsCreateModalOpen(false)}
-                >
-                    <div
-                        className="bg-white dark:bg-slate-800 rounded-2xl shadow-2xl max-w-lg w-full p-8 border border-slate-200/50 dark:border-slate-700/50"
-                        onClick={e => e.stopPropagation()}
-                    >
-                        {/* Modal Header */}
-                        <div className="flex items-center justify-between mb-6">
-                            <div className="flex items-center gap-3">
-                                <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-brand-primary to-red-500 flex items-center justify-center shadow-md">
-                                    <FolderPlus className="w-5 h-5 text-white" />
-                                </div>
-                                <div>
-                                    <h3 className="text-lg font-bold text-slate-900 dark:text-slate-50">Create New Project</h3>
-                                    <p className="text-xs text-slate-500 dark:text-slate-400">Set up your infrastructure project</p>
-                                </div>
-                            </div>
-                            <button
-                                onClick={() => !isCreatingProject && setIsCreateModalOpen(false)}
-                                className="w-8 h-8 rounded-lg flex items-center justify-center text-slate-400 hover:text-slate-600 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors"
-                                aria-label="Close"
-                            >
-                                <X className="w-4 h-4" />
-                            </button>
-                        </div>
-
-                        {/* Form */}
-                        <div className="space-y-5">
-                            <div>
-                                <label htmlFor="new-project-name" className="block text-sm font-semibold text-slate-700 dark:text-slate-200 mb-1.5">
-                                    Project Name <span className="text-red-500">*</span>
-                                </label>
-                                <input
-                                    id="new-project-name"
-                                    type="text"
-                                    value={newProjectName}
-                                    onChange={e => setNewProjectName(e.target.value)}
-                                    onKeyDown={e => e.key === 'Enter' && !isCreatingProject && handleCreateProject()}
-                                    placeholder="e.g. Production AWS Infrastructure"
-                                    autoFocus
-                                    disabled={isCreatingProject}
-                                    className="w-full px-4 py-3 rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-700/50 text-slate-900 dark:text-slate-50 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-brand-primary/40 focus:border-brand-primary transition text-sm"
-                                />
-                            </div>
-                            <div>
-                                <label htmlFor="new-project-description" className="block text-sm font-semibold text-slate-700 dark:text-slate-200 mb-1.5">
-                                    Purpose / Description
-                                    <span className="ml-2 text-xs font-normal text-slate-400">(optional)</span>
-                                </label>
-                                <textarea
-                                    id="new-project-description"
-                                    value={newProjectDescription}
-                                    onChange={e => setNewProjectDescription(e.target.value)}
-                                    placeholder="What is this project for? e.g. Manages all Terraform configurations for our production VPC..."
-                                    rows={3}
-                                    disabled={isCreatingProject}
-                                    className="w-full px-4 py-3 rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-700/50 text-slate-900 dark:text-slate-50 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-brand-primary/40 focus:border-brand-primary transition text-sm resize-none"
-                                />
-                            </div>
-                        </div>
-
-                        {/* Actions */}
-                        <div className="mt-7 flex gap-3 justify-end">
-                            <Button
-                                variant="secondary"
-                                onClick={() => setIsCreateModalOpen(false)}
-                                disabled={isCreatingProject}
-                            >
-                                Cancel
-                            </Button>
-                            <button
-                                onClick={handleCreateProject}
-                                disabled={isCreatingProject || !newProjectName.trim()}
-                                className="px-6 py-2.5 bg-gradient-to-r from-brand-primary to-red-500 text-white rounded-xl text-sm font-bold hover:from-brand-primary/90 hover:to-red-600 transition shadow-md disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
-                            >
-                                {isCreatingProject ? (
-                                    <>
-                                        <svg className="animate-spin w-4 h-4" viewBox="0 0 24 24" fill="none">
-                                            <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                                            <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8z" />
-                                        </svg>
-                                        Creating...
-                                    </>
-                                ) : (
-                                    <>
-                                        <FolderPlus className="w-4 h-4" />
-                                        Create Project
-                                    </>
-                                )}
-                            </button>
-                        </div>
+            {/* Create Project Modal — house ui/Modal primitive (U1.10): focus trap,
+                ESC, backdrop dismissal and focus return come from the primitive. */}
+            <Modal
+                isOpen={isCreateModalOpen}
+                onClose={() => !isCreatingProject && setIsCreateModalOpen(false)}
+                title="Create New Project"
+                subtitle="Set up your infrastructure project"
+                icon={
+                    <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-brand-primary to-red-500 flex items-center justify-center shadow-md">
+                        <FolderPlus className="w-5 h-5 text-white" />
+                    </div>
+                }
+                size="lg"
+                closeOnBackdrop={!isCreatingProject}
+                initialFocusSelector="#new-project-name"
+                data-testid="create-project-modal"
+            >
+                <div className="space-y-5">
+                    <div>
+                        <label htmlFor="new-project-name" className="block text-sm font-semibold text-slate-700 dark:text-slate-200 mb-1.5">
+                            Project Name <span className="text-red-500">*</span>
+                        </label>
+                        <input
+                            id="new-project-name"
+                            type="text"
+                            value={newProjectName}
+                            onChange={e => setNewProjectName(e.target.value)}
+                            onKeyDown={e => e.key === 'Enter' && !isCreatingProject && handleCreateProject()}
+                            placeholder="e.g. Production AWS Infrastructure"
+                            disabled={isCreatingProject}
+                            className="w-full min-h-[44px] px-4 py-3 rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-700/50 text-slate-900 dark:text-slate-50 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-brand-primary/40 focus:border-brand-primary transition text-sm"
+                        />
+                    </div>
+                    <div>
+                        <label htmlFor="new-project-description" className="block text-sm font-semibold text-slate-700 dark:text-slate-200 mb-1.5">
+                            Purpose / Description
+                            <span className="ml-2 text-xs font-normal text-slate-400">(optional)</span>
+                        </label>
+                        <textarea
+                            id="new-project-description"
+                            value={newProjectDescription}
+                            onChange={e => setNewProjectDescription(e.target.value)}
+                            placeholder="What is this project for? e.g. Manages all Terraform configurations for our production VPC..."
+                            rows={3}
+                            disabled={isCreatingProject}
+                            className="w-full px-4 py-3 rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-700/50 text-slate-900 dark:text-slate-50 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-brand-primary/40 focus:border-brand-primary transition text-sm resize-none"
+                        />
                     </div>
                 </div>
-            )}
+
+                {/* Actions */}
+                <div className="mt-7 flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
+                    <Button
+                        variant="secondary"
+                        onClick={() => setIsCreateModalOpen(false)}
+                        disabled={isCreatingProject}
+                        className="min-h-[44px]"
+                    >
+                        Cancel
+                    </Button>
+                    <button
+                        type="button"
+                        onClick={handleCreateProject}
+                        disabled={isCreatingProject || !newProjectName.trim()}
+                        className="min-h-[44px] px-6 py-2.5 bg-gradient-to-r from-brand-primary to-red-500 text-white rounded-xl text-sm font-bold hover:from-brand-primary/90 hover:to-red-600 transition shadow-md disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
+                    >
+                        {isCreatingProject ? (
+                            <>
+                                <svg className="animate-spin w-4 h-4" viewBox="0 0 24 24" fill="none">
+                                    <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                                    <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8z" />
+                                </svg>
+                                Creating...
+                            </>
+                        ) : (
+                            <>
+                                <FolderPlus className="w-4 h-4" />
+                                Create Project
+                            </>
+                        )}
+                    </button>
+                </div>
+            </Modal>
         </div>
     );
 };

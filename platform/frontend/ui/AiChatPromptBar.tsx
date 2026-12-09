@@ -93,7 +93,9 @@ const AiChatPromptBar: React.FC<AiChatPromptBarProps> = ({
           <button
             type="submit"
             disabled={isDisabled || isLoading || !value.trim()}
-            className={`shrink-0 flex items-center justify-center w-8 h-8 rounded-lg transition-all ${
+            aria-label="Send prompt"
+            data-testid="prompt-bar-submit"
+            className={`shrink-0 flex items-center justify-center min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 sm:h-8 sm:w-8 rounded-lg transition-all ${
               !value.trim() || isDisabled || isLoading
                 ? 'bg-slate-100 dark:bg-slate-800 text-slate-400 dark:text-slate-650 cursor-not-allowed'
                 : 'bg-orange-500 hover:bg-orange-600 text-white active:scale-95 shadow-sm shadow-orange-500/10'

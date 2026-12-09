@@ -4,7 +4,18 @@ import Button from '../ui/Button';
 import Input from '../ui/Input';
 import Modal from '../ui/Modal';
 import Badge from '../ui/Badge';
+import PageHeader from '../layout/PageHeader';
+import RoleTooltip from '../ui/RoleTooltip';
 import { ICONS } from '../constants.ts';
+import {
+  PERMISSION_HINTS,
+  ROLES,
+  canManageTeam,
+  normalizeRole,
+  roleBlurb,
+  roleLabel,
+  type Role,
+} from '../constants/roles';
 import { useAppStore } from '../store/useAppStore';
 import { toast } from 'react-hot-toast';
 import { teamMemberService } from '../services/teamMemberService';
@@ -12,7 +23,8 @@ import { teamMemberService } from '../services/teamMemberService';
 interface TeamMember {
   id: string;
   email: string;
-  role: 'owner' | 'admin' | 'editor' | 'viewer';
+  /** ALWAYS canonical — legacy backend spellings pass through normalizeRole(). */
+  role: Role;
   status: 'active' | 'invited';
   name?: string;
   joinedAt?: string;
@@ -25,7 +37,18 @@ interface AvailableUser {
 }
 
 const TeamManagementPage: React.FC = () => {
-    const { currentProject } = useAppStore();
+    const { currentProject, user } = useAppStore();
+
+    // U1.11 — who am I in THIS project? Anything the backend sends arrives via
+    // normalizeRole, so a legacy "Administrator" still unlocks the right gates.
+    // Gate ONLY on a role we positively know: an absent profile must not lock
+    // everybody out of their own project.
+    const declaredRole =
+      user?.roles?.projects?.[currentProject?.id ?? ''] ?? user?.roles?.global ?? (user as any)?.role;
+    const myRole: Role = normalizeRole(declaredRole ?? 'member');
+    const roleIsKnown = Boolean(declaredRole);
+    const canManagePeople = !roleIsKnown || canManageTeam(myRole);
+    const manageTeamHint = canManagePeople ? null : PERMISSION_HINTS.manageTeam;
     const [teamMembers, setTeamMembers] = useState<TeamMember[]>([]);
     const [availableUsers, _setAvailableUsers] = useState<AvailableUser[]>([]);
     void _setAvailableUsers;
@@ -33,7 +56,7 @@ const TeamManagementPage: React.FC = () => {
     const [isInviteModalOpen, setIsInviteModalOpen] = useState(false);
     const [selectedMembers, setSelectedMembers] = useState<Set<string>>(new Set());
     const [inviteEmail, setInviteEmail] = useState('');
-    const [inviteRole, setInviteRole] = useState<'owner' | 'admin' | 'editor' | 'viewer'>('viewer');
+    const [inviteRole, setInviteRole] = useState<Role>('viewer');
     const [searchQuery, setSearchQuery] = useState('');
 
     useEffect(() => {
@@ -46,7 +69,13 @@ const TeamManagementPage: React.FC = () => {
         setLoading(true);
         try {
             const members = await teamMemberService.listTeamMembers(currentProject.id);
-            setTeamMembers(members as unknown as TeamMember[]);
+            // Boundary translation: legacy role spellings become canonical HERE.
+            setTeamMembers(
+              ((members as unknown[]) ?? []).map((row: any) => ({
+                ...(row as TeamMember),
+                role: normalizeRole(row?.role),
+              })) as TeamMember[],
+            );
         } catch (error: any) {
             toast.error(error.message || 'Failed to fetch team members');
         } finally {
@@ -107,7 +136,7 @@ const TeamManagementPage: React.FC = () => {
         if (!currentProject?.id) return;
 
         try {
-            await teamMemberService.updateTeamMember(currentProject.id, memberId, { role: newRole });
+            await teamMemberService.updateTeamMember(currentProject.id, memberId, { role: normalizeRole(newRole) });
             toast.success('Role updated successfully');
             fetchTeamMembers();
         } catch (error: any) {
@@ -170,10 +199,16 @@ const TeamManagementPage: React.FC = () => {
 
     return (
         <div className="space-y-6">
-            {/* Invite Member Modal */}
-            <Modal isOpen={isInviteModalOpen} onClose={() => setIsInviteModalOpen(false)}>
+            {/* Invite Member Modal — house ui/Modal, title renders as the dialog <h2> */}
+            <Modal
+              isOpen={isInviteModalOpen}
+              onClose={() => setIsInviteModalOpen(false)}
+              title="Invite Team Member"
+              subtitle="Pick a role — each one explains what the person may do."
+              size="md"
+              data-testid="invite-member-modal"
+            >
                 <div className="space-y-4">
-                    <h3 className="text-lg font-medium">Invite Team Member</h3>
                     
                     <Input
                         id="invite-email-input"
@@ -186,41 +221,61 @@ const TeamManagementPage: React.FC = () => {
                     />
 
                     <div>
-                        <label className="block text-sm font-medium text-slate-700 dark:text-slate-200">Role</label>
+                        <label htmlFor="invite-role" className="block text-sm font-medium text-slate-700 dark:text-slate-200">Role</label>
                         <select
-                            className="mt-1 block w-full rounded-md border-slate-300 dark:border-slate-500 shadow-sm focus:border-brand-primary focus:ring-brand-primary"
+                            id="invite-role"
+                            data-testid="invite-role-select"
+                            aria-describedby="invite-role-help"
+                            className="mt-1 block min-h-[44px] w-full rounded-md border-slate-300 dark:border-slate-500 shadow-sm focus:border-brand-primary focus:ring-brand-primary"
                             value={inviteRole}
-                            onChange={(e) => setInviteRole(e.target.value as TeamMember['role'])}
+                            onChange={(e) => setInviteRole(normalizeRole(e.target.value))}
                         >
-                            <option value="owner">Owner</option>
-                            <option value="admin">Admin</option>
-                            <option value="editor">Editor</option>
-                            <option value="viewer">Viewer</option>
+                            {ROLES.map((role) => (
+                              <option key={role.value} value={role.value}>{role.label}</option>
+                            ))}
                         </select>
+                        <p id="invite-role-help" className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">
+                          <RoleTooltip role={inviteRole} text={roleBlurb(inviteRole)}>
+                            <span className="underline decoration-dotted underline-offset-2">{roleLabel(inviteRole)}</span>
+                          </RoleTooltip>{' — '}
+                          {roleBlurb(inviteRole)}
+                        </p>
                     </div>
 
-                    <div className="mt-6 flex justify-end space-x-3">
-                        <Button variant="secondary" onClick={() => setIsInviteModalOpen(false)}>Cancel</Button>
-                        <Button onClick={handleInviteMember} disabled={!inviteEmail}>
+                    <div className="mt-6 flex flex-col-reverse gap-3 sm:flex-row sm:justify-end sm:space-x-3">
+                        <Button variant="secondary" onClick={() => setIsInviteModalOpen(false)} className="min-h-[44px]">Cancel</Button>
+                        <Button
+                          onClick={handleInviteMember}
+                          disabled={!inviteEmail || !canManagePeople}
+                          title={manageTeamHint ?? undefined}
+                          className="min-h-[44px]"
+                        >
                             Send Invitation
                         </Button>
                     </div>
                 </div>
             </Modal>
 
-            {/* Page Header */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                <div>
-                    <h1 className="text-3xl font-bold text-slate-900 dark:text-slate-50">Team Members</h1>
-                    <p className="mt-1 text-slate-600 dark:text-slate-300">
-                        Manage team access and permissions for this project.
-                    </p>
-                </div>
-                <Button onClick={() => setIsInviteModalOpen(true)}>
+            {/* Page Header — house component: the page's ONE <h1> (U1.10) */}
+            <PageHeader
+              title="Team Members"
+              subtitle="Manage team access and permissions for this project."
+              actions={
+                manageTeamHint ? (
+                  <RoleTooltip text={manageTeamHint}>
+                    <Button disabled aria-disabled="true" className="min-h-[44px]">
+                      <ICONS.PLUS size={16} />
+                      <span className="ml-2">Invite Member</span>
+                    </Button>
+                  </RoleTooltip>
+                ) : (
+                  <Button onClick={() => setIsInviteModalOpen(true)} className="min-h-[44px]">
                     <ICONS.PLUS size={16} />
                     <span className="ml-2">Invite Member</span>
-                </Button>
-            </div>
+                  </Button>
+                )
+              }
+            />
 
             {/* Selected Members Actions */}
             {selectedMembers.size > 0 && (
@@ -237,7 +292,7 @@ const TeamManagementPage: React.FC = () => {
             {/* Team Members Table */}
             <Card padding="none">
                 <div className="p-4 border-b border-slate-200 dark:border-slate-600">
-                    <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-50">Team Members</h2>
+                    <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-50">People</h2>
                 </div>
                 
                 {loading ? (
@@ -292,21 +347,27 @@ const TeamManagementPage: React.FC = () => {
                                             </div>
                                         </td>
                                         <td className="px-6 py-4 whitespace-nowrap">
-                                            <select
+                                            <RoleTooltip role={member.role} text={roleBlurb(member.role)}>
+                                              <select
+                                                aria-label={`Role for ${member.name || member.email}`}
+                                                disabled={!canManagePeople}
                                                 value={member.role}
-                                                onChange={(e) => handleUpdateRole(member.id, e.target.value as TeamMember['role'])}
-                                                className={`px-2 py-1 rounded-full text-xs font-medium ${
+                                                onChange={(e) => handleUpdateRole(member.id, normalizeRole(e.target.value))}
+                                                className={`min-h-[36px] rounded-full px-2 py-1 text-xs font-medium sm:min-h-0 ${
                                                     member.role === 'owner' ? 'bg-red-100 text-red-800' :
                                                     member.role === 'admin' ? 'bg-brand-primary/10 text-brand-primary' :
-                                                    member.role === 'editor' ? 'bg-blue-100 text-blue-800' :
+                                                    member.role === 'member' ? 'bg-blue-100 text-blue-800' :
                                                     'bg-green-100 text-green-800'
                                                 }`}
-                                            >
-                                                <option value="owner">Owner</option>
-                                                <option value="admin">Admin</option>
-                                                <option value="editor">Editor</option>
-                                                <option value="viewer">Viewer</option>
-                                            </select>
+                                              >
+                                                {ROLES.map((role) => (
+                                                  <option key={role.value} value={role.value}>{role.label}</option>
+                                                ))}
+                                              </select>
+                                            </RoleTooltip>
+                                            {!canManagePeople && (
+                                              <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">{manageTeamHint}</p>
+                                            )}
                                         </td>
                                         <td className="px-6 py-4 whitespace-nowrap">
                                             <Badge variant={getStatusBadgeVariant(member.status)}>
@@ -319,9 +380,10 @@ const TeamManagementPage: React.FC = () => {
                                         <td className="px-6 py-4 whitespace-nowrap text-right text-sm font-medium">
                                             <div className="flex justify-end space-x-2">
                                                 {member.status === 'invited' && (
-                                                    <button 
+                                                    <button
+                                                        type="button"
                                                         onClick={() => handleResendInvite(member.id)}
-                                                        className="text-brand-primary hover:text-brand-primary/80"
+                                                        className="min-h-[44px] px-2 text-brand-primary hover:text-brand-primary/80 sm:min-h-0"
                                                     >
                                                         Resend Invite
                                                     </button>
