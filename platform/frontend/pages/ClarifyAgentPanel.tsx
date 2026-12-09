@@ -25,7 +25,9 @@ function PageBreadcrumb({ pipelineId }: { pipelineId: string }): React.ReactElem
 const ClarifyAgentPanel: React.FC = () => {
   const navigate = useNavigate();
   const { id } = useParams<{ id: string }>();
-  const pipelineId = id || 'abc123-def456';
+  // Same honesty rule as PipelineDetailView: an unsaved draft has no session id,
+  // so we keep it empty instead of minting a fake one.
+  const pipelineId = id ?? '';
 
   const {
     activePipeline,
@@ -174,7 +176,7 @@ const ClarifyAgentPanel: React.FC = () => {
   return (
     <div className="max-w-7xl mx-auto px-4 py-6" data-testid="clarify-agent-panel">
       {/* Breadcrumb */}
-      <PageBreadcrumb pipelineId={pipelineId} />
+      {pipelineId && <PageBreadcrumb pipelineId={pipelineId} />}
 
       {/* Responsive Visual State Header Card */}
       {/* Visual State: ESCALATION (status === 'escalated') */}

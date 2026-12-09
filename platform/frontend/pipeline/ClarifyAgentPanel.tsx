@@ -4,6 +4,7 @@ import Button from '../ui/Button';
 import { workflowService as workflowService } from '../workflowService';
 import toast from 'react-hot-toast';
 import { useAppStore } from '../store/useAppStore';
+import { sanitizeIdDisplay } from '../utils/runLabels';
 
 const ClarifyAgentPanel: React.FC = () => {
   const deploymentMode = useAppStore(state => state.deploymentMode);
@@ -22,7 +23,10 @@ const ClarifyAgentPanel: React.FC = () => {
     setLoading(true);
     try {
       const response = await workflowService.createPipeline({
-        name: name || `Pipeline ${new Date().toLocaleDateString()}`,
+        // Fallback naming (audit P0-3): `toLocaleDateString()` renders "12/9/2026"
+        // in an en-US locale, so generated run names came out as
+        // "Pipeline 12/9/2026". ISO dates are unambiguous and slash-free.
+        name: name.trim() || `Pipeline ${sanitizeIdDisplay(new Date().toISOString().slice(0, 10))}`,
         workspace_id: workspaceId || 'default',
         user_request: userRequest,
         deploymentMode,

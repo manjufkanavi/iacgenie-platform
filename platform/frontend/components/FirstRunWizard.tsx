@@ -287,7 +287,7 @@ const FirstRunWizard: React.FC<FirstRunWizardProps> = ({ isOpen, onClose, onStep
                 completeStep('optional-integrations');
                 markFirstRunCompleted(stepsDone);
                 onClose();
-                navigate('/settings#git');
+                navigate('/settings/git');
               }}
               data-testid="firstrun-open-git"
               className="flex items-center gap-2 text-sm font-semibold text-brand-primary hover:underline"

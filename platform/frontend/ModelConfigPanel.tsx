@@ -5,7 +5,7 @@ import Modal from './ui/Modal';
 import { useAppStore } from './store/useAppStore';
 
 import { PROVIDERS, PROVIDER_CATEGORIES } from './constants/providers';
-import { MODELS, DEFAULT_CONFIGS, AdvancedConfig, ModelDefinition } from './constants/models';
+import { MODELS, DEFAULT_CONFIGS, AdvancedConfig, ModelDefinition, ADD_MODEL_CONFIGURATION_LABEL } from './constants/models';
 
 import { ProviderCard } from './model-config/ProviderCard';
 import { ModelCombobox } from './model-config/ModelCombobox';
@@ -15,6 +15,7 @@ import { ConnectionTestButton, TestStatus, TestResult } from './model-config/Con
 import { StepIndicator, Step } from './model-config/StepIndicator';
 import { DEFAULT_LOCAL_LLM_BASE_URL } from './services/llmHealth';
 import { ModelConfigCard } from './model-config/ModelConfigCard';
+import { baseUrlErrorMessage, isCustomProvider } from './model-config/customProvider';
 
 interface ModelConfigFormData {
   projectId: string;
@@ -139,7 +140,8 @@ const ModelConfigPanel: React.FC = () => {
     setFormData(prev => ({
       ...prev,
       provider: providerId,
-      base_url: provider.defaultBaseUrl,
+      // Custom endpoints have no sane default host — force an explicit URL.
+      base_url: isCustomProvider(providerId) ? '' : provider.defaultBaseUrl,
       model_name: defaultModel?.id || '',
       advanced: {
         max_tokens: defaults.max_tokens || 8192,
@@ -225,6 +227,11 @@ const ModelConfigPanel: React.FC = () => {
   };
 
   const selectedProviderDef = PROVIDERS.find(p => p.id === formData.provider);
+
+  // U1.6 — the custom provider demands a real, scheme-checked endpoint.
+  const isCustomSelected = isCustomProvider(formData.provider);
+  const baseUrlProblem = isCustomSelected ? baseUrlErrorMessage(formData.base_url) : null;
+  const modelNameMissing = !formData.model_name.trim();
 
   // Compute steps status
   const stepsWithStatus = STEPS.map((s, i) => ({
@@ -336,6 +343,17 @@ const ModelConfigPanel: React.FC = () => {
                 </svg>
                 <span>Detecting running models...</span>
               </div>
+            ) : isCustomProvider(selectedProviderDef.id) ? (
+              // No curated catalogue exists for arbitrary OpenAI-compatible servers.
+              <input
+                type="text"
+                value={formData.model_name}
+                onChange={(e) => setFormData(p => ({ ...p, model_name: e.target.value }))}
+                placeholder="e.g. meta-llama/Meta-Llama-3.1-8B-Instruct"
+                data-testid="model-custom-name-input"
+                aria-label="Model name"
+                className="w-full px-3 py-2 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 rounded-md text-sm text-slate-900 dark:text-white focus:ring-1 focus:ring-brand-primary"
+              />
             ) : (
               <ModelCombobox
                 providerId={selectedProviderDef.id}
@@ -375,14 +393,23 @@ const ModelConfigPanel: React.FC = () => {
               type="text"
               value={formData.base_url}
               onChange={(e) => setFormData(p => ({ ...p, base_url: e.target.value }))}
-              placeholder={`Default: ${DEFAULT_LOCAL_LLM_BASE_URL}`}
+              placeholder={isCustomSelected ? 'https://your-server.example.com/v1/chat/completions' : `Default: ${DEFAULT_LOCAL_LLM_BASE_URL}`}
               data-testid="model-base-url-input"
+              aria-invalid={Boolean(baseUrlProblem)}
               className="w-full px-3 py-2 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 rounded-md text-sm text-slate-900 dark:text-white focus:ring-1 focus:ring-brand-primary"
             />
-            <p className="mt-1 text-xs text-slate-500">
-              Leave blank to use the provider default, or point at a custom proxy. Local servers usually listen on{' '}
-              <span className="font-mono">{DEFAULT_LOCAL_LLM_BASE_URL}</span>.
-            </p>
+            {baseUrlProblem ? (
+              <p className="mt-1 text-xs text-red-600 dark:text-red-400" data-testid="model-base-url-error">
+                {baseUrlProblem}
+              </p>
+            ) : (
+              <p className="mt-1 text-xs text-slate-500">
+                {isCustomSelected
+                  ? 'Any OpenAI-compatible server (vLLM, LocalAI, LiteLLM…). Must start with http:// or https://'
+                  : <>Leave blank to use the provider default, or point at a custom proxy. Local servers usually listen on{' '}
+                      <span className="font-mono">{DEFAULT_LOCAL_LLM_BASE_URL}</span>.</>}
+              </p>
+            )}
           </div>
 
           <div className="pt-2">
@@ -404,7 +431,12 @@ const ModelConfigPanel: React.FC = () => {
                 setCurrentStep(2);
                 handleTestConnection();
               }}
-              disabled={selectedProviderDef.supportsApiKey && !formData.api_key}
+              disabled={
+                Boolean(baseUrlProblem) ||
+                modelNameMissing ||
+                (selectedProviderDef.supportsApiKey && !formData.api_key)
+              }
+              data-testid="model-test-connection-button"
             >
               Test Connection →
             </Button>
@@ -502,8 +534,13 @@ const ModelConfigPanel: React.FC = () => {
           <h2 className="text-2xl font-bold text-slate-900 dark:text-white">Model Configurations</h2>
           <p className="text-slate-600 dark:text-slate-400">Manage your AI model configurations for IaC generation</p>
         </div>
-        <Button onClick={() => setShowModal(true)} disabled={isConfiguringModel} variant="primary">
-          + Add Model Config
+        <Button
+          onClick={() => setShowModal(true)}
+          disabled={isConfiguringModel}
+          variant="primary"
+          data-testid="add-model-config-button"
+        >
+          {ADD_MODEL_CONFIGURATION_LABEL}
         </Button>
       </div>
 
@@ -548,8 +585,12 @@ const ModelConfigPanel: React.FC = () => {
                 <span className="font-mono">{DEFAULT_LOCAL_LLM_BASE_URL}</span>. Reachability is checked against that
                 base URL’s <span className="font-mono">/models</span> route.
               </p>
-              <Button onClick={() => setShowModal(true)} variant="primary">
-                + Add Model Configuration
+              <Button
+                onClick={() => setShowModal(true)}
+                variant="primary"
+                data-testid="add-model-config-empty-button"
+              >
+                {ADD_MODEL_CONFIGURATION_LABEL}
               </Button>
             </div>
           </Card>

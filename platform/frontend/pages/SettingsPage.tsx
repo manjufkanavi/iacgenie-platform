@@ -1,7 +1,6 @@
-import React, { useState, useEffect } from 'react';
-import Card from '../ui/Card';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import Button from '../ui/Button';
-import Input from '../ui/Input';
 import { useAppStore } from '../store/useAppStore';
 import { useProjectStore } from '../store/useProjectStore';
 import SettingsPanel from './SettingsPanel';
@@ -17,35 +16,45 @@ import TeamMemberItem from '../list-items/TeamMemberItem';
 import CloudCredentialsSettings from '../settings/CloudCredentialsSettings';
 import IntegrationForm from '../forms/IntegrationForm';
 import IntegrationItem from '../list-items/IntegrationItem';
+import DangerZonePanel from '../settings/DangerZonePanel';
+import { DEFAULT_SETTINGS_TAB, isKnownSettingsTab, settingsTabPath } from '../settings/settingsTabs';
 
 const SettingsPage: React.FC = () => {
     const { currentProject, setProject } = useAppStore();
     const { currentProjectId } = useProjectStore();
     const projectId = currentProjectId || currentProject?.id || '';
 
-    const [activeSection, setActiveSection] = useState<string>(() => {
-        const hash = window.location.hash.slice(1);
-        if (hash && ['project', 'model-config', 'git', 'team', 'tuning', 'cloud-credentials', 'integrations'].includes(hash)) {
-            return hash;
-        }
-        const params = new URLSearchParams(window.location.search);
-        const section = params.get('section');
-        if (section && ['project', 'model-config', 'git', 'team', 'tuning', 'cloud-credentials', 'integrations'].includes(section)) {
-            return section;
-        }
-        return 'project';
-    });
+    // U1.6 — the active tab IS the URL: `/settings/<tab>`. Legacy entry points
+    // (?tab=, ?section=, #hash) still resolve so old bookmarks keep working, and
+    // an unknown/absent tab bounces to the first one with `replace` so Back stays sane.
+    const navigate = useNavigate();
+    const location = useLocation();
+    const routeParams = useParams<{ tab?: string }>();
+    const [searchParams] = useSearchParams();
+
+    const urlTab = routeParams.tab ?? searchParams.get('tab') ?? searchParams.get('section');
+    const legacyHashTab = typeof window !== 'undefined' ? window.location.hash.replace(/^#/, '') : '';
+    // Only trust a path segment when we really are under /settings — otherwise an
+    // unrelated route ending in "/project" would hijack the tab.
+    const pathnameSegments = location.pathname.split('/').filter(Boolean);
+    const pathnameTail =
+      pathnameSegments[0] === 'settings' ? (pathnameSegments[1] ?? '') : '';
+
+    const activeSection: string = useMemo(() => {
+        if (isKnownSettingsTab(urlTab)) return urlTab;
+        if (isKnownSettingsTab(legacyHashTab)) return legacyHashTab;
+        if (isKnownSettingsTab(pathnameTail)) return pathnameTail;
+        return DEFAULT_SETTINGS_TAB;
+    }, [urlTab, legacyHashTab, pathnameTail]);
 
     useEffect(() => {
-        const handleHashChange = () => {
-            const hash = window.location.hash.slice(1);
-            if (hash && ['project', 'model-config', 'git', 'team', 'tuning', 'cloud-credentials', 'integrations'].includes(hash)) {
-                setActiveSection(hash);
-            }
-        };
-        window.addEventListener('hashchange', handleHashChange);
-        return () => window.removeEventListener('hashchange', handleHashChange);
-    }, []);
+        if (isKnownSettingsTab(urlTab)) return;
+        navigate(settingsTabPath(DEFAULT_SETTINGS_TAB), { replace: true });
+    }, [urlTab, navigate]);
+
+    const goToSection = useCallback((tab: string) => {
+        navigate(settingsTabPath(tab), { replace: true });
+    }, [navigate]);
 
     // Fine-Tuning State
     const [maxRetries, setMaxRetries] = useState(3);
@@ -58,58 +67,7 @@ const SettingsPage: React.FC = () => {
     const [newProjectDescription, setNewProjectDescription] = useState('');
     const [isCreatingProject, setIsCreatingProject] = useState(false);
 
-    const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
-    const [isDeleting, setIsDeleting] = useState(false);
-    const [isArchiveModalOpen, setIsArchiveModalOpen] = useState(false);
-    const [isArchiving, setIsArchiving] = useState(false);
-    const [deleteConfirmation, setDeleteConfirmation] = useState('');
-    const [archiveConfirmation, setArchiveConfirmation] = useState('');
-
     const { hasProjectEditAccess } = useAppStore();
-
-    const handleDeleteProject = async () => {
-        const targetName = currentProject?.name || 'Untitled Project';
-        if (deleteConfirmation !== targetName) {
-            toast.error('Project name does not match. Please verify capitalization.');
-            return;
-        }
-        setIsDeleting(true);
-        try {
-            await projectService.deleteProject(projectId);
-            toast.success(`Project "${targetName}" deleted successfully!`);
-            setIsDeleteModalOpen(false);
-            setDeleteConfirmation('');
-            useAppStore.setState({ currentProject: null });
-            useProjectStore.getState().setCurrentProjectId('');
-            localStorage.removeItem('currentProjectId');
-        } catch (error: any) {
-            toast.error(error.message || 'Failed to delete project');
-        } finally {
-            setIsDeleting(false);
-        }
-    };
-
-    const handleArchiveProject = async () => {
-        const targetName = currentProject?.name || 'Untitled Project';
-        if (archiveConfirmation !== targetName) {
-            toast.error('Project name does not match. Please verify capitalization.');
-            return;
-        }
-        setIsArchiving(true);
-        try {
-            await projectService.updateProject(projectId, { archived: true } as any);
-            toast.success(`Project "${targetName}" archived successfully!`);
-            setIsArchiveModalOpen(false);
-            setArchiveConfirmation('');
-            useAppStore.setState({ currentProject: null });
-            useProjectStore.getState().setCurrentProjectId('');
-            localStorage.removeItem('currentProjectId');
-        } catch (error: any) {
-            toast.error(error.message || 'Failed to archive project');
-        } finally {
-            setIsArchiving(false);
-        }
-    };
 
     const openCreateModal = () => {
         setNewProjectName('');
@@ -163,6 +121,8 @@ const SettingsPage: React.FC = () => {
         { id: 'tuning', label: 'Agent Tuning', icon: <Sliders className="w-5 h-5" /> },
         { id: 'cloud-credentials', label: 'Cloud Credentials', icon: <Cloud className="w-5 h-5" /> },
         { id: 'integrations', label: 'Integrations', icon: <Puzzle className="w-5 h-5" /> },
+        // U1.5/U1.6 — destructive project actions live HERE and nowhere else.
+        { id: 'advanced', label: 'Advanced', icon: <ShieldAlert className="w-5 h-5" /> },
     ];
 
     const renderSection = () => {
@@ -313,6 +273,15 @@ const SettingsPage: React.FC = () => {
             case 'cloud-credentials':
                 return <CloudCredentialsSettings />;
 
+            case 'advanced':
+                return (
+                    <DangerZonePanel
+                        projectId={projectId}
+                        projectName={currentProject?.name}
+                        disabled={!projectId}
+                    />
+                );
+
             case 'integrations':
                 return (
                     <SettingsPanel
@@ -350,7 +319,8 @@ const SettingsPage: React.FC = () => {
         'team': 'Team Access',
         'tuning': 'Agent Tuning parameters',
         'cloud-credentials': 'Cloud Credentials',
-        'integrations': 'Integrations'
+        'integrations': 'Integrations',
+        'advanced': 'Advanced'
     };
 
     const sectionSubtitleMap: Record<string, string> = {
@@ -360,7 +330,8 @@ const SettingsPage: React.FC = () => {
         'team': currentProject ? 'Manage who can access this project.' : 'Create a project first to manage team access.',
         'tuning': 'Tune retry policy rates, LLM preferences, and model settings.',
         'cloud-credentials': currentProject ? 'Manage cloud provider credentials.' : 'Create a project first to manage cloud credentials.',
-        'integrations': currentProject ? 'Connect external services and tools.' : 'Create a project first to manage integrations.'
+        'integrations': currentProject ? 'Connect external services and tools.' : 'Create a project first to manage integrations.',
+        'advanced': 'Rarely-used and irreversible project actions.'
     };
 
     return (
@@ -382,16 +353,16 @@ const SettingsPage: React.FC = () => {
                                 role="tab"
                                 aria-selected={isActive}
                                 aria-controls="settings-tab-panel"
-                                onClick={() => setActiveSection(item.id)}
+                                onClick={() => goToSection(item.id)}
                                 onKeyDown={(e) => {
                                     const indices = settingsNavItems.map(i => i.id);
                                     const currentIndex = indices.indexOf(item.id);
                                     if (e.key === 'ArrowRight') {
                                         e.preventDefault();
-                                        setActiveSection(settingsNavItems[(currentIndex + 1) % indices.length].id);
+                                        goToSection(settingsNavItems[(currentIndex + 1) % indices.length].id);
                                     } else if (e.key === 'ArrowLeft') {
                                         e.preventDefault();
-                                        setActiveSection(settingsNavItems[(currentIndex - 1 + indices.length) % indices.length].id);
+                                        goToSection(settingsNavItems[(currentIndex - 1 + indices.length) % indices.length].id);
                                     }
                                 }}
                                 className={`flex items-center gap-2 px-4 py-2.5 text-sm font-semibold rounded-xl transition-all duration-300 whitespace-nowrap ${
@@ -413,110 +384,6 @@ const SettingsPage: React.FC = () => {
             <div id="settings-tab-panel" role="tabpanel" aria-label={`${sectionTitleMap[activeSection]} settings`} data-testid="settings-tab-panel">
             {renderSection()}
             </div>
-
-            {/* Danger Zone */}
-            {currentProject && (
-                <Card className="border-red-500/50">
-                    <h2 className="text-lg font-semibold text-red-600">Danger Zone</h2>
-                    <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">These actions are destructive and cannot be undone.</p>
-                    <div className="mt-4 flex flex-col sm:flex-row sm:items-center sm:justify-between border-t border-slate-200 dark:border-slate-600 pt-4">
-                        <div>
-                            <h3 className="font-semibold text-slate-900 dark:text-slate-50">Archive this project</h3>
-                            <p className="text-sm text-slate-500 dark:text-slate-400">Mark this project as read-only and hide it from lists.</p>
-                        </div>
-                        <Button variant="secondary" className="mt-2 sm:mt-0" onClick={() => setIsArchiveModalOpen(true)}>Archive Project</Button>
-                    </div>
-                    <div className="mt-4 flex flex-col sm:flex-row sm:items-center sm:justify-between border-t border-slate-200 dark:border-slate-600 pt-4">
-                        <div>
-                            <h3 className="font-semibold text-slate-900 dark:text-slate-50">Delete this project</h3>
-                            <p className="text-sm text-slate-500 dark:text-slate-400">Permanently remove the project and all its data.</p>
-                        </div>
-                        <Button variant="danger" className="mt-2 sm:mt-0" onClick={() => setIsDeleteModalOpen(true)}>Delete Project</Button>
-                    </div>
-                </Card>
-            )}
-
-            {/* Archive Confirmation Modal */}
-            {isArchiveModalOpen && (
-                <div
-                    className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4"
-                    onClick={() => setIsArchiveModalOpen(false)}
-                >
-                    <div
-                        className="bg-white rounded-xl shadow-xl max-w-md w-full p-6"
-                        onClick={(e) => e.stopPropagation()}
-                    >
-                        <div className="flex items-center gap-3">
-                            <div className="flex h-12 w-12 items-center justify-center rounded-full bg-amber-100">
-                                <ShieldAlert className="w-6 h-6 text-amber-600" />
-                            </div>
-                            <h3 className="text-lg font-semibold text-slate-900 dark:text-slate-50">Archive Project</h3>
-                        </div>
-                        <p className="text-sm text-slate-500 dark:text-slate-400 mt-3">
-                            Archiving <strong>{currentProject?.name || 'Untitled Project'}</strong> will mark it as read-only and hide it from project lists. This action can be reversed later.
-                        </p>
-                        <div className="mt-4">
-                            <label htmlFor="archive-confirm" className="block text-sm font-medium text-slate-700 dark:text-slate-200 mb-1">
-                                To confirm, type "{currentProject?.name || 'Untitled Project'}"
-                            </label>
-                            <Input
-                                label=""
-                                id="archive-confirm"
-                                value={archiveConfirmation}
-                                onChange={e => setArchiveConfirmation(e.target.value)}
-                                className="w-full mt-2"
-                            />
-                        </div>
-                        <div className="mt-5 flex gap-3 justify-end">
-                            <Button variant="secondary" onClick={() => setIsArchiveModalOpen(false)}>Cancel</Button>
-                            <Button variant="danger" onClick={handleArchiveProject} disabled={archiveConfirmation !== (currentProject?.name || 'Untitled Project') || isArchiving}>
-                                {isArchiving ? 'Archiving...' : 'Archive Project'}
-                            </Button>
-                        </div>
-                    </div>
-                </div>
-            )}
-
-            {/* Delete Confirmation Modal */}
-            {isDeleteModalOpen && (
-                <div
-                    className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4"
-                    onClick={() => setIsDeleteModalOpen(false)}
-                >
-                    <div
-                        className="bg-white rounded-xl shadow-xl max-w-md w-full p-6"
-                        onClick={(e) => e.stopPropagation()}
-                    >
-                        <div className="flex items-center gap-3">
-                            <div className="flex h-12 w-12 items-center justify-center rounded-full bg-red-100">
-                                <ShieldAlert className="w-6 h-6 text-red-600" />
-                            </div>
-                            <h3 className="text-lg font-semibold text-slate-900 dark:text-slate-50">Delete Project</h3>
-                        </div>
-                        <p className="text-sm text-slate-500 dark:text-slate-400 mt-3">
-                            This action cannot be undone. This will permanently delete the <strong>{currentProject?.name || 'Untitled Project'}</strong> project, including all associated generations and deployments.
-                        </p>
-                        <div className="mt-4">
-                            <label htmlFor="delete-confirm" className="block text-sm font-medium text-slate-700 dark:text-slate-200 mb-1">
-                                To confirm, type "{currentProject?.name || 'Untitled Project'}"
-                            </label>
-                            <Input
-                                label=""
-                                id="delete-confirm"
-                                value={deleteConfirmation}
-                                onChange={e => setDeleteConfirmation(e.target.value)}
-                                className="w-full mt-2"
-                            />
-                        </div>
-                        <div className="mt-5 flex gap-3 justify-end">
-                            <Button variant="secondary" onClick={() => setIsDeleteModalOpen(false)}>Cancel</Button>
-                            <Button variant="danger" onClick={handleDeleteProject} disabled={deleteConfirmation !== (currentProject?.name || 'Untitled Project') || isDeleting}>
-                                {isDeleting ? 'Deleting...' : 'Delete Project'}
-                            </Button>
-                        </div>
-                    </div>
-                </div>
-            )}
 
             {/* Create Project Modal */}
             {isCreateModalOpen && (

@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import React, { useState, useEffect, useCallback } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import Card from '../ui/Card';
 import Button from '../ui/Button';
 import Badge from '../ui/Badge';
@@ -20,6 +20,7 @@ import {
   shouldShowBillingUpsell,
 } from '../components/firstRunState';
 import toast from 'react-hot-toast';
+import { formatRunDateStamp } from '../utils/runLabels';
 
 // Error boundary for dashboard section
 class DashboardErrorBoundary extends React.Component<any, { hasError: boolean, error: any }> {
@@ -61,17 +62,42 @@ class DashboardErrorBoundary extends React.Component<any, { hasError: boolean, e
   }
 }
 
-const SummaryCard: React.FC<{ icon: React.ReactNode, title: string, value: string | number }> = ({ icon, title, value }) => (
-    <Card data-testid="dashboard-stats-card" className="flex items-center p-4 sm:p-5 transition hover:shadow-md">
-        <div className="p-2.5 sm:p-3 rounded-xl bg-orange-50 text-orange-500 flex-shrink-0">
-            {icon}
-        </div>
-        <div className="ml-4 min-w-0 flex-1">
-            <p className="text-xs font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider truncate">{title}</p>
-            <p className="text-lg sm:text-xl font-bold text-slate-900 dark:text-slate-50 mt-0.5 truncate">{value}</p>
-        </div>
-    </Card>
-);
+/**
+ * Stat tile. U1.7: every tile is a real doorway — pass `href` and the whole card
+ * becomes a <Link> to the page that already knows how to show that number.
+ * Tiles without a destination stay inert rather than pretending to filter.
+ */
+const SummaryCard: React.FC<{
+  icon: React.ReactNode,
+  title: string,
+  value: string | number,
+  href?: string,
+}> = ({ icon, title, value, href }) => {
+    const tile = (
+        <Card data-testid="dashboard-stats-card" className="flex items-center p-4 sm:p-5 transition hover:shadow-md">
+            <div className="p-2.5 sm:p-3 rounded-xl bg-orange-50 text-orange-500 flex-shrink-0">
+                {icon}
+            </div>
+            <div className="ml-4 min-w-0 flex-1">
+                <p className="text-xs font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider truncate">{title}</p>
+                <p className="text-lg sm:text-xl font-bold text-slate-900 dark:text-slate-50 mt-0.5 truncate">{value}</p>
+            </div>
+        </Card>
+    );
+
+    if (!href) return tile;
+
+    return (
+        <Link
+            to={href}
+            data-testid="dashboard-stat-link"
+            aria-label={`${title}: ${value} — open details`}
+            className="block rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary"
+        >
+            {tile}
+        </Link>
+    );
+};
 
 const UsageBar: React.FC<{ label: string, current: number, max: number }> = ({ label, current, max }) => (
     <div data-testid={`usage-bar-${label.toLowerCase()}`}>
@@ -86,14 +112,17 @@ const UsageBar: React.FC<{ label: string, current: number, max: number }> = ({ l
 );
 
 export const getStatusVariant = (status: JobStatus | DeploymentStatus): 'success' | 'danger' | 'warning' | 'info' => {
-    switch (status) {
-        case 'Completed':
-        case 'Success':
+    // Generations speak UPPER_SNAKE ('COMPLETED'), deployments Title Case
+    // ('In Progress') — normalise once instead of duplicating the switch.
+    switch (String(status ?? '').toLowerCase()) {
+        case 'completed':
+        case 'success':
             return 'success';
-        case 'Failed':
+        case 'failed':
             return 'danger';
-        case 'In Progress':
-        case 'Running':
+        case 'in progress':
+        case 'running':
+        case 'in_progress':
             return 'warning';
         default:
             return 'info';
@@ -117,7 +146,6 @@ const DashboardPage: React.FC = () => {
   const [isLoadingBilling, setIsLoadingBilling] = useState(true);
   const [errorGenerations, setErrorGenerations] = useState<string | null>(null);
   const [errorDeployments, setErrorDeployments] = useState<string | null>(null);
-  const [errorBilling, setErrorBilling] = useState<string | null>(null);
 
   // U1.1 onboarding signals.
   // `knownProjects === null` means "we have not heard back yet" — every CTA
@@ -127,22 +155,44 @@ const DashboardPage: React.FC = () => {
   const wizardAutoOpened = React.useRef(false);
 
   // Data loading hooks (granular, robust)
-  useEffect(() => {
-    if (noProject) return;
+  const loadGenerations = useCallback(async () => {
+    if (noProject || !projectId) return;
     setIsLoadingGenerations(true);
     setErrorGenerations(null);
-    generationService.listGenerations(projectId)
-      .then(res => {
-        const list = Array.isArray(res?.generations) ? res!.generations : [];
-        setRecentGenerations(list.slice(0, 5).map(g => ({ ...g, provider: g.provider as CloudProvider })) as Generation[]);
-      })
-      .catch(err => {
-        const msg = err instanceof Error ? err.message : 'Failed to load generations';
-        setErrorGenerations(msg);
-        toast.error(msg);
-      })
-      .finally(() => setIsLoadingGenerations(false));
+    try {
+      const res = await generationService.listGenerations(projectId);
+      const list = Array.isArray(res?.generations) ? res!.generations : [];
+      setRecentGenerations(list.slice(0, 5).map(g => ({ ...g, provider: g.provider as CloudProvider })) as Generation[]);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to load generations';
+      setErrorGenerations(msg);
+      toast.error(msg);
+    } finally {
+      setIsLoadingGenerations(false);
+    }
   }, [projectId, noProject]);
+
+  useEffect(() => {
+    void loadGenerations();
+  }, [loadGenerations]);
+
+  // U1.7 — a failed generation can be retried from the dashboard: the endpoint
+  // exists (`generationService.retryGeneration` -> POST /api/generations/:pid/:gid/retry).
+  const [retryingGenerationId, setRetryingGenerationId] = useState<string | null>(null);
+
+  const handleRetryGeneration = async (generation: Generation) => {
+    if (!projectId) return;
+    setRetryingGenerationId(generation.id);
+    try {
+      await generationService.retryGeneration(projectId, generation.id);
+      toast.success('Retry started — refreshing the list.');
+      await loadGenerations();
+    } catch (err: any) {
+      toast.error(err?.message || 'Could not retry this generation.');
+    } finally {
+      setRetryingGenerationId(null);
+    }
+  };
 
   useEffect(() => {
     if (noProject) return;
@@ -158,18 +208,19 @@ const DashboardPage: React.FC = () => {
       .finally(() => setIsLoadingDeployments(false));
   }, [projectId, noProject]);
 
+  // U1.7 — billing is OPTIONAL for a young project: the endpoint 404s until a
+  // subscription exists. That is an absent setup, not a malfunction, so the
+  // failure is swallowed deliberately (no toast, no red chip) and the widget
+  // below degrades to a calm "not set up yet" state.
   useEffect(() => {
     if (noProject) return;
+    let cancelled = false;
     setIsLoadingBilling(true);
-    setErrorBilling(null);
     billingService.getBillingInfo(projectId)
-      .then(billing => setBillingInfo(billing))
-      .catch(err => {
-        const msg = err instanceof Error ? err.message : 'Failed to load billing info';
-        setErrorBilling(msg);
-        toast.error(msg);
-      })
-      .finally(() => setIsLoadingBilling(false));
+      .then(billing => { if (!cancelled) setBillingInfo(billing ?? null); })
+      .catch(() => { if (!cancelled) setBillingInfo(null); })
+      .finally(() => { if (!cancelled) setIsLoadingBilling(false); });
+    return () => { cancelled = true; };
   }, [projectId, noProject]);
 
   // How many projects exist at all? Drives the first-run hero + auto-tour.
@@ -212,7 +263,7 @@ const DashboardPage: React.FC = () => {
     totalGenerations: recentGenerations?.length ?? 0,
     totalDeployments: recentDeployments?.length ?? 0,
     lastRun: lastRunCandidate && !isNaN(lastRunCandidate.getTime())
-      ? lastRunCandidate.toLocaleDateString()
+      ? (formatRunDateStamp(lastRunCandidate) || lastRunCandidate.toISOString().slice(0, 10))
       : 'Never',
     status: 'Active' as ProjectStatus
   };
@@ -235,7 +286,8 @@ const DashboardPage: React.FC = () => {
     const ts = new Date((gen as any).createdAt || (gen as any).created_at);
     return {
       id: gen.id,
-      timestamp: isNaN(ts.getTime()) ? '' : ts.toLocaleDateString(),
+      // Slash-free, locale-independent stamp (same helper the Runs board uses).
+      timestamp: isNaN(ts.getTime()) ? '' : formatRunDateStamp(ts),
       status: gen.status as JobStatus,
       provider: gen.provider as CloudProvider,
       output: OutputType.OPENTOFU,
@@ -249,7 +301,7 @@ const DashboardPage: React.FC = () => {
     provider: dep.provider as CloudProvider,
     status: dep.status as DeploymentStatus,
     createdAt: dep.createdAt,
-    timestamp: new Date(dep.createdAt).toLocaleDateString()
+    timestamp: formatRunDateStamp(dep.createdAt) || dep.createdAt
   });
 
   // Fallback for missing project
@@ -325,12 +377,18 @@ const DashboardPage: React.FC = () => {
           </Card>
         )}
 
-        {/* Summary Cards Grid */}
+        {/* Summary Cards Grid — U1.7: every tile links somewhere real.
+            · Generations -> the Runs board (the unified surface for generation work).
+            · Deployments -> the deployments page.
+            · Last Run    -> the Runs board sorted newest-first (a param that page honours).
+            · Status      -> project information, where the project's state is edited.
+            No invented query params: only `sort=newest` is passed, because
+            PipelineDashboardPage actually reads it. */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 md:gap-6">
-          <SummaryCard icon={<ICONS.GENERATOR size={20} />} title="Total Generations" value={dashboardStats.totalGenerations} />
-          <SummaryCard icon={<ICONS.DEPLOYMENTS size={20} />} title="Deployments" value={dashboardStats.totalDeployments} />
-          <SummaryCard icon={<ICONS.CLOCK size={20} />} title="Last Run" value={dashboardStats.lastRun} />
-          <SummaryCard icon={<ICONS.STATUS size={20} />} title="Status" value={dashboardStats.status} />
+          <SummaryCard icon={<ICONS.GENERATOR size={20} />} title="Total Generations" value={dashboardStats.totalGenerations} href="/pipelines" />
+          <SummaryCard icon={<ICONS.DEPLOYMENTS size={20} />} title="Deployments" value={dashboardStats.totalDeployments} href="/deployments" />
+          <SummaryCard icon={<ICONS.CLOCK size={20} />} title="Last Run" value={dashboardStats.lastRun} href="/pipelines?sort=newest" />
+          <SummaryCard icon={<ICONS.STATUS size={20} />} title="Status" value={dashboardStats.status} href="/settings/project" />
         </div>
 
         {/* Main Content Grid */}
@@ -357,8 +415,10 @@ const DashboardPage: React.FC = () => {
                   <table data-testid="recent-generations-table" className="min-w-full divide-y divide-slate-200 dark:divide-slate-600">
                     <thead className="bg-slate-50 dark:bg-slate-800/50">
                       <tr>
+                        {/* U1.7 — OUTCOME FIRST: the eye lands on succeeded/failed/running
+                            before it reads a prompt, and the timestamp sinks to muted detail. */}
+                        <th scope="col" className="px-6 py-3 text-left text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">Outcome</th>
                         <th scope="col" className="px-6 py-3 text-left text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">Request</th>
-                        <th scope="col" className="px-6 py-3 text-left text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">Status</th>
                         <th scope="col" className="px-6 py-3 text-left text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">Details</th>
                         <th scope="col" className="relative px-6 py-3"><span className="sr-only">Actions</span></th>
                       </tr>
@@ -373,28 +433,49 @@ const DashboardPage: React.FC = () => {
                       ) : (
                         recentGenerations.map(gen => {
                           const displayGen = convertGenerationToDisplay(gen);
+                          const isFailed = String(gen.status).toUpperCase() === 'FAILED';
+                          const isRetrying = retryingGenerationId === gen.id;
                           return (
-                            <tr key={gen.id}>
+                            <tr key={gen.id} data-testid={`recent-generation-row-${gen.id}`}>
                               <td className="px-6 py-4 whitespace-nowrap">
+                                <Badge variant={getStatusVariant(displayGen.status)}>
+                                  <span data-testid={`generation-status-badge-${gen.id}`}>{displayGen.status}</span>
+                                </Badge>
+                              </td>
+                              <td className="px-6 py-4">
                                 <div className="text-sm font-medium text-slate-900 dark:text-slate-50 truncate max-w-xs">{displayGen.prompt}</div>
-                                <div className="text-sm text-slate-500 dark:text-slate-400">{displayGen.timestamp}</div>
+                                <div className="text-xs text-slate-400 dark:text-slate-500 truncate max-w-xs" title={gen.id}>
+                                  {gen.id}
+                                </div>
                               </td>
-                              <td className="px-6 py-4 whitespace-nowrap">
-                                <Badge variant={getStatusVariant(displayGen.status)}>{displayGen.status}</Badge>
-                              </td>
-                              <td className="px-6 py-4 whitespace-nowrap text-sm text-slate-600 dark:text-slate-400">
-                                <div><span className="font-semibold text-slate-500 dark:text-slate-400">Provider:</span> {(displayGen.provider || '').toUpperCase()}</div>
-                                <div><span className="font-semibold text-slate-500 dark:text-slate-400">Output:</span> {displayGen.output}</div>
+                              <td className="px-6 py-4 whitespace-nowrap text-sm text-slate-500 dark:text-slate-400">
+                                <div>{displayGen.timestamp}</div>
+                                <div className="text-xs text-slate-400 dark:text-slate-500">
+                                  {(displayGen.provider || '').toUpperCase()} · {displayGen.output}
+                                </div>
                               </td>
                               <td className="px-6 py-4 whitespace-nowrap text-right text-sm font-medium">
-                                <Button 
-                                  variant="secondary" 
-                                  size="sm"
-                                  data-testid={`view-code-button-${gen.id}`}
-                                  onClick={() => navigate('/generator')}
-                                >
-                                  View Code
-                                </Button>
+                                <div className="flex items-center justify-end gap-2">
+                                  {isFailed && (
+                                    <Button
+                                      variant="secondary"
+                                      size="sm"
+                                      isLoading={isRetrying}
+                                      data-testid={`retry-generation-button-${gen.id}`}
+                                      onClick={() => { void handleRetryGeneration(gen); }}
+                                    >
+                                      {isRetrying ? 'Retrying…' : 'Retry'}
+                                    </Button>
+                                  )}
+                                  <Button 
+                                    variant="secondary" 
+                                    size="sm"
+                                    data-testid={`view-code-button-${gen.id}`}
+                                    onClick={() => navigate('/generator')}
+                                  >
+                                    View Code
+                                  </Button>
+                                </div>
                               </td>
                             </tr>
                           );
@@ -410,7 +491,7 @@ const DashboardPage: React.FC = () => {
           {/* Side Column */}
           <div className="lg:col-span-1 space-y-8">
             {/* Current Usage */}
-            {currentPlan === 'Free' && !isLoadingBilling && !errorBilling && billingInfo && (
+            {currentPlan === 'Free' && !isLoadingBilling && billingInfo && (
               <Card>
                 <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-50 mb-4">Current Usage (Free Plan)</h2>
                 <div className="space-y-4">
@@ -425,10 +506,15 @@ const DashboardPage: React.FC = () => {
                 <div className="animate-pulse h-4 bg-slate-100 dark:bg-slate-600 rounded w-1/2 mx-auto" />
               </Card>
             )}
-            {errorBilling && (
-              <Card className="p-4 text-center text-red-600">
-                <p>{errorBilling}</p>
-                <Button variant="secondary" size="sm" onClick={() => window.location.reload()}>Retry</Button>
+            {!isLoadingBilling && !billingInfo && (
+              <Card data-testid="billing-empty-state" className="p-4">
+                <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-50">Billing</h2>
+                <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+                  Billing not set up for this project yet.
+                </p>
+                <Button variant="secondary" size="sm" className="mt-3" onClick={() => navigate('/billing')}>
+                  Open billing
+                </Button>
               </Card>
             )}
  

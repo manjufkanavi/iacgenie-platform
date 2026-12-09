@@ -50,7 +50,7 @@ export const COMMAND_ACTIONS: EntityItem[] = [
   { id: 'action:architect', title: 'Open Architect', subtitle: 'Compare priced designs', keywords: ['design'], href: '/architect' },
   { id: 'action:runs', title: 'Go to Runs', subtitle: 'Every pipeline execution', keywords: ['workflows', 'history'], href: '/pipelines' },
   { id: 'action:settings', title: 'Go to Settings', subtitle: 'Project, models, Git', keywords: ['configure'], href: '/settings' },
-  { id: 'action:model-config', title: 'Connect an AI model', subtitle: 'Providers and endpoints', keywords: ['llm', 'provider'], href: '/settings#model-config' },
+  { id: 'action:model-config', title: 'Connect an AI model', subtitle: 'Providers and endpoints', keywords: ['llm', 'provider'], href: '/settings/model-config' },
   { id: 'action:docs', title: 'Read the docs', subtitle: 'Guides and glossary', keywords: ['help'], href: '/docs' },
 ];
 

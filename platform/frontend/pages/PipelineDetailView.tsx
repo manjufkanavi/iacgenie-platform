@@ -225,7 +225,10 @@ const PipelineDetailView: React.FC = () => {
   const eventsReceived = usePipelineStore((s) => s.eventsReceived);
   const reconnects = usePipelineStore((s) => s.reconnects);
 
-  const [pipelineId] = useState(id || 'abc123-def456');
+  // U1.9 / U0.3 — no synthetic session id. A detail view opened without an id
+  // says "No run selected"; it never mints a placeholder id and pretends to
+  // stream a session that does not exist.
+  const [pipelineId] = useState(id ?? '');
   const [interruptModalOpen, setInterruptModalOpen] = useState(false);
   const [loadingApproval, setLoadingApproval] = useState(false);
   
@@ -495,7 +498,7 @@ const PipelineDetailView: React.FC = () => {
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 select-none">
         <PageHeader
           title={`Run ${activePipeline ? ` — ${activePipeline.name}` : ''}`}
-          subtitle={`Session ID: ${pipelineId}`}
+          subtitle={pipelineId ? `Session ID: ${pipelineId}` : 'No run selected'}
         />
         <SessionStreamIndicator
           state={connectionState}

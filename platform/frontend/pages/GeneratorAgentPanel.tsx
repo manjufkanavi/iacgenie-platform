@@ -32,7 +32,8 @@ interface CodeFile {
 const GeneratorAgentPanel: React.FC = () => {
   const navigate = useNavigate();
   const { id } = useParams<{ id: string }>();
-  const pipelineId = id || 'abc123-def456';
+  // Unrouted legacy panel, kept honest for consistency: no placeholder session id.
+  const pipelineId = id ?? '';
 
   const [activeFile, setActiveFile] = useState('main.tf');
   const [generationProgress, setGenerationProgress] = useState(65);

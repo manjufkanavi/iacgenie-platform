@@ -1,6 +1,25 @@
 import { getAuthHeaders, retryWithFreshToken } from "./authHeaders";
 import { Project } from './db/adapters/IDatabaseAdapter';
 
+/**
+ * What `deleteProject` ACTUALLY does on the server — EVOLUTION-PLAN §5 U1.5.
+ *
+ * Evidence (read, not assumed):
+ *   • `platform/backend/routers/projects.py::delete_project` delegates to
+ *     `db.delete_project(...)`.
+ *   • `platform/backend/db/adapters/postgres_adapter.py::delete_project` issues a
+ *     SQLAlchemy `delete()` against the projects table — a HARD delete. There is
+ *     no `deleted_at` column, no trash bin and no restore endpoint anywhere in
+ *     the API surface.
+ *
+ * The danger-zone copy branches on this flag so the UI can never promise a
+ * recovery path that does not exist. Flip it to 'soft' only together with a
+ * backend that really retains the row.
+ */
+export type ProjectDeletionMode = 'hard' | 'soft';
+
+export const PROJECT_DELETION_MODE: ProjectDeletionMode = 'hard';
+
 export const projectService = {
   async listProjects(): Promise<Project[]> {
     const headers = getAuthHeaders();

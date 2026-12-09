@@ -87,7 +87,7 @@ export const STATIC_PAGES: EntityItem[] = [
   { id: 'page:deployments', title: 'Deployments', subtitle: 'Applied infrastructure', keywords: ['apply'], href: '/deployments' },
   { id: 'page:analytics', title: 'Usage Analytics', subtitle: 'Cost and usage', keywords: ['spend'], href: '/usage-analytics' },
   { id: 'page:settings', title: 'Project Settings', subtitle: 'Project, models, Git', keywords: ['configure'], href: '/settings' },
-  { id: 'page:model-config', title: 'AI Models', subtitle: 'Connect a provider', keywords: ['llm', 'provider'], href: '/settings#model-config' },
+  { id: 'page:model-config', title: 'AI Models', subtitle: 'Connect a provider', keywords: ['llm', 'provider'], href: '/settings/model-config' },
   { id: 'page:developer', title: 'Developer Settings', subtitle: 'Keys and webhooks', keywords: ['api'], href: '/developer' },
   { id: 'page:billing', title: 'Billing', subtitle: 'Plans and invoices', keywords: ['pro'], href: '/billing' },
   { id: 'page:audit', title: 'Audit Log', subtitle: 'Who did what', keywords: ['compliance'], href: '/audit-log' },
@@ -147,7 +147,8 @@ export function buildEntityGroups(input: EntityIndexInput): EntityGroup[] {
         title: trim(project.name, 'Untitled project'),
         subtitle: trim(project.description, 'Project'),
         keywords: ['project', project.id],
-        href: `/settings#${encodeURIComponent(project.id)}`,
+        // Project entities land on the Project Info tab (U1.6 deep links).
+        href: '/settings/project',
       })),
     },
     {

@@ -12,6 +12,22 @@ interface DeleteConfirmModalProps {
   confirmWord?: string;
   /** Label for the confirm button. Default: "Delete" */
   confirmLabel?: string;
+  /**
+   * Compare the typed phrase CHARACTER-FOR-CHARACTER: no trimming, no case
+   * folding. Needed wherever the thing being typed is a real identifier such as
+   * a project name (U1.5 danger zone). Default: false (loose match preserved).
+   */
+  caseSensitive?: boolean;
+  /** Optional extra guidance rendered beneath the confirm-word label. */
+  helpText?: React.ReactNode;
+  /** Text shown on the confirm button while `loading`. Default: "Deleting..." */
+  loadingLabel?: string;
+  /**
+   * Reports every keystroke (and the reset on close) so the OWNER of the modal
+   * can re-validate the typed phrase itself instead of trusting the button's
+   * disabled state alone. U1.5 danger zone relies on this.
+   */
+  onTextChange?: (value: string) => void;
   /** Callback when confirm is clicked. */
   onConfirm: () => void;
   /** Show an "invalidate sessions" checkbox. Default: false */
@@ -36,6 +52,10 @@ const DeleteConfirmModal: React.FC<DeleteConfirmModalProps> = ({
   description,
   confirmWord: confirmWordProp,
   confirmLabel: confirmLabelProp,
+  caseSensitive = false,
+  helpText,
+  loadingLabel = 'Deleting...',
+  onTextChange,
 
   // Legacy props (backward compat)
   provider,
@@ -67,8 +87,12 @@ const DeleteConfirmModal: React.FC<DeleteConfirmModalProps> = ({
   // Resolve confirm button label: explicit prop → default
   const confirmLabel = confirmLabelProp ?? 'Delete';
 
-  const isConfirmed = confirmText.trim().toUpperCase() === confirmWord.toUpperCase();
-  const isPartialMatch = confirmText.trim().length > 0 && !isConfirmed;
+  // Loose match (default) tolerates case + surrounding whitespace; the exact
+  // match is reserved for identifiers where "my-project" ≠ "My-Project".
+  const isConfirmed = caseSensitive
+    ? confirmText === confirmWord
+    : confirmText.trim().toUpperCase() === confirmWord.toUpperCase();
+  const isPartialMatch = confirmText.length > 0 && !isConfirmed;
 
   useEffect(() => {
     if (open && inputRef.current) {
@@ -77,6 +101,7 @@ const DeleteConfirmModal: React.FC<DeleteConfirmModalProps> = ({
     if (!open) {
       setConfirmText('');
       setInvalidateSessions(false);
+      onTextChange?.('');
     }
   }, [open]);
 
@@ -157,14 +182,21 @@ const DeleteConfirmModal: React.FC<DeleteConfirmModalProps> = ({
 
       <div className="mb-4">
         <label htmlFor="delete-confirm-input" className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-          Type <span className="font-bold">{confirmWord}</span> to confirm:
+          Type <span className="font-bold">{confirmWord}</span> to confirm:{' '}
+          {caseSensitive && <span className="text-xs font-normal text-slate-500">(exact, case-sensitive)</span>}
         </label>
+        {helpText && (
+          <p className="mb-2 text-xs text-slate-500 dark:text-slate-400">{helpText}</p>
+        )}
         <input
           ref={inputRef}
           id="delete-confirm-input"
           type="text"
           value={confirmText}
-          onChange={(e) => setConfirmText(e.target.value)}
+          onChange={(e) => {
+            setConfirmText(e.target.value);
+            onTextChange?.(e.target.value);
+          }}
           className={`w-full bg-white border rounded-lg py-2 px-3 text-slate-900 placeholder-slate-400 dark:placeholder-slate-500 dark:bg-slate-700 dark:text-slate-50 focus:outline-none focus:ring-2 sm:text-sm transition ${
             isPartialMatch
               ? 'border-red-300 focus:border-red-500 focus:ring-red-500 dark:border-red-700 dark:focus:border-red-400 dark:focus:ring-red-400'
@@ -198,7 +230,7 @@ const DeleteConfirmModal: React.FC<DeleteConfirmModalProps> = ({
                 <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
                 <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
               </svg>
-              Deleting...
+              {loadingLabel}
             </span>
           ) : (
             confirmLabel

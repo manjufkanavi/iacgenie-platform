@@ -449,3 +449,11 @@ export const DEFAULT_CONFIGS: Record<string, Partial<AdvancedConfig>> = {
   together:     { max_tokens: 4096,  temperature: 0.1, timeout: 120, retry_attempts: 3, retry_delay: 1.0 },
   custom:       { max_tokens: 8192,  temperature: 0.1, timeout: 120, retry_attempts: 3, retry_delay: 1.0 },
 };
+
+/**
+ * Single source of truth for the "add a model configuration" call to action —
+ * EVOLUTION-PLAN §5 U1.6. The panel used to ship TWO spellings
+ * ("+ Add Model Config" in the header, "+ Add Model Configuration" in the empty
+ * state); both now read from here so the vocabulary cannot drift again.
+ */
+export const ADD_MODEL_CONFIGURATION_LABEL = '+ Add model configuration';

@@ -67,7 +67,7 @@ const ModelHealthPill: React.FC<ModelHealthPillProps> = ({ model, baseUrl }) => 
         onMouseLeave={() => setShowTooltip(false)}
         onFocus={() => setShowTooltip(true)}
         onBlur={() => setShowTooltip(false)}
-        onClick={() => navigate('/settings#model-config')}
+        onClick={() => navigate('/settings/model-config')}
         className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300 transition"
       >
         <span

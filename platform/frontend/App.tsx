@@ -90,7 +90,10 @@ const LocationSyncer: React.FC = () => {
     // For parameterized routes like /pipelines/:id, we need basic matching
     let view = pathToView[location.pathname];
     if (!view) {
-      if (location.pathname.startsWith('/pipelines/')) {
+      // U1.6 — /settings/<tab> deep links resolve to the settings view.
+      if (location.pathname.startsWith('/settings/')) {
+        view = 'settings';
+      } else if (location.pathname.startsWith('/pipelines/')) {
         if (location.pathname.endsWith('/generate')) {
           view = 'generator-agent';
         } else if (location.pathname.endsWith('/static-analysis')) {
@@ -418,6 +421,8 @@ const App: React.FC = () => {
         <Route path="/generator" element={<ProtectedRoute>{renderDashboardLayout()}</ProtectedRoute>} />
         <Route path="/deployments" element={<ProtectedRoute>{renderDashboardLayout()}</ProtectedRoute>} />
         <Route path="/settings" element={<ProtectedRoute>{renderDashboardLayout()}</ProtectedRoute>} />
+        {/* U1.6 — settings tabs are addressable: /settings/models-style deep links. */}
+        <Route path="/settings/:tab" element={<ProtectedRoute>{renderDashboardLayout()}</ProtectedRoute>} />
         <Route path="/developer" element={<ProtectedRoute>{renderDashboardLayout()}</ProtectedRoute>} />
         <Route path="/billing" element={<ProtectedRoute>{renderDashboardLayout()}</ProtectedRoute>} />
         <Route path="/audit-log" element={<ProtectedRoute>{renderDashboardLayout()}</ProtectedRoute>} />

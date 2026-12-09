@@ -1,11 +1,20 @@
-import React, { useState, useEffect } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import Card from '../ui/Card';
 import Button from '../ui/Button';
 import Select from '../ui/Select';
+import { Skeleton } from '../ui/Skeleton';
 import { ReviewStatusBadge } from '../ui/ReviewStatusBadge';
 import toast from 'react-hot-toast';
 import { View } from '../types';
 import { workflowService as workflowService } from '../workflowService';
+import {
+  REVIEW_SLA_THRESHOLD_HOURS,
+  formatWaitingAge,
+  isAwaitingHumanReview,
+  isPastReviewSla,
+} from '../utils/reviewQueue';
+import { runDetailPath } from '../utils/runLabels';
 
 interface ReviewItem {
   id: string;
@@ -14,6 +23,8 @@ interface ReviewItem {
   priority: 'high' | 'medium' | 'low';
   status: 'pending-review' | 'needs-revision' | 'assigned' | 'approved';
   assignedTo: string | null;
+  /** Raw workflow status the row was pulled from (kept for the jump-through copy). */
+  rawStatus: string;
   createdAt: string;
   testResults?: Array<{ name: string; status: 'passed' | 'failed'; message: string }>;
 }
@@ -21,7 +32,6 @@ interface ReviewItem {
 const HumanReviewQueuePage: React.FC<{ onNavigate?: (view: View) => void }> = ({}) => {
   const [reviews, setReviews] = useState<ReviewItem[]>([]);
   const [filteredReviews, setFilteredReviews] = useState<ReviewItem[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
   
   // Filters
   const [priorityFilter, setPriorityFilter] = useState<string>('all');
@@ -35,37 +45,59 @@ const HumanReviewQueuePage: React.FC<{ onNavigate?: (view: View) => void }> = ({
   const [selectedReviewId, setSelectedReviewId] = useState<string | null>(null);
   const [detailPanelOpen, setDetailPanelOpen] = useState(false);
 
-  // Load pending reviews from pipeline API
-  useEffect(() => {
-    const loadReviews = async () => {
-      setIsLoading(true);
-      try {
-        const res = await workflowService.getPipelines({
-          status: 'running',
-          limit: 100,
-        });
-        const items: ReviewItem[] = (res.data?.sessions || []).map((p: any) => ({
-          id: p.id,
-          generationId: p.id,
-          prompt: p.prompt || 'No description',
-          priority: 'medium',
-          status: (p.status === 'human_review' || p.status === 'HUMAN_REVIEW') ? 'pending-review' :
-                  (p.status === 'assigned') ? 'assigned' : 'pending-review',
-          assignedTo: null,
-          createdAt: p.created_at || new Date().toISOString(),
+  // U1.9 — three DISTINCT outcomes. Before this, a rejected fetch fell into the
+  // same branch as "nothing to review", so a broken query masqueraded as an idle
+  // queue. `loadState` keeps "we asked and it failed" visibly separate.
+  const [loadState, setLoadState] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [loadError, setLoadError] = useState<string>('');
+  const [reloadNonce, setReloadNonce] = useState(0);
+
+  const loadReviews = useCallback(async () => {
+    setLoadState('loading');
+    setLoadError('');
+    try {
+      // QUERY FIX (audit): `/api/workflow` validates `status` against the backend
+      // SessionState enum (CREATED, CODING, …, HUMAN_REVIEW) and answers HTTP 400
+      // for anything else — the previous `status: 'running'` guaranteed a 400 that
+      // was then swallowed into an empty list. The endpoint also has no notion of
+      // "review" status, so we fetch a page of sessions and narrow client-side.
+      const res = await workflowService.getPipelines({ limit: 100 });
+      const sessions: any[] = Array.isArray((res as any)?.data?.sessions)
+        ? (res as any).data.sessions
+        : [];
+      const items: ReviewItem[] = sessions
+        .filter((p: any) => isAwaitingHumanReview(p?.status))
+        .map((p: any) => ({
+          id: String(p.id),
+          generationId: String(p.id),
+          prompt: p.prompt || p.build_id || 'No description',
+          priority: 'medium' as const,
+          status: String(p.status).toUpperCase() === 'ASSIGNED' ? 'assigned' : 'pending-review',
+          // Payload has no assignee concept today — show "Unassigned" rather than
+          // inventing an avatar or a name.
+          assignedTo: (p.assigned_to ?? p.assignee ?? p.assignedTo) || null,
+          rawStatus: String(p.status ?? ''),
+          createdAt: p.created_at || p.createdAt || new Date().toISOString(),
           testResults: [],
         }));
-        setReviews(items);
-      } catch (err) {
-        console.error('Failed to load review queue:', err);
-        toast.error('Failed to load review queue');
-        setReviews([]);
-      } finally {
-        setIsLoading(false);
-      }
-    };
-    loadReviews();
+      setReviews(items);
+      setFilteredReviews(items);
+      setLoadState('ready');
+    } catch (err: any) {
+      // Surface WHAT went wrong ("400 — Bad Request") rather than hiding it:
+      // an unreadable queue and a quiet queue are different facts.
+      const statusCode = err?.statusCode ?? err?.error?.statusCode ?? null;
+      const detail = err?.message || 'unknown error';
+      setLoadError(statusCode ? `${statusCode} — ${detail}` : detail);
+      setReviews([]);
+      setFilteredReviews([]);
+      setLoadState('error');
+    }
   }, []);
+
+  useEffect(() => {
+    void loadReviews();
+  }, [loadReviews, reloadNonce]);
 
   // Apply filters
   useEffect(() => {
@@ -215,21 +247,62 @@ const HumanReviewQueuePage: React.FC<{ onNavigate?: (view: View) => void }> = ({
           </div>
         )}
 
-        {/* Review Items List */}
+        {/* Review Items List — LOADING / ERROR / EMPTY / ROWS are four different pictures */}
         <div className="divide-y divide-slate-200 dark:divide-slate-600">
-          {isLoading ? (
-            <div className="text-center p-16 text-slate-500 dark:text-slate-400">Loading reviews...</div>
+          {loadState === 'loading' ? (
+            <div className="p-6 space-y-4" data-testid="review-loading-state" role="status" aria-live="polite">
+              <span className="sr-only">Loading the review queue</span>
+              {[0, 1, 2].map((row) => (
+                <div key={row} className="flex items-center gap-3">
+                  <Skeleton className="h-6 w-28 rounded-full" />
+                  <Skeleton className="h-4 flex-1" />
+                  <Skeleton className="h-4 w-24" />
+                </div>
+              ))}
+            </div>
+          ) : loadState === 'error' ? (
+            <div className="p-8 text-center space-y-3" data-testid="review-error-state" role="alert">
+              <p className="text-sm font-semibold text-red-600 dark:text-red-400">
+                Couldn&apos;t load the review queue ({loadError}).
+              </p>
+              <p className="text-sm text-slate-500 dark:text-slate-400">
+                The queue is unknown right now — this is not an empty queue.
+              </p>
+              <Button
+                variant="secondary"
+                size="sm"
+                data-testid="review-retry-button"
+                onClick={() => setReloadNonce((nonce) => nonce + 1)}
+              >
+                Retry
+              </Button>
+            </div>
           ) : filteredReviews.length === 0 ? (
-            <div className="text-center p-16 text-slate-500 dark:text-slate-400">
-              No reviews found matching your filters.
+            <div className="p-12 text-center space-y-3" data-testid="review-empty-state">
+              <p className="text-base font-semibold text-slate-700 dark:text-slate-300">
+                No reviews waiting — nice and calm
+              </p>
+              <p className="text-sm text-slate-500 dark:text-slate-400">
+                Nothing is blocked on a human right now. New requests appear here the moment an agent needs a decision.
+              </p>
+              <Link
+                to="/pipelines"
+                data-testid="review-empty-runs-link"
+                className="inline-block text-sm font-semibold text-brand-primary hover:underline"
+              >
+                Browse runs
+              </Link>
             </div>
           ) : (
             filteredReviews.map((review) => {
               const isSelected = selectedReviewIds.has(review.id);
-              
+              const waitingAge = formatWaitingAge(review.createdAt);
+              const pastSla = isPastReviewSla(review.createdAt);
+
               return (
                 <div 
                   key={review.id} 
+                  data-testid={`review-row-${review.id}`}
                   className={`p-4 flex items-center justify-between hover:bg-slate-50 dark:bg-slate-700/50 transition-colors ${isSelected ? 'bg-brand-primary/5' : ''}`}
                 >
                   <div className="flex items-center gap-4 flex-1">
@@ -237,6 +310,7 @@ const HumanReviewQueuePage: React.FC<{ onNavigate?: (view: View) => void }> = ({
                       type="checkbox" 
                       checked={isSelected}
                       onChange={() => toggleSelectReview(review.id)}
+                      aria-label={`Select review for run ${review.generationId}`}
                       className="rounded border-slate-300 dark:border-slate-500 text-brand-primary focus:ring-brand-primary"
                     />
                     
@@ -244,16 +318,36 @@ const HumanReviewQueuePage: React.FC<{ onNavigate?: (view: View) => void }> = ({
                       <ReviewStatusBadge status={review.status} priority={review.priority} />
                       
                       <div className="flex-1">
-                        <div className="text-sm font-mono text-slate-900 dark:text-slate-50">{review.generationId}</div>
-                        <div className="text-sm text-slate-600 dark:text-slate-300 truncate max-w-md">{review.prompt}</div>
+                        <div className="text-sm font-medium text-slate-900 dark:text-slate-50 truncate max-w-md">
+                          {review.prompt}
+                        </div>
+                        <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+                          {waitingAge && <span data-testid={`review-age-${review.id}`}>waiting {waitingAge}</span>}
+                          {pastSla && (
+                            <span
+                              data-testid={`review-sla-chip-${review.id}`}
+                              className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200 font-semibold"
+                            >
+                              past {REVIEW_SLA_THRESHOLD_HOURS}h SLA
+                            </span>
+                          )}
+                          <Link
+                            to={runDetailPath(review.id)}
+                            data-testid={`review-jump-link-${review.id}`}
+                            className="font-mono text-slate-400 hover:text-brand-primary hover:underline"
+                            title="Open the run this review belongs to"
+                          >
+                            {review.generationId}
+                          </Link>
+                        </div>
                       </div>
                     </div>
 
-                    {review.assignedTo && (
-                      <div className="text-sm text-slate-500 dark:text-slate-400">
-                        Assigned to: {review.assignedTo}
-                      </div>
-                    )}
+                    {/* Assignee: real field when the payload carries one, muted
+                        "Unassigned" otherwise — never a fabricated avatar. */}
+                    <div className="text-sm text-slate-500 dark:text-slate-400" data-testid={`review-assignee-${review.id}`}>
+                      {review.assignedTo ? `Assigned to: ${review.assignedTo}` : 'Unassigned'}
+                    </div>
                   </div>
 
                   <div className="flex items-center gap-2">
@@ -272,7 +366,7 @@ const HumanReviewQueuePage: React.FC<{ onNavigate?: (view: View) => void }> = ({
         </div>
 
         {/* Summary Footer */}
-        {!isLoading && filteredReviews.length > 0 && (
+        {loadState === 'ready' && filteredReviews.length > 0 && (
           <div className="px-6 py-4 border-t border-slate-200 dark:border-slate-600 text-sm text-slate-600 dark:text-slate-300">
             Showing {filteredReviews.length} of {reviews.length} reviews
           </div>
