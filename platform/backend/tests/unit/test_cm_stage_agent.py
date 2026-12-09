@@ -733,3 +733,59 @@ async def test_make_session_bridge_is_callable_with_runner_events() -> None:
     assert "stage_started" in types and "log_entry" in types and "session_complete" in types
     assert "unknown" not in "".join(types)
     assert all(frame.session_id == SESSION for frame in broadcaster.events)
+
+
+# ---------------------------------------------------------------------------
+# F1.5 - the binding row gained four repository columns (migration 024)
+# ---------------------------------------------------------------------------
+
+
+def test_binding_columns_track_the_router_projection() -> None:
+    """Both readers of ``cm_bindings`` must agree on the projection, exactly."""
+    from routers import cm as cm_router
+
+    assert cm_stages.BINDING_COLUMNS == cm_router._BINDING_COLUMNS  # noqa: SLF001
+
+
+def test_binding_view_maps_a_positional_row_of_the_new_width() -> None:
+    row = tuple(
+        {
+            "id": "bind-1",
+            "project_id": "proj-1",
+            "name": cm_stages.PIPELINE_BINDING_NAME,
+            "cm_type": "ansible",
+            "inventory": '{"hosts": []}',
+            "config": "{}",
+            "secret_ref": "kv/iacgenie/prod",
+            "enabled": True,
+            "repo_url": "https://gitea.internal/ops/web-stack.git",
+            "repo_branch": "main",
+            "repo_subdir": "ansible",
+            "inventory_mode": "manual",
+            "created_by": "uid-owner",
+            "created_at": NOW,
+            "updated_at": NOW,
+        }.get(column)
+        for column in cm_stages.BINDING_COLUMNS
+    )
+
+    view = cm_stages.binding_view(row)
+
+    assert view["repo_url"] == "https://gitea.internal/ops/web-stack.git"
+    assert view["repo_branch"] == "main"
+    assert view["repo_subdir"] == "ansible"
+    assert view["inventory_mode"] == "manual"
+    # Secret VALUES are never represented anywhere - only the KV path.
+    assert view["secret_ref"] == "kv/iacgenie/prod"
+
+
+def test_binding_view_degrades_a_pre_024_row_to_documented_defaults() -> None:
+    """A shorter row (older database / older double) reports absence, not a crash."""
+    short = ("bind-1", "proj-1", "pipeline", "ansible", "{}", "{}", None, True)
+
+    view = cm_stages.binding_view(short)
+
+    assert view["repo_url"] is None
+    assert view["repo_branch"] is None
+    assert view["repo_subdir"] is None
+    assert view["inventory_mode"] == cm_runner.DEFAULT_INVENTORY_MODE

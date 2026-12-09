@@ -2,9 +2,21 @@ import { API_BASE } from '../apiBase';
 import { useEffect, useRef, useCallback, useState } from 'react';
 import { usePipelineStore } from './store/usePipelineStore';
 import { workflowService } from '../services/workflowService';
-import type { PipelinePhase, ValidationStepLog, LogLevel } from './types';
+import type { PipelinePhase, ValidationStepLog, LogLevel, PhaseStatus } from './types';
 
 export type PipelineState = 'IDLE' | 'PENDING' | 'PLANNING' | 'GENERATING' | 'VALIDATING' | 'APPLYING' | 'COMPLETED' | 'FAILED' | 'HUMAN_REVIEW' | 'CLARIFY';
+
+/**
+ * F1.5 — the configuration-management stages a pipeline may pass through. The
+ * backend stamps `data.stage` on every frame it publishes from those stages
+ * (`services/cm_stages.SessionEventBridge`), so this is the ONLY place that
+ * knows which stage labels are meaningful here.
+ */
+const CM_STAGES = ['configure', 'verify'] as const;
+type CmStage = (typeof CM_STAGES)[number];
+
+const isCmStage = (value: unknown): value is CmStage =>
+  typeof value === 'string' && (CM_STAGES as readonly string[]).includes(value);
 
 
 interface WebSocketEvent {
@@ -362,11 +374,39 @@ export function usePipelineWebSocket(
 
     // Legacy event types for backward compatibility
     if (type === 'log_entry') {
+      const stage = isCmStage(data.stage) ? data.stage : undefined;
       addLogEntry({
-        phase: (data.phase as PipelinePhase) || 'generate',
+        // A CM line belongs to the CM phase it names, so the rail and the
+        // CurrentPhasePanel agree about where the output came from.
+        phase: (stage as PipelinePhase) || (data.phase as PipelinePhase) || 'generate',
         message: (data.message as string) || '',
         level: (data.level as LogLevel) || 'info',
+        ...(stage ? { stage } : {}),
       });
+      return;
+    }
+
+    // F1.5 — configuration-management stage lifecycle. Unknown stages fall
+    // through to the ignore-at-the-end posture: a frame we do not understand is
+    // never an exception, and never a fabricated phase.
+    if (type === 'stage_started' || type === 'stage_finished') {
+      const stage = isCmStage(data.stage) ? data.stage : undefined;
+      if (!stage) return;
+      const finished = type === 'stage_finished';
+      const ok = data.ok !== false;
+      addLogEntry({
+        phase: stage,
+        stage,
+        message: finished
+          ? `${stage} stage ${ok ? 'finished' : 'failed'}`
+          : `${stage} stage started`,
+        level: finished && !ok ? 'error' : 'info',
+      });
+      // Lights the matching PipelineRail group: started => running, finished =>
+      // success/failed. transitionPhase also advances the session's phase, which
+      // is what mounts <CmStagePanel /> in the detail view.
+      const stageStatus: PhaseStatus = finished ? (ok ? 'success' : 'failed') : 'running';
+      transitionPhase(stage, stageStatus);
       return;
     }
 

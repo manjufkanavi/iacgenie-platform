@@ -58,6 +58,11 @@ BINDING_COLUMNS = (
     "config",
     "secret_ref",
     "enabled",
+    # F1.5 (migration 024) - kept in lockstep with routers.cm._BINDING_COLUMNS.
+    "repo_url",
+    "repo_branch",
+    "repo_subdir",
+    "inventory_mode",
     "created_by",
     "created_at",
     "updated_at",
@@ -163,12 +168,39 @@ class FakeCmAdapter:
                 "config": params["config"],
                 "secret_ref": params["secret_ref"],
                 "enabled": params["enabled"],
+                "repo_url": params.get("repo_url"),
+                "repo_branch": params.get("repo_branch"),
+                "repo_subdir": params.get("repo_subdir"),
+                "inventory_mode": params.get("inventory_mode"),
                 "created_by": params["created_by"],
                 "created_at": self._tick(),
                 "updated_at": self._tick(),
             }
             self.bindings[row["id"]] = row
             return [self._binding_tuple(row)]
+
+        if statement.startswith("UPDATE cm_bindings SET"):
+            binding = self.bindings.get(params["binding_id"])
+            if binding is None or binding["project_id"] != params["project_id"]:
+                return []
+            for column in (
+                "name",
+                "inventory",
+                "config",
+                "secret_ref",
+                "enabled",
+                "repo_url",
+                "repo_branch",
+                "repo_subdir",
+                "inventory_mode",
+            ):
+                if column in params:
+                    binding[column] = params[column]
+                elif column in statement:
+                    # Supplied as NULL (cleared) - the assignment is present.
+                    binding[column] = None
+            binding["updated_at"] = self._tick()
+            return []
 
         if statement.startswith("SELECT id FROM cm_bindings"):
             return [
@@ -180,7 +212,8 @@ class FakeCmAdapter:
 
         if statement.startswith(
             "SELECT id, project_id, name, cm_type, inventory, config, secret_ref, "
-            "enabled, created_by, created_at, updated_at FROM cm_bindings "
+            "enabled, repo_url, repo_branch, repo_subdir, inventory_mode, "
+            "created_by, created_at, updated_at FROM cm_bindings "
             "WHERE project_id = %(project_id)s AND id ="
         ):
             binding = self.bindings.get(params["binding_id"])
@@ -204,7 +237,8 @@ class FakeCmAdapter:
 
         if statement.startswith(
             "SELECT id, project_id, name, cm_type, inventory, config, secret_ref, "
-            "enabled, created_by, created_at, updated_at FROM cm_bindings"
+            "enabled, repo_url, repo_branch, repo_subdir, inventory_mode, "
+            "created_by, created_at, updated_at FROM cm_bindings"
         ):
             rows = [
                 binding
@@ -352,6 +386,10 @@ class FakeCmAdapter:
             "config": overrides.pop("config", {}),
             "secret_ref": overrides.pop("secret_ref", None),
             "enabled": overrides.pop("enabled", True),
+            "repo_url": overrides.pop("repo_url", None),
+            "repo_branch": overrides.pop("repo_branch", None),
+            "repo_subdir": overrides.pop("repo_subdir", None),
+            "inventory_mode": overrides.pop("inventory_mode", "tofu_outputs"),
             "created_by": "uid-owner",
             "created_at": self._tick(),
             "updated_at": self._tick(),
@@ -1258,3 +1296,361 @@ def test_migration_017_defines_both_tables_idempotently():
     assert "pg_constraint" in text  # CHECK constraints have no IF NOT EXISTS form
     assert "uq_cm_bindings_project_name" in text
     assert 'down_revision = "016"' in text
+
+
+# ---------------------------------------------------------------------------
+# F1.5 - PUT /api/cm/{project_id}/bindings/{binding_id}
+# ---------------------------------------------------------------------------
+
+
+def test_put_updates_repository_coordinates_and_inventory_mode(
+    client: TestClient, adapter: FakeCmAdapter
+):
+    adapter.seed_binding(id="bind-1")
+
+    response = client.put(
+        f"/api/cm/{PROJECT}/bindings/bind-1",
+        json={
+            "repo_url": "https://gitea.internal/ops/web-stack.git",
+            "repo_branch": "release",
+            "repo_subdir": "ansible",
+            "inventory_mode": "manual",
+            "secret_ref": "kv/iacgenie/prod",
+        },
+    )
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["updated"] is True
+    binding = body["binding"]
+    assert binding["repo_url"] == "https://gitea.internal/ops/web-stack.git"
+    assert binding["repo_branch"] == "release"
+    assert binding["repo_subdir"] == "ansible"
+    assert binding["inventory_mode"] == "manual"
+    # Paths only, never values (house rule) - and the stored row agrees.
+    assert binding["secret_ref"] == "kv/iacgenie/prod"
+    assert adapter.bindings["bind-1"]["inventory_mode"] == "manual"
+    update_sql = next(sql for sql in adapter.statements if sql.startswith("UPDATE cm_bindings"))
+    assert "updated_at = CURRENT_TIMESTAMP" in update_sql
+    assert "repo_url = %(repo_url)s" in update_sql
+
+
+def test_put_blanks_normalize_to_none_instead_of_empty_strings(
+    client: TestClient, adapter: FakeCmAdapter
+):
+    adapter.seed_binding(
+        id="bind-1",
+        repo_url="https://gitea.internal/ops/web-stack.git",
+        repo_branch="main",
+    )
+
+    response = client.put(
+        f"/api/cm/{PROJECT}/bindings/bind-1",
+        json={"repo_url": "   ", "repo_branch": ""},
+    )
+
+    assert response.status_code == 200, response.text
+    binding = response.json()["binding"]
+    assert binding["repo_url"] is None
+    assert binding["repo_branch"] is None
+    # Untouched coordinate survives a patch that never mentions it.
+    assert binding["repo_subdir"] is None
+
+
+def test_put_leaves_unmentioned_columns_alone(client: TestClient, adapter: FakeCmAdapter):
+    adapter.seed_binding(
+        id="bind-1",
+        repo_url="https://gitea.internal/ops/web-stack.git",
+        repo_branch="main",
+        repo_subdir="ansible",
+    )
+
+    response = client.put(f"/api/cm/{PROJECT}/bindings/bind-1", json={"repo_branch": "hotfix"})
+
+    assert response.status_code == 200, response.text
+    binding = response.json()["binding"]
+    assert binding["repo_branch"] == "hotfix"
+    assert binding["repo_url"] == "https://gitea.internal/ops/web-stack.git"
+    assert binding["repo_subdir"] == "ansible"
+
+
+def test_put_of_a_foreign_binding_is_a_404_that_discloses_nothing(
+    client: TestClient, adapter: FakeCmAdapter
+):
+    adapter.seed_binding(id="bind-other", project_id="proj-other")
+
+    response = client.put(
+        f"/api/cm/{PROJECT}/bindings/bind-other",
+        json={"repo_url": "https://gitea.internal/ops/web-stack.git"},
+    )
+
+    assert response.status_code == 404
+    assert response.json()["detail"]["code"] == "BINDING_NOT_FOUND"
+
+
+def test_put_rejects_an_argv_outside_the_tool_allowlist(
+    client: TestClient, adapter: FakeCmAdapter
+):
+    adapter.seed_binding(id="bind-1", cm_type="ansible")
+
+    response = client.put(
+        f"/api/cm/{PROJECT}/bindings/bind-1",
+        json={"config": {"argv": ["rm", "-rf", "/"]}},
+    )
+
+    assert response.status_code == 422
+    detail = response.json()["detail"]
+    assert detail["code"] == "ARGV_NOT_ALLOWED"
+    # Nothing was written: validation precedes the statement.
+    assert not any(sql.startswith("UPDATE cm_bindings") for sql in adapter.statements)
+
+
+def test_put_requires_a_cm_manager(client: TestClient, adapter: FakeCmAdapter):
+    adapter.manager = False
+    viewer_client = TestClient(_build_app(adapter, VIEWER))
+    adapter.seed_binding(id="bind-1")
+
+    response = viewer_client.put(
+        f"/api/cm/{PROJECT}/bindings/bind-1",
+        json={"repo_url": "https://gitea.internal/ops/web-stack.git"},
+    )
+
+    assert response.status_code == 403
+    assert response.json()["detail"]["code"] == "CM_MANAGER_REQUIRED"
+
+
+def test_put_rejects_an_uncloneable_repo_url(client: TestClient, adapter: FakeCmAdapter):
+    adapter.seed_binding(id="bind-1")
+
+    response = client.put(
+        f"/api/cm/{PROJECT}/bindings/bind-1",
+        json={"repo_url": "ftp://gitea.internal/ops/web-stack.git"},
+    )
+
+    assert response.status_code == 422
+    assert response.json()["detail"]["code"] == "REPO_URL_INVALID"
+
+
+# ---------------------------------------------------------------------------
+# F1.5 - BindingCreate carries the coordinates too
+# ---------------------------------------------------------------------------
+
+
+def test_create_accepts_and_echoes_the_repository_coordinates(client: TestClient):
+    response = client.post(
+        f"/api/cm/{PROJECT}/bindings",
+        json={
+            "name": "pipeline",
+            "cm_type": "ansible",
+            "repo_url": "https://gitea.internal/ops/web-stack.git",
+            "repo_branch": "main",
+            "repo_subdir": "ansible",
+            "inventory_mode": "manual",
+        },
+    )
+
+    assert response.status_code == 201, response.text
+    binding = response.json()["binding"]
+    assert binding["repo_url"] == "https://gitea.internal/ops/web-stack.git"
+    assert binding["repo_branch"] == "main"
+    assert binding["repo_subdir"] == "ansible"
+    assert binding["inventory_mode"] == "manual"
+
+
+def test_create_defaults_inventory_mode_and_nulls_blank_coordinates(client: TestClient):
+    response = client.post(
+        f"/api/cm/{PROJECT}/bindings",
+        json={"name": "pipeline", "cm_type": "chef", "repo_url": "  "},
+    )
+
+    assert response.status_code == 201, response.text
+    binding = response.json()["binding"]
+    assert binding["repo_url"] is None
+    assert binding["inventory_mode"] == "tofu_outputs"
+
+
+def test_binding_view_carries_the_four_f15_columns():
+    row = (
+        "bind-1",
+        PROJECT,
+        "pipeline",
+        "ansible",
+        "{}",
+        "{}",
+        None,
+        True,
+        "https://gitea.internal/ops/web-stack.git",
+        "main",
+        "ansible",
+        "manual",
+        "uid-owner",
+        None,
+        None,
+    )
+
+    view = cm._binding_view(row)
+
+    assert view["repo_url"] == "https://gitea.internal/ops/web-stack.git"
+    assert view["repo_branch"] == "main"
+    assert view["repo_subdir"] == "ansible"
+    assert view["inventory_mode"] == "manual"
+
+
+def test_binding_column_tuples_agree_across_the_two_readers():
+    """routers.cm and services.cm_stages read the SAME table through two doors."""
+    from services import cm_stages
+
+    assert cm._BINDING_COLUMNS == cm_stages.BINDING_COLUMNS
+
+
+# ---------------------------------------------------------------------------
+# F1.5 - GET /api/cm/gitea/status
+# ---------------------------------------------------------------------------
+
+
+def test_gitea_status_reports_configuration_without_the_token(monkeypatch: pytest.MonkeyPatch):
+    from services import gitea_client
+
+    # The real ``_base_url`` trims the trailing slash; mimic that faithfully.
+    monkeypatch.setattr(gitea_client, "_base_url", lambda: "https://gitea.internal")
+    monkeypatch.setattr(gitea_client, "_token", lambda: "super-secret-token")
+
+    response = TestClient(_build_app(FakeCmAdapter())).get("/api/cm/gitea/status")
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["configured"] is True
+    assert body["url"] == "https://gitea.internal"
+    assert "super-secret-token" not in response.text
+
+
+def test_gitea_status_is_honest_when_the_forge_is_unconfigured(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    # Env-only configuration: the module reads GITEA_URL/GITEA_TOKEN per call.
+    monkeypatch.delenv("GITEA_URL", raising=False)
+    monkeypatch.delenv("GITEA_TOKEN", raising=False)
+
+    response = TestClient(_build_app(None)).get("/api/cm/gitea/status")
+
+    assert response.status_code == 200, response.text
+    assert response.json() == {"configured": False, "url": None}
+
+
+# ---------------------------------------------------------------------------
+# F1.5 - POST /api/cm/{project_id}/repo-check
+# ---------------------------------------------------------------------------
+
+
+def _fake_fetch_raw(found_paths, monkeypatch: pytest.MonkeyPatch) -> List[tuple]:
+    """Stand in for ``gitea_client.fetch_raw``; records every probe made."""
+    from services import gitea_client
+
+    probes: List[tuple] = []
+
+    async def fake_fetch_raw(repo: str, branch: str, path: str):
+        probes.append((repo, branch, path))
+        return "playbook body" if path in found_paths else None
+
+    monkeypatch.setattr(gitea_client, "configured", lambda: True)
+    monkeypatch.setattr(gitea_client, "fetch_raw", fake_fetch_raw)
+    return probes
+
+
+def test_repo_check_reports_every_probe_when_the_playbook_exists(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+):
+    probes = _fake_fetch_raw({"ansible/site.yml"}, monkeypatch)
+
+    response = client.post(
+        f"/api/cm/{PROJECT}/repo-check",
+        json={
+            "repo_url": "https://gitea.internal/ops/web-stack.git",
+            "repo_branch": "release",
+            "repo_subdir": "ansible",
+        },
+    )
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["ok"] is True
+    assert body["probed"][0] == {"path": "ansible/site.yml", "found": True}
+    assert [entry["found"] for entry in body["probed"]] == [True, False, False, False]
+    assert body["checked_at"]
+    # The ladder is the runner's own, and the slug lost its host and .git suffix.
+    assert [path for _, _, path in probes] == [
+        "ansible/site.yml",
+        "ansible/playbook.yml",
+        "ansible/web-stack.yml",
+        "site.yml",
+    ]
+    assert probes[0][0] == "ops/web-stack"
+    assert probes[0][1] == "release"
+
+
+def test_repo_check_answers_an_honest_negative_when_nothing_matches(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+):
+    _fake_fetch_raw(set(), monkeypatch)
+
+    response = client.post(
+        f"/api/cm/{PROJECT}/repo-check",
+        json={"repo_url": "https://gitea.internal/ops/empty-repo"},
+    )
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["ok"] is False
+    assert body["probed"]
+    assert all(entry["found"] is False for entry in body["probed"])
+    # No subdirectory: the repo-root fallback is probed exactly once.
+    assert [entry["path"] for entry in body["probed"]] == [
+        "site.yml",
+        "playbook.yml",
+        "empty-repo.yml",
+    ]
+
+
+def test_repo_check_without_a_configured_forge_is_a_503(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+):
+    from services import gitea_client
+
+    monkeypatch.setattr(gitea_client, "configured", lambda: False)
+
+    response = client.post(
+        f"/api/cm/{PROJECT}/repo-check",
+        json={"repo_url": "https://gitea.internal/ops/web-stack.git"},
+    )
+
+    assert response.status_code == 503
+    assert response.json()["detail"]["code"] == "GITEA_UNAVAILABLE"
+
+
+def test_repo_check_rejects_a_blank_or_unparseable_url(client: TestClient):
+    blank = client.post(f"/api/cm/{PROJECT}/repo-check", json={"repo_url": ""})
+    assert blank.status_code == 422
+
+    unparseable = client.post(
+        f"/api/cm/{PROJECT}/repo-check", json={"repo_url": "https://gitea.internal"}
+    )
+    assert unparseable.status_code == 422
+    assert unparseable.json()["detail"]["code"] == "REPO_URL_INVALID"
+
+
+# ---------------------------------------------------------------------------
+# F1.5 - migration 024 (repository coordinates on cm_bindings)
+# ---------------------------------------------------------------------------
+
+
+def test_migration_024_adds_the_repository_coordinates_idempotently():
+    text = (
+        BACKEND_ROOT / "migrations" / "versions" / "024_cm_repo_binding.py"
+    ).read_text(encoding="utf-8")
+
+    for column in ("repo_url", "repo_branch", "repo_subdir", "inventory_mode"):
+        assert f"ADD COLUMN IF NOT EXISTS {column}" in text
+    assert "pg_constraint" in text  # CHECK constraints have no IF NOT EXISTS form
+    assert "ck_cm_bindings_inventory_mode" in text
+    assert "'tofu_outputs', 'manual'" in text
+    assert 'down_revision = "022"' in text

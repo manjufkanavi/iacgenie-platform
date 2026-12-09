@@ -160,6 +160,11 @@ def _is_unique_violation(exc: BaseException) -> bool:
 # Statement shapes (identical column order to routers/cm.py)
 # ---------------------------------------------------------------------------
 
+#: Kept BYTE-FOR-BYTE in step with ``routers.cm._BINDING_COLUMNS``: the two
+#: modules read the same table through different doors, and a divergence here
+#: would silently drop columns from every stage-driven binding (``row_to_dict``
+#: fills absents with ``None`` rather than complaining). F1.5 adds the four
+#: repository coordinates in the same position on both sides.
 BINDING_COLUMNS = (
     "id",
     "project_id",
@@ -169,6 +174,10 @@ BINDING_COLUMNS = (
     "config",
     "secret_ref",
     "enabled",
+    "repo_url",
+    "repo_branch",
+    "repo_subdir",
+    "inventory_mode",
     "created_by",
     "created_at",
     "updated_at",
@@ -176,6 +185,7 @@ BINDING_COLUMNS = (
 
 _FIND_BINDING_SQL = (
     "SELECT id, project_id, name, cm_type, inventory, config, secret_ref, enabled, "
+    "repo_url, repo_branch, repo_subdir, inventory_mode, "
     "created_by, created_at, updated_at FROM cm_bindings "
     "WHERE project_id = %(project_id)s AND name = %(name)s LIMIT 1"
 )
@@ -263,6 +273,11 @@ def binding_view(row: Any) -> Dict[str, Any]:
         # A KV PATH is metadata, not a credential - echoing it is safe.
         "secret_ref": record.get("secret_ref"),
         "enabled": bool(record.get("enabled")),
+        # F1.5 repository coordinates (migration 024); NULL pre-024.
+        "repo_url": record.get("repo_url"),
+        "repo_branch": record.get("repo_branch"),
+        "repo_subdir": record.get("repo_subdir"),
+        "inventory_mode": record.get("inventory_mode") or cm_runner.DEFAULT_INVENTORY_MODE,
         "created_by": record.get("created_by"),
         "created_at": record.get("created_at"),
         "updated_at": record.get("updated_at"),

@@ -4,6 +4,7 @@ import type { PipelineTab } from '../types';
 import Card from '../ui/Card';
 import PageHeader from '../layout/PageHeader';
 import CurrentPhasePanel from '../pipeline/CurrentPhasePanel';
+import CmStagePanel from '../pipeline/CmStagePanel';
 import PipelineMetrics from '../pipeline/PipelineMetrics';
 import SessionStreamIndicator from '../pipeline/SessionStreamIndicator';
 import PipelineRail, { RailPhaseState } from '../pipeline/PipelineRail';
@@ -45,7 +46,25 @@ const phaseLabels: Record<PipelinePhase, string> = {
   apply: 'Apply',
   escalate: 'Escalate',
   complete: 'Complete',
+  // F1.5 — the optional configuration-management stages. Present in the label
+  // map (the union demands it) but NOT in CORE_PIPELINE_PHASES: they join a
+  // pipeline only once the backend reports them for that run.
+  configure: 'Configuration',
+  verify: 'Verification',
 };
+
+/**
+ * The twelve phases every pipeline walks. The CM pair is deliberately absent:
+ * seeding them unconditionally would light Configuration/Verification on rails
+ * that never ran a converge.
+ */
+const CORE_PIPELINE_PHASES: PipelinePhase[] = [
+  'clarify', 'generate', 'format', 'static_analysis', 'init', 'validate',
+  'plan_review', 'plan', 'apply_review', 'apply', 'escalate', 'complete',
+];
+
+/** The two configuration-management phases (EVOLUTION-PLAN F1.5). */
+const CM_PIPELINE_PHASES: PipelinePhase[] = ['configure', 'verify'];
 
 const MOCK_PLAN_RESOURCES: DiffResource[] = [
   {
@@ -296,7 +315,7 @@ const PipelineDetailView: React.FC = () => {
     for (const entry of safePhaseHistory) {
       phaseSet.set(entry.phase, entry.status);
     }
-    for (const phase of Object.keys(phaseLabels) as PipelinePhase[]) {
+    for (const phase of CORE_PIPELINE_PHASES) {
       if (!phaseSet.has(phase)) {
         phaseSet.set(phase, 'pending');
       }
@@ -352,6 +371,10 @@ const PipelineDetailView: React.FC = () => {
       apply: 'complete',
       escalate: 'clarify',
       complete: 'complete',
+      // F1.5 — skipping a configuration stage hands over to the next one, so a
+      // converge is never silently followed by a verify that never ran.
+      configure: 'verify',
+      verify: 'complete',
     };
     const nextPhase = nextPhaseMap[currentPhase] || 'complete';
     transitionPhase(nextPhase, 'running');
@@ -550,8 +573,13 @@ const PipelineDetailView: React.FC = () => {
       {/* Linear Pipeline Rail */}
       <PipelineRail
         phases={[
-          'clarify', 'generate', 'format', 'static_analysis', 'init', 'validate',
-          'plan_review', 'plan', 'apply_review', 'apply', 'escalate', 'complete'
+          ...CORE_PIPELINE_PHASES,
+          // F1.5: the rail draws Configuration/Verification only for runs that
+          // really entered one of those phases (it filters optional groups by
+          // membership), so a non-CM deploy renders exactly as before.
+          ...CM_PIPELINE_PHASES.filter((phase) =>
+            safePhaseHistory.some((entry) => entry.phase === phase),
+          ),
         ]}
         currentPhase={activePipeline?.phase || null}
         phaseStates={
@@ -740,6 +768,18 @@ const PipelineDetailView: React.FC = () => {
           <PipelineMetrics pipelineId={pipelineId} />
         </div>
       )}
+
+          {/* F1.5 — Configure/Verify stage surface. ADDED to (never replacing)
+              CurrentPhasePanel: the generic panel keeps telling the story of the
+              pipeline, this one tells the story of the converge. */}
+          {(activePipeline?.phase === 'configure' || activePipeline?.phase === 'verify') && (
+            <div className="mt-6" data-testid="cm-stage-region">
+              <CmStagePanel
+                stage={activePipeline.phase}
+                projectId={currentProject?.id || ''}
+              />
+            </div>
+          )}
 
           {/* VFY-3.4 — read-only simulated-apply recap (Floci, local AWS emulator).
               Mounted after the core panel grid; `readOnly` strips every writer. */}

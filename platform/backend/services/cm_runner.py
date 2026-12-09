@@ -48,6 +48,7 @@ FOUR RULES THIS MODULE REFUSES TO BREAK
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
@@ -58,9 +59,10 @@ import threading
 import time
 import uuid
 from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from queue import Empty, Queue
-from typing import Any, Callable, Deque, Dict, Iterable, List, Mapping, Optional, Sequence
+from typing import Any, Awaitable, Callable, Deque, Dict, Iterable, List, Mapping, Optional, Sequence
 
 logger = logging.getLogger(__name__)
 
@@ -167,6 +169,23 @@ MAX_INLINE_PLAYBOOK_BYTES = 1024 * 1024
 
 #: File name the inline/generated playbook is materialised as.
 SITE_PLAYBOOK_FILENAME = "site.yml"
+
+#: Where a binding's HOST LIST came from (migration 024). ``tofu_outputs`` is
+#: the F1.2/F1.3 behaviour (hosts extracted from the OpenTofu state by
+#: :mod:`services.cm_inventory`); ``manual`` means an operator typed them in
+#: Settings and they are stored VERBATIM in ``cm_bindings.inventory``. Both
+#: modes RENDER the same way - the label records provenance, not a second
+#: renderer, so a manual binding can never silently diverge from a derived one.
+INVENTORY_MODES = ("tofu_outputs", "manual")
+DEFAULT_INVENTORY_MODE = "tofu_outputs"
+
+#: Playbook file NAMES probed inside a bound repository, in preference order.
+#: The ladder itself (with the optional subdirectory and the repository stem) is
+#: built by :func:`repo_playbook_paths` and shared with ``POST /repo-check``.
+REPO_PLAYBOOK_FILENAMES = ("site.yml", "playbook.yml")
+
+#: Ref a bound repository is read from when the binding names no branch.
+DEFAULT_REPO_BRANCH = "main"
 
 #: Grace period after SIGKILL while we drain whatever the dying process wrote.
 _KILL_GRACE_SECONDS = 2.0
@@ -471,6 +490,160 @@ def _resolve_inside(root: Path, relative: str) -> Path:
     return candidate
 
 
+# ---------------------------------------------------------------------------
+# Repository coordinates (F1.5) - shared with routers.cm by import
+# ---------------------------------------------------------------------------
+
+
+def repo_slug(url: Any) -> str:
+    """``owner/repo`` out of any clone URL the platform accepts, else ``''``.
+
+    Understands BOTH spellings a forge hands out - ``https://host/team/repo.git``
+    and the SCP-style ``git@host:team/repo.git`` - and nothing else. Extra path
+    segments past the pair are dropped (a forge serves the repository, not the
+    tree beneath it); anything unparseable yields ``''`` so the caller answers a
+    structured rejection instead of querying a nonsense slug.
+    """
+    raw = str(url or "").strip()
+    if not raw:
+        return ""
+    if "://" in raw:
+        remainder = raw.split("://", 1)[1]
+        path_part = remainder.split("/", 1)[1] if "/" in remainder else ""
+    elif "@" in raw:
+        # git@host:owner/repo(.git) - the colon separates host from path.
+        after_user = raw.split("@", 1)[1]
+        path_part = after_user.split(":", 1)[1] if ":" in after_user else after_user
+    else:
+        path_part = raw
+    path_part = path_part.strip().strip("/")
+    if path_part.lower().endswith(".git"):
+        path_part = path_part[:-4]
+    segments = [segment for segment in path_part.split("/") if segment][:2]
+    return "/".join(segments)
+
+
+def repo_playbook_paths(repo_subdir: Any, repo_url: Any = "") -> List[str]:
+    """Ordered candidate playbook paths for a bound repository (blanks skipped).
+
+    Ladder (F1.5)::
+
+        [<subdir>/]site.yml
+        [<subdir>/]playbook.yml
+        [<subdir>/]<repository-stem>.yml      (only when a stem exists)
+        site.yml                              (always-last repo-root fallback)
+
+    Duplicates collapse and empty segments vanish, so a binding with no
+    subdirectory probes ``site.yml`` ONCE. This function is the single definition
+    of "which file counts as the playbook": ``POST /api/cm/{pid}/repo-check``
+    probes exactly this ladder, so a green check in Settings predicts the
+    converge instead of guessing at it.
+    """
+    prefix = str(repo_subdir or "").strip().strip("/")
+    stem = repo_slug(repo_url).rsplit("/", 1)[-1]
+    names = list(REPO_PLAYBOOK_FILENAMES)
+    if stem:
+        names.append(f"{stem}.yml")
+
+    candidates = [f"{prefix}/{name}" if prefix else name for name in names]
+    candidates.append(SITE_PLAYBOOK_FILENAME)
+
+    ordered: List[str] = []
+    seen = set()
+    for candidate in candidates:
+        cleaned = "/".join(segment for segment in candidate.split("/") if segment)
+        if not cleaned or cleaned in seen:
+            continue
+        seen.add(cleaned)
+        ordered.append(cleaned)
+    return ordered
+
+
+def _run_coroutine_blocking(factory: Callable[[], Awaitable[Any]]) -> Any:
+    """Await ONE coroutine from synchronous code, wherever that code runs.
+
+    :func:`prepare_workspace` is sync-pure by contract (it runs inside
+    ``asyncio.to_thread`` from the API AND directly inside the async Celery
+    executor), while :mod:`services.gitea_client` is async. Rather than fork the
+    forge client, this bridges the two: when NO loop is running on this thread
+    ``asyncio.run`` owns it outright; when one IS running (the executor path) the
+    coroutine hops to a single worker thread that brings its own loop. Blocking
+    here is intentional and bounded - each forge request carries its own timeout
+    inside :mod:`services.gitea_client`.
+    """
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return asyncio.run(factory())
+    with ThreadPoolExecutor(max_workers=1, thread_name_prefix="cm-repo-fetch") as pool:
+        return pool.submit(lambda: asyncio.run(factory())).result()
+
+
+async def _fetch_first_present(forge: Any, slug: str, branch: str, paths: Sequence[str]) -> Optional[str]:
+    """First non-empty body among ``paths``, or ``None`` when none is readable."""
+    for candidate in paths:
+        content = await forge.fetch_raw(slug, branch, candidate)
+        if str(content or "").strip():
+            return str(content)
+    return None
+
+
+def _materialize_bound_repository(binding: Mapping[str, Any], workspace: Path) -> bool:
+    """Write the bound repository's playbook into ``workspace``; report success.
+
+    Returns ``False`` when the binding names no repository (the overwhelmingly
+    common case - nothing about existing behaviour changes). ``True`` only after
+    a playbook BODY has been fetched and written.
+
+    FAILURE IS LOUD ON PURPOSE. A binding that declares ``repo_url`` promised its
+    playbooks live THERE; silently falling back to locally generated content
+    would converge something the user never reviewed. Import faults, transport
+    faults and "none of the candidate paths exist" therefore all raise
+    :class:`CmBindingRejected`, which callers surface as a FAILED run
+    (``argv_rejected:`` classification) rather than a quiet substitute.
+    """
+    repo_url = str(binding.get("repo_url") or "").strip()
+    if not repo_url:
+        return False
+
+    slug = repo_slug(repo_url)
+    if not slug:
+        raise CmBindingRejected(
+            f"repo_url {repo_url!r} does not name an owner/repository"
+        )
+    branch = str(binding.get("repo_branch") or "").strip() or DEFAULT_REPO_BRANCH
+    paths = repo_playbook_paths(binding.get("repo_subdir"), repo_url)
+
+    try:
+        from services import gitea_client  # noqa: PLC0415 - lazy by design
+
+        content = _run_coroutine_blocking(
+            lambda: _fetch_first_present(gitea_client, slug, branch, paths)
+        )
+    except CmBindingRejected:
+        raise
+    except Exception as exc:  # noqa: BLE001 - a forge fault is a rejected binding
+        raise CmBindingRejected(
+            f"could not read {slug}@{branch} from the forge: "
+            f"{type(exc).__name__}: {exc}"
+        ) from exc
+
+    if content is None:
+        raise CmBindingRejected(
+            f"repository {slug}@{branch} carries none of: {', '.join(paths)}"
+        )
+
+    (workspace / SITE_PLAYBOOK_FILENAME).write_bytes(content.encode("utf-8"))
+    logger.info(
+        "materialised playbook for binding %s from %s@%s (%s bytes)",
+        binding.get("id") or binding.get("binding_id"),
+        slug,
+        branch,
+        len(content),
+    )
+    return True
+
+
 def prepare_workspace(project_id: str, binding: Mapping[str, Any]) -> Path:
     """Materialise the files a runner container needs, then return its path.
 
@@ -479,16 +652,27 @@ def prepare_workspace(project_id: str, binding: Mapping[str, Any]) -> Path:
     * ``inventory.ini``   - ansible (rendered from ``binding['inventory']``),
     * ``attributes.json`` - chef   (``binding['config']['extra_vars']``),
     * ``inventory.json``  - puppet/bolt (same hosts, Bolt dialect),
-    * ``site.yml``        - copied from ``binding['config']['playbook']`` WHEN
-      that points INSIDE the rendered directory (absolute paths and ``../``
-      traversals are rejected with :class:`CmBindingRejected`), OR written from
-      ``binding['config']['playbook_content']`` when the binding carries inline
-      content (F1.3: the pipeline stages fetch generated playbook bodies from
-      Gitea and hand them over as text, so a converge no longer needs a file to
-      already exist in the workspace). Inline content WINS when both are set -
-      it is the newer truth - and is capped at
-      :data:`MAX_INLINE_PLAYBOOK_BYTES`. The traversal guard above is untouched:
-      inline content never names a path, it IS the file.
+    * ``site.yml``        - sourced in STRICT precedence order (F1.5):
+
+      1. ``binding['repo_url']`` - the bound repository's playbook, fetched
+         through :mod:`services.gitea_client` along the shared candidate ladder
+         (:func:`repo_playbook_paths`). A binding that DECLARES a repository
+         converges from it and from nothing else: a forge that cannot be read,
+         or a repository carrying none of the candidates, raises
+         :class:`CmBindingRejected` instead of quietly substituting local
+         content the user never reviewed.
+      2. ``binding['config']['playbook_content']`` - inline text (F1.3: the
+         pipeline stages fetch generated playbook bodies and hand them over),
+         capped at :data:`MAX_INLINE_PLAYBOOK_BYTES`. Wins over a bare pointer -
+         it is the newer truth - but only for bindings WITHOUT a repository.
+      3. ``binding['config']['playbook']`` - a path INSIDE the rendered
+         directory (absolute paths and ``../`` traversals are rejected with
+         :class:`CmBindingRejected`).
+
+    ``inventory_mode`` (``tofu_outputs`` / ``manual``, migration 024) does NOT
+    change what is rendered: both modes render ``binding['inventory']``. The
+    column records WHERE those hosts came from, and pretending otherwise would
+    mean maintaining two renderers for one fact.
 
     Idempotent by design: rerunning overwrites, so a repaired binding converges
     on the next attempt instead of wedging on a stale file.
@@ -523,6 +707,12 @@ def prepare_workspace(project_id: str, binding: Mapping[str, Any]) -> Path:
             f"unsupported cm_type {binding.get('cm_type')!r}; expected one of "
             f"{', '.join(SUPPORTED_CM_TYPES)}"
         )
+
+    # F1.5: a repository-bound binding sources its playbook from the forge and
+    # stops here - see _materialize_bound_repository for why the alternatives
+    # are deliberately NOT consulted as a fallback.
+    if _materialize_bound_repository(binding, workspace):
+        return workspace
 
     destination = workspace / SITE_PLAYBOOK_FILENAME
     inline_playbook = config.get("playbook_content")
@@ -979,6 +1169,13 @@ _RUN_ROW_COLUMNS = (
     "inventory",
     "config",
     "secret_ref",
+    # F1.5 repository coordinates (migration 024). Appended LAST so a driver
+    # row from a pre-024 database - or a test double that predates them - maps
+    # onto the columns above unchanged and simply reports these as absent.
+    "repo_url",
+    "repo_branch",
+    "repo_subdir",
+    "inventory_mode",
 )
 
 
@@ -1019,7 +1216,8 @@ def _cells(row: Any) -> Dict[str, Any]:
 _SELECT_RUN_SQL = (
     "SELECT r.id, r.project_id, r.binding_id, r.kind, r.status, r.image, r.argv, "
     "r.exit_code, r.summary, r.error, r.created_at, r.started_at, r.finished_at, "
-    "b.cm_type, b.enabled, b.inventory, b.config, b.secret_ref "
+    "b.cm_type, b.enabled, b.inventory, b.config, b.secret_ref, "
+    "b.repo_url, b.repo_branch, b.repo_subdir, b.inventory_mode "
     "FROM cm_runs r JOIN cm_bindings b ON b.id = r.binding_id WHERE r.id = %(run_id)s"
 )
 
@@ -1213,6 +1411,13 @@ async def execute_cm_run(
         "cm_type": cm_type,
         "inventory": record.get("inventory") or {},
         "config": record.get("config") or {},
+        # F1.5: the executor honours the SAME repository binding the API does.
+        # Absent on a pre-024 row (and on every test double that predates the
+        # columns), which simply means "no repository" - the previous behaviour.
+        "repo_url": record.get("repo_url"),
+        "repo_branch": record.get("repo_branch"),
+        "repo_subdir": record.get("repo_subdir"),
+        "inventory_mode": record.get("inventory_mode") or DEFAULT_INVENTORY_MODE,
     }
 
     try:

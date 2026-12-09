@@ -9,6 +9,7 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 
 import SettingsPage from '../pages/SettingsPage';
+import { SETTINGS_TAB_IDS } from '../settings/settingsTabs';
 import { useAppStore } from '../store/useAppStore';
 import { useProjectStore } from '../store/useProjectStore';
 
@@ -21,6 +22,7 @@ vi.mock('../forms/TeamMemberForm', () => ({ default: () => <div /> }));
 vi.mock('../forms/IntegrationForm', () => ({ default: () => <div /> }));
 vi.mock('../list-items/TeamMemberItem', () => ({ default: () => <div /> }));
 vi.mock('../list-items/IntegrationItem', () => ({ default: () => <div /> }));
+vi.mock('../settings/CmSettingsPanel', () => ({ default: () => <div data-testid="stub-cm-panel" /> }));
 
 /** Reads the router's current pathname so tests can assert on the URL itself. */
 const LocationProbe: React.FC = () => {
@@ -93,5 +95,19 @@ describe('settings deep links', () => {
   it('still understands the legacy ?section= bookmark', () => {
     renderSettings('/settings?section=tuning');
     expect(activeTabId()).toBe('settings-nav-tuning');
+  });
+
+  // F1.5 — configuration management joins the tab registry.
+  it('registers the cm tab immediately before advanced', () => {
+    expect(SETTINGS_TAB_IDS).toContain('cm');
+    // Contract: 'advanced' stays LAST (destructive actions live there).
+    expect(SETTINGS_TAB_IDS[SETTINGS_TAB_IDS.length - 1]).toBe('advanced');
+    expect(SETTINGS_TAB_IDS.indexOf('cm')).toBe(SETTINGS_TAB_IDS.indexOf('advanced') - 1);
+  });
+
+  it('renders the Configuration Management tab from the URL', () => {
+    renderSettings('/settings/cm');
+    expect(activeTabId()).toBe('settings-nav-cm');
+    expect(screen.getByTestId('stub-cm-panel')).toBeInTheDocument();
   });
 });

@@ -120,6 +120,9 @@ export const usePipelineStore = create<PipelineState>((set) => ({
         phase: entry.phase,
         message: entry.message,
         level: entry.level || 'info',
+        // F1.5: carried only when the frame declared one, so ordinary log lines
+        // stay byte-identical to what they were before configuration management.
+        ...(entry.stage ? { stage: entry.stage } : {}),
       };
       // Guard: same undefined-slice tolerance as phaseHistory above.
       const logs = [...(Array.isArray(state.pipelineLogs) ? state.pipelineLogs : []), newEntry];

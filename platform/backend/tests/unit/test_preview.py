@@ -57,6 +57,11 @@ BINDING_COLUMNS = (
     "config",
     "secret_ref",
     "enabled",
+    # F1.5 (migration 024) - tracks routers.cm._BINDING_COLUMNS.
+    "repo_url",
+    "repo_branch",
+    "repo_subdir",
+    "inventory_mode",
     "created_by",
     "created_at",
     "updated_at",
@@ -177,7 +182,8 @@ class FakePreviewAdapter:
 
         if statement.startswith(
             "SELECT id, project_id, name, cm_type, inventory, config, secret_ref, "
-            "enabled, created_by, created_at, updated_at FROM cm_bindings "
+            "enabled, repo_url, repo_branch, repo_subdir, inventory_mode, "
+            "created_by, created_at, updated_at FROM cm_bindings "
             "WHERE project_id = %(project_id)s AND id ="
         ):
             binding = self.bindings.get(params["binding_id"])
@@ -187,7 +193,8 @@ class FakePreviewAdapter:
 
         if statement.startswith(
             "SELECT id, project_id, name, cm_type, inventory, config, secret_ref, "
-            "enabled, created_by, created_at, updated_at FROM cm_bindings "
+            "enabled, repo_url, repo_branch, repo_subdir, inventory_mode, "
+            "created_by, created_at, updated_at FROM cm_bindings "
             "WHERE project_id = %(project_id)s AND enabled = TRUE"
         ):
             rows = [
@@ -260,6 +267,10 @@ class FakePreviewAdapter:
             "config": overrides.pop("config", {}),
             "secret_ref": overrides.pop("secret_ref", None),
             "enabled": overrides.pop("enabled", True),
+            "repo_url": overrides.pop("repo_url", None),
+            "repo_branch": overrides.pop("repo_branch", None),
+            "repo_subdir": overrides.pop("repo_subdir", None),
+            "inventory_mode": overrides.pop("inventory_mode", "tofu_outputs"),
             "created_by": "uid-owner",
             "created_at": self._tick(),
             "updated_at": self._tick(),

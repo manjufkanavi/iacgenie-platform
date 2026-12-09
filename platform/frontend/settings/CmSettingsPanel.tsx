@@ -1,0 +1,627 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  ServerCog,
+  Boxes,
+  GitBranch,
+  KeyRound,
+  Link2,
+  PlugZap,
+  RefreshCw,
+  Save,
+  Check,
+  X,
+} from 'lucide-react';
+import Card from '../ui/Card';
+import Button from '../ui/Button';
+import toast from 'react-hot-toast';
+import { useAppStore } from '../store/useAppStore';
+import { projectService } from '../services/projectService';
+import {
+  cmService,
+  type CmBinding,
+  type CmGiteaStatus,
+  type CmRepoCheckResult,
+  type CmRun,
+  type CmTool,
+  type InventoryMode,
+} from '../services/cmService';
+
+/**
+ * Settings ▸ Configuration Management — EVOLUTION-PLAN F1.5.
+ *
+ * Three jobs, in the order a human meets them:
+ *
+ * 1. PICK THE TOOL. Four plainly-worded cards (None / Ansible / Chef / Puppet)
+ *    plus a comparison strip. Persistence rides the EXISTING project verb
+ *    (`projectService.updateProject(id, { cm_tool })`, backend support since
+ *    migration 019) - no parallel endpoint is invented for it.
+ * 2. BIND THE REPOSITORY. One binding per project, named `pipeline`, carrying
+ *    the repo coordinates, the inventory mode and the secrets PATH. "Test
+ *    connection" probes the SAME candidate ladder the runner uses, so a green
+ *    tick here predicts the converge instead of promising it.
+ * 3. SHOW THE HISTORY. Recent runs, newest first, with an honest empty state.
+ *
+ * HONESTY RULES CARRIED OVER FROM THE BACKEND: secret_ref is displayed and
+ * edited as a Vault/OpenBao KEY PATH and never as a value; a failed probe is
+ * rendered as a failed probe; a read-only visitor sees the configuration but
+ * not the controls.
+ */
+
+interface CmSettingsPanelProps {
+  projectId: string;
+}
+
+/** Name of the binding the pipeline runs against (mirrors cm_stages.PIPELINE_BINDING_NAME). */
+const PIPELINE_BINDING_NAME = 'pipeline';
+
+interface ToolOption {
+  id: CmTool;
+  label: string;
+  gloss: string;
+  syntax: string;
+  agent: string;
+  bestFor: string;
+}
+
+const TOOL_OPTIONS: ToolOption[] = [
+  {
+    id: 'none',
+    label: 'None',
+    gloss: 'Off — pipeline stops at Apply.',
+    syntax: '—',
+    agent: '—',
+    bestFor: 'Infrastructure that needs no post-apply software setup.',
+  },
+  {
+    id: 'ansible',
+    label: 'Ansible',
+    gloss: 'Simplest: YAML playbooks pushed over SSH.',
+    syntax: 'YAML playbooks',
+    agent: 'No agent (SSH)',
+    bestFor: 'Small fleets and one-off configuration pushes.',
+  },
+  {
+    id: 'chef',
+    label: 'Chef',
+    gloss: 'Ruby DSL, agent-based.',
+    syntax: 'Ruby DSL cookbooks',
+    agent: 'yes (chef-client)',
+    bestFor: 'Complex, versioned server roles at scale.',
+  },
+  {
+    id: 'puppet',
+    label: 'Puppet',
+    gloss: 'Declarative catalog, agent-based.',
+    syntax: 'Puppet manifests / Bolt YAML',
+    agent: 'yes (puppet agent)',
+    bestFor: 'Large estates wanting declarative desired state.',
+  },
+];
+
+const INVENTORY_MODE_LABELS: Record<InventoryMode, { label: string; hint: string }> = {
+  tofu_outputs: {
+    label: 'Derived from Terraform outputs',
+    hint: 'Hosts are read from the OpenTofu state after Apply — the default.',
+  },
+  manual: {
+    label: 'Manual host list',
+    hint: 'You type the hosts; they are stored verbatim on the binding.',
+  },
+};
+
+const RUN_STATUS_DOT: Record<string, string> = {
+  succeeded: 'bg-emerald-500',
+  failed: 'bg-red-500',
+  running: 'bg-blue-500 animate-pulse',
+  queued: 'bg-slate-400',
+};
+
+/** Comma/newline separated host text ⇄ the `inventory.hosts` shape the API stores. */
+const parseHosts = (raw: string): string[] =>
+  raw
+    .split(/[,\n\r]+/)
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+
+const hostsToText = (inventory: Record<string, unknown> | undefined): string => {
+  const hosts = (inventory as { hosts?: unknown } | undefined)?.hosts;
+  if (!Array.isArray(hosts)) return '';
+  return hosts
+    .map((host) => (typeof host === 'string' ? host : String((host as { hostname?: unknown })?.hostname ?? '')))
+    .filter(Boolean)
+    .join('\n');
+};
+
+const formatDate = (value?: string): string => {
+  if (!value) return 'never';
+  const parsed = new Date(value);
+  return Number.isNaN(parsed.getTime()) ? String(value) : parsed.toLocaleString();
+};
+
+const CmSettingsPanel: React.FC<CmSettingsPanelProps> = ({ projectId }) => {
+  const currentProject = useAppStore((state) => state.currentProject);
+  const hasProjectEditAccess = useAppStore((state) => state.hasProjectEditAccess);
+  const canEdit = Boolean(projectId) && hasProjectEditAccess(projectId);
+
+  const storedTool = ((currentProject as { cm_tool?: string } | null)?.cm_tool || 'none') as CmTool;
+  const [tool, setTool] = useState<CmTool>(storedTool);
+  const [savingTool, setSavingTool] = useState(false);
+
+  const [binding, setBinding] = useState<CmBinding | null>(null);
+  const [repoUrl, setRepoUrl] = useState('');
+  const [repoBranch, setRepoBranch] = useState('');
+  const [repoSubdir, setRepoSubdir] = useState('');
+  const [inventoryMode, setInventoryMode] = useState<InventoryMode>('tofu_outputs');
+  const [hostsText, setHostsText] = useState('');
+  const [secretRef, setSecretRef] = useState('');
+  const [savingBinding, setSavingBinding] = useState(false);
+
+  const [gitea, setGitea] = useState<CmGiteaStatus | null>(null);
+  const [probe, setProbe] = useState<CmRepoCheckResult | null>(null);
+  const [probing, setProbing] = useState(false);
+
+  const [runs, setRuns] = useState<CmRun[]>([]);
+  const [loadingRuns, setLoadingRuns] = useState(false);
+
+  /** Adopt a binding row into the form (called on load and after every save). */
+  const applyBinding = useCallback((row: CmBinding | null) => {
+    setBinding(row);
+    setRepoUrl(row?.repo_url ?? '');
+    setRepoBranch(row?.repo_branch ?? '');
+    setRepoSubdir(row?.repo_subdir ?? '');
+    setInventoryMode((row?.inventory_mode ?? 'tofu_outputs') as InventoryMode);
+    setSecretRef(row?.secret_ref ?? '');
+    setHostsText(hostsToText(row?.inventory));
+  }, []);
+
+  const loadBindings = useCallback(async () => {
+    if (!projectId) return;
+    try {
+      const bindings = await cmService.listBindings(projectId);
+      applyBinding(bindings.find((item) => item.name === PIPELINE_BINDING_NAME) ?? bindings[0] ?? null);
+    } catch (error) {
+      // A missing/again-unauthorized read is not a catastrophe: the tool picker
+      // still works, and the binding section explains itself.
+      toast.error((error as Error)?.message || 'Could not load configuration-management bindings.');
+    }
+  }, [applyBinding, projectId]);
+
+  const loadRuns = useCallback(async () => {
+    if (!projectId) return;
+    setLoadingRuns(true);
+    try {
+      setRuns(await cmService.listRuns(projectId, 5));
+    } catch (error) {
+      toast.error((error as Error)?.message || 'Could not load configuration-management runs.');
+    } finally {
+      setLoadingRuns(false);
+    }
+  }, [projectId]);
+
+  useEffect(() => {
+    setTool(storedTool);
+  }, [storedTool]);
+
+  useEffect(() => {
+    void loadBindings();
+    void loadRuns();
+    cmService
+      .giteaStatus()
+      .then(setGitea)
+      .catch(() => setGitea(null));
+  }, [loadBindings, loadRuns]);
+
+  const handleSaveTool = async () => {
+    if (!projectId) {
+      toast.error('Select a project first.');
+      return;
+    }
+    setSavingTool(true);
+    try {
+      // cm_tool is not yet on the frontend Project type; the backend accepts it
+      // (routers.crud._resolve_project_cm_tool) and echoes it back.
+      await projectService.updateProject(projectId, { cm_tool: tool } as never);
+      toast.success(tool === 'none' ? 'Configuration management disabled.' : `Saved: ${tool}.`);
+    } catch (error) {
+      toast.error((error as Error)?.message || 'Could not save the configuration tool.');
+    } finally {
+      setSavingTool(false);
+    }
+  };
+
+  const handleTestConnection = async () => {
+    if (!projectId) return;
+    if (!repoUrl.trim()) {
+      toast.error('Enter a repository URL first.');
+      return;
+    }
+    setProbing(true);
+    setProbe(null);
+    try {
+      setProbe(
+        await cmService.repoCheck(projectId, {
+          repo_url: repoUrl.trim(),
+          repo_branch: repoBranch.trim() || null,
+          repo_subdir: repoSubdir.trim() || null,
+        }),
+      );
+    } catch (error) {
+      toast.error((error as Error)?.message || 'Repository check failed.');
+    } finally {
+      setProbing(false);
+    }
+  };
+
+  const handleSaveBinding = async () => {
+    if (!projectId) {
+      toast.error('Select a project first.');
+      return;
+    }
+    const chosenTool: Exclude<CmTool, 'none'> = tool === 'none' ? 'ansible' : tool;
+    const patch = {
+      name: PIPELINE_BINDING_NAME,
+      cm_type: chosenTool,
+      repo_url: repoUrl.trim() || null,
+      repo_branch: repoBranch.trim() || null,
+      repo_subdir: repoSubdir.trim() || null,
+      inventory_mode: inventoryMode,
+      secret_ref: secretRef.trim() || null,
+      inventory: { hosts: parseHosts(hostsText) },
+      enabled: true,
+    };
+    setSavingBinding(true);
+    try {
+      const saved = binding
+        ? await cmService.updateBinding(projectId, binding.id, patch)
+        : await cmService.createBinding(projectId, patch);
+      applyBinding(saved);
+      toast.success('Binding saved.');
+    } catch (error) {
+      toast.error((error as Error)?.message || 'Could not save the binding.');
+    } finally {
+      setSavingBinding(false);
+    }
+  };
+
+  const comparisonStrip = useMemo(
+    () => (
+      <dl className="mt-3 grid grid-cols-3 gap-2 text-[11px]">
+        {[
+          { term: 'Syntax', value: TOOL_OPTIONS.find((option) => option.id === tool)?.syntax ?? '—' },
+          { term: 'Agent required', value: TOOL_OPTIONS.find((option) => option.id === tool)?.agent ?? '—' },
+          { term: 'Best for', value: TOOL_OPTIONS.find((option) => option.id === tool)?.bestFor ?? '—' },
+        ].map((cell) => (
+          <div key={cell.term} className="rounded-lg bg-slate-50/70 dark:bg-slate-800/60 px-2 py-1.5">
+            <dt className="uppercase tracking-wide text-slate-400 dark:text-slate-500">{cell.term}</dt>
+            <dd className="text-slate-700 dark:text-slate-200">{cell.value}</dd>
+          </div>
+        ))}
+      </dl>
+    ),
+    [tool],
+  );
+
+  return (
+    <div className="space-y-6" data-testid="settings-cm-panel">
+      {!canEdit && (
+        <div
+          className="rounded-xl border border-amber-200 bg-amber-50/70 px-4 py-3 text-sm text-amber-800 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-200"
+          data-testid="settings-cm-readonly"
+        >
+          You have read-only access to this project — only owners and admins can change configuration management.
+        </div>
+      )}
+
+      {/* 1. Tool picker ---------------------------------------------------- */}
+      <Card className="border-slate-200 dark:border-slate-700" data-testid="settings-cm-tools">
+        <div className="flex items-center gap-2">
+          <Boxes className="w-5 h-5 text-brand-primary" />
+          <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-50">Configuration tool</h2>
+        </div>
+        <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+          Choose what configures your servers after Apply. Deploys grow a Configuration and a Verification stage.
+        </p>
+
+        <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-3">
+          {TOOL_OPTIONS.map((option) => {
+            const selected = tool === option.id;
+            return (
+              <button
+                key={option.id}
+                type="button"
+                disabled={!canEdit}
+                aria-pressed={selected}
+                data-testid={`settings-cm-tool-${option.id}`}
+                onClick={() => setTool(option.id)}
+                className={`text-left rounded-xl border px-4 py-3 transition-all disabled:cursor-not-allowed disabled:opacity-60 ${
+                  selected
+                    ? 'border-brand-primary ring-2 ring-brand-primary/30 bg-brand-primary/5'
+                    : 'border-slate-200 dark:border-slate-700 hover:border-brand-primary/40'
+                }`}
+              >
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-slate-900 dark:text-slate-50">{option.label}</span>
+                  {selected && <Check className="w-4 h-4 text-brand-primary" />}
+                </div>
+                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">{option.gloss}</p>
+              </button>
+            );
+          })}
+        </div>
+
+        {comparisonStrip}
+
+        <div className="mt-4 flex justify-end border-t border-slate-100 dark:border-slate-700 pt-4">
+          <Button
+            variant="primary"
+            size="sm"
+            isLoading={savingTool}
+            disabled={!canEdit}
+            data-testid="settings-cm-save-tool"
+            onClick={handleSaveTool}
+          >
+            <Save className="w-4 h-4 mr-2" />
+            Save tool
+          </Button>
+        </div>
+      </Card>
+
+      {/* 2. Binding -------------------------------------------------------- */}
+      <Card className="border-slate-200 dark:border-slate-700" data-testid="settings-cm-binding">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <ServerCog className="w-5 h-5 text-brand-primary" />
+            <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-50">Repository binding</h2>
+          </div>
+          {gitea === null ? (
+            <span className="text-xs text-slate-400">Checking Gitea…</span>
+          ) : gitea.configured ? (
+            <span
+              className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300"
+              data-testid="settings-cm-gitea-pill"
+            >
+              <PlugZap className="w-3.5 h-3.5" />
+              Gitea connected · {gitea.url}
+            </span>
+          ) : (
+            <span
+              className="inline-flex items-center gap-1.5 rounded-full bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-700 dark:bg-amber-500/10 dark:text-amber-300"
+              data-testid="settings-cm-gitea-pill"
+            >
+              <PlugZap className="w-3.5 h-3.5" />
+              Gitea not configured — set GITEA_URL/GITEA_TOKEN
+            </span>
+          )}
+        </div>
+        <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+          Where this project&apos;s playbooks live. Leave the repository blank to keep configuring from the API.
+        </p>
+
+        <div className="mt-4 space-y-3">
+          <label className="block">
+            <span className="text-xs font-semibold uppercase text-slate-500 dark:text-slate-400">Repository URL</span>
+            <div className="mt-1 flex items-center gap-2">
+              <Link2 className="w-4 h-4 text-slate-400" />
+              <input
+                type="text"
+                value={repoUrl}
+                disabled={!canEdit}
+                data-testid="settings-cm-repo-url"
+                onChange={(event) => setRepoUrl(event.target.value)}
+                placeholder="https://gitea.internal/ops/web-stack.git"
+                className="w-full rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900 px-3 py-2 text-sm"
+              />
+            </div>
+          </label>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <label className="block">
+              <span className="text-xs font-semibold uppercase text-slate-500 dark:text-slate-400">Branch</span>
+              <div className="mt-1 flex items-center gap-2">
+                <GitBranch className="w-4 h-4 text-slate-400" />
+                <input
+                  type="text"
+                  value={repoBranch}
+                  disabled={!canEdit}
+                  data-testid="settings-cm-repo-branch"
+                  onChange={(event) => setRepoBranch(event.target.value)}
+                  placeholder="main"
+                  className="w-full rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900 px-3 py-2 text-sm"
+                />
+              </div>
+            </label>
+            <label className="block">
+              <span className="text-xs font-semibold uppercase text-slate-500 dark:text-slate-400">Subdirectory</span>
+              <input
+                type="text"
+                value={repoSubdir}
+                disabled={!canEdit}
+                data-testid="settings-cm-repo-subdir"
+                onChange={(event) => setRepoSubdir(event.target.value)}
+                placeholder="ansible"
+                className="mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900 px-3 py-2 text-sm"
+              />
+            </label>
+          </div>
+
+          <div className="flex justify-start">
+            <Button
+              variant="secondary"
+              size="sm"
+              isLoading={probing}
+              disabled={!canEdit}
+              data-testid="settings-cm-repo-test"
+              onClick={handleTestConnection}
+            >
+              Test connection
+            </Button>
+          </div>
+
+          {probe && (
+            <div
+              className={`rounded-xl border px-3 py-2 text-sm ${
+                probe.ok
+                  ? 'border-emerald-200 bg-emerald-50/70 text-emerald-800 dark:border-emerald-500/40 dark:bg-emerald-500/10 dark:text-emerald-200'
+                  : 'border-red-200 bg-red-50/70 text-red-700 dark:border-red-500/40 dark:bg-red-500/10 dark:text-red-200'
+              }`}
+              data-testid="settings-cm-repo-result"
+            >
+              <p className="font-semibold" data-testid="settings-cm-repo-summary">
+                {probe.ok
+                  ? 'Playable playbook found.'
+                  : 'No playbook found at any probed path.'}
+              </p>
+              <ul className="mt-1 space-y-0.5 font-mono text-xs">
+                {probe.probed.map((entry) => (
+                  <li key={entry.path} className="flex items-center gap-2" data-testid="settings-cm-probe-entry">
+                    {entry.found ? (
+                      <Check className="w-3.5 h-3.5 text-emerald-600" />
+                    ) : (
+                      <X className="w-3.5 h-3.5 text-red-500" />
+                    )}
+                    {entry.path}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          <fieldset className="mt-2">
+            <legend className="text-xs font-semibold uppercase text-slate-500 dark:text-slate-400">
+              Inventory source
+            </legend>
+            <div className="mt-1 inline-flex rounded-xl border border-slate-200 dark:border-slate-600 p-1">
+              {(Object.keys(INVENTORY_MODE_LABELS) as InventoryMode[]).map((mode) => (
+                <button
+                  key={mode}
+                  type="button"
+                  disabled={!canEdit}
+                  aria-pressed={inventoryMode === mode}
+                  data-testid={`settings-cm-inventory-mode-${mode}`}
+                  onClick={() => setInventoryMode(mode)}
+                  className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-60 ${
+                    inventoryMode === mode
+                      ? 'bg-brand-primary text-white'
+                      : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  {INVENTORY_MODE_LABELS[mode].label}
+                </button>
+              ))}
+            </div>
+            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+              {INVENTORY_MODE_LABELS[inventoryMode].hint}
+            </p>
+          </fieldset>
+
+          {inventoryMode === 'manual' && (
+            <label className="block">
+              <span className="text-xs font-semibold uppercase text-slate-500 dark:text-slate-400">Hosts</span>
+              <textarea
+                value={hostsText}
+                disabled={!canEdit}
+                rows={4}
+                data-testid="settings-cm-hosts"
+                onChange={(event) => setHostsText(event.target.value)}
+                placeholder={'web1\nweb2, db1'}
+                className="mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900 px-3 py-2 font-mono text-xs"
+              />
+              <span className="mt-1 block text-xs text-slate-400">Comma or newline separated.</span>
+            </label>
+          )}
+
+          <label className="block">
+            <span className="text-xs font-semibold uppercase text-slate-500 dark:text-slate-400">Secrets path</span>
+            <div className="mt-1 flex items-center gap-2">
+              <KeyRound className="w-4 h-4 text-slate-400" />
+              <input
+                type="text"
+                value={secretRef}
+                disabled={!canEdit}
+                data-testid="settings-cm-secret-ref"
+                onChange={(event) => setSecretRef(event.target.value)}
+                placeholder="kv/iacgenie/prod"
+                className="w-full rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900 px-3 py-2 text-sm"
+              />
+            </div>
+            <span className="mt-1 block text-xs text-slate-400">
+              Vault/OpenBao KV <em>path</em>, e.g. `kv/iacgenie/prod` — never the value itself.
+            </span>
+          </label>
+        </div>
+
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 dark:border-slate-700 pt-4">
+          <span className="text-xs text-slate-400" data-testid="settings-cm-last-saved">
+            Last saved {formatDate(binding?.updated_at)}
+          </span>
+          <Button
+            variant="primary"
+            size="sm"
+            isLoading={savingBinding}
+            disabled={!canEdit}
+            data-testid="settings-cm-save-binding"
+            onClick={handleSaveBinding}
+          >
+            <Save className="w-4 h-4 mr-2" />
+            Save binding
+          </Button>
+        </div>
+      </Card>
+
+      {/* 3. Recent runs ---------------------------------------------------- */}
+      <Card className="border-slate-200 dark:border-slate-700" data-testid="settings-cm-runs">
+        <div className="flex items-center justify-between">
+          <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-50">Recent runs</h2>
+          <Button
+            variant="ghost"
+            size="sm"
+            isLoading={loadingRuns}
+            data-testid="settings-cm-refresh-runs"
+            onClick={() => void loadRuns()}
+          >
+            <RefreshCw className="w-4 h-4 mr-2" />
+            Refresh
+          </Button>
+        </div>
+
+        {runs.length === 0 ? (
+          <p className="mt-3 text-sm text-slate-500 dark:text-slate-400" data-testid="settings-cm-runs-empty">
+            No runs yet — Configure/Verify run automatically during deploys once a tool is chosen.
+          </p>
+        ) : (
+          <table className="mt-3 w-full text-left text-sm">
+            <thead className="text-xs uppercase text-slate-400">
+              <tr>
+                <th className="py-1 pr-3">Kind</th>
+                <th className="py-1 pr-3">Status</th>
+                <th className="py-1 pr-3">Exit</th>
+                <th className="py-1">Created</th>
+              </tr>
+            </thead>
+            <tbody>
+              {runs.map((run) => (
+                <tr key={run.id} className="border-t border-slate-100 dark:border-slate-700">
+                  <td className="py-1.5 pr-3">
+                    <span className="rounded-full bg-slate-100 dark:bg-slate-800 px-2 py-0.5 text-xs font-semibold">
+                      {run.kind}
+                    </span>
+                  </td>
+                  <td className="py-1.5 pr-3">
+                    <span className="inline-flex items-center gap-1.5 text-xs">
+                      <span className={`h-2 w-2 rounded-full ${RUN_STATUS_DOT[run.status] ?? 'bg-slate-400'}`} />
+                      {run.status}
+                    </span>
+                  </td>
+                  <td className="py-1.5 pr-3 font-mono text-xs">{run.exit_code ?? '—'}</td>
+                  <td className="py-1.5 text-xs text-slate-500 dark:text-slate-400">{formatDate(run.created_at)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </Card>
+    </div>
+  );
+};
+
+export default CmSettingsPanel;

@@ -15,6 +15,13 @@ interface GroupedStage {
   id: string;
   label: string;
   phases: PipelinePhase[];
+  /**
+   * F1.5: drawn ONLY when one of its phases is actually in the pipeline. The
+   * configuration-management groups qualify - a project that picked no tool
+   * never carries `configure`/`verify`, and its rail must look EXACTLY as it
+   * did before those phases existed.
+   */
+  optional?: boolean;
 }
 
 const STAGES: GroupedStage[] = [
@@ -23,6 +30,10 @@ const STAGES: GroupedStage[] = [
   { id: 'val', label: 'Validation', phases: ['static_analysis', 'validate'] },
   { id: 'rev', label: 'Review', phases: ['plan_review', 'plan', 'apply_review'] },
   { id: 'dep', label: 'Deployment', phases: ['apply', 'complete', 'escalate'] },
+  // F1.5 — configuration management. Ordered AFTER deployment because a
+  // converging/verifying run happens once the infrastructure exists.
+  { id: 'cfg', label: 'Configuration', phases: ['configure'], optional: true },
+  { id: 'vfy', label: 'Verification', phases: ['verify'], optional: true },
 ];
 
 const PipelineRail: React.FC<PipelineRailProps> = ({
@@ -68,13 +79,27 @@ const PipelineRail: React.FC<PipelineRailProps> = ({
     });
   }, [phases, currentPhase, phaseStates]);
 
+  // Groups marked `optional` only earn a slot when the pipeline really has one
+  // of their phases; every other group is unconditional (byte-identical rails
+  // for non-CM projects).
+  const visibleStages = useMemo(
+    () =>
+      stageStates.filter(
+        (stage) => !stage.optional || stage.phases.some((phase) => phases.includes(phase)),
+      ),
+    [stageStates, phases],
+  );
+
   // Find index of the highest active or completed stage to fill the progress bar
-  const activeIndex = stageStates.reduce((acc, stage, idx) => {
+  const activeIndex = visibleStages.reduce((acc, stage, idx) => {
     if (stage.state !== 'pending') return idx;
     return acc;
   }, -1);
 
-  const progressPercentage = activeIndex >= 0 ? (activeIndex / (STAGES.length - 1)) * 100 : 0;
+  const progressPercentage =
+    activeIndex >= 0 && visibleStages.length > 1
+      ? (activeIndex / (visibleStages.length - 1)) * 100
+      : 0;
 
   return (
     <div className="w-full max-w-4xl mx-auto py-8 relative">
@@ -90,7 +115,7 @@ const PipelineRail: React.FC<PipelineRailProps> = ({
       />
 
       <div className="relative flex justify-between items-center w-full">
-        {stageStates.map((stage, idx) => {
+        {visibleStages.map((stage, idx) => {
           const isPast = idx < activeIndex;
           const isCurrent = idx === activeIndex;
           

@@ -1,19 +1,22 @@
 """Configuration-Management API surface (EVOLUTION-PLAN F1.2).
 
-Nine verbs over the pinned runner images shipped by F1.1
+Twelve verbs over the pinned runner images shipped by F1.1
 (``infra/runner-images/``) and executed by :mod:`services.cm_runner`:
 
-================================================================  ==========================================
-``POST /api/cm/{pid}/bindings``                                    Declare a binding (tool + inventory).
-``GET  /api/cm/{pid}/bindings``                                    List them (filter by type/enabled).
-``POST /api/cm/{pid}/runs``                                        Enqueue a CONVERGE (mutating) run.
-``POST /api/cm/{pid}/verify``                                      Enqueue a VERIFY (look-only) run.
-``POST /api/cm/{pid}/dry-run``                                     Run check-mode SYNCHRONOUSLY.
-``GET  /api/cm/{pid}/preview-specs``                               Which previews exist + fidelity badges.
-``POST /api/cm/{pid}/preview``                                     Run ONE preview mechanism SYNCHRONOUSLY.
-``GET  /api/cm/{pid}/runs``                                        Run history, newest first.
-``GET  /api/cm/{pid}/inventory``                                   Aggregate every binding's targets.
-================================================================  ==========================================
+=======================================  ==================================================
+``POST /api/cm/{pid}/bindings``          Declare a binding (tool + inventory).
+``PUT  /api/cm/{pid}/bindings/{bid}``    Patch one binding (repo / inventory / secrets).
+``GET  /api/cm/{pid}/bindings``          List them (filter by type/enabled).
+``GET  /api/cm/gitea/status``            Is the forge configured at all?
+``POST /api/cm/{pid}/repo-check``        Probe a repository for a playbook.
+``POST /api/cm/{pid}/runs``              Enqueue a CONVERGE (mutating) run.
+``POST /api/cm/{pid}/verify``            Enqueue a VERIFY (look-only) run.
+``POST /api/cm/{pid}/dry-run``           Run check-mode SYNCHRONOUSLY.
+``GET  /api/cm/{pid}/preview-specs``     Which previews exist + fidelity badges.
+``POST /api/cm/{pid}/preview``           Run ONE preview mechanism SYNCHRONOUSLY.
+``GET  /api/cm/{pid}/runs``              Run history, newest first.
+``GET  /api/cm/{pid}/inventory``         Aggregate every binding's targets.
+=======================================  ==================================================
 
 Streaming is FREE here: the Celery tasks publish ``WorkflowEvent``s on the Redis
 job channel keyed by the RUN id, and :mod:`routers.ws_pipeline` already forwards
@@ -58,9 +61,9 @@ import json
 import logging
 import time
 import uuid
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Literal, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Literal, Optional, Tuple
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
@@ -90,6 +93,26 @@ MANAGER_ROLES = ("owner", "admin")
 #: Page window for GET /runs.
 DEFAULT_RUN_LIMIT = 50
 MAX_RUN_LIMIT = 200
+
+#: Where a binding's host list came from (migration 024). Mirrors
+#: :data:`services.cm_runner.INVENTORY_MODES`; ``tofu_outputs`` is the F1.2/F1.3
+#: behaviour and therefore the default for every pre-F1.5 row.
+INVENTORY_MODES = ("tofu_outputs", "manual")
+DEFAULT_INVENTORY_MODE = "tofu_outputs"
+
+#: Prefixes that identify a cloneable repository URL. ``git@`` covers the SCP
+#: syntax (``git@gitea.internal:ops/web-stack.git``); the two schemes cover
+#: everything a browser-visible Gitea hands out.
+REPO_URL_PREFIXES = ("http://", "https://", "git@")
+
+#: Column widths agreed with migration 024 - a longer value would die as a
+#: database error instead of a legible 422, so the API measures first.
+REPO_URL_MAX_LEN = 512
+REPO_BRANCH_MAX_LEN = 255
+REPO_SUBDIR_MAX_LEN = 512
+
+#: Branch assumed when a binding names a repository but no ref.
+DEFAULT_REPO_BRANCH = "main"
 
 
 # ---------------------------------------------------------------------------
@@ -206,6 +229,9 @@ async def _require_cm_manager(project_id: str, user: Dict[str, Any], adapter: An
 # Statement shapes (column-explicit so positional driver rows stay readable)
 # ---------------------------------------------------------------------------
 
+#: Column order of every ``cm_bindings`` read/write below. The four F1.5
+#: repository coordinates sit BETWEEN the binding payload and its audit trail,
+#: so a positional driver row stays aligned with the statements here.
 _BINDING_COLUMNS = (
     "id",
     "project_id",
@@ -215,6 +241,11 @@ _BINDING_COLUMNS = (
     "config",
     "secret_ref",
     "enabled",
+    # F1.5: WHERE the playbooks live, and WHERE the host list came from.
+    "repo_url",
+    "repo_branch",
+    "repo_subdir",
+    "inventory_mode",
     "created_by",
     "created_at",
     "updated_at",
@@ -222,15 +253,19 @@ _BINDING_COLUMNS = (
 
 _INSERT_BINDING_SQL = (
     "INSERT INTO cm_bindings (id, project_id, name, cm_type, inventory, config, "
-    "secret_ref, enabled, created_by) VALUES (%(id)s, %(project_id)s, %(name)s, "
+    "secret_ref, enabled, repo_url, repo_branch, repo_subdir, inventory_mode, "
+    "created_by) VALUES (%(id)s, %(project_id)s, %(name)s, "
     "%(cm_type)s, %(inventory)s::jsonb, %(config)s::jsonb, %(secret_ref)s, "
-    "%(enabled)s, %(created_by)s) RETURNING "
+    "%(enabled)s, %(repo_url)s, %(repo_branch)s, %(repo_subdir)s, "
+    "%(inventory_mode)s, %(created_by)s) RETURNING "
     "id, project_id, name, cm_type, inventory, config, secret_ref, enabled, "
+    "repo_url, repo_branch, repo_subdir, inventory_mode, "
     "created_by, created_at, updated_at"
 )
 
 _FIND_BINDING_SQL = (
     "SELECT id, project_id, name, cm_type, inventory, config, secret_ref, enabled, "
+    "repo_url, repo_branch, repo_subdir, inventory_mode, "
     "created_by, created_at, updated_at FROM cm_bindings "
     "WHERE project_id = %(project_id)s AND id = %(binding_id)s"
 )
@@ -241,8 +276,44 @@ _FIND_BINDING_BY_NAME_SQL = (
 
 _LIST_BINDINGS_SQL = (
     "SELECT id, project_id, name, cm_type, inventory, config, secret_ref, enabled, "
+    "repo_url, repo_branch, repo_subdir, inventory_mode, "
     "created_by, created_at, updated_at FROM cm_bindings WHERE project_id = %(project_id)s"
 )
+
+#: The ONLY columns a PATCH may write, each paired with its assignment. Fixed
+#: whitelist on purpose: caller input chooses AMONG these keys, it never
+#: composes SQL - the statement below is built from literals only.
+_BINDING_ASSIGNMENTS: Dict[str, str] = {
+    "name": "name = %(name)s",
+    "inventory": "inventory = %(inventory)s::jsonb",
+    "config": "config = %(config)s::jsonb",
+    "secret_ref": "secret_ref = %(secret_ref)s",
+    "enabled": "enabled = %(enabled)s",
+    "repo_url": "repo_url = %(repo_url)s",
+    "repo_branch": "repo_branch = %(repo_branch)s",
+    "repo_subdir": "repo_subdir = %(repo_subdir)s",
+    "inventory_mode": "inventory_mode = %(inventory_mode)s",
+}
+
+#: Repository coordinates a PATCH may carry (order preserved in the response).
+_REPO_FIELDS = ("repo_url", "repo_branch", "repo_subdir")
+
+
+def _update_binding_sql(fields: Iterable[str]) -> str:
+    """Statement for the supplied subset only - never a blanket overwrite.
+
+    ``updated_at`` is ALWAYS stamped: a PATCH that changes nothing still tells
+    the truth about when somebody looked at the row, and the alternative (a
+    silent no-op that answers 200) hides a client bug.
+    """
+    assignments = [_BINDING_ASSIGNMENTS[field] for field in fields]
+    assignments.append("updated_at = CURRENT_TIMESTAMP")
+    return (
+        "UPDATE cm_bindings SET "
+        + ", ".join(assignments)
+        + " WHERE project_id = %(project_id)s AND id = %(binding_id)s"
+    )
+
 
 _RUN_COLUMNS = (
     "id",
@@ -301,6 +372,98 @@ _GET_PROJECT_CM_TOOL_SQL = "SELECT cm_tool FROM projects WHERE id = %(project_id
 
 
 # ---------------------------------------------------------------------------
+# Repository coordinates (F1.5)
+# ---------------------------------------------------------------------------
+
+
+def _repo_slug(url: Any) -> str:
+    """``owner/repo`` out of any clone URL this API accepts, else ``''``.
+
+    Handles both spellings a forge hands out - ``https://host/team/repo.git``
+    and the SCP-style ``git@host:team/repo.git`` - and NOTHING else: extra path
+    segments beyond the pair are discarded (a forge serves the repository, not
+    the tree beneath it), and an unparseable value yields ``''`` so the caller
+    answers a structured 422 instead of querying a nonsense slug.
+    """
+    return cm_runner.repo_slug(url)
+
+
+def _repo_probe_paths(repo_subdir: Any, repo_url: Any) -> List[str]:
+    """Candidate playbook paths to probe, in preference order (blanks skipped).
+
+    Delegates to :func:`services.cm_runner.repo_playbook_paths` so the endpoint
+    that TESTS a repository and the runner that MATERIALIZES one can never
+    disagree about which file counts as "the playbook".
+    """
+    return cm_runner.repo_playbook_paths(repo_subdir, repo_url)
+
+
+def _normalize_repo_field(
+    value: Any,
+    field: str,
+    max_len: int,
+    *,
+    scheme_checked: bool = False,
+) -> Optional[str]:
+    """Blank -> ``None``; oversized/uncloneable -> a structured 422.
+
+    Blank-normalisation is the whole point: Settings clears a field by submitting
+    an empty string, and storing ``''`` would make "no repository" indistinguishable
+    from "a repository named nothing".
+    """
+    if value is None:
+        return None
+    cleaned = str(value).strip()
+    if not cleaned:
+        return None
+    if len(cleaned) > max_len:
+        raise _rejected(
+            f"'{field}' must be at most {max_len} characters (got {len(cleaned)}).",
+            "FIELD_TOO_LONG",
+        )
+    if scheme_checked and not cleaned.startswith(REPO_URL_PREFIXES):
+        raise _rejected(
+            "'repo_url' must start with http://, https:// or git@.",
+            "REPO_URL_INVALID",
+        )
+    return cleaned
+
+
+#: Widths agreed with migration 024, keyed by column name.
+_REPO_FIELD_WIDTHS = {
+    "repo_url": (REPO_URL_MAX_LEN, True),
+    "repo_branch": (REPO_BRANCH_MAX_LEN, False),
+    "repo_subdir": (REPO_SUBDIR_MAX_LEN, False),
+}
+
+
+def _normalize_repo_value(field: str, value: Any) -> Optional[str]:
+    """Normalise ONE repository column (see :func:`_normalize_repo_field`)."""
+    max_len, scheme_checked = _REPO_FIELD_WIDTHS[field]
+    return _normalize_repo_field(
+        value, field, max_len, scheme_checked=scheme_checked
+    )
+
+
+def _normalize_inventory_mode(value: Any) -> str:
+    """Lower-cased mode, falling back to the documented default when blank."""
+    cleaned = str(value or "").strip().lower()
+    return cleaned or DEFAULT_INVENTORY_MODE
+
+
+def _normalize_repo_coordinates(payload: Dict[str, Any]) -> Dict[str, Any]:
+    """Normalise the four repository fields of a CREATE payload.
+
+    Every coordinate is present here (a create states the WHOLE binding), so an
+    omitted ``inventory_mode`` becomes the default rather than staying absent -
+    the column is NOT NULL by design.
+    """
+    normalized = {field: _normalize_repo_value(field, payload.get(field)) for field in _REPO_FIELD_WIDTHS}
+    normalized["inventory_mode"] = _normalize_inventory_mode(payload.get("inventory_mode"))
+    return normalized
+
+
+# ---------------------------------------------------------------------------
 # Row / payload shaping
 # ---------------------------------------------------------------------------
 
@@ -327,6 +490,13 @@ def _binding_view(row: Any) -> Dict[str, Any]:
         # paths and counts only, contents never).
         "secret_ref": record.get("secret_ref"),
         "enabled": bool(record.get("enabled")),
+        # F1.5 repository coordinates. NULL throughout on a pre-024 row.
+        "repo_url": record.get("repo_url"),
+        "repo_branch": record.get("repo_branch"),
+        "repo_subdir": record.get("repo_subdir"),
+        # Never echo a mode the renderer has never heard of as if it were real:
+        # an unreadable cell degrades to the documented default.
+        "inventory_mode": str(record.get("inventory_mode") or DEFAULT_INVENTORY_MODE),
         "created_by": record.get("created_by"),
         "created_at": _json_safe(record.get("created_at")),
         "updated_at": _json_safe(record.get("updated_at")),
@@ -410,6 +580,48 @@ class BindingCreate(BaseModel):
         ),
     )
     enabled: bool = True
+    # F1.5: a binding can be declared COMPLETE in one call - the repository it
+    # pulls playbooks from, and where its host list came from. Validation is
+    # identical to PUT (see _normalize_repo_coordinates).
+    repo_url: Optional[str] = Field(
+        default=None,
+        description="Forge repository (http(s):// or git@host:owner/repo).",
+    )
+    repo_branch: Optional[str] = Field(default=None, description="Branch/tag/ref.")
+    repo_subdir: Optional[str] = Field(default=None, description="Playbook directory.")
+    inventory_mode: Optional[Literal["tofu_outputs", "manual"]] = Field(
+        default=None,
+        description="'tofu_outputs' derives hosts from the tofu state; 'manual' "
+        "uses the stored inventory verbatim.",
+    )
+
+
+class BindingUpdate(BaseModel):
+    """Partial patch of an existing binding (every field optional).
+
+    ``model_fields_set`` - not ``is None`` - decides what is written: sending
+    ``repo_url: null`` CLEARS the coordinate, omitting the key leaves it alone.
+    Blank repository strings normalise to ``None`` (Settings clears a field by
+    submitting an empty input).
+    """
+
+    name: Optional[str] = Field(default=None, min_length=1, max_length=128)
+    inventory: Optional[Dict[str, Any]] = None
+    config: Optional[Dict[str, Any]] = None
+    secret_ref: Optional[str] = None
+    enabled: Optional[bool] = None
+    repo_url: Optional[str] = None
+    repo_branch: Optional[str] = None
+    repo_subdir: Optional[str] = None
+    inventory_mode: Optional[Literal["tofu_outputs", "manual"]] = None
+
+
+class RepoCheckRequest(BaseModel):
+    """Probe a repository for a playbook WITHOUT saving anything."""
+
+    repo_url: str = Field(min_length=1, description="Any clone URL this API accepts.")
+    repo_branch: Optional[str] = Field(default=None)
+    repo_subdir: Optional[str] = Field(default=None)
 
 
 class RunRequest(BaseModel):
@@ -627,6 +839,17 @@ async def create_binding(
         except CmArgvRejected as exc:
             raise _rejected(str(exc), "ARGV_NOT_ALLOWED") from exc
 
+    # F1.5 repository coordinates - validated for the same reason: a rejected
+    # binding must not leave a half-created row behind.
+    repo_coordinates = _normalize_repo_coordinates(
+        {
+            "repo_url": body.repo_url,
+            "repo_branch": body.repo_branch,
+            "repo_subdir": body.repo_subdir,
+            "inventory_mode": body.inventory_mode,
+        }
+    )
+
     existing = _rows(
         await _query(adapter, _FIND_BINDING_BY_NAME_SQL, {"project_id": pid, "name": name})
     )
@@ -651,6 +874,7 @@ async def create_binding(
                     "config": json.dumps(config),
                     "secret_ref": (body.secret_ref or "").strip() or None,
                     "enabled": bool(body.enabled),
+                    **repo_coordinates,
                     "created_by": _user_id(user),
                 },
                 write=True,
@@ -712,6 +936,94 @@ async def list_bindings(
     rows = _rows(await _query(adapter, sql, params))
     bindings = [_binding_view(row) for row in rows]
     return {"bindings": bindings, "count": len(bindings), "db_connected": True}
+
+
+@router.put("/{project_id}/bindings/{binding_id}")
+async def update_binding(
+    project_id: str,
+    binding_id: str,
+    body: BindingUpdate,
+    user: Dict[str, Any] = Depends(verify_access_token),
+    adapter: Optional[Any] = Depends(get_cm_adapter),
+) -> Dict[str, Any]:
+    """Partially update a binding - repository coordinates included (F1.5).
+
+    WHAT IS WRITTEN is decided by ``model_fields_set``, not by ``None``: sending
+    ``repo_url: null`` CLEARS the coordinate while omitting the key leaves the
+    stored value alone. Blank repository strings normalise to ``None`` (Settings
+    clears an input by submitting ""), so "no repository" is one honest state.
+
+    The same guards as CREATE apply: ``config.argv`` is checked against the tool
+    allowlist (``ARGV_NOT_ALLOWED``) BEFORE anything is written, and a binding
+    belonging to another project answers the ordinary 404 (existence across
+    tenants is never disclosed).
+    """
+    pid = _clean_project_id(project_id)
+    if adapter is None:
+        raise _requires_database()
+    await _require_cm_manager(pid, user or {}, adapter)
+    # 404 BINDING_NOT_FOUND when the id is foreign or absent - and the fresh
+    # row feeds the argv check below (the allowlist is per TOOL).
+    current = await _fetch_binding(adapter, pid, binding_id)
+
+    sent = body.model_fields_set
+    params: Dict[str, Any] = {"project_id": pid, "binding_id": str(binding_id or "").strip()}
+    fields: List[str] = []
+
+    if "name" in sent:
+        name = str(body.name or "").strip()
+        if not name:
+            raise _rejected("'name' must not be blank.", "BINDING_NAME_REQUIRED")
+        params["name"] = name
+        fields.append("name")
+
+    if "inventory" in sent:
+        params["inventory"] = json.dumps(body.inventory or {})
+        fields.append("inventory")
+
+    if "config" in sent:
+        config = dict(body.config or {})
+        if config.get("argv") is not None:
+            try:
+                config["argv"] = cm_runner.validate_argv(current.get("cm_type"), config["argv"])
+            except CmArgvRejected as exc:
+                raise _rejected(str(exc), "ARGV_NOT_ALLOWED") from exc
+        params["config"] = json.dumps(config)
+        fields.append("config")
+
+    if "secret_ref" in sent:
+        # PATH only, as everywhere else in this module.
+        params["secret_ref"] = (body.secret_ref or "").strip() or None
+        fields.append("secret_ref")
+
+    if "enabled" in sent:
+        params["enabled"] = bool(body.enabled)
+        fields.append("enabled")
+
+    # Repository coordinates: EACH SUPPLIED FIELD stands on its own, so patching
+    # repo_url alone never wipes the branch or subdir the binding already had.
+    for field in _REPO_FIELDS:
+        if field in sent:
+            params[field] = _normalize_repo_value(field, getattr(body, field))
+            fields.append(field)
+    if "inventory_mode" in sent:
+        params["inventory_mode"] = _normalize_inventory_mode(body.inventory_mode)
+        fields.append("inventory_mode")
+
+    try:
+        await _query(adapter, _update_binding_sql(fields), params, write=True)
+    except Exception as exc:  # noqa: BLE001 - a failed write is not a silent success
+        logger.error("failed to update cm binding %s of %s: %s", binding_id, pid, exc)
+        raise _http(
+            500,
+            "CM_PERSIST_FAILED",
+            "Could not persist the configuration-management binding update.",
+        ) from exc
+
+    # Re-read rather than echo our own values: the row is the truth (rule 2 of
+    # services.cm_stages applies here too - defaults, triggers and races land in
+    # the database, not in this process's guesswork).
+    return {"binding": await _fetch_binding(adapter, pid, binding_id), "updated": True}
 
 
 @router.post("/{project_id}/runs", status_code=202)
@@ -1243,3 +1555,105 @@ async def run_preview(
         ),
         created_by=_user_id(user),
     )
+
+
+# ---------------------------------------------------------------------------
+# Forge endpoints (F1.5) - Gitea status + repository probe
+# ---------------------------------------------------------------------------
+# Neither verb collides with a ``/{project_id}/...`` route above: FastAPI matches
+# the literal first segment, and no project-scoped path uses ``gitea`` or ends in
+# ``status`` / ``repo-check``.
+
+
+@router.get("/gitea/status")
+async def gitea_status(
+    user: Dict[str, Any] = Depends(verify_access_token),
+) -> Dict[str, Any]:
+    """Is the platform able to talk to a forge AT ALL? (authentication only).
+
+    Answers the question the Settings screen asks before it offers a "Test
+    connection" button: with ``GITEA_URL``/``GITEA_TOKEN`` absent, every
+    repository probe would fail for reasons the user cannot fix in a browser.
+
+    The URL is echoed REDACTED (userinfo stripped) and the TOKEN IS NEVER part
+    of this response - a status endpoint that leaks credentials to prove it has
+    them would be a vulnerability, not a diagnostic. ``services.gitea_client`` is
+    imported lazily so this router keeps its zero-heavy-import posture.
+    """
+    from services import gitea_client  # noqa: PLC0415 - lazy by design
+
+    base = gitea_client._base_url()  # noqa: SLF001 - the module's own knob reader
+    return {
+        "configured": bool(gitea_client.configured()),
+        "url": gitea_client.redacted_target(base) or None,
+    }
+
+
+@router.post("/{project_id}/repo-check")
+async def repo_check(
+    project_id: str,
+    body: RepoCheckRequest,
+    user: Dict[str, Any] = Depends(verify_access_token),
+) -> Dict[str, Any]:
+    """Probe a repository for a playable playbook - WITHOUT saving anything.
+
+    Authentication only: nothing is persisted, nothing is mutated, so this is a
+    read-shaped verb that happens to speak HTTP POST (it carries a body).
+
+    HONEST NEGATIVES ARE THE PRODUCT. An unconfigured forge is a 503
+    ``GITEA_UNAVAILABLE`` (the platform cannot answer, and pretending otherwise
+    would be a lie); a reachable forge that carries NONE of the candidate paths
+    is a perfectly good ``200`` with ``ok: false`` and the per-path table showing
+    exactly what was tried. The candidate ladder is the runner's own
+    (:func:`services.cm_runner.repo_playbook_paths`), so a green check here means
+    the converge will find the same file.
+    """
+    pid = _clean_project_id(project_id)
+    repo_url = _normalize_repo_field(
+        body.repo_url, "repo_url", REPO_URL_MAX_LEN, scheme_checked=True
+    )
+    if not repo_url:
+        raise _rejected("'repo_url' must not be blank.", "REPO_URL_REQUIRED")
+    slug = _repo_slug(repo_url)
+    if not slug:
+        raise _rejected(
+            "'repo_url' does not name an owner/repository (expected owner/repo).",
+            "REPO_URL_INVALID",
+        )
+    branch = (
+        _normalize_repo_field(body.repo_branch, "repo_branch", REPO_BRANCH_MAX_LEN)
+        or DEFAULT_REPO_BRANCH
+    )
+    subdir = _normalize_repo_field(body.repo_subdir, "repo_subdir", REPO_SUBDIR_MAX_LEN)
+    paths = _repo_probe_paths(subdir, repo_url)
+
+    from services import gitea_client  # noqa: PLC0415 - lazy by design
+
+    if not gitea_client.configured():
+        raise _http(
+            503,
+            "GITEA_UNAVAILABLE",
+            "GITEA_URL / GITEA_TOKEN are not configured, so no repository can be "
+            "probed from this deployment.",
+        )
+
+    probed: List[Dict[str, Any]] = []
+    found_any = False
+    for candidate in paths:
+        try:
+            content = await gitea_client.fetch_raw(slug, branch, candidate)
+        except Exception as exc:  # noqa: BLE001 - a forge outage is a MISS, not a 500
+            logger.warning("repo-check probe of %s:%s%s failed: %s", slug, branch, candidate, exc)
+            content = None
+        found = bool(str(content or "").strip())
+        found_any = found_any or found
+        probed.append({"path": candidate, "found": found})
+
+    return {
+        "ok": found_any,
+        "probed": probed,
+        "checked_at": datetime.now(timezone.utc).isoformat(),
+        "project_id": pid,
+        "slug": slug,
+        "branch": branch,
+    }

@@ -15,6 +15,9 @@ export const SETTINGS_TAB_IDS = [
   'tuning',
   'cloud-credentials',
   'integrations',
+  // F1.5 - configuration management. Contract: 'advanced' stays LAST (it is the
+  // home of the destructive project actions), so every new tab goes ABOVE it.
+  'cm',
   'advanced',
 ] as const;
 

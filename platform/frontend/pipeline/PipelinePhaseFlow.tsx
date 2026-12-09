@@ -32,6 +32,10 @@ const phaseLabels: Record<PipelinePhase, string> = {
   apply: 'Apply',
   escalate: 'Escalate',
   complete: 'Complete',
+  // F1.5 — the optional configuration-management stages (present for exhaustiveness;
+  // these diagrams walk the core order above and simply never visit them).
+  configure: 'Configuration',
+  verify: 'Verification',
 };
 
 const connectorColor: Record<PhaseStatus, string> = {

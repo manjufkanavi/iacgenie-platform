@@ -69,6 +69,6 @@ iacgenie-platform/
 ## Alembic migration numbering (added 2026-12-10, supervised phase-2 pipeline)
 
 - Revision IDs are sequential zero-padded strings matching the filename prefix (`020_xxx.py` -> `revision = "020"`).
-- `020` is TAKEN by `020_cm_preview_runs.py` (commit 93ab2dc, F1.4). New migrations start at **021**.
+- NEVER assume the next number: run `alembic heads` (or read the highest committed migration) and chain `down_revision` to THAT head. Parallel workstreams land out of numeral order; the chain is defined by ID linkage, not filename order.
 - Uncommitted drafts in the tree that reuse `020` (`020_monitoring_schedules.py`, `020_aws_config_events.py`) MUST be renumbered (021, 022, ...) and re-chained (`down_revision` pointing at the preceding LANDED revision) before committing — duplicate revision IDs or branched chains break `alembic upgrade head` for everyone.
 - Before committing a migration: verify single head with `alembic heads` (or the graph-walk check used in tests/unit/test_budget_gate.py).

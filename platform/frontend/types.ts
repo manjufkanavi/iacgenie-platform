@@ -319,7 +319,11 @@ export interface DeploymentStatusBadgeProps {
 export type PipelinePhase =
   | 'clarify' | 'generate' | 'format' | 'static_analysis'
   | 'init' | 'validate' | 'plan_review' | 'plan'
-  | 'apply_review' | 'apply' | 'escalate' | 'complete';
+  | 'apply_review' | 'apply' | 'escalate' | 'complete'
+  // F1.5 (EVOLUTION-PLAN): the optional configuration-management stages. Only
+  // present on a pipeline whose project picked a tool (projects.cm_tool);
+  // every consumer treats their absence as "this project is not managed".
+  | 'configure' | 'verify';
 
 export type PipelineStatus = 'running' | 'paused' | 'completed' | 'failed' | 'escalated';
 
@@ -356,6 +360,14 @@ export interface PipelineLogEntry {
   phase: PipelinePhase;
   message: string;
   level: LogLevel;
+  /**
+   * F1.5: the configuration-management stage that emitted this line
+   * (`configure` / `verify`). The backend stamps it on every frame published by
+   * `services/cm_stages.SessionEventBridge`; ABSENT on every other frame, which
+   * is why consumers must treat "no stage" as "not a CM line" rather than as an
+   * error.
+   */
+  stage?: string;
 }
 
 export interface PipelineMetrics {

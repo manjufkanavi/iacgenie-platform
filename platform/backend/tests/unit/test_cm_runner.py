@@ -670,3 +670,129 @@ def test_io_double_helpers_are_actually_used_by_run_stream(tmp_path: Path):
     stream = io.StringIO("one\ntwo\n")
 
     assert list(iter(stream)) == ["one\n", "two\n"]
+
+
+# ---------------------------------------------------------------------------
+# F1.5 - repository-bound workspaces (forge doubled; nothing touches a network)
+# ---------------------------------------------------------------------------
+
+
+def _double_forge(
+    monkeypatch: pytest.MonkeyPatch,
+    bodies: Dict[str, Optional[str]],
+) -> List[tuple]:
+    """Replace ``gitea_client.fetch_raw``; returns the recorded probe list."""
+    from services import gitea_client
+
+    probes: List[tuple] = []
+
+    async def fake_fetch_raw(repo: str, branch: str, path: str) -> Optional[str]:
+        probes.append((repo, branch, path))
+        return bodies.get(path)
+
+    monkeypatch.setattr(gitea_client, "fetch_raw", fake_fetch_raw)
+    return probes
+
+
+BOUND_BINDING = {
+    "id": "bind-repo",
+    "cm_type": "ansible",
+    "inventory": SAMPLE_INVENTORY,
+    "config": {},
+    "repo_url": "https://gitea.internal/ops/web-stack.git",
+    "repo_branch": "release",
+    "repo_subdir": "ansible",
+}
+
+
+def test_repo_playbook_paths_builds_the_shared_ladder():
+    assert cm_runner.repo_playbook_paths("", "https://host/o/r.git") == [
+        "site.yml",
+        "playbook.yml",
+        "r.yml",
+    ]
+    assert cm_runner.repo_playbook_paths("ansible/", "git@host:o/r.git") == [
+        "ansible/site.yml",
+        "ansible/playbook.yml",
+        "ansible/r.yml",
+        "site.yml",
+    ]
+    # A stem-less URL still yields the two conventional names plus the
+    # always-present repo-root fallback.
+    assert cm_runner.repo_playbook_paths("ci", "") == [
+        "ci/site.yml",
+        "ci/playbook.yml",
+        "site.yml",
+    ]
+
+
+def test_repo_slug_understands_both_clone_spellings():
+    assert cm_runner.repo_slug("https://gitea.internal/ops/web-stack.git") == "ops/web-stack"
+    assert cm_runner.repo_slug("git@gitea.internal:ops/web-stack.git") == "ops/web-stack"
+    # Beyond the owner/repo PAIR a forge serves nothing addressable.
+    assert cm_runner.repo_slug("https://gitea.internal/ops/web-stack/tree/main/x") == "ops/web-stack"
+    assert cm_runner.repo_slug("") == ""
+
+
+def test_prepare_workspace_pulls_the_playbook_from_the_bound_repository(
+    workspace_root: Path, monkeypatch: pytest.MonkeyPatch
+):
+    probes = _double_forge(
+        monkeypatch, {"ansible/site.yml": "---\n- hosts: all\n"}
+    )
+
+    workspace = cm_runner.prepare_workspace("proj1", dict(BOUND_BINDING))
+
+    playbook = workspace / "site.yml"
+    assert playbook.read_text(encoding="utf-8") == "---\n- hosts: all\n"
+    # The inventory is STILL rendered locally - the repo supplies the playbook.
+    assert "[all]" in (workspace / "inventory.ini").read_text(encoding="utf-8")
+    assert probes[0] == ("ops/web-stack", "release", "ansible/site.yml")
+    # Short-circuits at the first hit: no pointless probes afterwards.
+    assert len(probes) == 1
+
+
+def test_a_bound_repository_that_carry_no_playbook_is_a_rejection(
+    workspace_root: Path, monkeypatch: pytest.MonkeyPatch
+):
+    _double_forge(monkeypatch, {})
+
+    with pytest.raises(CmBindingRejected) as excinfo:
+        cm_runner.prepare_workspace("proj1", dict(BOUND_BINDING))
+
+    assert "carries none of" in str(excinfo.value)
+
+
+def test_a_repo_fetch_fault_propagates_rather_than_falling_back(
+    workspace_root: Path, monkeypatch: pytest.MonkeyPatch
+):
+    from services import gitea_client
+
+    async def exploding_fetch_raw(repo: str, branch: str, path: str) -> Optional[str]:
+        raise OSError("forge unreachable")
+
+    monkeypatch.setattr(gitea_client, "fetch_raw", exploding_fetch_raw)
+
+    with pytest.raises(CmBindingRejected) as excinfo:
+        cm_runner.prepare_workspace("proj1", dict(BOUND_BINDING))
+
+    assert "OSError" in str(excinfo.value)
+
+
+def test_manual_inventory_mode_renders_the_stored_inventory_verbatim(
+    workspace_root: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """``manual`` is provenance, not a second renderer (migration 024)."""
+    _double_forge(monkeypatch, {})
+
+    derived = cm_runner.prepare_workspace(
+        "proj1", {**BOUND_BINDING, "repo_url": None, "inventory_mode": "tofu_outputs"}
+    )
+    manual = cm_runner.prepare_workspace(
+        "proj1", {**BOUND_BINDING, "repo_url": None, "inventory_mode": "manual"}
+    )
+
+    assert (derived / "inventory.ini").read_text(encoding="utf-8") == (
+        manual / "inventory.ini"
+    ).read_text(encoding="utf-8")
+    assert "web1 ansible_host=10.0.0.5" in (manual / "inventory.ini").read_text(encoding="utf-8")
