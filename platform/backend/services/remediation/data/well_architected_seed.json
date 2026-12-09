@@ -1,0 +1,106 @@
+[
+  {
+    "id": "wa-security-open-ingress",
+    "pillar": "security",
+    "topics": ["security-group", "ingress", "public", "cidr", "network"],
+    "title": "Close internet-open inbound rules",
+    "guidance": "Ingress rules that allow 0.0.0.0/0 (or ::/0) on administrative or database ports expose the workload to continuous scanning. Scope CIDR ranges to the networks that legitimately need the traffic, front exposed tiers with a load balancer or VPN, and express the restriction declaratively so the next drift scan re-applies it. Prefer replacing an over-broad rule over adding compensating controls.",
+    "source": "AWS Well-Architected Framework — bundled seed excerpt"
+  },
+  {
+    "id": "wa-security-storage-encryption",
+    "pillar": "security",
+    "topics": ["encryption", "s3", "storage", "kms", "at-rest"],
+    "title": "Encrypt data at rest with managed keys",
+    "guidance": "Enable default encryption on object storage, block public access, and bind buckets to a KMS key when the data classification demands separable key policy and audit. Encryption is inexpensive to add early and disruptive to retrofit, so a drifted bucket that loses its encryption block should be converged immediately rather than ticketed.",
+    "source": "AWS Well-Architected Framework — bundled seed excerpt"
+  },
+  {
+    "id": "wa-security-iam-least-privilege",
+    "pillar": "security",
+    "topics": ["iam", "least-privilege", "policy", "wildcard", "role"],
+    "title": "Grant the least privilege that completes the task",
+    "guidance": "Replace Action:\"*\" and Resource:\"*\" grants with the specific actions and ARNs the workload actually calls, scoped by condition keys where the service supports them. Wide grants are usually inherited from a template rather than reasoned about, so reviewing them during remediation is cheaper than auditing them after an incident. Remove access that no longer appears in telemetry.",
+    "source": "AWS Well-Architected Framework — bundled seed excerpt"
+  },
+  {
+    "id": "wa-reliability-multi-az",
+    "pillar": "reliability",
+    "topics": ["availability-zone", "multi-az", "replica", "single-point-of-failure"],
+    "title": "Remove single points of failure",
+    "guidance": "Stateless tiers should span at least two Availability Zones behind a load balancer, and stateful tiers should replicate synchronously or semi-synchronously to a standby. A resource pinned to one zone survives restarts but not an AZ impairment, which is the failure mode disaster-recovery planning exists for. Declare placement in code so a console-created single instance is detected as drift.",
+    "source": "AWS Well-Architected Framework — bundled seed excerpt"
+  },
+  {
+    "id": "wa-reliability-backups",
+    "pillar": "reliability",
+    "topics": ["backup", "snapshot", "retention", "restore", "point-in-time"],
+    "title": "Automate backups and rehearse restore",
+    "guidance": "Turn on automated backups with a retention period that matches the recovery objective, enable point-in-time recovery for transactional engines, and delete snapshots only on an explicit lifecycle policy. Backups that have never been restored are hypotheses, not capabilities: schedule periodic restores into an isolated subnet and record the elapsed time.",
+    "source": "AWS Well-Architected Framework — bundled seed excerpt"
+  },
+  {
+    "id": "wa-operational-excellence-auditing",
+    "pillar": "operational-excellence",
+    "topics": ["logging", "auditing", "cloudtrail", "retention", "changes"],
+    "title": "Record who changed what, everywhere",
+    "guidance": "Centralise management-plane audit trails and data-plane access logs with retention that outlives the incident-review window, and alert on configuration changes to security-sensitive resources. Without a reliable change record, 'who opened this port?' is unanswerable and every remediation discussion degenerates into speculation.",
+    "source": "AWS Well-Architected Framework — bundled seed excerpt"
+  },
+  {
+    "id": "wa-operational-excellence-iac-source-of-truth",
+    "pillar": "operational-excellence",
+    "topics": ["drift", "infrastructure-as-code", "single-source-of-truth", "manual-change"],
+    "title": "Keep the definition the deployed reality agrees with",
+    "guidance": "One repository must describe the intended state, and every change must travel through it. Console edits create divergence that no review ever saw, so treat detected drift as a process signal, not only a technical one: converge the resource to code, then ask why the shortcut felt necessary. Emergency changes are legitimate when they are recorded and reconciled promptly afterwards.",
+    "source": "AWS Well-Architected Framework — bundled seed excerpt"
+  },
+  {
+    "id": "wa-performance-volume-types",
+    "pillar": "performance",
+    "topics": ["ebs", "gp3", "volume-type", "throughput", "iops"],
+    "title": "Choose storage performance deliberately",
+    "guidance": "General-purpose SSD volumes provision throughput and IOPS independently of size, so paying for provisioned I/O on a volume that never saturates wastes money while a genuinely hot volume starves. Measure the actual consumption profile before resizing, and pin the volume type in code so a recreated disk does not silently revert to a slower default.",
+    "source": "AWS Well-Architected Framework — bundled seed excerpt"
+  },
+  {
+    "id": "wa-performance-edge-caching",
+    "pillar": "performance",
+    "topics": ["cdn", "cache", "latency", "cloudfront", "edge"],
+    "title": "Move repetitive reads closer to users",
+    "guidance": "Serve cacheable content from an edge location with explicit TTLs and invalidation strategy rather than scaling origin instances to absorb repeat traffic. Cache keys must exclude anything personal, and origins should reject direct public reads so the cache cannot be bypassed. Latency budgets belong in the definition, not in tribal knowledge.",
+    "source": "AWS Well-Architected Framework — bundled seed excerpt"
+  },
+  {
+    "id": "wa-cost-tagging",
+    "pillar": "cost-optimization",
+    "topics": ["tagging", "cost-allocation", "tags", "chargeback", "finops"],
+    "title": "Tag everything you intend to explain later",
+    "guidance": "Apply a consistent tag schema (owner, environment, application, cost centre) through the definitions that create resources, and enforce it with a policy so untagged creations fail review. Untagged spend cannot be attributed, which converts every cost surprise into an investigation. Retrofit tags in one controlled pass and then let automation keep them current.",
+    "source": "AWS Well-Architected Framework — bundled seed excerpt"
+  },
+  {
+    "id": "wa-cost-idle-resources",
+    "pillar": "cost-optimization",
+    "topics": ["rightsizing", "idle", "unused", "oversized", "utilisation"],
+    "title": "Eliminate idle and oversubscribed capacity",
+    "guidance": "Right-size compute against observed CPU, memory and network utilisation over a representative period rather than peak provisioning assumptions, and decommission resources that have served no request in weeks. Storage tiering and scheduled scaling recover further savings without architectural change. Always snapshot before deleting: reclaiming capacity must not become unrecoverable data loss.",
+    "source": "AWS Well-Architected Framework — bundled seed excerpt"
+  },
+  {
+    "id": "wa-sustainability-instance-generation",
+    "pillar": "sustainability",
+    "topics": ["sustainability", "graviton", "arm", "instance-family", "efficiency"],
+    "title": "Prefer efficient hardware families",
+    "guidance": "Recent-generation ARM-based instances generally deliver more work per watt than comparable previous-generation x86 sizes, often at lower instance price. Benchmark the workload, rebuild the AMI or container image for the target architecture, and shift steady-state fleets gradually. Efficiency gains compound when the sizing exercise above removes capacity nobody needs.",
+    "source": "AWS Well-Architected Framework — bundled seed excerpt"
+  },
+  {
+    "id": "wa-sustainability-scale-down",
+    "pillar": "sustainability",
+    "topics": ["autoscaling", "scale-in", "overprovisioning", "capacity", "scheduling"],
+    "title": "Scale down, not just up",
+    "guidance": "Auto-scaling policies that only add capacity quietly bake waste into every busy hour. Configure aggressive scale-in within safe bounds, schedule non-production environments down outside business hours, and prefer smaller fleets with headroom over large fixed fleets at low utilisation. Idle energy is carbon spent producing nothing.",
+    "source": "AWS Well-Architected Framework — bundled seed excerpt"
+  }
+]

@@ -1891,6 +1891,298 @@ def drift_scan_all() -> Dict[str, Any]:
     return results
 
 
+# ── Guarded remediation drafting (EVOLUTION-PLAN F7.3) ───────────────────────
+
+_REMEDICATION_FIND_SQL = "SELECT * FROM remediation_proposals WHERE id = %(proposal_id)s"
+
+_REMEDICATION_FIND_SQL = "SELECT * FROM remediation_proposals WHERE id = %(proposal_id)s"
+
+#: Same row, named columns. Reached only when a driver hands back a POSITIONAL
+#: tuple for ``SELECT *`` - a shape that carries no column names, and therefore
+#: cannot be mapped honestly. Re-asking with an explicit list is cheaper than
+#: guessing an order and writing the wrong value into ``title``.
+_REMEDICATION_FIND_NAMED_SQL = (
+    "SELECT id, project_id, drift_event_id, status, title, summary, reasoning, "
+    "expected_outcome, diff_unified, diff_files_json, blast_radius_json, "
+    "context_manifest_json, draft_error, created_by_agent, created_at, updated_at, "
+    "approved_by, approved_at, window_ok FROM remediation_proposals "
+    "WHERE id = %(proposal_id)s"
+)
+
+_REMEDIATION_FIND_SQL = "SELECT * FROM remediation_proposals WHERE id = %(proposal_id)s"
+
+#: Same row, named columns. Reached only when a driver hands back a POSITIONAL
+#: tuple for ``SELECT *`` - a shape that carries no column names, and therefore
+#: cannot be mapped honestly. Re-asking with an explicit list is cheaper than
+#: guessing an order and writing the wrong value into ``title``.
+_REMEDICATION_FIND_NAMED_SQL = (
+    "SELECT id, project_id, drift_event_id, status, title, summary, reasoning, "
+    "expected_outcome, diff_unified, diff_files_json, blast_radius_json, "
+    "context_manifest_json, draft_error, created_by_agent, created_at, updated_at, "
+    "approved_by, approved_at, window_ok FROM remediation_proposals "
+    "WHERE id = %(proposal_id)s"
+)
+
+_REMEDIATION_FIND_NAMED_SQL = (
+    "SELECT id, project_id, drift_event_id, status, title, summary, reasoning, "
+    "expected_outcome, diff_unified, diff_files_json, blast_radius_json, "
+    "context_manifest_json, draft_error, created_by_agent, created_at, updated_at, "
+    "approved_by, approved_at, window_ok FROM remediation_proposals "
+    "WHERE id = %(proposal_id)s"
+)
+
+_REMEDIATION_FILL_SQL = (
+    "UPDATE remediation_proposals SET title = %(title)s, summary = %(summary)s, "
+    "reasoning = %(reasoning)s, expected_outcome = %(expected_outcome)s, "
+    "diff_unified = %(diff_unified)s, diff_files_json = %(diff_files_json)s, "
+    "blast_radius_json = %(blast_radius_json)s, context_manifest_json = "
+    "%(context_manifest_json)s, draft_error = NULL, updated_at = %(updated_at)s "
+    "WHERE id = %(proposal_id)s"
+)
+
+_REMEDIATION_FAIL_SQL = (
+    "UPDATE remediation_proposals SET draft_error = %(draft_error)s, "
+    "updated_at = %(updated_at)s WHERE id = %(proposal_id)s"
+)
+
+
+def _remediation_rows(result: Any) -> List[Any]:
+    """Normalize a driver result into rows (same tolerance as the routers)."""
+    if result is None:
+        return []
+    if isinstance(result, (list, tuple)):
+        return list(result)
+    fetch_all = getattr(result, "fetchall", None)
+    if callable(fetch_all):
+        try:
+            return list(fetch_all())
+        except TypeError:
+            return []
+    return [result]
+
+
+async def _remediation_execute(adapter: Any, sql: str, params: Dict[str, Any]) -> Any:
+    """Run one statement through whichever verb the adapter exposes."""
+    runner = getattr(adapter, "execute_command", None) or getattr(adapter, "execute_query", None)
+    if runner is None:
+        raise RuntimeError("adapter exposes neither execute_query nor execute_command")
+    result = runner(sql, params)
+    if hasattr(result, "__await__"):
+        result = await result
+    return result
+
+
+def _remediation_named(row: Any) -> Optional[Dict[str, Any]]:
+    """Present one ``SELECT *`` row as a mapping, whatever shape the driver used.
+
+    Naming beats positions here: the statement selects every column, so the tuple
+    order belongs to the DATABASE, not to us. A row we cannot name is reported as
+    absent rather than guessed at.
+    """
+    if isinstance(row, dict):
+        return dict(row)
+    keys = getattr(row, "keys", None)
+    if callable(keys):
+        try:
+            return {str(key): row[key] for key in keys()}
+        except Exception:  # noqa: BLE001 - fall through to the mapping probe
+            pass
+    mapping = getattr(row, "_mapping", None)
+    if isinstance(mapping, dict):
+        return dict(mapping)
+    return None
+
+
+async def _remediation_load(adapter: Any, proposal_id: str) -> Optional[Dict[str, Any]]:
+    """Fetch the proposal row the router just created, or ``None``.
+
+    ``SELECT *`` first (it survives added columns), then - and ONLY for a driver
+    that returns a positional tuple, which carries no names to map - the explicit
+    column list. A row that still cannot be named is reported missing rather than
+    guessed at: writing values into the wrong columns is worse than skipping.
+    """
+    params = {"proposal_id": proposal_id}
+    result = await _remediation_execute(adapter, _REMEDIATION_FIND_SQL, params)
+    rows = _remediation_rows(result)
+    row = _remediation_named(rows[0]) if rows else None
+    if row is not None:
+        return row
+    if not rows:
+        return None
+    logger.info("proposal %s arrived unnamed; re-reading with explicit columns", proposal_id)
+    fallback = await _remediation_execute(adapter, _REMEDIATION_FIND_NAMED_SQL, params)
+    fallback_rows = _remediation_rows(fallback)
+    mapped = _remediation_positional(fallback_rows[0]) if fallback_rows else None
+    if mapped is not None and str(mapped.get("id") or "") != proposal_id:
+        # Positions are only trustworthy if the row identifies itself as the one we
+        # asked for. A mismatch means our assumed column order is wrong, and acting
+        # on it would write this proposal's draft onto somebody else's row.
+        logger.warning("positional row for %s identified as %r; discarded", proposal_id, mapped.get("id"))
+        return None
+    return mapped
+
+
+def _remediation_positional(row: Any) -> Optional[Dict[str, Any]]:
+    """Zip a positional row onto the column order pinned by migration 023."""
+    if not isinstance(row, (list, tuple)):
+        return None
+    columns = (
+        "id",
+        "project_id",
+        "drift_event_id",
+        "status",
+        "title",
+        "summary",
+        "reasoning",
+        "expected_outcome",
+        "diff_unified",
+        "diff_files_json",
+        "blast_radius_json",
+        "context_manifest_json",
+        "draft_error",
+        "created_by_agent",
+        "created_at",
+        "updated_at",
+        "approved_by",
+        "approved_at",
+        "window_ok",
+    )
+    return {column: (row[pos] if pos < len(row) else None) for pos, column in enumerate(columns)}
+
+
+async def _remediation_record_failure(adapter: Any, proposal_id: str, detail: str) -> None:
+    """Stamp ``draft_error`` on the row; failing to do so is logged, not raised."""
+    try:
+        await _remediation_execute(
+            adapter,
+            _REMEDIATION_FAIL_SQL,
+            {
+                "proposal_id": proposal_id,
+                # Truncated: a model can emit a very long refusal, and the column
+                # is diagnostic text, not an archive.
+                "draft_error": str(detail)[:4000],
+                "updated_at": datetime.now(timezone.utc),
+            },
+        )
+    except Exception as exc:  # noqa: BLE001 - the beat must not notice this
+        logger.warning("could not record draft failure for %s: %s", proposal_id, exc)
+
+
+async def _remediation_draft(adapter: Any, proposal_id: str, row: Dict[str, Any]) -> Dict[str, Any]:
+    """Assemble context, draft, and persist - or record why drafting failed.
+
+    Failures are WRITTEN, never swallowed: ``draft_error`` captures the cause while
+    ``status`` stays ``'drafted'``, so the proposal remains retryable and visibly
+    unfinished instead of disappearing or masquerading as complete.
+    """
+    from agents.remediation_agent import RemediationDraftError, RemediationDraftingAgent
+    from services.remediation.context_assembler import assemble_context
+
+    drift_event_id = row.get("drift_event_id")
+    drift_event: Dict[str, Any] = {
+        "source": "remediation_proposals",
+        "proposal_id": proposal_id,
+        "project_id": row.get("project_id"),
+        "drift_event_id": drift_event_id,
+        "status": row.get("status"),
+    }
+    if drift_event_id:
+        # F2.5's normalized drift_events table does not exist yet: forwarding the
+        # soft reference is honest, inventing its contents would not be.
+        drift_event["note"] = "normalized drift event lookup lands with F2.5"
+
+    context = await assemble_context(
+        str(row.get("project_id") or ""),
+        drift_event=drift_event,
+        adapter=adapter,
+        now=datetime.now(timezone.utc),
+    )
+
+    try:
+        proposal = await RemediationDraftingAgent().draft(context)
+    except Exception as exc:  # noqa: BLE001 - RemediationDraftError and everything else
+        detail = str(exc)
+        if isinstance(exc, RemediationDraftError):
+            logger.warning("remediation draft rejected for %s: %s", proposal_id, exc.reason)
+        else:
+            logger.warning("remediation draft crashed for %s: %s", proposal_id, exc)
+        await _remediation_record_failure(adapter, proposal_id, detail)
+        return {"proposal_id": proposal_id, "status": "failed", "error": detail}
+
+    params = {
+        "proposal_id": proposal_id,
+        "title": proposal.get("title"),
+        "summary": proposal.get("summary"),
+        "reasoning": proposal.get("reasoning"),
+        "expected_outcome": proposal.get("expected_outcome"),
+        "diff_unified": proposal.get("unified_diff"),
+        "diff_files_json": json.dumps(proposal.get("diff_files") or []),
+        "blast_radius_json": (
+            json.dumps(proposal["blast_radius"]) if proposal.get("blast_radius") else None
+        ),
+        "context_manifest_json": json.dumps(context.get("manifest") or {}),
+        "updated_at": datetime.now(timezone.utc),
+    }
+    await _remediation_execute(adapter, _REMEDIATION_FILL_SQL, params)
+
+    manifest = context.get("manifest") or {}
+    available = sum(
+        1 for entry in manifest.values() if isinstance(entry, dict) and entry.get("available")
+    )
+    logger.info(
+        "remediation draft ready for %s: %s file(s), %s/%s context sections available",
+        proposal_id,
+        len(proposal.get("diff_files") or []),
+        available,
+        len(manifest),
+    )
+    return {
+        "proposal_id": proposal_id,
+        "status": "drafted",
+        "files": len(proposal.get("diff_files") or []),
+        "context_sections_available": available,
+        "context_sections_total": len(manifest),
+    }
+
+
+@celery_app.task(name="celery_worker.remediation_draft")
+def remediation_draft(proposal_id: str) -> Dict[str, Any]:
+    """Draft ONE remediation proposal: assemble context, then call the model.
+
+    Containment style borrowed wholesale from :func:`drift_scan_workspace`: this
+    body never raises. A vanished row, an unreachable database, a dead model
+    endpoint and a model that refuses the schema all come back as summaries,
+    because one bad proposal must never redden the beat - and because the router
+    already answered 201 with a row id, so a propagated exception would surface
+    nowhere an operator can see it.
+
+    Two ``asyncio.run`` boundaries (load, then draft) rather than one: the load is
+    a precondition whose absence short-circuits everything after it, and keeping it
+    separate leaves the drafting helper callable from a future retry path.
+    """
+    pid = str(proposal_id or "").strip()
+    if not pid:
+        logger.warning("remediation draft skipped: no proposal_id")
+        return {"proposal_id": "", "status": "skipped", "error": "missing proposal_id"}
+
+    # Lazy imports throughout: importing celery_worker must never require a
+    # database, a broker or an LLM client.
+    try:
+        adapter = _get_optional_adapter()
+        if adapter is None:
+            return {"proposal_id": pid, "status": "skipped", "error": "no database adapter"}
+
+        row = asyncio.run(_remediation_load(adapter, pid))
+        if row is None:
+            logger.info("remediation draft skipped: proposal %s not found", pid)
+            return {"proposal_id": pid, "status": "skipped", "error": "proposal row not found"}
+
+        return asyncio.run(_remediation_draft(adapter, pid, row))
+    except Exception as exc:  # noqa: BLE001 - one bad proposal must not kill the beat
+        logger.warning("remediation draft task crashed for %s: %s", pid, exc)
+        return {"proposal_id": pid, "status": "failed", "error": str(exc)}
+
+
 # ── Celery signal handlers for crash recovery ───────────────────────
 
 try:
