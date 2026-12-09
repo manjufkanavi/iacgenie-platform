@@ -38,6 +38,16 @@ async def app_lifespan(fastapi_app: FastAPI) -> Any:
 
     init_tracing()
     await initialize_database_on_startup()
+    # EVOLUTION-PLAN F3.1b: best-effort pricing warm-up. Populates the in-memory
+    # bundled catalogue so /api/cost/estimate answers immediately after boot even
+    # with no database and no egress. Wrapped twice over (here AND inside the
+    # helper) because a pricing hiccup must never prevent the API from starting.
+    try:
+        from routers.cost import prime_pricing_seed
+
+        await prime_pricing_seed()
+    except Exception as e:
+        logger.warning(f"Pricing seed warm-up skipped (non-fatal): {e}")
     await _init_broadcast()
     try:
         import app_factory

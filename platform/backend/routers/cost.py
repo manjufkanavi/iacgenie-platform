@@ -1,0 +1,808 @@
+"""Cost API surface (EVOLUTION-PLAN F3.1b).
+
+HTTP skin over the offline-first pricing core built in F3.1a
+(:mod:`services.pricing`). Four verbs, each answering one question an operator
+actually asks:
+
+===========================  ====================================================
+``POST /api/cost/estimate``  What will this stack cost per month, and how MUCH of
+                             it do we actually know?
+``GET  /api/cost/prices-status``
+                             Where did today's numbers come from - the bundled
+                             catalogue or a downloaded AWS snapshot?
+``GET  /api/cost/assumptions``
+                             Which usage guesses drive the totals for this project?
+``PUT  /api/cost/assumptions``
+                             Pin those guesses down (validation at the boundary).
+===========================  ====================================================
+
+THREE RULES THIS MODULE REFUSES TO BREAK
+----------------------------------------
+1. FAIL CLOSED, VISIBLY. An estimate whose resources cannot be mapped travels
+   back with ``coverage.unknown > 0`` and ``price_status="unknown_price"`` on the
+   offending line. Nothing here converts UNKNOWN into ``0.0``.
+2. PROVENANCE IS MANDATORY. Every estimate carries ``prices_as_of`` plus a
+   coarse ``source`` (``seed`` | ``database``) and the raw upstream label in
+   ``price_source_detail``. Seed figures must never masquerade as live list
+   prices, so the seed stamp is repeated in ``prices_source``.
+3. NEVER CLAIM A WRITE THAT DID NOT HAPPEN. Without a database adapter the
+   assumptions endpoints reply ``"persisted": false`` and echo the validated
+   values instead of inventing success. Same story for
+   ``GET /prices-status``: ``db_connected`` tells the truth about whether a
+   snapshot table was consulted.
+
+HOUSE STYLE NOTES
+-----------------
+Request/response models live in this module (as in every sibling router), the
+auth dependency is the very same :func:`~middleware.auth_middleware.verify_access_token`
+used by :mod:`routers.cloud_credentials`, and the DB adapter is reached through a
+dependency so tests can swap it for a double. The adapter itself is imported
+LAZILY: this module must stay importable - and testable - on a machine with no
+database drivers installed.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import math
+import uuid
+from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation
+from typing import Any, Dict, List, Optional, Tuple
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
+
+from middleware.auth_middleware import verify_access_token
+from services.pricing import (
+    SEED_CHECKSUM,
+    SEED_PRICES_AS_OF,
+    SEED_SOURCE,
+    estimate_from_specs,
+    plan_json_estimate,
+    seed_terms,
+)
+from services.pricing.seed import SEED_REGION
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/api/cost", tags=["cost"])
+
+
+# ---------------------------------------------------------------------------
+# Documented usage assumptions
+# ---------------------------------------------------------------------------
+#
+# ``services/pricing/service.py`` deliberately does NOT own a defaults table
+# (the resolver ships its own numeric defaults), so the API-level whitelist and
+# the shipped values live here, next to the endpoint that validates them. These
+# are DOCUMENTED GUESSES, not measurements: consuming one caps confidence at
+# ``medium`` inside the resolver, and the estimate says so.
+
+#: Built-in usage profile applied when a project pins nothing of its own.
+DEFAULT_ASSUMPTIONS: Dict[str, Any] = {
+    #: Lambda duration billed per month (512 MB x ~16.7 minutes of continuous run).
+    "lambda_gb_seconds_per_month": 512_000_000,
+    #: Invocation count per month.
+    "lambda_requests_per_month": 3_000_000,
+    #: Average stored volume expressed in GB-months.
+    "s3_gb_months": 100,
+    #: PUT/POST/write-class request count per month.
+    "s3_put_requests_per_month": 1_000_000,
+    #: Egress (data-transfer-out) volume per month, in GB.
+    "data_transfer_gb_per_month": 50,
+    #: Flag only: NAT gateways bill hourly. Accepted for forward-compatibility,
+    #: IGNORED by the current resolver (there is no NAT term in the catalogue).
+    "nat_gateway_hourly": True,
+}
+
+#: Additional knobs the resolver understands natively. Exposed so an operator can
+#: steer a multi-instance or EBS-heavy profile without waiting for F3.2; they are
+#: accepted (and validated) but intentionally NOT part of the shipped defaults.
+EXTRA_RESOLVER_ASSUMPTION_KEYS: Tuple[str, ...] = (
+    "ec2_instances",
+    "s3_requests_per_month",
+    "ebs_gb_months",
+    "data_transfer_out_gb",
+)
+
+#: Keys an operator may pin. Everything else is a typo worth shouting about.
+ALLOWED_ASSUMPTION_KEYS: Tuple[str, ...] = tuple(
+    sorted(set(DEFAULT_ASSUMPTIONS) | set(EXTRA_RESOLVER_ASSUMPTION_KEYS))
+)
+
+#: Boolean switches (everything else is a non-negative quantity).
+BOOLEAN_ASSUMPTION_KEYS: frozenset = frozenset({"nat_gateway_hourly"})
+
+_TRUTHY_FLAGS = frozenset({"true", "t", "yes", "y", "on", "1"})
+_FALSY_FLAGS = frozenset({"false", "f", "no", "n", "off", "0"})
+
+
+# ---------------------------------------------------------------------------
+# Pydantic schemas (defined here - house style)
+# ---------------------------------------------------------------------------
+
+
+class CostEstimateRequest(BaseModel):
+    """Either an explicit spec list or a tofu plan document - never both."""
+
+    project_id: Optional[str] = Field(
+        default=None,
+        description=(
+            "Optional project whose pinned usage assumptions should be layered "
+            "over the documented defaults (requires a database)."
+        ),
+    )
+    region: str = Field(
+        default="us-east-1",
+        description="Region assumed for resources that do not declare one.",
+    )
+    plan_json: Optional[Dict[str, Any]] = Field(
+        default=None,
+        description="Parsed `tofu show -json` plan document.",
+    )
+    specs: Optional[List[Dict[str, Any]]] = Field(
+        default=None,
+        description='Explicit resource specs, e.g. {"service": "AmazonEC2", ...}.',
+    )
+
+
+class AssumptionsUpdateRequest(BaseModel):
+    """A partial usage profile for one project."""
+
+    project_id: str = Field(..., min_length=1, description="Target project id.")
+    assumptions: Dict[str, Any] = Field(
+        default_factory=dict,
+        description="Subset of the allowed assumption keys to pin.",
+    )
+
+
+# ---------------------------------------------------------------------------
+# Adapter plumbing (lazy + duck-typed, exactly like services.pricing.sync)
+# ---------------------------------------------------------------------------
+
+
+def _current_adapter() -> Optional[Any]:
+    """Live DB adapter, or ``None`` when this process has no database.
+
+    Resolution is deliberately defensive: an installation without DB drivers, a
+    worker that never initialised the pool, and a unit test all land on ``None``
+    rather than an exception. ``None`` is a legitimate operating mode here - it
+    means "serve the bundled catalogue and admit it".
+    """
+    try:
+        from db.db_provider import db_provider  # imported lazily on purpose
+    except Exception:
+        logger.debug("db_provider unavailable - cost API runs in seed-only mode")
+        return None
+
+    adapter = getattr(db_provider, "adapter", None)
+    if adapter is None:
+        return None
+    if not any(hasattr(adapter, verb) for verb in ("execute_query", "execute_command")):
+        return None
+    return adapter
+
+
+async def get_cost_adapter() -> Optional[Any]:
+    """Dependency mirroring ``routers/cloud_credentials.get_db``.
+
+    Returns:
+        The active adapter, or ``None`` when no database is configured. Injectable
+        so router tests can substitute a double (and so they never touch a socket).
+    """
+    return _current_adapter()
+
+
+async def _execute(
+    adapter: Any, sql: str, params: Optional[Dict[str, Any]] = None
+) -> Any:
+    """Run SQL through whichever verb the adapter exposes (sync or async)."""
+    for verb in ("execute_query", "execute_command"):
+        runner = getattr(adapter, verb, None)
+        if runner is None:
+            continue
+        result = runner(sql, params or {})
+        if hasattr(result, "__await__"):
+            return await result
+        return result
+    raise RuntimeError("adapter exposes neither execute_query nor execute_command")
+
+
+def _cells(row: Any) -> List[Any]:
+    """Positional cells of a driver row (dict rows included, positionally ordered)."""
+    if isinstance(row, dict):
+        return list(row.values())
+    if isinstance(row, (list, tuple)):
+        return list(row)
+    return [row]
+
+
+def _json_loads_lenient(raw: Any) -> Any:
+    """Decode a JSON column value, tolerating drivers that hand back text/bytes."""
+    if isinstance(raw, (dict, list, bool, int, float)) or raw is None:
+        return raw
+    try:
+        return json.loads(raw)
+    except (TypeError, ValueError):
+        return raw
+
+
+# ---------------------------------------------------------------------------
+# Assumption validation
+# ---------------------------------------------------------------------------
+
+
+def _rejected(
+    key: str, message: str, code: str, extra: Optional[Dict[str, Any]] = None
+) -> HTTPException:
+    detail: Dict[str, Any] = {
+        "error": "VALIDATION_ERROR",
+        "message": message,
+        "code": code,
+    }
+    detail.update(extra or {})
+    return HTTPException(status_code=422, detail=detail)
+
+
+def _coerce_quantity(key: str, raw: Any) -> Any:
+    """Coerce a usage quantity to a JSON-safe non-negative number."""
+    if isinstance(raw, bool):  # bool is an int subclass - never a quantity
+        raise _rejected(
+            key,
+            f"Cost assumption '{key}' expects a number, received a boolean.",
+            "INVALID_COST_ASSUMPTION_VALUE",
+            {"key": key, "allowed_keys": list(ALLOWED_ASSUMPTION_KEYS)},
+        )
+    try:
+        value = Decimal(str(raw).strip())
+    except (AttributeError, InvalidOperation, TypeError, ValueError):
+        raise _rejected(
+            key,
+            f"Cost assumption '{key}' expects a number, received {raw!r}.",
+            "INVALID_COST_ASSUMPTION_VALUE",
+            {"key": key, "allowed_keys": list(ALLOWED_ASSUMPTION_KEYS)},
+        )
+    if not math.isfinite(float(value)) or value < 0:
+        raise _rejected(
+            key,
+            f"Cost assumption '{key}' must be a finite, non-negative number.",
+            "INVALID_COST_ASSUMPTION_VALUE",
+            {"key": key, "allowed_keys": list(ALLOWED_ASSUMPTION_KEYS)},
+        )
+    return int(value) if value == value.to_integral_value() else float(value)
+
+
+def _coerce_flag(key: str, raw: Any) -> bool:
+    """Coerce a boolean switch, accepting the usual textual spellings."""
+    if isinstance(raw, bool):
+        return raw
+    if isinstance(raw, (int, float)) and raw in (0, 1):
+        return bool(raw)
+    token = str(raw).strip().lower()
+    if token in _TRUTHY_FLAGS:
+        return True
+    if token in _FALSY_FLAGS:
+        return False
+    raise _rejected(
+        key,
+        f"Cost assumption '{key}' expects a boolean, received {raw!r}.",
+        "INVALID_COST_ASSUMPTION_VALUE",
+        {"key": key, "allowed_keys": list(ALLOWED_ASSUMPTION_KEYS)},
+    )
+
+
+def _validate_assumption(raw_key: Any, raw_value: Any) -> Tuple[str, Any]:
+    """Whitelist-check one assumption and normalise its value.
+
+    Raises:
+        HTTPException: 422 for an unknown key (listing every allowed key) or an
+            unusable value. Rejecting typos at the boundary beats storing a knob
+            the resolver silently ignores forever.
+    """
+    key = str(raw_key).strip()
+    if key not in ALLOWED_ASSUMPTION_KEYS:
+        raise _rejected(
+            key,
+            (
+                f"Unknown cost assumption '{key}'. "
+                f"Allowed keys: {', '.join(ALLOWED_ASSUMPTION_KEYS)}."
+            ),
+            "UNKNOWN_COST_ASSUMPTION",
+            {
+                "key": key,
+                "allowed_keys": list(ALLOWED_ASSUMPTION_KEYS),
+                "defaults": dict(DEFAULT_ASSUMPTIONS),
+            },
+        )
+    if key in BOOLEAN_ASSUMPTION_KEYS:
+        return key, _coerce_flag(key, raw_value)
+    return key, _coerce_quantity(key, raw_value)
+
+
+def _validate_assumptions(payload: Dict[str, Any]) -> Dict[str, Any]:
+    validated: Dict[str, Any] = {}
+    for raw_key, raw_value in (payload or {}).items():
+        key, value = _validate_assumption(raw_key, raw_value)
+        validated[key] = value
+    return validated
+
+
+def _effective(values: Dict[str, Any]) -> Dict[str, Any]:
+    """Defaults with the pinned overrides laid on top (the resolver's view)."""
+    merged: Dict[str, Any] = dict(DEFAULT_ASSUMPTIONS)
+    merged.update(values or {})
+    return merged
+
+
+# ---------------------------------------------------------------------------
+# Persistence helpers (cost_assumptions, migration 014)
+# ---------------------------------------------------------------------------
+
+
+async def _load_project_assumptions(adapter: Any, project_id: str) -> Dict[str, Any]:
+    """Stored overrides for a project, restricted to whitelisted keys."""
+    rows = await _execute(
+        adapter,
+        "SELECT key, value FROM cost_assumptions WHERE project_id = %(project_id)s "
+        "ORDER BY key",
+        {"project_id": project_id},
+    )
+    stored: Dict[str, Any] = {}
+    for row in rows or []:
+        cells = _cells(row)
+        if len(cells) < 2:
+            continue
+        key, value = cells[0], _json_loads_lenient(cells[1])
+        key = str(key).strip()
+        if key not in ALLOWED_ASSUMPTION_KEYS:
+            # Written by something older/other than this API: ignore rather than
+            # feed an unrecognised knob into the resolver.
+            logger.warning("ignoring unsupported stored cost assumption '%s'", key)
+            continue
+        stored[key] = value
+    return stored
+
+
+async def _store_assumptions(
+    adapter: Any, project_id: str, values: Dict[str, Any]
+) -> int:
+    """Upsert one row per assumption (unique on ``(project_id, key)``).
+
+    Returns:
+        Number of rows written - surfaced so the caller can report an honest
+        ``persisted`` flag instead of guessing.
+    """
+    stamped = datetime.now(timezone.utc)
+    written = 0
+    for key, value in sorted(values.items()):
+        await _execute(
+            adapter,
+            "INSERT INTO cost_assumptions (id, project_id, key, value, updated_at) "
+            "VALUES (%(id)s, %(project_id)s, %(key)s, %(value)s, %(updated_at)s) "
+            "ON CONFLICT (project_id, key) DO UPDATE SET "
+            "value = EXCLUDED.value, updated_at = EXCLUDED.updated_at",
+            {
+                "id": str(uuid.uuid4()),
+                "project_id": project_id,
+                "key": key,
+                "value": json.dumps(value),
+                "updated_at": stamped,
+            },
+        )
+        written += 1
+    return written
+
+
+# ---------------------------------------------------------------------------
+# Prices-status helpers
+# ---------------------------------------------------------------------------
+
+
+def _catalogue_coverage() -> Dict[str, Any]:
+    """What the BUNDLED catalogue can price (offline capability badge)."""
+    terms = seed_terms()
+    services = sorted(
+        {str(term.get("service_code")) for term in terms if term.get("service_code")}
+    )
+    return {"services": services, "term_count": len(terms)}
+
+
+def _seed_snapshot_view() -> List[Dict[str, Any]]:
+    """Project the bundled catalogue into the snapshot-row shape.
+
+    These are NOT database rows - they are labelled ``synthesized`` and carry the
+    seed checksum/stamp so a consumer can never mistake them for a download.
+    """
+    grouped: Dict[Tuple[str, str], int] = {}
+    for term in seed_terms():
+        key = (str(term.get("service_code")), str(term.get("region") or SEED_REGION))
+        grouped[key] = grouped.get(key, 0) + 1
+    return [
+        {
+            "service_code": service_code,
+            "region": region,
+            "effective_date": SEED_PRICES_AS_OF,
+            "source": SEED_SOURCE,
+            "item_count": count,
+            "checksum": SEED_CHECKSUM,
+            "synthesized": True,
+        }
+        for (service_code, region), count in sorted(grouped.items())
+    ]
+
+
+async def _fetch_snapshot_rows(adapter: Any) -> List[Dict[str, Any]]:
+    """Latest snapshot per (service, region) straight from ``price_snapshots``."""
+    rows = await _execute(
+        adapter,
+        "SELECT service_code, region, effective_date, source, checksum, item_count "
+        "FROM price_snapshots ORDER BY service_code, region, effective_date DESC",
+    )
+    seen: Dict[Tuple[str, str], Dict[str, Any]] = {}
+    for row in rows or []:
+        cells = _cells(row)
+        if len(cells) < 6:
+            continue
+        service_code, region, effective_date, source, checksum, item_count = cells[:6]
+        pair = (str(service_code), str(region))
+        if pair in seen:
+            continue  # oldest duplicate: the newest one already won
+        seen[pair] = {
+            "service_code": service_code,
+            "region": region,
+            "effective_date": (
+                effective_date.isoformat()
+                if hasattr(effective_date, "isoformat")
+                else effective_date
+            ),
+            "source": source,
+            "item_count": item_count,
+            "checksum": checksum,
+            "synthesized": False,
+        }
+    return [seen[key] for key in sorted(seen)]
+
+
+# ---------------------------------------------------------------------------
+# Provenance decoration
+# ---------------------------------------------------------------------------
+
+
+def _annotate_provenance(
+    document: Dict[str, Any], *, adapter: Optional[Any]
+) -> Dict[str, Any]:
+    """Add the API-level provenance block on top of the service document.
+
+    ``source`` is the COARSE bucket the brief asks for (``seed`` | ``database``);
+    ``price_source_detail`` preserves the finer upstream label (``aws_bulk``,
+    ``mixed``, ...) so collapsing it here loses no information. ``prices_source``
+    repeats the seed stamp whenever the bundled catalogue answered, because a
+    rounded-off demo price deserves to be shouted about.
+    """
+    enriched = dict(document or {})
+    raw_source = enriched.get("source")
+    seed_backed = raw_source == SEED_SOURCE or (raw_source is None and adapter is None)
+    enriched["source"] = "seed" if seed_backed else "database"
+    enriched["prices_source"] = SEED_PRICES_AS_OF if seed_backed else None
+    enriched["price_source_detail"] = raw_source
+    return enriched
+
+
+# ---------------------------------------------------------------------------
+# Boot hook
+# ---------------------------------------------------------------------------
+
+
+async def prime_pricing_seed() -> Dict[str, Any]:
+    """BEST-EFFORT startup warm-up: guarantee the in-memory catalogue exists.
+
+    Never raises - a pricing bootstrap problem must not stop the API from booting
+    (every endpoint degrades to honest UNKNOWN quotes without it).
+
+    Returns:
+        The ``ensure_seed_if_empty`` summary, or ``{}`` when it could not run.
+    """
+    try:
+        from services.pricing.sync import ensure_seed_if_empty
+
+        summary = ensure_seed_if_empty(None)
+        if hasattr(summary, "__await__"):
+            summary = await summary
+        summary = summary or {}
+        logger.info(
+            "pricing seed ready (in-memory): items=%s prices_as_of=%s",
+            summary.get("items"),
+            summary.get("prices_as_of") or SEED_PRICES_AS_OF,
+        )
+        return summary
+    except Exception:
+        logger.warning("pricing seed warm-up skipped (non-fatal)", exc_info=True)
+        return {}
+
+
+# ---------------------------------------------------------------------------
+# Endpoints
+# ---------------------------------------------------------------------------
+
+
+@router.post("/estimate")
+async def estimate_cost(
+    body: CostEstimateRequest,
+    user: Dict[str, Any] = Depends(verify_access_token),
+    adapter: Optional[Any] = Depends(get_cost_adapter),
+) -> Dict[str, Any]:
+    """Monthly cost estimate for explicit specs or a tofu plan document.
+
+    Exactly one of ``plan_json`` / ``specs`` must be supplied; supplying both (or
+    neither) leaves the intent ambiguous, which is a 422 rather than a guess.
+
+    Raises:
+        HTTPException: 422 for a missing/ambiguous input, 500 when the pricing
+            service blows up (details logged, never returned).
+    """
+    has_plan = body.plan_json is not None
+    has_specs = body.specs is not None
+
+    if not has_plan and not has_specs:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error": "VALIDATION_ERROR",
+                "message": (
+                    "Provide exactly one of 'plan_json' or 'specs'; neither was sent."
+                ),
+                "code": "COST_ESTIMATE_INPUT_REQUIRED",
+                "allowed_inputs": ["plan_json", "specs"],
+            },
+        )
+    if has_plan and has_specs:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error": "VALIDATION_ERROR",
+                "message": (
+                    "Send EITHER 'plan_json' OR 'specs', not both - the estimate "
+                    "would silently ignore one of them."
+                ),
+                "code": "COST_ESTIMATE_INPUT_AMBIGUOUS",
+                "allowed_inputs": ["plan_json", "specs"],
+            },
+        )
+
+    assumptions: Optional[Dict[str, Any]] = None
+    if body.project_id and adapter is not None:
+        try:
+            assumptions = await _load_project_assumptions(adapter, body.project_id)
+        except Exception:
+            # A broken assumption read must not kill the estimate; the resolver
+            # falls back to its documented defaults and says so.
+            logger.exception(
+                "cost estimate: could not load assumptions for project %s",
+                body.project_id,
+            )
+            assumptions = None
+
+    try:
+        if has_plan:
+            document = await plan_json_estimate(
+                body.plan_json,
+                region=body.region,
+                assumptions=assumptions,
+                adapter=adapter,
+            )
+        else:
+            document = await estimate_from_specs(
+                list(body.specs or []),
+                region=body.region,
+                assumptions=assumptions,
+                adapter=adapter,
+            )
+    except HTTPException:
+        raise
+    except Exception:
+        logger.exception("cost estimate failed (region=%s)", body.region)
+        raise HTTPException(
+            status_code=500,
+            detail={
+                "error": "ESTIMATION_FAILED",
+                "message": (
+                    "The pricing service could not produce an estimate. "
+                    "See server logs for the cause."
+                ),
+                "code": "PRICING_ESTIMATE_FAILED",
+            },
+        )
+
+    return _annotate_provenance(document, adapter=adapter)
+
+
+@router.get("/prices-status")
+async def prices_status(
+    user: Dict[str, Any] = Depends(verify_access_token),
+    adapter: Optional[Any] = Depends(get_cost_adapter),
+) -> Dict[str, Any]:
+    """Where the current price figures come from, and how wide the coverage is.
+
+    With no database this answers from the bundled catalogue and says so plainly
+    (``db_connected: false``, synthesized snapshot rows, an explanatory note).
+    """
+    notes: List[str] = []
+    snapshots: List[Dict[str, Any]] = []
+    db_connected = False
+
+    if adapter is None:
+        notes.append(
+            "no database adapter configured - reporting the bundled seed "
+            "catalogue; database snapshots appear after the first pricing sync"
+        )
+    else:
+        try:
+            snapshots = await _fetch_snapshot_rows(adapter)
+            db_connected = True
+        except Exception:
+            logger.exception("prices-status: could not read price_snapshots")
+            notes.append(
+                "price_snapshots could not be read - falling back to the "
+                "bundled seed catalogue"
+            )
+
+    if not snapshots:
+        snapshots = _seed_snapshot_view()
+        if db_connected:
+            notes.append(
+                "no price snapshots stored yet - the bundled seed catalogue is "
+                "in effect until the first sync lands"
+            )
+
+    non_seed = [row for row in snapshots if row.get("source") != SEED_SOURCE]
+    if non_seed and not any(row.get("source") == SEED_SOURCE for row in snapshots):
+        notes.append("every snapshot came from a download; the seed catalogue is idle")
+
+    return {
+        "snapshots": snapshots,
+        # Seed is "active" while nothing newer-than-the-catalogue has landed.
+        "seed_active": not non_seed,
+        "coverage": _catalogue_coverage(),
+        "db_connected": db_connected,
+        "notes": notes,
+    }
+
+
+@router.get("/assumptions")
+async def get_assumptions(
+    project_id: str = Query(
+        ..., min_length=1, description="Project whose usage profile is requested."
+    ),
+    user: Dict[str, Any] = Depends(verify_access_token),
+    adapter: Optional[Any] = Depends(get_cost_adapter),
+) -> Dict[str, Any]:
+    """Effective usage assumptions for a project (overrides over defaults).
+
+    ``assumptions`` is the flat ``[{key, value}]`` row list; ``values`` is the
+    same data as a mapping for convenient rendering. Without a database the
+    built-in defaults come back with ``persisted: false``.
+    """
+    pid = project_id.strip()
+    if not pid:
+        raise _rejected(
+            "",
+            "'project_id' must not be blank.",
+            "PROJECT_ID_REQUIRED",
+        )
+
+    stored: Dict[str, Any] = {}
+    persisted = False
+    note: Optional[str] = None
+
+    if adapter is None:
+        note = (
+            "no database adapter configured - returning built-in defaults; "
+            "nothing was persisted"
+        )
+    else:
+        try:
+            stored = await _load_project_assumptions(adapter, pid)
+            persisted = True
+        except Exception:
+            logger.exception("could not read cost assumptions for project %s", pid)
+            raise HTTPException(
+                status_code=500,
+                detail={
+                    "error": "ASSUMPTIONS_UNAVAILABLE",
+                    "message": (
+                        "Stored cost assumptions could not be read. "
+                        "See server logs for the cause."
+                    ),
+                    "code": "COST_ASSUMPTIONS_READ_FAILED",
+                },
+            )
+
+    effective = _effective(stored)
+    return {
+        "project_id": pid,
+        "assumptions": [
+            {"key": key, "value": value} for key, value in sorted(effective.items())
+        ],
+        "values": effective,
+        "defaults": dict(DEFAULT_ASSUMPTIONS),
+        "override_keys": sorted(stored),
+        "persisted": persisted,
+        "note": note,
+    }
+
+
+@router.put("/assumptions")
+async def put_assumptions(
+    body: AssumptionsUpdateRequest,
+    user: Dict[str, Any] = Depends(verify_access_token),
+    adapter: Optional[Any] = Depends(get_cost_adapter),
+) -> Dict[str, Any]:
+    """Pin usage assumptions for a project.
+
+    Unknown keys are refused with 422 and the full whitelist, so a typo becomes a
+    conversation instead of a silently ignored knob. Writes go through the adapter
+    when one exists; otherwise the response states ``persisted: false`` and echoes
+    the validated values (dev-mode honesty - never a fake success).
+
+    Raises:
+        HTTPException: 422 for a bad key/value, 500 when the write fails.
+    """
+    pid = body.project_id.strip()
+    if not pid:
+        raise _rejected("", "'project_id' must not be blank.", "PROJECT_ID_REQUIRED")
+
+    validated = _validate_assumptions(body.assumptions)
+    effective = _effective(validated)
+
+    if adapter is None:
+        logger.info(
+            "cost assumptions validated but not persisted (no adapter): project=%s keys=%s",
+            pid,
+            sorted(validated),
+        )
+        return {
+            "project_id": pid,
+            "assumptions": [
+                {"key": key, "value": value} for key, value in sorted(validated.items())
+            ],
+            "values": validated,
+            "effective": effective,
+            "defaults": dict(DEFAULT_ASSUMPTIONS),
+            "persisted": False,
+            "written": 0,
+            "note": (
+                "no database adapter configured - assumptions validated and "
+                "returned, but NOT saved"
+            ),
+        }
+
+    try:
+        written = await _store_assumptions(adapter, pid, validated)
+    except Exception:
+        logger.exception("could not persist cost assumptions for project %s", pid)
+        raise HTTPException(
+            status_code=500,
+            detail={
+                "error": "ASSUMPTIONS_NOT_PERSISTED",
+                "message": (
+                    "Cost assumptions were validated but could not be saved. "
+                    "See server logs for the cause."
+                ),
+                "code": "COST_ASSUMPTIONS_WRITE_FAILED",
+            },
+        )
+
+    return {
+        "project_id": pid,
+        "assumptions": [
+            {"key": key, "value": value} for key, value in sorted(validated.items())
+        ],
+        "values": validated,
+        "effective": effective,
+        "defaults": dict(DEFAULT_ASSUMPTIONS),
+        "persisted": True,
+        "written": written,
+        "note": None,
+    }

@@ -66,6 +66,17 @@ async def lifespan(app: FastAPI) -> Any:
     # opt-in OTel exporter decision (enabled/disabled + target endpoint) is
     # visible in the startup logs instead of being swallowed pre-config.
     init_tracing()
+    # F3.1b: cheapest possible pricing warm-up. Guarantees the bundled catalogue
+    # is resident BEFORE the first /api/cost call so an air-gapped boot still
+    # answers estimates instead of a wall of UNKNOWNs. Strictly best-effort:
+    # prime_pricing_seed() swallows everything, so a pricing hiccup can never
+    # abort startup.
+    try:
+        from routers.cost import prime_pricing_seed
+
+        await prime_pricing_seed()
+    except Exception:  # pragma: no cover - defensive, helper already guards
+        logger.warning("pricing seed warm-up skipped (non-fatal)", exc_info=True)
     # Startup: broadcast is created in main.py
     logger.info("Iacgenie API starting up")
     yield
@@ -284,6 +295,7 @@ For detailed webhook documentation, see the Webhooks section.
         cloud_credentials_router,
     )
     from routers.clouds import router as clouds_router
+    from routers.cost import router as cost_router
     from routers.artifacts import router as artifacts_router
     from routers.webhooks import webhooks_router
     from routers.persistence import router as persistence_router
@@ -312,6 +324,7 @@ For detailed webhook documentation, see the Webhooks section.
     app.include_router(model_configs_router)
     app.include_router(git_repositories_router)
     app.include_router(cloud_credentials_router)
+    app.include_router(cost_router)
     app.include_router(clouds_router)
     app.include_router(webhooks_router)
     app.include_router(persistence_router)
