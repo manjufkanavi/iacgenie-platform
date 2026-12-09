@@ -521,8 +521,9 @@ def test_sim_verify_probes_and_refreshes_the_descriptor(make_client, monkeypatch
     )
     captured = {}
 
-    def _fake_verify(ws_dir, endpoint=None, probers=None):
+    def _fake_verify(ws_dir, endpoint=None, probers=None, region=None):
         captured["ws_dir"] = ws_dir
+        captured["region"] = region
         return {
             "schema_version": 1,
             "checked_at": "2025-01-01T00:00:00+00:00",

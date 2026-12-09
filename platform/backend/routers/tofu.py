@@ -1035,6 +1035,10 @@ async def verify_sim_resources(
 ) -> Dict[str, Any]:
     """VFY-3.3: re-probe every recorded resource against Floci (honesty, on demand).
 
+    Probes are bound to the REGION DECLARED BY THE WORKSPACE (``terraform.tfvars``
+    ``aws_region`` → ``provider_overrides.tf`` → ``variables.tf`` default →
+    :data:`~services.sim_lifecycle.DEFAULT_REGION`), never to a global assumption.
+
     Cheap relative to an apply but still touches the emulator, hence the read limiter.
     When a retention descriptor exists it is refreshed with the fresh checklist
     (best effort — the answer is returned even if the rewrite fails).
@@ -1045,7 +1049,12 @@ async def verify_sim_resources(
     ws = Path(get_runner().workspace_root) / session_id
     if not ws.is_dir():
         raise HTTPException(status_code=404, detail="session workspace not found")
-    result = await asyncio.to_thread(sim_lifecycle.verify_checklist, str(ws), None)
+    # Probe WHERE the stack was really deployed: a hardcoded/default region would report
+    # genuinely-present resources as MISSING (live evidence 2026-12-09, session 0dbe74d5).
+    region = await asyncio.to_thread(sim_lifecycle.derive_workspace_region, str(ws))
+    result = await asyncio.to_thread(
+        sim_lifecycle.verify_checklist, str(ws), None, None, region=region
+    )
     try:
         state = sim_lifecycle.read_state(str(ws))
         if state is not None:

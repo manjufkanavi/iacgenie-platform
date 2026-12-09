@@ -24,6 +24,9 @@ WHY it looks like this (design rules)
   * BEST EFFORT BELOW THE HTTP LINE — archiving, broadcasting and bookkeeping are each
     individually guarded; a storage outage degrades the descriptor, it never turns a
     completed lifecycle step into an exception.
+  * REGION-HONEST PROBES — probes are aimed at the region the workspace DECLARES
+    (:func:`derive_workspace_region`), never at a blanket default: a probe pointed at the
+    wrong region cannot distinguish "gone" from "somewhere else", and lies about both.
   * IDEMPOTENT TEARDOWN — destruction is claimed via an exclusive-create
     ``destroy.claim`` file, so concurrent API calls and the periodic sweeper cannot race
     into the same ``tofu destroy``.
@@ -79,6 +82,12 @@ SIM_STATE_FILENAME = "sim_state.json"
 CLAIM_FILENAME = "destroy.claim"
 #: Terraform local state file we parse for expectations.
 TFSTATE_FILENAME = "terraform.tfstate"
+#: Operator input file — highest-precedence source of the deployed region.
+TFVARS_FILENAME = "terraform.tfvars"
+#: Overrides emitted by the VFY-3.2 transformer — the provider block actually applied.
+PROVIDER_OVERRIDES_FILENAME = "provider_overrides.tf"
+#: Declared inputs; their ``aws_region`` default documents the intended region.
+VARIABLES_FILENAME = "variables.tf"
 #: Descriptor schema revision (bumped on incompatible shape changes).
 SCHEMA_VERSION = 1
 #: Sandbox root swept by the GC (mirrors TofuRunner's default).
@@ -278,6 +287,108 @@ def expected_from_state(ws_dir: Any) -> List[Dict[str, Any]]:
 
 
 # ---------------------------------------------------------------------------
+# Region derivation (what the workspace REALLY deploys into)
+# ---------------------------------------------------------------------------
+
+#: ``aws_region = "eu-west-1"`` (quoted or bare token) as written in a ``*.tfvars`` file.
+_TFVAR_AWS_REGION_RE = re.compile(
+    r'^[ \t]*"?aws_region"?[ \t]*=[ \t]*(?:"([^"\n]*)"|(\S+))[ \t]*(?:#.*)?$',
+    re.MULTILINE,
+)
+#: An ACTIVE ``region = "us-west-2"`` assignment. Comment LINES are stripped beforehand,
+#: so a superseded provider block (commented out by the VFY-3.2 transformer) can never
+#: masquerade as the setting that was really applied.
+_ACTIVE_REGION_ASSIGNMENT_RE = re.compile(r'^[ \t]*region[ \t]*=[ \t]*"([^"\n]*)"', re.MULTILINE)
+#: Body of a ``variable "aws_region" { ... }`` block (machine-written stacks nest nothing).
+_VARIABLE_AWS_REGION_RE = re.compile(r'variable[ \t]+"aws_region"[ \t]*\{(.*?)\}', re.DOTALL)
+#: ``default = "us-west-2"`` (quoted or bare) inside such a block.
+_VARIABLE_DEFAULT_RE = re.compile(r'\bdefault[ \t]*=[ \t]*(?:"([^"\n]*)"|(\S+))')
+#: Shape of a legal AWS region NAME (``us-east-1``, ``eu-west-2``, ``us-gov-west-1``...).
+_REGION_TOKEN_RE = re.compile(r"^[a-z][a-z0-9-]{1,63}$", re.IGNORECASE)
+
+
+def _usable_region(candidate: Any) -> str:
+    """Normalized region token, or ``""`` when the candidate is plainly not one.
+
+    Anything that is not a plausible region NAME — an unresolved ``${...}``
+    interpolation, an empty quote, prose — is discarded so the caller falls through to
+    the next source instead of probing a nonsense region.
+    """
+    value = str(candidate or "").strip()
+    return value if _REGION_TOKEN_RE.match(value) else ""
+
+
+def _without_comment_lines(text: str) -> str:
+    """Same text minus ``#`` comment lines (interior block spans are out of scope)."""
+    return "\n".join(ln for ln in text.splitlines() if not ln.lstrip().startswith("#"))
+
+
+def _group_value(match: Any) -> str:
+    """First non-empty capture group of ``match`` (quoted-or-bare alternation aware)."""
+    for group in match.groups():
+        if group:
+            return str(group)
+    return ""
+
+
+def _region_from_tfvars(text: str) -> str:
+    """``aws_region`` declared in ``terraform.tfvars`` — the strongest signal."""
+    match = _TFVAR_AWS_REGION_RE.search(text or "")
+    return _usable_region(_group_value(match)) if match else ""
+
+
+def _region_from_provider_overrides(text: str) -> str:
+    """The ``region = "..."`` of the provider configuration that was APPLIED."""
+    match = _ACTIVE_REGION_ASSIGNMENT_RE.search(_without_comment_lines(text or ""))
+    return _usable_region(match.group(1)) if match else ""
+
+
+def _region_from_variables(text: str) -> str:
+    """``default`` of a declared ``variable "aws_region"`` block."""
+    block = _VARIABLE_AWS_REGION_RE.search(text or "")
+    if not block:
+        return ""
+    match = _VARIABLE_DEFAULT_RE.search(block.group(1))
+    return _usable_region(_group_value(match)) if match else ""
+
+
+def derive_workspace_region(ws_dir: Any) -> str:
+    """The region a workspace actually deploys into — the honest target for probes.
+
+    WHY this exists: probing a stack anywhere OTHER than where it was created reports
+    genuinely-present resources as MISSING (live evidence 2026-12-09, session
+    ``0dbe74d5``: nine ``us-west-2`` resources verified blind against ``us-east-1``).
+
+    Precedence — the first USABLE value wins, and nothing is invented past it:
+
+      1. ``terraform.tfvars`` ``aws_region`` (explicit operator input),
+      2. ``provider_overrides.tf`` active ``region = "..."`` (what tofu really applied),
+      3. ``variables.tf`` ``aws_region`` block ``default``,
+      4. :data:`DEFAULT_REGION`.
+
+    Absent/unreadable files degrade to the NEXT source and ultimately to
+    :data:`DEFAULT_REGION`; this function never raises.
+    """
+    root = Path(ws_dir)
+    sources = (
+        (TFVARS_FILENAME, _region_from_tfvars),
+        (PROVIDER_OVERRIDES_FILENAME, _region_from_provider_overrides),
+        (VARIABLES_FILENAME, _region_from_variables),
+    )
+    for filename, derive in sources:
+        try:
+            text = (root / filename).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue  # absent or unreadable: fall through to the next source
+        region = derive(text)
+        if region:
+            logger.debug("sim verify: region %r sourced from %s", region, filename)
+            return region
+    logger.debug("sim verify: no region declared under %s -> %s", ws_dir, DEFAULT_REGION)
+    return DEFAULT_REGION
+
+
+# ---------------------------------------------------------------------------
 # Verification probes (real calls against Floci, lazily built)
 # ---------------------------------------------------------------------------
 
@@ -373,17 +484,44 @@ def build_probers(endpoint: str, region: str = DEFAULT_REGION) -> Dict[str, Call
     }
 
 
+def _effective_region(
+    region: Optional[str], probers: Optional[Dict[str, Callable]], ws_dir: Any
+) -> str:
+    """Which region the PROBES should target: explicit caller value, else the workspace's.
+
+    Returns ``""`` when caller-supplied ``probers`` make the question MOOT — their
+    bindings belong to whoever brought them — so no filesystem sniffing is wasted.
+    """
+    given = str(region or "").strip()
+    if given:
+        return given
+    if probers is not None:
+        return ""
+    return derive_workspace_region(ws_dir)
+
+
 def _resolve_probers(
-    endpoint: Optional[str], probers: Optional[Dict[str, Callable]]
+    endpoint: Optional[str],
+    probers: Optional[Dict[str, Callable]],
+    region: Optional[str] = None,
+    ws_dir: Any = None,
 ) -> tuple:
-    """Pick the effective ``(endpoint, probers)`` pair, building probes when needed."""
+    """Pick the effective ``(endpoint, probers)`` pair, building probes when needed.
+
+    Endpoint falls back to the configured Floci default; the region honours
+    :func:`_effective_region` (caller value → workspace-derived →
+    :data:`DEFAULT_REGION`) and is IGNORED when the caller supplies its own ``probers``.
+    """
     ep = str(endpoint or "").strip()
     if not ep:
         from services import sim_profiles  # lazy: config chain only when actually probing
 
         ep = sim_profiles.default_endpoint()
     if probers is None:
-        probers = build_probers(ep)
+        reg = str(region or "").strip()
+        if not reg:
+            reg = derive_workspace_region(ws_dir) if ws_dir is not None else DEFAULT_REGION
+        probers = build_probers(ep, reg)
     return ep, probers
 
 
@@ -422,9 +560,15 @@ def verify_checklist(
     ws_dir: Any,
     endpoint: Optional[str] = None,
     probers: Optional[Dict[str, Callable]] = None,
+    region: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Probe every resource in the workspace state against Floci; report findings honestly."""
-    ep, probes = _resolve_probers(endpoint, probers)
+    """Probe every resource in the workspace state against Floci; report findings honestly.
+
+    ``region`` pins where the probes LOOK; left unset it is DERIVED FROM THE WORKSPACE,
+    because a probe aimed at the wrong region cannot tell "absent" from "elsewhere".
+    """
+    reg = _effective_region(region, probers, ws_dir)
+    ep, probes = _resolve_probers(endpoint, probers, reg, ws_dir)
     expectations = expected_from_state(ws_dir)
 
     items: List[Dict[str, Any]] = []
@@ -459,8 +603,9 @@ def verify_checklist(
         "all_found": all(i["found"] is True for i in probeable),
     }
     logger.info(
-        "sim verify: %s -> total=%d found=%d missing=%d all_found=%s",
+        "sim verify: %s region=%s -> total=%d found=%d missing=%d all_found=%s",
         ws_dir,
+        reg or "-",
         result["total"],
         found_count,
         result["missing_count"],
@@ -474,16 +619,22 @@ def verify_absence(
     expectations: Optional[List[Dict[str, Any]]] = None,
     endpoint: Optional[str] = None,
     probers: Optional[Dict[str, Callable]] = None,
+    region: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Re-probe PRE-destroy expectations after teardown; ``present=True`` is the FAILURE.
 
     ``expectations`` defaults to the checklist persisted in ``sim_state.json`` (the
     post-apply verification already recorded what SHOULD exist), so a caller that lost its
     in-memory snapshot can still ask "is anything left?".
+
+    Shares the prober factory with :func:`verify_checklist`, hence the SAME region rule:
+    ``region`` when given, otherwise the workspace-derived region — proving emptiness in
+    the wrong region would declare a false SUCCESS.
     """
     if not expectations:
         expectations = _expectations_from_saved_verify(read_state(ws_dir))
-    ep, probes = _resolve_probers(endpoint, probers)
+    reg = _effective_region(region, probers, ws_dir)
+    ep, probes = _resolve_probers(endpoint, probers, reg, ws_dir)
     items: List[Dict[str, Any]] = []
     for exp in expectations or []:
         probe = exp.get("probe")
@@ -506,8 +657,9 @@ def verify_absence(
         "all_gone": remaining == 0,
     }
     logger.info(
-        "sim absence: %s -> total=%d remaining=%d all_gone=%s",
+        "sim absence: %s region=%s -> total=%d remaining=%d all_gone=%s",
         ws_dir,
+        reg or "-",
         result["total"],
         remaining,
         result["all_gone"],

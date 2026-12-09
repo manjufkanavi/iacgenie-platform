@@ -12,6 +12,7 @@ Run with::
 import hashlib
 import json
 import sys
+import types
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -102,6 +103,25 @@ class FakeProbers:
             return self.answers.get((service, identity), self.default)
 
         return _probe
+
+
+class VacuousAwsResponse:
+    """Stands in for a boto3 RESPONSE: any attribute/call/item lookup succeeds vacuously."""
+
+    def __call__(self, *args, **kwargs):
+        return self
+
+    def __getattr__(self, _name):
+        return self
+
+    def __getitem__(self, _key):
+        return []
+
+    def __iter__(self):
+        return iter([])
+
+    def get(self, _key, default=None):
+        return default
 
 
 class FakePersister:
@@ -327,6 +347,39 @@ def test_derived_resource_never_influences_all_found(tmp_path):
     assert result["found_count"] == 0
     assert result["missing_count"] == 0
     assert result["all_found"] is True  # nothing probe-able => vacuously honest
+
+
+def test_probers_are_bound_to_the_workspace_declared_region(tmp_path, monkeypatch):
+    """Region-blind probes reported present resources as MISSING (session 0dbe74d5).
+
+    The workspace declares ``aws_region = "eu-west-1"`` in ``terraform.tfvars``, so EVERY
+    client built by :func:`build_probers` — for the checklist AND for the post-destroy
+    absence proof, which shares the very same prober factory — must be bound to
+    ``eu-west-1`` instead of the historical ``us-east-1`` default. boto3 is stubbed and
+    each client construction is captured; no network is involved.
+    """
+    ws = _write_tfstate(tmp_path)
+    (ws / "terraform.tfvars").write_text(
+        'name_prefix = "iap-"\niacgenie_session = "sess-region"\naws_region = "eu-west-1"\n',
+        encoding="utf-8",
+    )
+    clients = []
+
+    def _capture_client(service, **kwargs):
+        clients.append((service, kwargs))
+        return VacuousAwsResponse()
+
+    boto3_stub = types.ModuleType("boto3")  # injected: build_probers imports it lazily
+    boto3_stub.client = _capture_client
+    monkeypatch.setitem(sys.modules, "boto3", boto3_stub)
+
+    sl.verify_checklist(str(ws), endpoint="http://floci.invalid:4566")
+    sl.verify_absence(str(ws), endpoint="http://floci.invalid:4566")
+
+    assert clients, "no boto3 client was constructed"
+    assert {service for service, _ in clients} == {"s3", "dynamodb", "sqs", "sns", "ssm"}
+    assert all(kw["region_name"] == "eu-west-1" for _service, kw in clients), clients
+    assert all(kw["endpoint_url"] == "http://floci.invalid:4566" for _service, kw in clients)
 
 
 def test_verify_absence_flags_survivors(tmp_path):
