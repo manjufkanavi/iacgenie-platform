@@ -105,7 +105,8 @@ export const usePipelineStore = create<PipelineState>((set) => ({
           status: status === 'failed' ? 'failed' : status === 'escalated' ? 'escalated' : state.activePipeline.status,
           errorCount: status === 'failed' ? state.activePipeline.errorCount + 1 : state.activePipeline.errorCount,
         },
-        phaseHistory: [...state.phaseHistory, entry],
+        // Guard: a frame/fetch hydration can leave this slice undefined — never poison it.
+        phaseHistory: [...(Array.isArray(state.phaseHistory) ? state.phaseHistory : []), entry],
       };
     }),
 
@@ -117,7 +118,8 @@ export const usePipelineStore = create<PipelineState>((set) => ({
         message: entry.message,
         level: entry.level || 'info',
       };
-      const logs = [...state.pipelineLogs, newEntry];
+      // Guard: same undefined-slice tolerance as phaseHistory above.
+      const logs = [...(Array.isArray(state.pipelineLogs) ? state.pipelineLogs : []), newEntry];
       // Keep only last 500 entries to prevent unbounded growth
       return logs.length > 500 ? { ...state, pipelineLogs: logs.slice(-500) } : { ...state, pipelineLogs: logs };
     }),

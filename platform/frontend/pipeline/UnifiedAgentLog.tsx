@@ -18,10 +18,13 @@ const severityColors: Record<string, string> = {
 };
 
 const UnifiedAgentLog: React.FC<UnifiedAgentLogProps> = ({
-  logs,
+  logs: incomingLogs,
   isExpanded = true,
   onToggleExpand,
 }) => {
+  // Defensive: PipelineDetailView maps a store slice that can hydrate as undefined
+  // (HUMAN_REVIEW session with no streamed log batch) — never filter/map a missing list.
+  const logs = Array.isArray(incomingLogs) ? incomingLogs : [];
   const [internalExpanded, setInternalExpanded] = useState(isExpanded);
   const [severityFilter, setSeverityFilter] = useState<string>('all');
   const [agentFilter, setAgentFilter] = useState<string>('all');

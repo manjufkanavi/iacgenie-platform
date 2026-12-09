@@ -45,6 +45,9 @@ const PipelineMetrics: React.FC<PipelineMetricsProps> = (_props) => {
   const activePipeline = usePipelineStore((s) => s.activePipeline);
   const phaseHistory = usePipelineStore((s) => s.phaseHistory);
 
+  // Defensive: undefined phase history (HUMAN_REVIEW session) must not crash the panel.
+  const safePhaseHistory = Array.isArray(phaseHistory) ? phaseHistory : [];
+
   if (!activePipeline) {
     return (
       <Card variant="empty-state" padding="lg">
@@ -53,13 +56,13 @@ const PipelineMetrics: React.FC<PipelineMetricsProps> = (_props) => {
     );
   }
 
-  const completedPhases = phaseHistory.filter((e) => e.status === 'success').length;
-  const failedPhases = phaseHistory.filter((e) => e.status === 'failed').length;
+  const completedPhases = safePhaseHistory.filter((e) => e.status === 'success').length;
+  const failedPhases = safePhaseHistory.filter((e) => e.status === 'failed').length;
   const totalRetries = activePipeline.retryCount;
 
   // Calculate phase timing breakdown
-  const lastPhase = phaseHistory[phaseHistory.length - 2];
-  const currentPhaseEntry = phaseHistory[phaseHistory.length - 1];
+  const lastPhase = safePhaseHistory[safePhaseHistory.length - 2];
+  const currentPhaseEntry = safePhaseHistory[safePhaseHistory.length - 1];
 
   return (
     <Card padding="lg" className="space-y-4">
@@ -81,13 +84,13 @@ const PipelineMetrics: React.FC<PipelineMetricsProps> = (_props) => {
         />
         <MetricCard
           label="Completed"
-          value={`${completedPhases}/${phaseHistory.length}`}
+          value={`${completedPhases}/${safePhaseHistory.length}`}
           variant={failedPhases === 0 ? 'success' : 'default'}
         />
       </div>
 
       {/* Phase timing breakdown */}
-      {phaseHistory.length > 0 && (
+      {safePhaseHistory.length > 0 && (
         <div className="space-y-2">
           <span className="text-xs font-semibold text-gray-400 dark:text-gray-500 uppercase tracking-wider">
             Phase Timing

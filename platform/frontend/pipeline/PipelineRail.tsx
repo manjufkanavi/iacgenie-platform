@@ -26,10 +26,16 @@ const STAGES: GroupedStage[] = [
 ];
 
 const PipelineRail: React.FC<PipelineRailProps> = ({
-  phases,
+  phases: incomingPhases,
   currentPhase,
-  phaseStates,
+  phaseStates: incomingPhaseStates,
 }) => {
+  // Defensive: callers may hand over undefined collections while a session's store
+  // slices are still hydrating — fall back to empties instead of throwing.
+  const phases = Array.isArray(incomingPhases) ? incomingPhases : [];
+  const phaseStates = (incomingPhaseStates && typeof incomingPhaseStates === 'object'
+    ? incomingPhaseStates
+    : {}) as Record<string, RailPhaseState>;
   // Determine the state of each grouped stage based on its constituent phases
   const stageStates = useMemo(() => {
     return STAGES.map((stage) => {

@@ -19,6 +19,11 @@ const CurrentPhasePanel: React.FC<CurrentPhasePanelProps> = (_props) => {
   const phaseHistory = usePipelineStore((s) => s.phaseHistory);
   const pipelineLogs = usePipelineStore((s) => s.pipelineLogs);
 
+  // Defensive: store slices hydrated from WS frames / REST can be undefined for a
+  // HUMAN_REVIEW session — reading `.length` off them threw through the boundary.
+  const safePhaseHistory = Array.isArray(phaseHistory) ? phaseHistory : [];
+  const safePipelineLogs = Array.isArray(pipelineLogs) ? pipelineLogs : [];
+
   const [isCodeExpanded, setIsCodeExpanded] = useState(false);
   const [logFilter, setLogFilter] = useState<LogLevel | 'all'>('all');
 
@@ -34,10 +39,10 @@ const CurrentPhasePanel: React.FC<CurrentPhasePanelProps> = (_props) => {
   const progress = activePipeline.currentPhaseProgress;
 
   // Get current phase entry from history
-  const currentHistoryEntry = phaseHistory[phaseHistory.length - 1];
+  const currentHistoryEntry = safePhaseHistory[safePhaseHistory.length - 1];
 
   // Filter recent logs (last 5)
-  const recentLogs = pipelineLogs
+  const recentLogs = safePipelineLogs
     .filter((log) => logFilter === 'all' || log.level === logFilter)
     .slice(-5);
 

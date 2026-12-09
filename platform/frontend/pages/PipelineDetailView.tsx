@@ -221,6 +221,14 @@ const PipelineDetailView: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   const topLevelTab = (searchParams.get('tab') as PipelineTab) || 'overview';
   const setTopLevelTab = (tab: PipelineTab) => setSearchParams({ tab });
+
+  // DEFENSIVE GUARDS (HUMAN_REVIEW sessions): the pipeline store slices below are
+  // hydrated from WebSocket frames / REST fetch results and can arrive as undefined
+  // (a session parked in HUMAN_REVIEW with a recorded plan frequently streams neither
+  // phase history nor log batches). Reading `.length` / iterating them used to throw
+  // straight out of the render body and trip the error boundary on EVERY tab.
+  const safePhaseHistory = Array.isArray(phaseHistory) ? phaseHistory : [];
+  const safePipelineLogs = Array.isArray(pipelineLogs) ? pipelineLogs : [];
   
   // LocalStack simulation state
   const [estimatedCostData, setEstimatedCostData] = useState<any>(null);
@@ -259,7 +267,7 @@ const PipelineDetailView: React.FC = () => {
   // Build phase nodes from history + active pipeline
   const phases = (() => {
     const phaseSet = new Map<PipelinePhase, PhaseStatus>();
-    for (const entry of phaseHistory) {
+    for (const entry of safePhaseHistory) {
       phaseSet.set(entry.phase, entry.status);
     }
     for (const phase of Object.keys(phaseLabels) as PipelinePhase[]) {
@@ -613,7 +621,7 @@ const PipelineDetailView: React.FC = () => {
 
                 {activeTab === 'apply' && (
                   <TofuPlanOutput
-                    output={execState === 'idle' && !phaseHistory.some(h => h.phase === 'apply') ? 'No apply output yet. Trigger deployment apply to stream logs.' : APPLY_LOG_OUTPUT}
+                    output={execState === 'idle' && !safePhaseHistory.some(h => h.phase === 'apply') ? 'No apply output yet. Trigger deployment apply to stream logs.' : APPLY_LOG_OUTPUT}
                     mode="apply"
                     isLive={execState === 'applying'}
                   />
@@ -730,7 +738,7 @@ const PipelineDetailView: React.FC = () => {
             )}
             {activeTab === 'apply' && (
               <TofuPlanOutput
-                output={execState === 'idle' && !phaseHistory.some(h => h.phase === 'apply') ? 'No apply output yet. Trigger deployment apply to stream logs.' : APPLY_LOG_OUTPUT}
+                output={execState === 'idle' && !safePhaseHistory.some(h => h.phase === 'apply') ? 'No apply output yet. Trigger deployment apply to stream logs.' : APPLY_LOG_OUTPUT}
                 mode="apply"
                 isLive={execState === 'applying'}
               />
@@ -817,7 +825,7 @@ const PipelineDetailView: React.FC = () => {
 
       {/* Shared content shown below tabs (always visible) */}
       <UnifiedAgentLog
-        logs={pipelineLogs.map((log) => ({
+        logs={safePipelineLogs.map((log) => ({
           timestamp: log.timestamp,
           stage: log.phase,
           status: log.level === 'error' ? 'error' : log.level === 'warning' ? 'retrying' : activePipeline?.status === 'running' ? 'running' : 'success',
@@ -854,11 +862,11 @@ const PipelineDetailView: React.FC = () => {
       )}
 
       {/* Completed Phase History panel */}
-      {phaseHistory.length > 0 && (
+      {safePhaseHistory.length > 0 && (
         <Card padding="lg" className="shadow-lg border-0 bg-slate-900">
           <h3 className="text-xs font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider mb-4">Completed Phase History</h3>
           <div className="space-y-3.5">
-            {phaseHistory.map((entry, idx) => (
+            {safePhaseHistory.map((entry, idx) => (
               <div key={idx} className="flex items-center justify-between text-sm border-b border-slate-800 pb-3 last:border-0 last:pb-0">
                 <span className="text-slate-300 dark:text-slate-200 font-semibold">{phaseLabels[entry.phase] || entry.phase}</span>
                 <div className="flex items-center gap-4">

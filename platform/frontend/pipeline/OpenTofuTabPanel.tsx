@@ -16,11 +16,14 @@ interface OpenTofuTabPanelProps {
 }
 
 export const OpenTofuTabPanel: React.FC<OpenTofuTabPanelProps> = ({
-  tabs,
+  tabs: incomingTabs,
   activeTab,
   onTabChange,
   className = '',
 }) => {
+  // Defensive: an undefined tab list (caller building it from an unloaded store
+  // slice) must render an empty strip, not throw on `.length` / `.map`.
+  const tabs = Array.isArray(incomingTabs) ? incomingTabs : [];
   const handleKeyDown = (e: KeyboardEvent<HTMLButtonElement>, index: number) => {
     let targetIndex = -1;
     if (e.key === 'ArrowRight') {
@@ -31,7 +34,7 @@ export const OpenTofuTabPanel: React.FC<OpenTofuTabPanelProps> = ({
 
     if (targetIndex !== -1) {
       const targetTab = tabs[targetIndex];
-      if (!targetTab.disabled) {
+      if (targetTab && !targetTab.disabled) {
         onTabChange(targetTab.key);
         // Find and focus the next active button
         const buttons = document.querySelectorAll<HTMLButtonElement>('[role="tab"]');

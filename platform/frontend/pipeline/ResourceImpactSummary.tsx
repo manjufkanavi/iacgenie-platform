@@ -13,13 +13,15 @@ interface ResourceImpactSummaryProps {
 }
 
 export const ResourceImpactSummary: React.FC<ResourceImpactSummaryProps> = ({
-  resources,
+  resources: incomingResources,
   showCostImpact = true,
   onResourceSelect,
   totalCount,
   hasPermission = true,
   className = '',
 }) => {
+  // Defensive: a session without a materialised plan hands over no resource list.
+  const resources = Array.isArray(incomingResources) ? incomingResources : [];
   const [isExpanded, setIsExpanded] = useState(true);
   const [showCostBreakdown, setShowCostBreakdown] = useState(false);
   const [activeColumn, setActiveColumn] = useState<'create' | 'update' | 'destroy' | null>(null);

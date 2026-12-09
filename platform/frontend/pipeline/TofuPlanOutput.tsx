@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import type {
+  PlanAttributeDiff,
   PlanCategory,
   PlanDocument,
   PlanResource,
@@ -154,7 +155,14 @@ interface AttributeDiffListProps {
 
 /** Collapsed-by-parent per-resource attribute diff (added / removed / updated). */
 const AttributeDiffList: React.FC<AttributeDiffListProps> = ({ resource }) => {
-  const { attributes } = resource;
+  // Defensive: a plan document recorded before the flattener landed can carry rows
+  // without an attribute diff — never read `.length` off a missing bucket.
+  const attributes: PlanAttributeDiff = resource.attributes ?? {
+    added: [],
+    removed: [],
+    updated: [],
+    unchanged: 0,
+  };
   const hasAny =
     attributes.added.length > 0 ||
     attributes.removed.length > 0 ||
@@ -247,9 +255,9 @@ const ResourceRow: React.FC<ResourceRowProps> = ({ resource, expanded, onToggle,
   const meta = CATEGORY_META[resource.category] ?? CATEGORY_META.other;
   const Icon = meta.icon;
   const attrCount =
-    resource.attributes.added.length +
-    resource.attributes.removed.length +
-    resource.attributes.updated.length;
+    (resource.attributes?.added?.length ?? 0) +
+    (resource.attributes?.removed?.length ?? 0) +
+    (resource.attributes?.updated?.length ?? 0);
 
   return (
     <div className="border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
@@ -278,9 +286,9 @@ const ResourceRow: React.FC<ResourceRowProps> = ({ resource, expanded, onToggle,
         >
           {resource.address}
         </code>
-        {resource.actions.length > 0 && (
+        {(resource.actions?.length ?? 0) > 0 && (
           <span className="hidden sm:inline text-[10px] font-mono text-slate-400 shrink-0">
-            [{resource.actions.join(',')}]
+            [{(resource.actions ?? []).join(',')}]
           </span>
         )}
         {attrCount > 0 && (
@@ -328,16 +336,27 @@ const TofuStructuredPlan: React.FC<TofuStructuredPlanProps> = ({
   const [collapsedGroups, setCollapsedGroups] = useState<Set<PlanCategory>>(new Set());
   const [expandedResources, setExpandedResources] = useState<Set<string>>(new Set());
 
-  const summary: PlanResourceSummary = plan.resource_summary;
+  // Defensive: `GET /api/tofu/<sid>/plan` answers 200 with a plan whose resource list
+  // or summary can be absent (HUMAN_REVIEW session, plan still recording). Fall back to
+  // empties/zeros instead of dereferencing undefined.
+  const resources = Array.isArray(plan.resources) ? plan.resources : [];
+  const summary: PlanResourceSummary = plan.resource_summary ?? {
+    add: 0,
+    change: 0,
+    destroy: 0,
+    no_op: 0,
+    read: 0,
+    total: 0,
+  };
   const groups = useMemo(() => {
     const map = new Map<PlanCategory, PlanResource[]>();
     for (const category of CATEGORY_ORDER) map.set(category, []);
-    for (const resource of plan.resources) {
+    for (const resource of resources) {
       const bucket = map.get(resource.category) ?? map.get('other')!;
       bucket.push(resource);
     }
     return map;
-  }, [plan.resources]);
+  }, [resources]);
 
   const activeCategories = CATEGORY_ORDER.filter((category) => (groups.get(category)?.length ?? 0) > 0);
 
@@ -476,11 +495,11 @@ const TofuStructuredPlan: React.FC<TofuStructuredPlanProps> = ({
 
           {plan.resources_truncated && (
             <p className="text-[11px] font-mono text-[var(--color-severity-warning)]">
-              Showing the first {plan.resources.length} resources — the full plan contains more.
+              Showing the first {resources.length} resources — the full plan contains more.
             </p>
           )}
 
-          {plan.resources.length === 0 ? (
+          {resources.length === 0 ? (
             <div className="flex items-center justify-center h-32 text-sm italic text-slate-500 dark:text-slate-400">
               No resource changes — the configuration matches the current state.
             </div>
