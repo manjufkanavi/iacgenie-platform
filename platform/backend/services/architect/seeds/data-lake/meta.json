@@ -1,0 +1,71 @@
+{
+  "slug": "data-lake",
+  "intent_class": "analytics",
+  "title": "Three-layer data lake and analytics foundation",
+  "description": "Land raw events, curate them into queryable tables and certify a trusted layer, on AWS. All three variants provision the same raw / curated / trusted bucket trio so provenance stays legible however compute is attached: Athena over Glue-crawled Parquet when cost dominates, EMR Serverless when the transformation genuinely needs Spark, and Redshift Serverless when executives need dashboards now.",
+  "param_schema": {
+    "type": "object",
+    "title": "Data lake parameters",
+    "description": "Shared parameter set for every lake variant. Each variant reads the subset that describes its compute plane; the bucket trio and naming rules are identical across all three.",
+    "required": ["org_name"],
+    "properties": {
+      "org_name": {
+        "type": "string",
+        "description": "Organisation identifier used in bucket, catalog and warehouse names. Lowercase letters, digits and dashes only so every derived name stays DNS- and S3-safe."
+      },
+      "region": {
+        "type": "string",
+        "description": "Primary AWS region for the lake.",
+        "default": "us-east-1",
+        "enum": ["us-east-1", "us-west-2", "eu-west-1", "eu-central-1", "ap-southeast-1", "ap-northeast-1"]
+      },
+      "crawler_schedule_cron": {
+        "type": "string",
+        "description": "Glue crawler schedule expression. Supply an empty string to crawl manually instead of on a timer.",
+        "default": "cron(0 3 * * ? *)"
+      },
+      "athena_workgroup": {
+        "type": "string",
+        "description": "Athena workgroup name used for exploration, validation and (in the lake variants) query result staging.",
+        "default": "primary"
+      },
+      "warehouse_size": {
+        "type": "string",
+        "description": "Business-sized envelope consumed by the redshift-serverless variant and translated into Redshift RPU capacity.",
+        "default": "Small",
+        "enum": ["Small", "Medium", "Large"]
+      }
+    }
+  },
+  "variants": [
+    {
+      "key": "s3-glue-athena",
+      "title": "S3 layers with Glue crawlers and Athena querying",
+      "badges": ["cheapest", "managed-etl"],
+      "notes": "No cluster is ever alive, so idle lakes cost almost nothing and crawlers keep schemas current. Customer-managed KMS encryption covers every layer and the workgroup enforces a per-query scan budget. Expect second-scale query latency rather than interactive sub-second responses."
+    },
+    {
+      "key": "emr-serverless",
+      "title": "EMR Serverless Spark application over the shared Glue catalog",
+      "badges": ["processing", "spark"],
+      "notes": "Boots Spark compute per job run and releases it afterwards - right answer for heavy shuffles,joins and ML feature pipelines that Athena cannot express. Per-job CPU/memory/disk ceilings keep a runaway job from becoming a large invoice."
+    },
+    {
+      "key": "redshift-serverless",
+      "title": "Redshift Serverless namespace and workgroup over the landing zone",
+      "badges": ["warehouse", "bi-ready"],
+      "notes": "Columnar warehouse tuned for BI concurrency, sized through a Small/Medium/Large label mapped to RPU capacity. Admin credential is generated and vaulted by Redshift; the ingest role scopes warehouse reads to the landing buckets."
+    }
+  ],
+  "template_files": [
+    "templates/architect/data-lake/s3-glue-athena.variables.tf.tpl",
+    "templates/architect/data-lake/s3-glue-athena.main.tf.tpl",
+    "templates/architect/data-lake/s3-glue-athena.outputs.tf.tpl",
+    "templates/architect/data-lake/emr-serverless.variables.tf.tpl",
+    "templates/architect/data-lake/emr-serverless.main.tf.tpl",
+    "templates/architect/data-lake/emr-serverless.outputs.tf.tpl",
+    "templates/architect/data-lake/redshift-serverless.variables.tf.tpl",
+    "templates/architect/data-lake/redshift-serverless.main.tf.tpl",
+    "templates/architect/data-lake/redshift-serverless.outputs.tf.tpl"
+  ]
+}

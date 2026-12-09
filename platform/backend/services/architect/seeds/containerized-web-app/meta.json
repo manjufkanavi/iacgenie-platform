@@ -1,0 +1,86 @@
+{
+  "slug": "containerized-web-app",
+  "intent_class": "web_app",
+  "title": "Containerized web application",
+  "description": "Serve a containerised HTTP workload on AWS with a load-balanced front door. Pick the variant that matches your traffic economics: Fargate balances operational silence against predictable cost, EC2 Auto Scaling wins once sustained utilisation makes hourly instance pricing cheaper than per-task pricing, and Lambda behind API Gateway trades cold starts for zero servers and the fastest time to first deployment.",
+  "param_schema": {
+    "type": "object",
+    "title": "Containerized web application parameters",
+    "description": "Every parameter is validated before rendering; optional parameters fall back to the defaults declared here so a proposal can be produced from the required fields alone.",
+    "required": ["app_name"],
+    "properties": {
+      "app_name": {
+        "type": "string",
+        "description": "Lowercase, DNS-friendly application name (letters, digits and dashes). Used for resource naming and default tags."
+      },
+      "region": {
+        "type": "string",
+        "description": "Primary AWS region for every resource in the stack.",
+        "default": "us-east-1",
+        "enum": ["us-east-1", "us-west-2", "eu-west-1", "eu-central-1", "ap-southeast-1", "ap-northeast-1"]
+      },
+      "container_port": {
+        "type": "integer",
+        "description": "TCP port the application listens on inside the container or task.",
+        "default": 8080,
+        "minimum": 1,
+        "maximum": 65535
+      },
+      "instance_type": {
+        "type": "string",
+        "description": "Compute shape hint. Consumed literally by the ec2-asg variant; the serverless variants keep it for cross-variant comparability only.",
+        "default": "t3.medium",
+        "enum": ["t3.small", "t3.medium", "t3.large", "m5.large", "m5.xlarge"]
+      },
+      "desired_capacity": {
+        "type": "integer",
+        "description": "How many replicas or instances the workload should keep warm.",
+        "default": 2,
+        "minimum": 1,
+        "maximum": 50
+      },
+      "enable_https": {
+        "type": "boolean",
+        "description": "Terminate TLS: an ACM-fronted 443 listener for the load-balanced variants, a CloudFront edge for the serverless variant.",
+        "default": true
+      },
+      "environment": {
+        "type": "string",
+        "description": "Deployment lane. Drives naming and, for the serverless variant, the API Gateway stage name.",
+        "default": "staging",
+        "enum": ["dev", "staging", "prod"]
+      }
+    }
+  },
+  "variants": [
+    {
+      "key": "ecs-fargate",
+      "title": "ECS Fargate service behind an Application Load Balancer",
+      "badges": ["balanced"],
+      "notes": "No nodes to patch and per-task billing, with a real ALB, health checks and rolling task replacements. Choose this when you want containers without an instance fleet to size; expect roughly 32 USD/month of NAT/NLB savings versus a private-subnet design because this variant keeps tasks in public subnets."
+    },
+    {
+      "key": "ec2-asg",
+      "title": "EC2 Auto Scaling group behind an Application Load Balancer",
+      "badges": ["cheaper-at-scale"],
+      "notes": "Fixed hourly capacity that amortises better than per-task pricing at sustained utilisation. You own OS patching through AMI rotation and the user-data bootstrap, in exchange for SSH-grade debugging access and the ability to pin instance families."
+    },
+    {
+      "key": "lambda-apigw",
+      "title": "Lambda behind API Gateway with an optional CloudFront edge",
+      "badges": ["serverless", "fastest-delivery"],
+      "notes": "Zero servers and the shortest path from commit to public endpoint. Costs track invocations, so bursty or low-traffic apps are cheap while saturated always-on workloads get expensive; watch cold starts and supply the packaged function artifact before applying."
+    }
+  ],
+  "template_files": [
+    "templates/architect/containerized-web-app/ecs-fargate.variables.tf.tpl",
+    "templates/architect/containerized-web-app/ecs-fargate.main.tf.tpl",
+    "templates/architect/containerized-web-app/ecs-fargate.outputs.tf.tpl",
+    "templates/architect/containerized-web-app/ec2-asg.variables.tf.tpl",
+    "templates/architect/containerized-web-app/ec2-asg.main.tf.tpl",
+    "templates/architect/containerized-web-app/ec2-asg.outputs.tf.tpl",
+    "templates/architect/containerized-web-app/lambda-apigw.variables.tf.tpl",
+    "templates/architect/containerized-web-app/lambda-apigw.main.tf.tpl",
+    "templates/architect/containerized-web-app/lambda-apigw.outputs.tf.tpl"
+  ]
+}

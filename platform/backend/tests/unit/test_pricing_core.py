@@ -840,13 +840,19 @@ def test_migration_indexes_and_chain_are_present():
         r'^down_revision\s*=\s*"([^"]+)"', text, re.MULTILINE
     ).group(1)
 
-    # Chain onto the highest revision that exists in the tree RIGHT NOW.
+    # Chain onto the highest revision that PREDATES this one. Written originally as
+    # "the highest revision in the tree", which quietly assumed 014 would stay the
+    # tip forever - F3.2's migration 015 invalidated that reading. Comparing against
+    # predecessors locks the invariant the test actually cares about: every revision
+    # hangs off its immediate predecessor, so the chain has no gap and no fork.
     others = sorted(
         path.stem.split("_")[0]
         for path in (BACKEND_ROOT / "migrations" / "versions").glob("[0-9]*_*.py")
         if path.stem.split("_")[0] != revision
     )
-    assert down_revision == others[-1]
+    predecessors = [number for number in others if number < revision]
+    assert predecessors, "no predecessor revision found for " + revision
+    assert down_revision == predecessors[-1]
 
 
 def test_daily_price_sync_task_drives_the_real_body_without_touching_the_network(
