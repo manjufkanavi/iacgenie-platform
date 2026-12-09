@@ -4,6 +4,7 @@ Package layout, and why each piece exists:
 
 ===============  =================================================================
 :mod:`bulk_urls`  Pure URL builders for the AWS Price List Bulk API.
+:mod:`levers`     Saving levers + the rate table they argue from (F3.4).
 :mod:`parser`     Bulk JSON/CSV -> one normalised term shape. Pure, never raises.
 :mod:`resolver`   Deterministic, fail-closed matching + Decimal money maths.
 :mod:`seed`       Clearly-labelled bundled catalogue for air-gapped/demo installs.
@@ -44,6 +45,12 @@ from services.pricing.seed import (
     SEED_SOURCE,
     seed_terms,
 )
+from services.pricing.levers import (
+    MAX_LEVERS,
+    aggregate_levers,
+    build_rate_table,
+    rate_table_report,
+)
 from services.pricing.service import estimate_from_specs, plan_json_estimate
 from services.pricing.sync import (
     PricingSyncError,
@@ -63,6 +70,9 @@ __all__ = [
     "SEED_CHECKSUM",
     "SEED_PRICES_AS_OF",
     "SEED_SOURCE",
+    "MAX_LEVERS",
+    "aggregate_levers",
+    "build_rate_table",
     "canonical_service_code",
     "compute_attribute_hash",
     "ensure_seed_if_empty",
@@ -74,6 +84,7 @@ __all__ = [
     "parse_bulk_csv",
     "parse_bulk_json",
     "plan_json_estimate",
+    "rate_table_report",
     "region_file_url",
     "seed_terms",
     "service_offers_url",

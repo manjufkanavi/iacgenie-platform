@@ -36,7 +36,13 @@ THE PIPELINE
    service, unmappable spec or a throwing resolver all yield
    ``est_monthly_usd=None`` with LOW confidence and an explanatory note. Cost is
    never allowed to veto an architectural proposal.
-7. **Persist** - ``architect_sessions`` + ``architect_options`` rows through the
+7. **Rank and annotate (F3.4)** - :mod:`services.architect.ranking` re-orders
+   COPIES of the options by real monthly cost (unpriced sinks last, flagged
+   ``unpriced — fail-closed``), projects the annual figure and hangs the
+   computed saving levers off each card. Enrichment is wrapped so that a broken
+   heuristic degrades to ``levers_error`` on one option instead of killing the
+   proposal.
+8. **Persist** - ``architect_sessions`` + ``architect_options`` rows through the
    DB adapter when one exists, otherwise an in-process store. Responses SAY which
    happened (``persisted``), because pretending a write occurred is the kind of
    small lie that erodes trust in everything else the agent reports.
@@ -74,6 +80,7 @@ from services.architect.intent import (
     resolve_llm,
     tokenize as _tokenize_words,
 )
+from services.architect.ranking import enrich_option, rank_options
 
 logger = logging.getLogger(__name__)
 
@@ -1092,7 +1099,9 @@ def _option_params(option: Mapping[str, Any]) -> Dict[str, Any]:
     est = option.get("est_monthly_usd")
     annual = None
     if isinstance(est, (int, float)) and not isinstance(est, bool):
-        annual = round(float(est) * 12.0, 2)
+        # 12 months, 4 decimal places: the column is NUMERIC(12, 4) and the
+        # projection must agree with the figure the ranking pass showed.
+        annual = round(float(est) * 12.0, 4)
     return {
         "id": str(option["id"]),
         "session_id": str(option["session_id"]),
@@ -1103,14 +1112,41 @@ def _option_params(option: Mapping[str, Any]) -> Dict[str, Any]:
         "est_monthly_usd": float(est) if isinstance(est, (int, float)) and not isinstance(est, bool) else None,
         "est_annual_usd": annual,
         "cost_breakdown_json": json.dumps(option.get("cost_breakdown") or {}),
-        # Levers = the knobs a reviewer can turn; the normalized params are the
-        # current setting of every one of them, which is why they ride along.
-        "levers_json": json.dumps(option.get("params") or {}),
+        # Levers = the concrete, quantified knobs a reviewer can turn (F3.4).
+        # They are DERIVED from the rendered files + params, so persisting the
+        # derived list keeps the stored row reproducible without storing HCL.
+        "levers_json": json.dumps(_serialisable_levers(option.get("levers"))),
         "confidence": option.get("confidence"),
         "rendered_artifact_path": option.get("rendered_artifact_path"),
         "selected_at": option.get("selected_at_dt"),
         "created_at": option.get("created_at_dt") or _utcnow(),
     }
+
+
+def _lever_rates() -> Optional[Dict[Tuple[str, str, str], float]]:
+    """Rate table shared by every option in one proposal (``None`` = unavailable).
+
+    Built ONCE per proposal so all cards are judged against the same snapshot,
+    and so a missing pricing package degrades to ``None`` - which tells
+    :func:`services.architect.ranking.enrich_option` to try for itself rather
+    than handing it an empty table that would silently suppress every lever.
+    """
+    try:
+        from services.pricing.levers import build_rate_table
+
+        return build_rate_table()
+    except Exception as exc:  # noqa: BLE001 - levers cope without rates
+        logger.info("lever rate table unavailable (%s)", exc)
+        return None
+
+
+def _serialisable_levers(levers: Any) -> List[Dict[str, Any]]:
+    """Keep only well-formed lever records; JSON must never see garbage."""
+    cleaned: List[Dict[str, Any]] = []
+    for lever in levers if isinstance(levers, (list, tuple)) else []:
+        if isinstance(lever, Mapping):
+            cleaned.append({str(key): value for key, value in lever.items()})
+    return cleaned
 
 
 def _utcnow() -> datetime:
@@ -1360,6 +1396,31 @@ class ArchitectAgent:
             )
 
         await price_options(options, adapter=self._effective_adapter)
+
+        # --- F3.4: cost ranking + saving levers -----------------------------
+        # A nicety, never a prerequisite. Ranking works on COPIES, and every
+        # step below degrades to an annotation instead of an exception: a
+        # proposal must not die because a costing heuristic did.
+        rates = _lever_rates()
+        try:
+            options = rank_options(options)
+        except Exception as exc:  # noqa: BLE001 - serve the fit order instead
+            logger.warning("cost ranking failed (%s); serving fit order", exc)
+            options = [dict(option) for option in options]
+            for index, option in enumerate(options):
+                option.setdefault("rank", index + 1)
+                option["ranking_error"] = str(exc)
+        for option in options:
+            try:
+                decorated = enrich_option(option, rates)
+                option.update(decorated)
+            except Exception as exc:  # noqa: BLE001 - one bad card, not a dead proposal
+                logger.warning("lever enrichment failed for %s: %s", option.get("id"), exc)
+                option["levers"] = []
+                option["levers_error"] = str(exc)
+
+        # Crowned AFTER ranking: "best match" must land on the card a reviewer
+        # actually sees first, whoever that turns out to be.
         self._award_best_match(options)
 
         session = {
@@ -1614,6 +1675,15 @@ class ArchitectAgent:
         options: List[Dict[str, Any]] = []
         for row in rows or []:
             payload = _row_to_dict(row, _OPTION_COLUMNS)
+            stored = _decode_json(payload.get("levers_json"), [])
+            if isinstance(stored, dict):
+                # Legacy rows (written before F3.4) parked the normalized
+                # parameters in this column. Honour them rather than discard,
+                # but admit that no levers survived.
+                params, levers = stored, []
+            else:
+                params = {}
+                levers = stored if isinstance(stored, list) else []
             options.append(
                 {
                     "id": payload.get("id"),
@@ -1622,7 +1692,8 @@ class ArchitectAgent:
                     "variant_key": payload.get("variant_key"),
                     "title": payload.get("title"),
                     "badges": _decode_json(payload.get("badges_json"), []),
-                    "params": _decode_json(payload.get("levers_json"), {}),
+                    "params": params,
+                    "levers": levers,
                     "est_monthly_usd": _as_float(payload.get("est_monthly_usd")),
                     "est_annual_usd": _as_float(payload.get("est_annual_usd")),
                     "cost_breakdown": _decode_json(payload.get("cost_breakdown_json"), {}),
@@ -1690,7 +1761,12 @@ def _public_option(option: Mapping[str, Any]) -> Dict[str, Any]:
         "validation": dict(option.get("validation") or {}),
         "est_monthly_usd": option.get("est_monthly_usd"),
         "est_annual_usd": option.get("est_annual_usd"),
+        "annual_multiplier_applied": bool(option.get("annual_multiplier_applied", False)),
+        "cost_rank_note": option.get("cost_rank_note"),
         "cost_breakdown": dict(option.get("cost_breakdown") or {}),
+        "levers": list(option.get("levers") or []),
+        "levers_error": option.get("levers_error"),
+        "levers_note": option.get("levers_note"),
         "confidence": option.get("confidence"),
         "note": option.get("note", ""),
         "fit_score": option.get("fit_score"),
