@@ -474,6 +474,12 @@ class ClarifyAgent(BaseAgent):
             "messages": messages,
             "temperature": config.get("temperature", 0.1),
             "max_tokens": config.get("max_tokens", 8192),
+            # CLARIFY is a deterministic, JSON-only extraction call: the
+            # model's server-side thinking phase must not eat the max_tokens
+            # budget (same rationale as the coder call in celery_worker.py).
+            # Chat templates ignore unsupported keys, so models without a
+            # thinking toggle simply drop this parameter.
+            "chat_template_kwargs": {"enable_thinking": False},
         }
 
         if api_key:

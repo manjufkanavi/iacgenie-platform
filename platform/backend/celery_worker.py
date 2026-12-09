@@ -1,4 +1,5 @@
 from celery import Celery
+from celery.exceptions import Retry
 
 import asyncio
 import json
@@ -36,6 +37,16 @@ CODER_MAX_TOKENS_FLOOR = 16384
 _CODER_DEFAULT_MAX_TOKENS = 4000
 
 
+# Same never-lower rule applied to the coder HTTP deadline. A stale
+# model-config row carried timeout=120 live and aborted perfectly healthy
+# multi-file generations with httpx.ReadTimeout, so the configured value is
+# treated as a lower-bound candidate only: floored at CODER_TIMEOUT_FLOOR and
+# clamped to CODER_TIMEOUT_CEILING.
+CODER_TIMEOUT_FLOOR = 600.0
+CODER_TIMEOUT_CEILING = 900.0
+_CODER_DEFAULT_TIMEOUT = 300.0
+
+
 def _coder_max_tokens(model_config: Optional[Dict[str, Any]]) -> int:
     """Effective coder max_tokens = max(configured-or-default, floor)."""
     cfg = model_config or {}
@@ -44,6 +55,20 @@ def _coder_max_tokens(model_config: Optional[Dict[str, Any]]) -> int:
     except (TypeError, ValueError):
         configured = _CODER_DEFAULT_MAX_TOKENS
     return max(configured, CODER_MAX_TOKENS_FLOOR)
+
+
+def _coder_timeout(model_config: Optional[Dict[str, Any]]) -> float:
+    """Effective coder HTTP timeout = min(max(configured-or-default, floor), ceiling).
+
+    Mirrors :func:`_coder_max_tokens`: a small/stale configured value is
+    raised (never honoured), an oversized one is clamped to the ceiling.
+    """
+    cfg = model_config or {}
+    try:
+        configured = float(cfg.get("timeout") or _CODER_DEFAULT_TIMEOUT)
+    except (TypeError, ValueError):
+        configured = _CODER_DEFAULT_TIMEOUT
+    return min(max(configured, CODER_TIMEOUT_FLOOR), CODER_TIMEOUT_CEILING)
 
 
 def _coder_finish_reason(completion: Dict[str, Any]) -> str:
@@ -141,9 +166,17 @@ def _make_direct_executor():
             # while still honouring a larger configured value.
             "max_tokens": _coder_max_tokens(mcfg),
             "temperature": float(mcfg.get("temperature", 0.2) or 0.2),
+            # Deterministic completion: switch the model's SERVER-SIDE thinking
+            # phase off so the whole max_tokens budget lands in the visible
+            # answer. Live (2026-12-09): the Qwen4 reasoning preamble consumed
+            # the budget, finish_reason came back 'length', locals.tf was cut
+            # mid-expression (at 'quarantine ='), 'tofu fmt' rejected the file
+            # and the pipeline burned avoidable repair rounds. Chat templates
+            # ignore unsupported keys, so non-thinking models are unaffected.
+            "chat_template_kwargs": {"enable_thinking": False},
         }
-        timeout = float(mcfg.get("timeout") or 300)
-        timeout = min(max(timeout, 60.0), 900.0)
+        # Coder deadline floors at CODER_TIMEOUT_FLOOR (see _coder_timeout).
+        timeout = _coder_timeout(mcfg)
         headers = {"Authorization": f"Bearer {api_key or 'local-no-key'}"}
         try:
             async with httpx.AsyncClient(headers=headers) as client:
@@ -876,7 +909,13 @@ def generate_code_as_celery_task(
                             },
                         },
                     )
-                    raise self.RetriableError(error_str)
+                    # NOTE: this used to be ``raise self.RetriableError(...)``
+                    # but a Celery Task exposes no such attribute, so every
+                    # transient CODING failure died with
+                    # "AttributeError: ... has no attribute RetriableError"
+                    # instead of retrying. Use the framework primitive that
+                    # the rest of this module already relies on.
+                    raise self.retry(exc=e, countdown=delay)
                 else:
                     logger.warning(
                         "Transient error but max retries exhausted (%d), "
@@ -968,7 +1007,17 @@ def generate_code_as_celery_task(
             job_id, f"Generation timed out after {GENERATION_TIMEOUT_SECONDS}s"
         )
         raise
-    except Exception:
+    except Exception as _escaped:
+        # A scheduled retry is CONTROL FLOW, not a crash: Celery is about to
+        # run this very task again, so stamping the job/session terminally
+        # failed (and burning a DLQ message) here would contradict the pending
+        # retry. Let the Retry exception travel untouched.
+        if isinstance(_escaped, Retry):
+            logger.info(
+                "Job %s scheduled for retry - skipping terminal-failure bookkeeping",
+                job_id,
+            )
+            raise
         # Ensure DB is updated on failure even if event loop crashes
         try:
             _worker_loop.run_until_complete(
@@ -1058,11 +1107,11 @@ def execute_pipeline_phase(self: Any, session_id: str, phase: str) -> Dict[str, 
             },
         )
         return {"session_id": session_id, "phase": phase, "result": result}
-    except self.RetriableError as exc:
-        raise self.retry(
-            exc=exc, countdown=self.retry_backoff * (self.request.retries + 1)
-        )
     except Exception as exc:
+        # (The former ``except self.RetriableError`` clause was removed: a
+        # Celery Task has no RetriableError attribute, so merely EVALUATING
+        # that handler raised AttributeError and swallowed the real failure.
+        # Its body was identical to this generic branch anyway.)
         raise self.retry(
             exc=exc, countdown=self.retry_backoff * (self.request.retries + 1)
         )
