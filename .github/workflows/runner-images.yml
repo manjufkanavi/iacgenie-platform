@@ -1,0 +1,81 @@
+name: Runner Images Build + Smoke
+
+# Task F1.1: guard the runner-image LINEAGE (infra/runner-images/) the same way
+# nightly-tofu-compat.yml guards the tofu<->provider<->emulator combination:
+# every pin in versions.env must still resolve, every archive must still match
+# the committed SHA256 set, and the built images must still report the pinned
+# tool versions in both their binaries and their labels.
+#
+# Checksums are NEVER refreshed in CI — `--refresh-checksums` is a deliberate,
+# reviewed local action; CI only ENFORCES the committed checksums.sha256.
+#
+# No .gitea/workflows mirror: no act_runner is deployed on this instance, so a
+# Gitea copy would never execute (same rationale as nightly-tofu-compat.yml).
+
+on:
+  pull_request:
+    paths:
+      - "infra/runner-images/**"
+      - "scripts/build-runner-images.sh"
+      - ".github/workflows/runner-images.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: runner-images-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40 # 4 images; chef/inspec gem compiles dominate the budget
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Validate the air-gap image manifest
+        run: |
+          set -euo pipefail
+          docker compose -f infra/runner-images/images.compose.yml config -q
+          refs=$(sed -nE 's/^[[:space:]]*image:[[:space:]]*(.*)$/\1/p' \
+                   infra/runner-images/images.compose.yml | wc -l | tr -d ' ')
+          if [ "$refs" -ne 4 ]; then
+            echo "::error::expected 4 image refs in images.compose.yml, found $refs"
+            exit 1
+          fi
+          echo "image manifest OK ($refs refs)"
+
+      - name: Assert committed checksums cover every pinned artefact
+        run: |
+          set -euo pipefail
+          set -a; source infra/runner-images/versions.env; set +a
+          missing=0
+          for artefact in \
+            "tofu_${TOFU_VERSION}_linux_amd64.zip" \
+            "awscli-exe-linux-x86_64-${AWSCLI_VERSION}.zip" \
+            "openbao_${OPENBAO_VERSION}_linux_amd64.tar.gz" \
+            "conftest_${CONFTEST_VERSION}_Linux_x86_64.tar.gz" \
+            "trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
+          do
+            if ! grep -Eq "^[0-9a-f]{64}  ${artefact}$" infra/runner-images/checksums.sha256; then
+              echo "::error::checksums.sha256 has no entry for $artefact"
+              missing=1
+            fi
+          done
+          exit "$missing"
+
+      - name: Build all four runner images
+        run: bash scripts/build-runner-images.sh
+
+      - name: Smoke-test images (versions, labels, non-root, inheritance)
+        run: bash scripts/build-runner-images.sh --skip-builds --smoke
+
+      - name: Report image sizes
+        if: always()
+        run: |
+          set -euo pipefail
+          set -a; source infra/runner-images/versions.env; set +a
+          docker images --filter "reference=iacgenie-runner-*" \
+            --format 'table {{.Repository}}:{{.Tag}}\t{{.Size}}' || true

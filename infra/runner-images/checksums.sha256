@@ -1,0 +1,21 @@
+# =============================================================================
+# SHA256 checksums for every archive downloaded by the IaCGenie runner images
+# =============================================================================
+# Format (standard sha256sum): "<sha256><two spaces><artefact filename>"
+# The artefact filename encodes the target arch, so one file covers amd64+arm64.
+# The base Dockerfile looks the CURRENT arch's artefact up by filename and
+# refuses to build when a pin has no entry here (fail-closed).
+#
+# Regenerate after touching infra/runner-images/versions.env:
+#   scripts/build-runner-images.sh --refresh-checksums
+# Review the diff, commit the file, then re-run --smoke.
+2e962fb09daa93fc89497c5bced4aa8259b007720390335c4583ebc13458ac55  awscli-exe-linux-aarch64-2.43.5.zip
+79708dd15abac523dbc878ee4354169651b35c3b7590794402ce9bfe01117606  awscli-exe-linux-x86_64-2.43.5.zip
+218c682e110ae7e826dc14a746a6f9b43eb782643dbe730b771fd305634e3f47  conftest_0.71.1_Linux_arm64.tar.gz
+c3f6b2a753bd56e377a1e51a95ae3e057f926f2e9139f7d5b5dfbbaf810f7985  conftest_0.71.1_Linux_x86_64.tar.gz
+42d83073f2d7a28ed408840138b0312111a8d4b2f5617086f009150336dad6d4  openbao_2.6.0_linux_amd64.tar.gz
+8c3400b4c12991fbd8819bb50b06dddfcf56bc3b10d069d9e3c549276cabeab5  openbao_2.6.0_linux_arm64.tar.gz
+dade9650e6b74fc7a8b986bd8717497d32f9e09cf82e479afef4977fa3085536  tofu_1.12.5_linux_amd64.zip
+528f4eea63452bbddb30fa4f1780b57fac8d7676f9dda0f772e847bb62c1260a  tofu_1.12.5_linux_arm64.zip
+c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6  trivy_0.77.0_Linux-64bit.tar.gz
+fd74c0251b136a68532f1cdbe38c3a52c2da1b4f11b0b81f643babfbc36ca595  trivy_0.77.0_Linux-ARM64.tar.gz

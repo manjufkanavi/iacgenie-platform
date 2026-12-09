@@ -1,0 +1,194 @@
+# IaCGenie runner images (F1.1)
+
+Standalone, version-labelled, air-gap-packagable **configuration-management
+runner images**, plus the build/smoke tooling that produces them.
+
+Delivered by kanban task `t_e26a1a8b` (evo-ref: `platform/docs/EVOLUTION-PLAN.md`
+§F1 item 3). **Scope boundary:** F1.1 ships the images and their tooling. It does
+**not** wire them into the running stack — the `cm.py` router and Celery tasks
+that actually select and exec these images land in **F1.2**.
+
+```
+infra/runner-images/
+├── README.md                  ← you are here
+├── versions.env               ← SINGLE SOURCE OF TRUTH for every pin
+├── checksums.sha256           ← SHA256 of every downloaded archive (amd64+arm64)
+├── images.compose.yml         ← compose-shaped manifest for build-bundle.sh
+├── base/Dockerfile            ← common base (tofu/git/ssh/awscli/openbao/conftest/trivy)
+├── cm-ansible/{Dockerfile,requirements.yml}
+├── cm-chef/{Dockerfile,LICENSE-README.md}
+└── cm-puppet/{Dockerfile,Puppetfile.template}
+scripts/build-runner-images.sh ← build + --refresh-checksums + --smoke
+```
+
+## The lineage
+
+| Image | Tag | Adds on top of the base | Role label |
+| --- | --- | --- | --- |
+| `iacgenie-runner-base` | `:1.0.0` | opentofu, git, openssh-client, awscli v2, openbao-cli, conftest, trivy | `io.iacgenie.runner.role=common-base` |
+| `iacgenie-runner-cm-ansible` | `:1.0.0` | ansible-core + pinned galaxy collections | `role=cm-ansible` |
+| `iacgenie-runner-cm-chef` | `:1.0.0` | chef-bin (`knife`) + inspec (**BYO licence**) | `role=cm-chef` |
+| `iacgenie-runner-cm-puppet` | `:1.0.0` | bolt + puppet-agent + Puppetfile template | `role=cm-puppet` |
+
+Guarantees encoded in the Dockerfiles:
+
+* **Pinned tags only** — every image is tagged `:<RUNNER_VERSION>`; `:latest` is
+  never produced (repo-wide tagging rule, cf. `floci/floci:2.6.0`).
+* **Versions in labels** — `org.opencontainers.image.version` plus
+  `io.iacgenie.tool.<name>.version=…` per tool (and
+  `io.iacgenie.collection.<ns>.<name>.version=…` for galaxy collections).
+* **Dumb exec targets** — `CMD ["sleep", "infinity"]`. No daemon, no HTTP
+  server. F1.2 drives them with `docker exec` / k8s Job command overrides.
+* **Non-root** — uid/gid `1001` (`runner`), writable `/workspace`.
+* **Checksummed inputs** — every downloaded archive is SHA256-verified before
+  unpacking; a pin without a recorded checksum **fails the build**.
+
+## Building
+
+Requires docker (daemon running), `curl`, and `sha256sum`/`shasum`.
+
+```bash
+make build-runners                                  # == scripts/build-runner-images.sh
+make runner-smoke                                   # == … --smoke (after a build)
+bash scripts/build-runner-images.sh --help
+```
+
+Flags:
+
+| Flag | Effect |
+| --- | --- |
+| *(none)* | build all four images, print tags + label summary |
+| `--smoke` | after building, assert tool versions / labels / uid / inheritance |
+| `--skip-builds --smoke` | assert against images that already exist (what CI does) |
+| `--refresh-checksums` | re-download the pinned archives, rewrite `checksums.sha256` |
+| `--platform linux/amd64` | cross-target build (default: daemon-native) |
+| `--no-cache` | force a cold build |
+| `--only cm-chef` | subset of images (repeatable) |
+
+Images are built with the build context `infra/runner-images/` (the Dockerfiles
+live one level down but need `checksums.sha256`, which sits beside them).
+
+### Trying an image by hand
+
+```bash
+docker run --rm -it iacgenie-runner-base:1.0.0 tofu version
+docker run --rm -it iacgenie-runner-cm-ansible:1.0.0 ansible-galaxy collection list
+docker run --rm -it iacgenie-runner-cm-puppet:1.0.0 /opt/puppetlabs/bin/puppet --version
+docker image inspect iacgenie-runner-cm-chef:1.0.0 \
+  --format '{{index .Config.Labels "io.iacgenie.tool.inspec.version"}}'
+```
+
+## Changing a version (the only supported way to bump a pin)
+
+1. Edit `infra/runner-images/versions.env` — it is the sole place pins live.
+2. Refresh the checksum set (downloads both amd64 and arm64 artefacts):
+   ```bash
+   scripts/build-runner-images.sh --refresh-checksums
+   ```
+3. **Review** `git diff infra/runner-images/checksums.sha256` — an unexpected
+   digest change means you grabbed the wrong artefact.
+4. Rebuild and prove it: `make build-runners && make runner-smoke`.
+5. Commit `versions.env` + `checksums.sha256` together. CI rejects a mismatch
+   between the two (`.github/workflows/runner-images.yml` asserts an entry
+   exists for every pinned artefact before building).
+
+`cm-ansible/requirements.yml` repeats the galaxy pins (galaxy cannot read shell
+environment), so the build script **diffs it against `versions.env`** and fails
+on drift rather than letting two truths disagree.
+
+### Verifying pins (what "verified" meant at implementation time)
+
+Every pin in `versions.env` was checked to actually exist before committing:
+
+| Pin | Source consulted | Result |
+| --- | --- | --- |
+| `TOFU_VERSION=1.12.5` | GitHub release assets | kept identical to `platform/backend/Dockerfile` and the nightly-compat workflow on purpose |
+| `AWSCLI_VERSION=2.43.5` | `awscli.amazonaws.com/awscli-exe-linux-<arch>-<ver>.zip` | newest v2 line at implementation time; both arch URLs resolve |
+| `OPENBAO_VERSION=2.6.0` | GitHub release assets | matched to the `OPENBAO_IMAGE` server pin in `docker-compose.base.yml` |
+| `CONFTEST_VERSION=0.71.1` | GitHub release assets | newest release |
+| `TRIVY_VERSION=0.77.0` | GitHub release assets | newest release |
+| `ANSIBLE_CORE_VERSION=2.19.15` | PyPI `requires_python` | ceiling forced by the bookworm base (python 3.11): 2.20+ needs ≥3.12, 2.22+ needs ≥3.13 |
+| collections | ansible-galaxy content index + each `meta/runtime.yml` | `requires_ansible` floors all satisfied by 2.19.15 |
+| `CHEF_BIN_VERSION`, `INSPEC_VERSION` | RubyGems API | `required_ruby_version` ≤ bookworm's ruby 3.1 |
+| `BOLT_VERSION` | RubyGems API | ruby ≥ 2.5 |
+| `PUPPET_AGENT_VERSION=8.10.0-1bookworm` | `apt.puppet.com/dists/bookworm/puppet8/binary-<arch>/Packages` | newest published for **both** amd64 and arm64 |
+
+Vendor arch spellings differ and are mapped explicitly in both the Dockerfile
+and the build script: opentofu/openbao `amd64|arm64`, awscli `x86_64|aarch64`,
+conftest `x86_64|arm64`, trivy `64bit|ARM64`.
+
+## Air-gap packaging and registry mirroring
+
+Packaging reuses the existing bundle tooling **unchanged** — it scrapes `image:`
+lines from any `--compose` file, which is exactly what `images.compose.yml`
+exists for:
+
+```bash
+./scripts/bundle/build-bundle.sh \
+  --compose infra/runner-images/images.compose.yml \
+  --only '^iacgenie-runner-' --generate-test-key --outdir dist/runners
+```
+
+(`--generate-test-key` is demo-only; production bundles sign with `--key`.)
+Fold the runner refs into a full-stack bundle by passing both `--compose` files.
+
+**Builder-arch caveat** (inherited from `build-bundle.sh`, unchanged): `docker save`
+captures whatever architecture the *builder* has. For an opposite-arch bundle,
+build (or `docker pull --platform`) that arch first, e.g.
+`scripts/build-runner-images.sh --platform linux/amd64`.
+
+Registry mirroring (offline sites generally prefer an internal registry):
+
+```bash
+skopeo copy docker-daemon:iacgenie-runner-base:1.0.0 oci-archive:runner-base.oci
+skopeo copy oci-archive:runner-base.oci docker://internal.registry/iacgenie/runner-base:1.0.0
+```
+
+**Direction matters:** the internet-facing steps (GitHub/AWS/OpenBao downloads,
+PyPI/RubyGems, ansible-galaxy, `apt.puppet.com`) all happen at **build** time.
+Offline sites consume finished images via `docker load` / registry push, which is
+the air-gap-safe direction.
+
+## Chef licensing (bring your own)
+
+Nothing licence-bearing is baked in. `/etc/chef` ships empty,
+`CHEF_LICENSE_PATH` defaults to `/etc/chef/license.json`, and the customer mounts
+their own credential at run time. Full procedure, compose/Kubernetes snippets and house rules:
+[`cm-chef/LICENSE-README.md`](cm-chef/LICENSE-README.md).
+
+## Relation to the legacy tofu sidecar
+
+The compose service `iacgenie-tofu-runner`
+(`infra/docker-compose/docker-compose.base.yml`) is **deliberately untouched** by
+F1.1: it imports backend Python code (`services/tofu_runner_sidecar.py`) and
+therefore still runs the **backend image**. Migrating it onto
+`iacgenie-runner-base` is a separate future task — it would require moving the
+sidecar out of the backend tree or shipping backend code into the base, neither
+of which belongs in an image-lineage task. `docker-compose.base.yml` gained **no**
+services here; `images.compose.yml` is inert (profile-guarded) and starts nothing.
+
+## Known limitations
+
+* **puppet-agent needs `apt.puppet.com` at build time.** Fully-offline *builds*
+  would require vending the `.deb` alongside the repo — deferred; mirroring the
+  finished image is sufficient for offline *deployment*.
+* **Gem-heavy layers are slow.** `chef-bin` + `inspec` compile native extensions
+  in a builder stage (minutes on first build, no compiler in the runtime image).
+* **Per-architecture tags, not manifest lists.** Build once per arch
+  (`--platform`) and push/ship that artefact; multi-arch manifest assembly is out
+  of scope for F1.1. `checksums.sha256` nevertheless covers **both** amd64 and
+  arm64 so either host can build.
+* **Labels for apt-managed tools** carry the distro channel
+  (`io.iacgenie.tool.git.version=apt:bookworm-slim`); the exact dpkg versions are
+  recorded inside the image at `/opt/iacgenie/build-info.txt` and
+  `/opt/iacgenie/tool-versions.txt`.
+
+## Troubleshooting
+
+| Symptom | Cause / fix |
+| --- | --- |
+| `no SHA256 recorded for '<artefact>' in checksums.sha256` | a pin was bumped without refreshing → `--refresh-checksums` |
+| `pin drift: requirements.yml has X Y but versions.env says Z` | update both, or revert one — they must agree |
+| smoke `FAIL label io.iacgenie.tool.…` | stale image from before a bump → rebuild (`--no-cache` if suspicious) |
+| `docker build` fails resolving `apt.puppet.com` | corporate proxy/offline builder — see limitations above |
+| `inspec`/`knife` missing in `cm-chef` | the gem builder stage failed; rerun with `--no-cache` and read the gem output |

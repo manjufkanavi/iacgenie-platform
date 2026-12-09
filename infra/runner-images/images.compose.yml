@@ -1,0 +1,46 @@
+# =============================================================================
+# IaCGenie runner images — compose-shaped IMAGE MANIFEST (task F1.1)
+# =============================================================================
+# THIS FILE STARTS NOTHING. It exists solely so the existing offline-bundle
+# tooling can discover the runner image refs without any change to
+# scripts/bundle/build-bundle.sh (it scrapes every `image:` line, expanding
+# ${VAR:-default} from the environment):
+#
+#   ./scripts/bundle/build-bundle.sh \
+#     --compose infra/runner-images/images.compose.yml \
+#     --only '^iacgenie-runner-' --generate-test-key --outdir dist/runners
+#
+# Why a profile? Every service carries `profiles: ["runner-images-not-a-service"]`,
+# so `docker compose up` / `docker compose config` treats them as inert unless
+# someone explicitly activates that profile. The live stack is untouched —
+# docker-compose.base.yml gains NO runner services in F1.1 (F1.2 decides how
+# cm.py invokes them).
+#
+# Tag policy: pinned :<RUNNER_VERSION>, never :latest. Override the tag with
+#   IACGENIE_RUNNER_VERSION=1.0.1 ./scripts/bundle/build-bundle.sh ...
+# after bumping infra/runner-images/versions.env.
+# =============================================================================
+services:
+  iacgenie-runner-base:
+    image: iacgenie-runner-base:${IACGENIE_RUNNER_VERSION:-1.0.0}
+    profiles: ["runner-images-not-a-service"]
+    command: ["sleep", "infinity"]
+    restart: "no"
+
+  iacgenie-runner-cm-ansible:
+    image: iacgenie-runner-cm-ansible:${IACGENIE_RUNNER_VERSION:-1.0.0}
+    profiles: ["runner-images-not-a-service"]
+    command: ["sleep", "infinity"]
+    restart: "no"
+
+  iacgenie-runner-cm-chef:
+    image: iacgenie-runner-cm-chef:${IACGENIE_RUNNER_VERSION:-1.0.0}
+    profiles: ["runner-images-not-a-service"]
+    command: ["sleep", "infinity"]
+    restart: "no"
+
+  iacgenie-runner-cm-puppet:
+    image: iacgenie-runner-cm-puppet:${IACGENIE_RUNNER_VERSION:-1.0.0}
+    profiles: ["runner-images-not-a-service"]
+    command: ["sleep", "infinity"]
+    restart: "no"

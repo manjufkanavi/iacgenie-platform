@@ -1,0 +1,25 @@
+# =============================================================================
+# cm-ansible — pinned galaxy collections (task F1.1)
+# =============================================================================
+# EXACT pins only (no ranges): the runner image must be byte-reproducible and
+# air-gap friendly. These three versions are MIRRORED in
+# infra/runner-images/versions.env and scripts/build-runner-images.sh DIFFS the
+# two — drift between this file and versions.env fails the build.
+#
+# Verified at implementation time (Dec 2026) against the ansible-galaxy content
+# index, together with each collection's meta/runtime.yml `requires_ansible`
+# floor vs. the pinned ansible-core (2.19.15):
+#   amazon.aws        12.1.0  requires_ansible >=2.18.0   OK
+#   community.general 14.1.0  requires_ansible >=2.19.0   OK
+#   ansible.posix     2.2.2   requires_ansible >=2.16.0   OK
+#
+# Transitive collection dependencies are resolved by ansible-galaxy at build
+# time and are recorded in the image (nothing is fetched at run time).
+# =============================================================================
+collections:
+  - name: amazon.aws
+    version: "12.1.0"
+  - name: community.general
+    version: "14.1.0"
+  - name: ansible.posix
+    version: "2.2.2"

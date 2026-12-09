@@ -1,0 +1,35 @@
+# =============================================================================
+# Sample Puppetfile for projects running INSIDE iacgenie-runner-cm-puppet
+# =============================================================================
+# This is a TEMPLATE, not something the image consumes: copy it to
+# <your-control-repo>/Puppetfile and pin the modules you actually need.
+#
+#   cp /opt/puppet/Puppetfile.template ./Puppetfile
+#
+# Notes
+#   * Pin exact module versions (forge "x.y.z") — the runner images are built
+#     for reproducible, air-gap-executable pipelines; floating `latest` breaks
+#     that promise and is rejected in review.
+#   * Module downloads happen at PIPELINE time (`bolt module install` /
+#     `puppet module install`), not at image build time. For air-gapped sites
+#     point Forge at an internal mirror first:
+#       export FORGE_BASEURL=https://forge.internal.example.com/api/v3
+#   * Anything already vendored in the control repo should be declared with
+#     `:path =>` so no network is touched at all.
+# =============================================================================
+
+forge "https://forgeapi.puppet.com"
+
+# Example pins below were VERIFIED to exist on forgeapi.puppet.com at
+# implementation time (Dec 2026) — they are placeholders, replace them with the
+# modules/versions your control repo actually needs.
+#
+# --- baseline ----------------------------------------------------------------
+mod 'puppetlabs-stdlib',    '10.2.0'    # verified on Forge — replace with yours
+mod 'puppetlabs-concat',    '10.1.0'    # verified on Forge — replace with yours
+
+# --- cloud providers commonly paired with the awscli baked into the base -----
+mod 'puppetlabs-aws',       '2.1.0'     # verified on Forge — replace with yours
+
+# --- local / vendored modules (air-gap friendly) -----------------------------
+# mod 'iacgenie_baseline', path: './modules/iacgenie_baseline'

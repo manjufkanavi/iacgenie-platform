@@ -1,0 +1,408 @@
+#!/usr/bin/env bash
+# =============================================================================
+# IaCGenie runner image builder — task F1.1
+# =============================================================================
+# Builds the four-image runner lineage described in infra/runner-images/:
+#
+#   iacgenie-runner-base:<RUNNER_VERSION>        tofu/git/ssh/awscli/openbao/
+#                                                conftest/trivy (common base)
+#   iacgenie-runner-cm-ansible:<RUNNER_VERSION>  ansible-core + pinned galaxy
+#   iacgenie-runner-cm-chef:<RUNNER_VERSION>     chef-bin(knife) + inspec
+#                                                (BYO licence — nothing baked in)
+#   iacgenie-runner-cm-puppet:<RUNNER_VERSION>   bolt + puppet-agent
+#
+# Every pin lives in infra/runner-images/versions.env (single source of truth);
+# every downloaded archive is SHA256-checked against
+# infra/runner-images/checksums.sha256.
+#
+# Usage:
+#   scripts/build-runner-images.sh [options]
+#
+# Options:
+#   --refresh-checksums  Re-download the pinned archives and rewrite
+#                        checksums.sha256 (both amd64 + arm64 by default;
+#                        override with RI_REFRESH_ARCHS="amd64 arm64").
+#                        Run this after bumping ANY pin in versions.env.
+#   --smoke              After building, assert tool versions / labels /
+#                        non-root uid inside the images (same path CI uses).
+#   --platform PLATFORM  Target platform for the builds, e.g. linux/amd64
+#                        (default: the docker daemon's native platform).
+#   --no-cache           Build with --no-cache.
+#   --only IMAGE         Build a subset (repeatable). Names: base, cm-ansible,
+#                        cm-chef, cm-puppet. Default: all four.
+#   --skip-builds        Only run --smoke against images that already exist.
+#   -h, --help           Show this help.
+#
+# NOTES
+#   * Images are tagged :<RUNNER_VERSION> only. Never :latest (repo rule).
+#   * Legacy compose service `iacgenie-tofu-runner` is UNTOUCHED by this script
+#     (it still runs the backend image) — see infra/runner-images/README.md.
+#   * docker save / skopeo mirroring happens after the build; the puppet apt
+#     repo is contacted at BUILD time only.
+# =============================================================================
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+RI_DIR="$REPO_ROOT/infra/runner-images"
+VERSIONS_FILE="$RI_DIR/versions.env"
+CHECKSUMS_FILE="$RI_DIR/checksums.sha256"
+BUILD_CONTEXT="$RI_DIR"          # Dockerfiles live in subdirs; context is the parent
+IMAGE_PREFIX="iacgenie-runner-"
+
+SUMS_TMPDIR=""
+trap '[[ -n "${SUMS_TMPDIR:-}" ]] && rm -rf "$SUMS_TMPDIR" || true' EXIT
+
+err()  { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
+warn() { printf 'WARN: %s\n' "$*" >&2; }
+info() { printf '==> %s\n' "$*"; }
+
+# ------------------------------------------------------------------ arguments --
+DO_REFRESH=0 DO_SMOKE=0 NO_CACHE=0 SKIP_BUILDS=0
+PLATFORM="${RI_DOCKER_PLATFORM:-}"
+ONLY=()
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --refresh-checksums) DO_REFRESH=1; shift ;;
+    --smoke)             DO_SMOKE=1; shift ;;
+    --no-cache)          NO_CACHE=1; shift ;;
+    --skip-builds)       SKIP_BUILDS=1; shift ;;
+    --platform)          PLATFORM="${2:?--platform needs a value}"; shift 2 ;;
+    --only)              ONLY+=("${2:?--only needs a value}"); shift 2 ;;
+    -h|--help)           sed -n '2,45p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *)                   err "unknown argument: $1 (see --help)" ;;
+  esac
+done
+
+wanted() { # wanted <name>
+  local name="$1" w
+  [[ ${#ONLY[@]} -eq 0 ]] && return 0
+  for w in "${ONLY[@]}"; do [[ "$w" == "$name" ]] && return 0; done
+  return 1
+}
+
+# ------------------------------------------------------------- prerequisites --
+command -v docker >/dev/null 2>&1 || err "docker is required on the builder host"
+docker info >/dev/null 2>&1      || err "cannot talk to the docker daemon (is it running?)"
+[[ -f "$VERSIONS_FILE" ]]        || err "missing $VERSIONS_FILE"
+
+# shellcheck disable=SC1090
+set -a; source "$VERSIONS_FILE"; set +a
+
+REQUIRED_VARS=(
+  RUNNER_VERSION DEBIAN_VER
+  TOFU_VERSION AWSCLI_VERSION OPENBAO_VERSION CONFTEST_VERSION TRIVY_VERSION
+  ANSIBLE_CORE_VERSION AMAZON_AWS_COLLECTION_VERSION
+  COMMUNITY_GENERAL_COLLECTION_VERSION ANSIBLE_POSIX_COLLECTION_VERSION
+  CHEF_BIN_VERSION INSPEC_VERSION
+  BOLT_VERSION PUPPET_AGENT_MAJOR PUPPET_AGENT_VERSION
+)
+for v in "${REQUIRED_VARS[@]}"; do
+  [[ -n "${!v:-}" ]] || err "$v is not set — $VERSIONS_FILE is the single source of truth"
+done
+
+sha256_of() {
+  if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | awk '{print $1}'
+  elif command -v shasum  >/dev/null 2>&1; then shasum -a 256 "$1" | awk '{print $1}'
+  else err "need sha256sum or shasum to verify archives"; fi
+}
+
+# --------------------------------------------------------- pin-consistency ----
+# versions.env is authoritative; cm-ansible/requirements.yml duplicates the
+# collection pins (galaxy cannot read shell env). Diff them so drift fails HERE.
+check_requirements_pins() {
+  local req="$RI_DIR/cm-ansible/requirements.yml" mismatches=0 col ver
+  [[ -f "$req" ]] || { warn "missing $req — skipping collection-pin consistency check"; return 0; }
+  while IFS= read -r line; do
+    col="$(printf '%s' "$line" | sed -nE 's/^[[:space:]]*-?[[:space:]]*name:[[:space:]]*([^ #]+).*$/\1/p')"
+    [[ -z "$col" ]] && continue
+    ver="$(sed -n "/name:[[:space:]]*${col//./\\.}/,/version:/p" "$req" \
+            | sed -nE 's/^[[:space:]]*version:[[:space:]]*"?([^"#]+)"?.*$/\1/p' | head -n 1)"
+    [[ -n "$ver" ]] || { warn "no version pin parsed for collection '$col'"; mismatches=$((mismatches+1)); continue; }
+    case "$col" in
+      amazon.aws)        expect="$AMAZON_AWS_COLLECTION_VERSION" ;;
+      community.general) expect="$COMMUNITY_GENERAL_COLLECTION_VERSION" ;;
+      ansible.posix)     expect="$ANSIBLE_POSIX_COLLECTION_VERSION" ;;
+      *)                 expect="" ;;
+    esac
+    if [[ -n "$expect" && "$ver" != "$expect" ]]; then
+      err "pin drift: requirements.yml has $col $ver but versions.env says $expect"
+    fi
+    info "collection pin OK: $col $ver"
+  done < <(grep -E '^[[:space:]]*-?[[:space:]]*name:' "$req" || true)
+  [[ $mismatches -eq 0 ]] || err "could not reconcile every collection pin"
+}
+
+# ------------------------------------------------------- checksum refreshing --
+# Artefact matrix: <tool> -> per-arch download URL + on-disk artefact name.
+artifact_urls() { # artifact_urls <arch>  -> lines "<filename>\t<url>"
+  local arch="$1" goarch cpu conf_arch trivy_os
+  # Vendor-specific arch spellings (must mirror base/Dockerfile exactly):
+  #   opentofu/openbao -> amd64|arm64, awscli -> x86_64|aarch64,
+  #   conftest -> x86_64|arm64, trivy -> 64bit|ARM64
+  case "$arch" in
+    amd64) goarch="amd64"; cpu="x86_64";  conf_arch="x86_64"; trivy_os="64bit" ;;
+    arm64) goarch="arm64"; cpu="aarch64"; conf_arch="arm64";  trivy_os="ARM64" ;;
+    *)     err "unsupported arch for --refresh-checksums: $arch (want amd64|arm64)" ;;
+  esac
+  printf '%s\thttps://github.com/opentofu/opentofu/releases/download/v%s/tofu_%s_linux_%s.zip\n' \
+    "tofu_${TOFU_VERSION}_linux_${goarch}.zip" "$TOFU_VERSION" "$TOFU_VERSION" "$goarch"
+  printf '%s\thttps://awscli.amazonaws.com/awscli-exe-linux-%s-%s.zip\n' \
+    "awscli-exe-linux-${cpu}-${AWSCLI_VERSION}.zip" "$cpu" "$AWSCLI_VERSION"
+  printf '%s\thttps://github.com/openbao/openbao/releases/download/v%s/openbao_%s_linux_%s.tar.gz\n' \
+    "openbao_${OPENBAO_VERSION}_linux_${goarch}.tar.gz" "$OPENBAO_VERSION" "$OPENBAO_VERSION" "$goarch"
+  printf '%s\thttps://github.com/open-policy-agent/conftest/releases/download/v%s/conftest_%s_Linux_%s.tar.gz\n' \
+    "conftest_${CONFTEST_VERSION}_Linux_${conf_arch}.tar.gz" "$CONFTEST_VERSION" "$CONFTEST_VERSION" "$conf_arch"
+  printf '%s\thttps://github.com/aquasecurity/trivy/releases/download/v%s/trivy_%s_Linux-%s.tar.gz\n' \
+    "trivy_${TRIVY_VERSION}_Linux-${trivy_os}.tar.gz" "$TRIVY_VERSION" "$TRIVY_VERSION" "$trivy_os"
+}
+
+refresh_checksums() {
+  local arches=(${RI_REFRESH_ARCHS:-amd64 arm64}) tmpdir pairs
+  command -v curl >/dev/null 2>&1 || err "curl is required for --refresh-checksums"
+  tmpdir="$(mktemp -d "${TMPDIR:-/tmp}/iacgenie-sums.XXXXXX")"
+  SUMS_TMPDIR="$tmpdir"          # removed by the EXIT trap (also on failure)
+  pairs="$tmpdir/pairs.txt"; : > "$pairs"
+  for arch in "${arches[@]}"; do
+    while IFS=$'\t' read -r fname url; do
+      [[ -z "$fname" ]] && continue
+      info "downloading $fname"
+      curl --proto '=https' --tlsv1.2 -fsSL --retry 3 --retry-delay 2 -o "$tmpdir/$fname" "$url" \
+        || err "download failed: $url"
+      printf '%s  %s\n' "$(sha256_of "$tmpdir/$fname")" "$fname" >> "$pairs"
+    done < <(artifact_urls "$arch")
+  done
+  # one digest per artefact name — a duplicated name means the URL matrix and
+  # the checksum file disagreed, which must never slip through silently
+  dupes="$(awk '{print $2}' "$pairs" | LC_ALL=C sort | uniq -d || true)"
+  [[ -z "$dupes" ]] || err "duplicate artefact entries collected:\n$dupes"
+  LC_ALL=C sort -k2 "$pairs" > "$tmpdir/body"
+  {
+    cat <<HDR
+# =============================================================================
+# SHA256 checksums for every archive downloaded by the IaCGenie runner images
+# =============================================================================
+# Format (standard sha256sum): "<sha256><two spaces><artefact filename>"
+# The artefact filename encodes the target arch, so one file covers amd64+arm64.
+# The base Dockerfile looks the CURRENT arch's artefact up by filename and
+# refuses to build when a pin has no entry here (fail-closed).
+#
+# Regenerate after touching infra/runner-images/versions.env:
+#   scripts/build-runner-images.sh --refresh-checksums
+# Review the diff, commit the file, then re-run --smoke.
+HDR
+    cat "$tmpdir/body"
+  } > "$CHECKSUMS_FILE.tmp"
+  mv "$CHECKSUMS_FILE.tmp" "$CHECKSUMS_FILE"
+  info "wrote $(grep -Ec '^[0-9a-f]{64}  ' "$CHECKSUMS_FILE") checksums to ${CHECKSUMS_FILE#"$REPO_ROOT"/}"
+}
+
+# ------------------------------------------------------------------- builders --
+docker_build() { # docker_build <tag-suffix> <dockerfile-rel-path> [extra args...]
+  local name="$1" dockerfile="$2"; shift 2
+  local tag="${IMAGE_PREFIX}${name}:${RUNNER_VERSION}"
+  local -a cmd=(docker build -t "$tag" -f "$BUILD_CONTEXT/$dockerfile")
+  [[ $NO_CACHE -eq 1 ]] && cmd+=(--no-cache)
+  [[ -n "$PLATFORM" ]] && cmd+=(--platform "$PLATFORM")
+  cmd+=(--build-arg "RUNNER_VERSION=${RUNNER_VERSION}")
+  cmd+=(--build-arg "DEBIAN_VER=${DEBIAN_VER}")
+  cmd+=("$@")
+  cmd+=("$BUILD_CONTEXT")
+  info "building $tag"
+  "${cmd[@]}"
+  BUILT_TAGS+=("$tag")
+}
+
+host_targetarch() { # best-effort TARGETARCH for the chosen platform
+  local p="${PLATFORM:-}"
+  case "$p" in
+    *amd64|x86_64*) echo "amd64" ;;
+    *arm64|aarch64*) echo "arm64" ;;
+    *) docker info --format '{{.Architecture}}' 2>/dev/null || uname -m ;;
+  esac
+}
+
+build_all() {
+  BUILT_TAGS=()
+  local targarch; targarch="$(host_targetarch)"
+
+  if wanted base; then
+    docker_build base base/Dockerfile \
+      --build-arg "TARGETARCH=${targarch}" \
+      --build-arg "TOFU_VERSION=${TOFU_VERSION}" \
+      --build-arg "AWSCLI_VERSION=${AWSCLI_VERSION}" \
+      --build-arg "OPENBAO_VERSION=${OPENBAO_VERSION}" \
+      --build-arg "CONFTEST_VERSION=${CONFTEST_VERSION}" \
+      --build-arg "TRIVY_VERSION=${TRIVY_VERSION}"
+  fi
+
+  local base_arg="--build-arg BASE_IMAGE=${IMAGE_PREFIX}base:${RUNNER_VERSION}"
+
+  if wanted cm-ansible; then
+    docker_build cm-ansible cm-ansible/Dockerfile "$base_arg" \
+      --build-arg "ANSIBLE_CORE_VERSION=${ANSIBLE_CORE_VERSION}" \
+      --build-arg "AMAZON_AWS_COLLECTION_VERSION=${AMAZON_AWS_COLLECTION_VERSION}" \
+      --build-arg "COMMUNITY_GENERAL_COLLECTION_VERSION=${COMMUNITY_GENERAL_COLLECTION_VERSION}" \
+      --build-arg "ANSIBLE_POSIX_COLLECTION_VERSION=${ANSIBLE_POSIX_COLLECTION_VERSION}"
+  fi
+
+  if wanted cm-chef; then
+    docker_build cm-chef cm-chef/Dockerfile "$base_arg" \
+      --build-arg "CHEF_BIN_VERSION=${CHEF_BIN_VERSION}" \
+      --build-arg "INSPEC_VERSION=${INSPEC_VERSION}"
+  fi
+
+  if wanted cm-puppet; then
+    docker_build cm-puppet cm-puppet/Dockerfile "$base_arg" \
+      --build-arg "BOLT_VERSION=${BOLT_VERSION}" \
+      --build-arg "PUPPET_AGENT_MAJOR=${PUPPET_AGENT_MAJOR}" \
+      --build-arg "PUPPET_AGENT_VERSION=${PUPPET_AGENT_VERSION}"
+  fi
+}
+
+# --------------------------------------------------------------------- smoke --
+SMOKE_FAILURES=0 SMOKE_CHECKS=0
+
+smoke_run() { # smoke_run <image> <description> <command...>
+  local img="$1" desc="$2"; shift 2
+  SMOKE_CHECKS=$((SMOKE_CHECKS+1))
+  if out="$(docker run --rm "$img" "$@" 2>&1)"; then
+    printf '  \033[32mok\033[0m   %-58s %s\n' "$desc" "$(printf '%s' "$out" | head -n1)"
+  else
+    SMOKE_FAILURES=$((SMOKE_FAILURES+1))
+    printf '  \033[31mFAIL\033[0m %-58s %s\n' "$desc" "$(printf '%s' "$out" | tail -n2 | tr '\n' ' ')"
+  fi
+}
+
+smoke_grep() { # smoke_grep <image> <description> <ERE-pattern> <command...>
+  local img="$1" desc="$2" pat="$3"; shift 3
+  SMOKE_CHECKS=$((SMOKE_CHECKS+1))
+  if out="$(docker run --rm "$img" "$@" 2>&1)" && printf '%s' "$out" | grep -Eq "$pat"; then
+    printf '  \033[32mok\033[0m   %-58s %s\n' "$desc" "$(printf '%s' "$out" | grep -Em1 "$pat")"
+  else
+    SMOKE_FAILURES=$((SMOKE_FAILURES+1))
+    printf '  \033[31mFAIL\033[0m %-58s (no match for /%s/)\n' "$desc" "$pat"
+  fi
+}
+
+smoke_label() { # smoke_label <image> <label> <expected>
+  local img="$1" lbl="$2" want="$3" got
+  SMOKE_CHECKS=$((SMOKE_CHECKS+1))
+  got="$(docker image inspect "$img" --format "{{index .Config.Labels \"$lbl\"}}" 2>/dev/null || true)"
+  if [[ "$got" == "$want" ]]; then
+    printf '  \033[32mok\033[0m   %-58s %s=%s\n' "label $lbl" "$lbl" "$got"
+  else
+    SMOKE_FAILURES=$((SMOKE_FAILURES+1))
+    printf '  \033[31mFAIL\033[0m %-58s want=%s got=%s\n' "label $lbl" "$want" "${got:-<unset>}"
+  fi
+}
+
+run_smoke() {
+  local base="${IMAGE_PREFIX}base:${RUNNER_VERSION}"
+  local ans="${IMAGE_PREFIX}cm-ansible:${RUNNER_VERSION}"
+  local chef="${IMAGE_PREFIX}cm-chef:${RUNNER_VERSION}"
+  local pup="${IMAGE_PREFIX}cm-puppet:${RUNNER_VERSION}"
+
+  info "SMOKE — base image ($base)"
+  smoke_grep "$base" "tofu version == $TOFU_VERSION"        "$TOFU_VERSION" tofu version
+  smoke_run    "$base" "git present"                          git --version
+  smoke_run    "$base" "openssh client present"               ssh -V
+  smoke_grep "$base" "awscli version == $AWSCLI_VERSION"     "$AWSCLI_VERSION" aws --version
+  smoke_grep "$base" "openbao cli version == $OPENBAO_VERSION" "$OPENBAO_VERSION" bao version
+  smoke_grep "$base" "conftest version == $CONFTEST_VERSION" "$CONFTEST_VERSION" conftest --version
+  smoke_grep "$base" "trivy version == $TRIVY_VERSION"       "$TRIVY_VERSION" trivy --version
+  smoke_grep "$base" "runs as uid 1001"                       "^1001$" id -u
+  smoke_run    "$base" "build provenance file present"       cat /opt/iacgenie/build-info.txt
+
+  info "SMOKE — cm-ansible ($ans)"
+  smoke_grep "$ans" "ansible-core == $ANSIBLE_CORE_VERSION" "core $ANSIBLE_CORE_VERSION" ansible --version
+  smoke_grep "$ans" "collection amazon.aws installed"       "amazon\.aws" ansible-galaxy collection list
+  smoke_grep "$ans" "collection community.general installed" "community\.general" ansible-galaxy collection list
+  smoke_grep "$ans" "collection ansible.posix installed"     "ansible\.posix" ansible-galaxy collection list
+  smoke_grep "$ans" "inherits base tofu"                    "$TOFU_VERSION" tofu version
+
+  info "SMOKE — cm-chef ($chef)"
+  smoke_run    "$chef" "knife present"                       knife --version
+  smoke_grep "$chef" "inspec == $INSPEC_VERSION"             "$INSPEC_VERSION" inspec --version
+  smoke_grep "$chef" "licence dir exists and is EMPTY (BYO)" "^0$" sh -c 'ls -A /etc/chef | wc -l'
+  smoke_grep "$chef" "CHEF_LICENSE_PATH advertised"         "^/etc/chef/license\.json$" sh -c 'echo "$CHEF_LICENSE_PATH"'
+  smoke_grep "$chef" "inherits base tofu"                   "$TOFU_VERSION" tofu version
+
+  info "SMOKE — cm-puppet ($pup)"
+  smoke_grep "$pup" "bolt == $BOLT_VERSION"                  "$BOLT_VERSION" bolt --version
+  smoke_grep "$pup" "puppet-agent == $PUPPET_AGENT_VERSION"  "${PUPPET_AGENT_VERSION%%-*}" /opt/puppetlabs/bin/puppet --version
+  smoke_grep "$pup" "runs as uid 1001"                       "^1001$" id -u
+  smoke_run    "$pup" "Puppetfile template shipped"          cat /opt/puppet/Puppetfile.template
+  smoke_grep "$pup" "inherits base tofu"                    "$TOFU_VERSION" tofu version
+
+  info "SMOKE — labels"
+  smoke_label "$base" "org.opencontainers.image.version"    "$RUNNER_VERSION"
+  smoke_label "$base" "io.iacgenie.runner.role"             "common-base"
+  smoke_label "$base" "io.iacgenie.tool.opentofu.version"   "$TOFU_VERSION"
+  smoke_label "$base" "io.iacgenie.tool.awscli.version"     "$AWSCLI_VERSION"
+  smoke_label "$base" "io.iacgenie.tool.openbao.version"    "$OPENBAO_VERSION"
+  smoke_label "$base" "io.iacgenie.tool.conftest.version"   "$CONFTEST_VERSION"
+  smoke_label "$base" "io.iacgenie.tool.trivy.version"      "$TRIVY_VERSION"
+  smoke_label "$base" "io.iacgenie.runner.lineage"           "F1.1"
+  smoke_label "$ans"  "io.iacgenie.runner.role"             "cm-ansible"
+  smoke_label "$ans"  "io.iacgenie.tool.ansible-core.version" "$ANSIBLE_CORE_VERSION"
+  smoke_label "$ans"  "io.iacgenie.collection.amazon.aws.version"        "$AMAZON_AWS_COLLECTION_VERSION"
+  smoke_label "$ans"  "io.iacgenie.collection.community.general.version" "$COMMUNITY_GENERAL_COLLECTION_VERSION"
+  smoke_label "$ans"  "io.iacgenie.collection.ansible.posix.version"     "$ANSIBLE_POSIX_COLLECTION_VERSION"
+  smoke_label "$chef" "io.iacgenie.runner.role"             "cm-chef"
+  smoke_label "$chef" "io.iacgenie.tool.chef-bin.version"   "$CHEF_BIN_VERSION"
+  smoke_label "$chef" "io.iacgenie.tool.inspec.version"     "$INSPEC_VERSION"
+  smoke_label "$chef" "io.iacgenie.license.mount-point"     "/etc/chef/license.json"
+  smoke_label "$pup"  "io.iacgenie.runner.role"             "cm-puppet"
+  smoke_label "$pup"  "io.iacgenie.tool.bolt.version"       "$BOLT_VERSION"
+  smoke_label "$pup"  "io.iacgenie.tool.puppet-agent.version" "$PUPPET_AGENT_VERSION"
+  smoke_label "$pup"  "io.iacgenie.tool.puppet-collection.major" "$PUPPET_AGENT_MAJOR"
+
+  printf '\n'
+  if [[ $SMOKE_FAILURES -gt 0 ]]; then
+    err "smoke FAILED: $SMOKE_FAILURES of $SMOKE_CHECKS checks did not pass"
+  fi
+  info "smoke PASSED — $SMOKE_CHECKS/$SMOKE_CHECKS checks green"
+}
+
+# ------------------------------------------------------------------ summaries --
+print_summary() {
+  info "runner image tags"
+  local t
+  for t in "${BUILT_TAGS[@]:-}"; do [[ -n "$t" ]] && printf '  %s\n' "$t"; done
+  info "label summary (docker image inspect)"
+  local img
+  for img in "${BUILT_TAGS[@]:-}"; do
+    [[ -n "$img" ]] || continue
+    printf '  %s\n' "$img"
+    docker image inspect "$img" \
+      --format '    role={{index .Config.Labels "io.iacgenie.runner.role"}} version={{index .Config.Labels "org.opencontainers.image.version"}}' 2>/dev/null || true
+    # (length-guarded: slicing a shorter key would panic the template engine)
+    docker image inspect "$img" --format '{{range $k, $v := .Config.Labels}}{{ if gt (len $k) 12 }}{{ if eq (slice $k 0 12) "io.iacgenie." }}    {{$k}}={{$v}}
+{{end}}{{end}}{{end}}' 2>/dev/null | LC_ALL=C sort || true
+  done
+}
+
+# ------------------------------------------------------------------------ main --
+main() {
+  info "runner version: ${RUNNER_VERSION} | versions file: ${VERSIONS_FILE#$REPO_ROOT/}"
+  if [[ $DO_REFRESH -eq 1 ]]; then
+    refresh_checksums
+  elif [[ ! -s "$CHECKSUMS_FILE" ]]; then
+    err "$CHECKSUMS_FILE is missing/empty — run with --refresh-checksums first"
+  fi
+  check_requirements_pins
+  if [[ $SKIP_BUILDS -eq 0 ]]; then
+    build_all
+    print_summary
+  else
+    warn "--skip-builds: not building; asserting against existing images"
+  fi
+  if [[ $DO_SMOKE -eq 1 ]]; then
+    run_smoke
+  fi
+  info "done"
+}
+
+main "$@"
