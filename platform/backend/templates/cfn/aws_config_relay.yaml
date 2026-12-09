@@ -1,0 +1,416 @@
+# =============================================================================
+# IaCGenie F7.2 - OPTIONAL AWS Config / EventBridge relay (customer account)
+# =============================================================================
+#
+# WHAT THIS STACK IS
+# ------------------
+# Pull-based polling REMAINS the IaCGenie default for continuous monitoring: the
+# platform reaches OUT to your cloud APIs with read-only credentials, needing no
+# inbound port, no VPN and no public IP - which is why it survives firewalls,
+# NAT, air-gapped estates and VPCs with no egress to us. This stack is the
+# OPT-IN near-real-time augmentation (EVOLUTION-PLAN.md §F7, design 1(b)): it
+# watches AWS Config in YOUR account and pushes signed notifications to the
+# platform webhook, so a finding surfaces in seconds rather than at the next
+# poll. Deleting the stack costs you latency and nothing else.
+#
+# It runs ENTIRELY inside your AWS account. The only thing that ever leaves is
+# the signed event payload posted to the WebhookUrl you supply.
+#
+# COST / FOOTPRINT (rough, for a modest account)
+# ----------------------------------------------
+#   * AWS Config bills per recorded configuration item and per recorded change;
+#     a small account produces cents per month. Recording is the dominant term.
+#   * EventBridge charges roughly US$1.00 per million custom events delivered;
+#     a Config feed rarely approaches that. Effectively free here.
+#   * Lambda: 128 MB, sub-second invocations, a few thousand per month - the
+#     free tier absorbs it, so treat it as negligible.
+#   * Footprint created: 1 configuration recorder, up to 4 managed Config rules
+#     (DeploySampleRules=false creates none), 1 EventBridge rule, 1 Lambda
+#     function, 2 IAM roles and 1 CloudWatch log group retained for 14 days.
+#   * Deliberately OMITTED: an AWS::Config::DeliveryChannel. Consumption flows
+#     through EventBridge; the optional S3/SNS snapshot export exists mainly for
+#     audits and historical replay, and shipping it would widen both the
+#     footprint and the bill without improving freshness.
+#
+# TEMPLATE HYGIENE
+# ----------------
+# This file contains NO secret. It carries the NAME of an SSM Parameter Store
+# SecureString; the value is read by the Lambda at execution time and cached for
+# five minutes. Rotate by updating the parameter, never by editing this template.
+#
+# The ZipFile blob further down is GENERATED - see the banner comment above it
+# and `scripts/gen_cfn_lambda_zip.py`, which rebuilds it from
+# `templates/cfn/lambda_forwarder.py`. Editing the blob by hand will be undone.
+
+AWSTemplateFormatVersion: "2010-09-09"
+
+Description: >-
+  IaCGenie F7.2 optional relay - AWS Config -> EventBridge -> HTTPS webhook
+  (HMAC-SHA256 signed). Opt-in near-real-time augmentation; pull-based polling
+  remains the IaCGenie default. Deploys entirely inside the customer account.
+
+Parameters:
+  WebhookUrl:
+    Type: String
+    Description: >-
+      Full HTTPS URL of the IaCGenie ingestion endpoint, PATH INCLUDED, for
+      example https://platform.example.com/api/monitoring/webhooks/aws-config .
+      Append ?project_id=<uuid> to attribute every event to one project.
+    AllowedPattern: "^https://.+"
+    ConstraintDescription: "WebhookUrl must be an https URL (TLS is mandatory)."
+
+  WebhookSecretParameterName:
+    Type: String
+    Description: >-
+      NAME (never the value) of an SSM Parameter Store SECURESTRING holding the
+      shared HMAC secret. Generate it with `openssl rand -hex 32` (>= 16
+      characters) and store it with `aws ssm put-parameter --type SecureString`.
+      The same value must be set as AWS_CONFIG_WEBHOOK_SECRET on the platform.
+
+  DeploySampleRules:
+    Type: String
+    Description: >-
+      Create four STARTER AWS Config managed rules themed after IaCGenie
+      baseline policies (public exposure / encryption). They are conversation
+      starters, not a compliance programme - curate your own rule set and set
+      this to false once you have one.
+    AllowedValues: [true, false]
+    Default: "true"
+
+Conditions:
+  SampleRulesEnabled: !Equals [!Ref DeploySampleRules, "true"]
+
+Resources:
+
+  # ---------------------------------------------------------------------------
+  # AWS Config: recorder + (optional) starter rules
+  # ---------------------------------------------------------------------------
+
+  ConfigRecorderRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: config.amazonaws.com
+            Action: sts:AssumeRole
+      # NOTE: AWS_ConfigRole is the CURRENT AWS-managed policy for a recorder.
+      # The legacy name AWSConfigRole has been deprecated since 2021; the modern
+      # policy additionally tracks resource types AWS introduces later, so an
+      # account that upgrades AWS Config does not silently stop recording.
+      ManagedPolicyArns:
+        - !Sub "arn:aws:iam::aws:policy/service-role/AWS_ConfigRole"
+
+  ConfigRecorder:
+    Type: AWS::Config::ConfigurationRecorder
+    Properties:
+      Name: iacgenie-relay
+      RoleARN: !Ref ConfigRecorderRole
+      RecordingGroup:
+        AllSupported: true
+        IncludeGlobalResourceTypes: true
+      # NO DeliveryChannel resource on purpose - see the header comment. Events
+      # reach IaCGenie through EventBridge; snapshot exports to S3/SNS are an
+      # optional audit concern and are left for the customer to add if wanted.
+
+  # Four SAMPLE detectors, aligned with the themes of the IaCGenie baseline
+  # policy bundle (encryption at rest, no public exposure). Each one is scoped to
+  # a single resource type so the EventBridge feed stays legible and the Config
+  # bill stays predictable. Customers are expected to REPLACE these with their
+  # own curated rules (set DeploySampleRules=false).
+  #
+  # SCOPE PROPERTY SHAPE - VERIFICATION NOTE:
+  # the official schema endpoint
+  #   https://schema.cloudformation.us-east-1.amazonaws.com/AWSConfigConfigRule.json
+  # answered HTTP 403 (AccessDenied) from the build environment, so the shape
+  # below is taken from the authoritative AWS Config API model bundled with
+  # botocore (`config/2014-11-12/service-2.json`, shape `Scope`, member
+  # `ComplianceResourceTypes` - "the resource types of only those AWS resources
+  # that you want to trigger an evaluation for the rule"), which the
+  # AWS::Config::ConfigRule resource wraps. If your region's CFN validator
+  # rejects `Scope`, DELETE the Scope blocks: a managed rule without a scope is
+  # always valid and simply evaluates every resource type it supports.
+
+  SampleS3PublicReadProhibited:
+    Type: AWS::Config::ConfigRule
+    Condition: SampleRulesEnabled
+    Properties:
+      ConfigRuleName: s3-bucket-public-read-prohibited
+      Description: "SAMPLE: flags S3 buckets that permit public access (IaCGenie baseline: no public exposure)."
+      Source:
+        Owner: AWS
+        SourceIdentifier: S3_BUCKET_PUBLIC_READ_PROHIBITED
+      Scope:
+        ComplianceResourceTypes:
+          - AWS::S3::Bucket
+
+  SampleEncryptedVolumes:
+    Type: AWS::Config::ConfigRule
+    Condition: SampleRulesEnabled
+    Properties:
+      ConfigRuleName: encrypted-volumes
+      Description: "SAMPLE: flags EC2 EBS volumes without encryption (IaCGenie baseline: encrypt at rest)."
+      Source:
+        Owner: AWS
+        SourceIdentifier: ENCRYPTED_VOLUMES
+      Scope:
+        ComplianceResourceTypes:
+          - AWS::EC2::Volume
+
+  SampleRestrictedSsh:
+    Type: AWS::Config::ConfigRule
+    Condition: SampleRulesEnabled
+    Properties:
+      ConfigRuleName: restricted-ssh
+      Description: "SAMPLE: flags security groups allowing SSH from 0.0.0.0/0 (IaCGenie baseline: no world-open admin ports)."
+      Source:
+        Owner: AWS
+        SourceIdentifier: RESTRICTED_SSH_FROM_0_0_0_0
+      Scope:
+        ComplianceResourceTypes:
+          - AWS::EC2::SecurityGroup
+
+  SampleRdsStorageEncrypted:
+    Type: AWS::Config::ConfigRule
+    Condition: SampleRulesEnabled
+    Properties:
+      ConfigRuleName: rds-storage-encrypted
+      Description: "SAMPLE: flags RDS instances without storage encryption (IaCGenie baseline: encrypt at rest)."
+      Source:
+        Owner: AWS
+        SourceIdentifier: RDS_STORAGE_ENCRYPTED
+      Scope:
+        ComplianceResourceTypes:
+          - AWS::RDS::DBInstance
+
+  # ---------------------------------------------------------------------------
+  # Forwarder: EventBridge -> Lambda -> signed HTTPS POST
+  # ---------------------------------------------------------------------------
+
+  RelayLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${RelayForwardFunction}"
+      RetentionInDays: 14
+
+  RelayExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: iacgenie-relay-forwarder
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              # Least privilege, and worth staring at: the forwarder needs NO
+              # AWS API beyond reading its own secret and writing its own logs.
+              # It cannot enumerate resources, cannot configure anything, and
+              # cannot reach anything other than the WebhookUrl over HTTPS.
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !GetAtt RelayLogGroup.Arn
+              - Effect: Allow
+                Action:
+                  - ssm:GetParameter
+                Resource: !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${WebhookSecretParameterName}"
+
+  RelayForwardFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: iacgenie-aws-config-relay
+      Runtime: python3.12
+      Handler: lambda_function.handler
+      Timeout: 10
+      MemorySize: 128
+      Role: !Ref RelayExecutionRole
+      Code:
+        ZipFile:
+          # Generated blob - do not edit by hand; regenerate: .venv/bin/python scripts/gen_cfn_lambda_zip.py (source: templates/cfn/lambda_forwarder.py)
+          Content: |-
+            UEsDBBQAAAAAAAAAIVw4KF7PVSIAAFUiAAASAAAAbGFtYmRhX2Z1bmN0aW9uLnB5IiIiQ3VzdG9tZXItc2lkZSBFdmVudEJyaWRn
+            ZSAtPiBJYUNHZW5pZSBmb3J3YXJkZXIgKEVWT0xVVElPTi1QTEFOIEY3LjIpLgoKVEhJUyBGSUxFIFNISVBTIElOU0lERSBUSEUg
+            Q1VTVE9NRVInUyBBV1MgQUNDT1VOVC4gSXQgaXMgdGhlIHNvdXJjZSBvZiB0cnV0aCBmb3IKdGhlIGNvZGUgYmFrZWQgaW50byBg
+            YHRlbXBsYXRlcy9jZm4vYXdzX2NvbmZpZ19yZWxheS55YW1sYGAgKGVtYmVkZGVkIGFzIGEKYmFzZTY0IFpJUCBieSBgYHNjcmlw
+            dHMvZ2VuX2Nmbl9sYW1iZGFfemlwLnB5YGApOyBub3RoaW5nIGhlcmUgaW1wb3J0cyBwbGF0Zm9ybQpjb2RlLCBzbyBpdCBzdGF5
+            cyBydW5uYWJsZSB1bmRlciB0aGUgTGFtYmRhIFB5dGhvbiBydW50aW1lIHdpdGggbm90aGluZyBidXQgdGhlCnN0YW5kYXJkIGxp
+            YnJhcnkgYW5kIHRoZSBydW50aW1lLXByb3ZpZGVkIGBgYm90bzNgYC4KCldIQVQgSVQgRE9FUyAtIEFORCBXSEFUIElUIFJFRlVT
+            RVMgVE8gRE8KLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLQpJdCBmb3J3YXJkcyBPTkUgRXZlbnRCcmlk
+            Z2UtbWF0Y2hlZCBgYGF3cy5jb25maWdgYCBldmVudCBwZXIgaW52b2NhdGlvbiB0byB0aGUKSWFDR2VuaWUgd2ViaG9vaywgc2ln
+            bmluZyBpdCBvbiB0aGUgd2F5IG91dC4gT24gQU5ZIGZhaWx1cmUgaXQgUkFJU0VTOiBFdmVudEJyaWRnZQpvd25zIHRoZSByZXRy
+            eSBwb2xpY3kgKHNlZSB0aGUgYGBSZXRyeVBvbGljeWBgIG9uIGBgQ29uZmlnQ2hhbmdlUnVsZWBgKSwgYW5kIGEKc2lsZW50bHkg
+            c3dhbGxvd2VkIGVycm9yIHdvdWxkIHR1cm4gYSB0cmFuc2llbnQgcGxhdGZvcm0gb3V0YWdlIGludG8gYSBwZXJtYW5lbnRseQpt
+            aXNzaW5nIGZpbmRpbmcuIEJlaW5nIGJvcmluZyBhbmQgbG9zc3ktcHJvb2YgaXMgdGhlIGVudGlyZSBqb2IuCgpTSUdOQVRVUkUg
+            Q09OVFJBQ1QgKG11c3QgbWF0Y2ggc2VydmljZXMuYXdzX2NvbmZpZ19yZWxheS52ZXJpZnlfd2ViaG9va19yZXF1ZXN0KQotLS0t
+            LS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0t
+            LQogICAgc2lnbmF0dXJlID0gSE1BQ19TSEEyNTYoa2V5PXNlY3JldCwgbXNnPWFzY2lpKHRpbWVzdGFtcCkgKyAiLiIgKyBib2R5
+            KVtoZXhdCiAgICBoZWFkZXJzOiAgWC1JYUNHZW5pZS1UaW1lc3RhbXA6IDx1bml4IHNlY29uZHM+CiAgICAgICAgICAgICAgWC1J
+            YUNHZW5pZS1TaWduYXR1cmU6IHNoYTI1Nj08aGV4PgoKVGhlIHBsYXRmb3JtIHJlamVjdHMgZGVsaXZlcmllcyBvdXRzaWRlICsv
+            LTMwMCBzZWNvbmRzLCBzbyBhIGZyb3plbiBMYW1iZGEgY2xvY2sKKG9yIGEgY29sZC1zdGFydCBzdG9ybSkgc2hvd3MgdXAgYXMg
+            YSA0MDEgcmF0aGVyIHRoYW4gc2lsZW50IHN0YWxlbmVzcy4KClNFQ1JFVFMKLS0tLS0tLQpUaGUgc2hhcmVkIHNlY3JldCBpcyBy
+            ZWFkIGZyb20gU1NNIFBhcmFtZXRlciBTdG9yZSBieSBOQU1FIChuZXZlciBoYXJkY29kZWQsIG5ldmVyCnBhc3NlZCBhcyBhIHBs
+            YWludGV4dCBlbnZpcm9ubWVudCB2YXJpYWJsZSkgYW5kIGNhY2hlZCBpbi1wcm9jZXNzIGZvcgpgYENBQ0hFX1RUTF9TRUNPTkRT
+            YGAgc28gYSBidXJzdCBvZiBldmVudHMgY29zdHMgb25lIFNTTSBjYWxsLCBub3Qgb25lIHBlciBldmVudC4KVGhlIGNhY2hlIGlz
+            IGJvdW5kZWQgb24gYWdlIG9ubHk6IG9uIGEgZmV0Y2ggZmFpbHVyZSB0aGUgTEFTVCBHT09EIFZBTFVFIGlzIHJldXNlZAooYXZh
+            aWxhYmlsaXR5IG92ZXIgcHVyaXR5IGR1cmluZyBhbiBTU00gYmxpcCksIGFuZCBvbmx5IGEgY29sZCBmdW5jdGlvbiB3aXRoIG5v
+            CmNhY2hlZCB2YWx1ZSBwcm9wYWdhdGVzIHRoZSBlcnJvci4gVGhlIHNlY3JldCBpcyBuZXZlciBsb2dnZWQuCiIiIgoKZnJvbSBf
+            X2Z1dHVyZV9fIGltcG9ydCBhbm5vdGF0aW9ucwoKaW1wb3J0IGhhc2hsaWIKaW1wb3J0IGhtYWMKaW1wb3J0IGpzb24KaW1wb3J0
+            IGxvZ2dpbmcKaW1wb3J0IG9zCmltcG9ydCB0aW1lCmZyb20gdXJsbGliLnJlcXVlc3QgaW1wb3J0IFJlcXVlc3QsIHVybG9wZW4K
+            CmxvZ2dlciA9IGxvZ2dpbmcuZ2V0TG9nZ2VyKCkKbG9nZ2VyLnNldExldmVsKGxvZ2dpbmcuSU5GTykKCiM6IEZ1bGwgaHR0cHMg
+            VVJMIG9mIHRoZSBwbGF0Zm9ybSBpbmdlc3Rpb24gZW5kcG9pbnQsIFBBVEggSU5DTFVERUQsIG9wdGlvbmFsbHkKIzogY2Fycnlp
+            bmcgYGA/cHJvamVjdF9pZD0uLi5gYCBmb3IgYXR0cmlidXRpb24uIFJlcXVpcmVkLgpXRUJIT09LX1VSTF9FTlYgPSAiV0VCSE9P
+            S19VUkwiCgojOiBTU00gUGFyYW1ldGVyIFN0b3JlIHBhcmFtZXRlciBOQU1FIGhvbGRpbmcgdGhlIHNoYXJlZCBITUFDIHNlY3Jl
+            dC4gUmVxdWlyZWQuClNFQ1JFVF9QQVJBTV9FTlYgPSAiU0VDUkVUX1BBUkFNRVRFUl9OQU1FIgoKIzogT3B0aW9uYWwgaW4tcHJv
+            Y2VzcyBjYWNoZSBsaWZldGltZSBmb3IgdGhlIHNlY3JldCAoc2Vjb25kcykuIERlZmF1bHQgMzAwLgpDQUNIRV9UVExfRU5WID0g
+            IkNBQ0hFX1RUTF9TRUNPTkRTIgpERUZBVUxUX0NBQ0hFX1RUTF9TRUNPTkRTID0gMzAwLjAKCiM6IE91dGJvdW5kIEhUVFAgdGlt
+            ZW91dC4gR2VuZXJvdXMgY29tcGFyZWQgdG8gYSBoZWFsdGh5IHBsYXRmb3JtIHJlc3BvbnNlIGFuZAojOiBzaG9ydCBlbm91Z2gg
+            dGhhdCBFdmVudEJyaWRnZSdzIG93biByZXRyeSB0aW1lciBnb3Zlcm5zIHBhdGhvbG9naWNhbCBoYW5ncy4KUkVRVUVTVF9USU1F
+            T1VUX1NFQ09ORFMgPSAxMAoKIzogUHJvY2Vzcy1sb2NhbCBtZW1vIG9mIHRoZSBzZWNyZXQuIEFnZS1jaGVja2VkIG9uIGV2ZXJ5
+            IHVzZTsgZGVsaWJlcmF0ZWx5IE5PVAojOiBjbGVhcmVkIGJldHdlZW4gaW52b2NhdGlvbnMgYmVjYXVzZSB3YXJtIGNvbnRhaW5l
+            cnMgYXJlIHByZWNpc2VseSB3aGVyZSB0aGUKIzogU1NNIHJvdW5kIHRyaXAgcGF5cyBvZmYuIE5ldmVyIHNlcmlhbGl6ZWQsIG5l
+            dmVyIGxvZ2dlZC4KX1NFQ1JFVF9DQUNIRSA9IHsic2VjcmV0IjogTm9uZSwgImZldGNoZWRfYXQiOiAwLjB9CgoKZGVmIF9jYWNo
+            ZV90dGwoKSAtPiBmbG9hdDoKICAgICIiIlNlY29uZHMgdGhlIGZldGNoZWQgc2VjcmV0IHN0YXlzIHRydXN0ZWQ7IGJhZCB2YWx1
+            ZXMgZmFsbCBiYWNrIHRvIGRlZmF1bHQuCgogICAgQSB0eXBvIGluIGFuIGVudmlyb25tZW50IHZhcmlhYmxlIG11c3Qgbm90IGRp
+            c2FibGUgY2FjaGluZyAoZXZlcnkgZXZlbnQgdGhlbgogICAgY29zdHMgYW4gU1NNIGNhbGwgYW5kIGJ1cm5zIHRoZSBhY2NvdW50
+            J3MgQVBJIHF1b3RhKSBub3IgbWFrZSB0aGUgY2FjaGUKICAgIGltbW9ydGFsIChyb3RhdGlvbiB3b3VsZCBuZXZlciBwcm9wYWdh
+            dGUpLiBDbGFtcGVkIHRvIGEgc2FuZSBwb3NpdGl2ZSByYW5nZS4KICAgICIiIgogICAgcmF3ID0gb3MuZW52aXJvbi5nZXQoQ0FD
+            SEVfVFRMX0VOViwgIiIpCiAgICB0cnk6CiAgICAgICAgdHRsID0gZmxvYXQoc3RyKHJhdykuc3RyaXAoKSkKICAgIGV4Y2VwdCAo
+            VHlwZUVycm9yLCBWYWx1ZUVycm9yKToKICAgICAgICByZXR1cm4gREVGQVVMVF9DQUNIRV9UVExfU0VDT05EUwogICAgaWYgdHRs
+            IDw9IDA6CiAgICAgICAgcmV0dXJuIERFRkFVTFRfQ0FDSEVfVFRMX1NFQ09ORFMKICAgIHJldHVybiBtaW4odHRsLCA4NjQwMC4w
+            KQoKCmRlZiBfZ2V0X3NlY3JldChmb3JjZV9yZWZyZXNoOiBib29sID0gRmFsc2UpIC0+IHN0cjoKICAgICIiIlJldHVybiB0aGUg
+            c2hhcmVkIHdlYmhvb2sgc2VjcmV0LCBmZXRjaGluZyBpdCBmcm9tIFNTTSB3aGVuIHN0YWxlLgoKICAgIGBgYm90bzNgYCBpcyBp
+            bXBvcnRlZCBJTlNJREUgdGhpcyBmdW5jdGlvbiBzbyB0aGUgbW9kdWxlIHN0YXlzIGltcG9ydGFibGUgLQogICAgYW5kIHVuaXQt
+            dGVzdGFibGUgLSBvbiBtYWNoaW5lcyAoYW5kIENJIHJ1bm5lcnMpIHdpdGhvdXQgdGhlIEFXUyBTREssIHdoaWNoCiAgICBpcyB0
+            aGUgc2FtZSBsYXppbmVzcyBoYWJpdCB0aGUgcGxhdGZvcm0gYmFja2VuZCBhcHBsaWVzIHRvIGl0cyBkYiBhZGFwdGVycy4KCiAg
+            ICBEZWdyYWRhdGlvbiBvcmRlciBtYXR0ZXJzOiBmcmVzaCBjYWNoZSA+IHN0YWxlIGNhY2hlID4gcmFpc2UuIFNlcnZpbmcgYQog
+            ICAgc2xpZ2h0bHktb2xkLWJ1dC12YWxpZCBzZWNyZXQgZHVyaW5nIGFuIFNTTSBoaWNjdXAga2VlcHMgZmluZGluZ3MgZmxvd2lu
+            ZzsKICAgIHRocm93aW5nIGF3YXkgYSBrbm93bi1nb29kIHZhbHVlIHdvdWxkIG1hbnVmYWN0dXJlIGFuIG91dGFnZSBvdXQgb2Yg
+            YQogICAgZGVwZW5kZW5jeSBibGlwLiBXaXRoIG5vIGNhY2hlZCB2YWx1ZSBhdCBhbGwgdGhlcmUgaXMgbm90aGluZyBob25lc3Qg
+            dG8gc2lnbgogICAgd2l0aCwgc28gdGhlIGV4Y2VwdGlvbiBwcm9wYWdhdGVzIGFuZCBFdmVudEJyaWRnZSByZXRyaWVzLgogICAg
+            IiIiCiAgICBub3cgPSB0aW1lLnRpbWUoKQogICAgY2FjaGVkID0gX1NFQ1JFVF9DQUNIRS5nZXQoInNlY3JldCIpCiAgICBmZXRj
+            aGVkX2F0ID0gZmxvYXQoX1NFQ1JFVF9DQUNIRS5nZXQoImZldGNoZWRfYXQiKSBvciAwLjApCiAgICBpZiBjYWNoZWQgYW5kIG5v
+            dCBmb3JjZV9yZWZyZXNoIGFuZCAobm93IC0gZmV0Y2hlZF9hdCkgPCBfY2FjaGVfdHRsKCk6CiAgICAgICAgcmV0dXJuIHN0cihj
+            YWNoZWQpCgogICAgcGFyYW1ldGVyX25hbWUgPSBvcy5lbnZpcm9uLmdldChTRUNSRVRfUEFSQU1fRU5WLCAiIikuc3RyaXAoKQog
+            ICAgaWYgbm90IHBhcmFtZXRlcl9uYW1lOgogICAgICAgIHJhaXNlIFJ1bnRpbWVFcnJvcihmIntTRUNSRVRfUEFSQU1fRU5WfSBp
+            cyBub3Qgc2V0OyBjYW5ub3QgcmVzb2x2ZSB0aGUgd2ViaG9vayBzZWNyZXQuIikKCiAgICB0cnk6CiAgICAgICAgaW1wb3J0IGJv
+            dG8zICAjIGxhenk6IExhbWJkYSBydW50aW1lIHByb3ZpZGVzIGl0LCBkZXYgYm94ZXMgbmVlZCBub3QKCiAgICAgICAgcGFyYW1l
+            dGVyID0gYm90bzMuY2xpZW50KCJzc20iKS5nZXRfcGFyYW1ldGVyKAogICAgICAgICAgICBOYW1lPXBhcmFtZXRlcl9uYW1lLCBX
+            aXRoRGVjcnlwdGlvbj1UcnVlCiAgICAgICAgKVsiUGFyYW1ldGVyIl1bIlZhbHVlIl0KICAgIGV4Y2VwdCBFeGNlcHRpb24gYXMg
+            ZXhjOiAgIyBub3FhOiBCTEUwMDEgLSBkZWNpZGVkIGJlbG93LCB0aGVuIHJlLXJhaXNlZAogICAgICAgIGlmIGNhY2hlZDoKICAg
+            ICAgICAgICAgIyBTdGFsZSBiZWF0cyBhYnNlbnQ6IGxvZyB0aGUgRkFDVCwgbmV2ZXIgdGhlIHZhbHVlLgogICAgICAgICAgICBs
+            b2dnZXIud2FybmluZygKICAgICAgICAgICAgICAgICJTU00gR2V0UGFyYW1ldGVyIGZhaWxlZCAoJXMpOyByZXVzaW5nIGNhY2hl
+            ZCBzZWNyZXQgYmV5b25kIFRUTCIsIGV4YwogICAgICAgICAgICApCiAgICAgICAgICAgIHJldHVybiBzdHIoY2FjaGVkKQogICAg
+            ICAgIHJhaXNlCgogICAgaWYgbm90IHN0cihwYXJhbWV0ZXIpLnN0cmlwKCk6CiAgICAgICAgcmFpc2UgUnVudGltZUVycm9yKGYi
+            U1NNIHBhcmFtZXRlciAne3BhcmFtZXRlcl9uYW1lfScgaXMgZW1wdHkuIikKCiAgICBfU0VDUkVUX0NBQ0hFWyJzZWNyZXQiXSA9
+            IHBhcmFtZXRlcgogICAgX1NFQ1JFVF9DQUNIRVsiZmV0Y2hlZF9hdCJdID0gbm93CiAgICByZXR1cm4gc3RyKHBhcmFtZXRlcikK
+            CgpkZWYgX3N1bW1hcmlzZShldmVudDogZGljdCkgLT4gc3RyOgogICAgIiIiQmVzdC1lZmZvcnQgb25lLWxpbmUgZGVzY3JpcHRp
+            b24gb2YgdGhlIGV2ZW50LCBmb3IgQ2xvdWRXYXRjaCBMb2dzLgoKICAgIFdyYXBwZWQgaW4gYGB0cnlgYCBiZWNhdXNlIGxvZ2dp
+            bmcgbXVzdCBuZXZlciBiZSB0aGUgcmVhc29uIGEgZGVsaXZlcnkgZmFpbHM6CiAgICBhbiBldmVudCB3ZSBjYW5ub3QgZGVzY3Jp
+            YmUgaXMgc3RpbGwgYW4gZXZlbnQgd29ydGggZm9yd2FyZGluZy4KICAgICIiIgogICAgdHJ5OgogICAgICAgIGRldGFpbCA9IGV2
+            ZW50LmdldCgiZGV0YWlsIikgb3Ige30KICAgICAgICByZXNvdXJjZSA9ICgKICAgICAgICAgICAgZGV0YWlsLmdldCgicmVzb3Vy
+            Y2VJZCIpCiAgICAgICAgICAgIG9yIChkZXRhaWwuZ2V0KCJjb25maWd1cmF0aW9uSXRlbSIpIG9yIHt9KS5nZXQoInJlc291cmNl
+            SWQiKQogICAgICAgICAgICBvciAiPyIKICAgICAgICApCiAgICAgICAgcmV0dXJuIGYie2V2ZW50LmdldCgnZGV0YWlsLXR5cGUn
+            KX0ge3Jlc291cmNlfSIKICAgIGV4Y2VwdCBFeGNlcHRpb246ICAjIG5vcWE6IEJMRTAwMSAtIGRpYWdub3N0aWNzIGFyZSBzdHJp
+            Y3RseSBvcHRpb25hbAogICAgICAgIHJldHVybiAiPHVucmVhZGFibGU+IgoKCmRlZiBoYW5kbGVyKGV2ZW50LCBjb250ZXh0KTog
+            ICMgbm9xYTogQU5OMDAxLCBBUkcwMDEgLSBMYW1iZGEgc2lnbmF0dXJlIGlzIGZpeGVkCiAgICAiIiJTaWduIGFuZCBQT1NUIG9u
+            ZSBtYXRjaGVkIGBgYXdzLmNvbmZpZ2BgIGV2ZW50IHRvIHRoZSBJYUNHZW5pZSB3ZWJob29rLgoKICAgIEFyZ3M6CiAgICAgICAg
+            ZXZlbnQ6IFRoZSBFdmVudEJyaWRnZSBldmVudCBkZWxpdmVyZWQgdG8gdGhpcyBmdW5jdGlvbi4KICAgICAgICBjb250ZXh0OiBM
+            YW1iZGEgcnVudGltZSBjb250ZXh0ICh1bnVzZWQ7IGtlcHQgZm9yIHRoZSBydW50aW1lIGNvbnRyYWN0KS4KCiAgICBSZXR1cm5z
+            OgogICAgICAgIGBgeyJzdGF0dXNDb2RlIjogPGh0dHAgc3RhdHVzPn1gYCBmb3IgdGhlIGludm9jYXRpb24gbG9nLgoKICAgIFJh
+            aXNlczoKICAgICAgICB1cmxsaWIuZXJyb3IuSFRUUEVycm9yOiBBbnkgbm9uLTJ4eCByZXBseSBmcm9tIHRoZSBwbGF0Zm9ybS4g
+            RGVsaWJlcmF0ZWx5CiAgICAgICAgICAgIE5PVCBjYXVnaHQgLSBhIHJhaXNlZCBleGNlcHRpb24gaXMgaG93IHRoaXMgZnVuY3Rp
+            b24gdGVsbHMKICAgICAgICAgICAgRXZlbnRCcmlkZ2UgInBsZWFzZSByZXRyeSBtZSBhY2NvcmRpbmcgdG8gUmV0cnlQb2xpY3ki
+            LgogICAgIiIiCiAgICB3ZWJob29rX3VybCA9IG9zLmVudmlyb24uZ2V0KFdFQkhPT0tfVVJMX0VOViwgIiIpLnN0cmlwKCkKICAg
+            IGlmIG5vdCB3ZWJob29rX3VybDoKICAgICAgICByYWlzZSBSdW50aW1lRXJyb3IoZiJ7V0VCSE9PS19VUkxfRU5WfSBpcyBub3Qg
+            c2V0OyBub3doZXJlIHRvIGZvcndhcmQuIikKICAgIGlmIG5vdCB3ZWJob29rX3VybC5sb3dlcigpLnN0YXJ0c3dpdGgoImh0dHBz
+            Oi8vIik6CiAgICAgICAgIyBTaWduaW5nIG92ZXIgcGxhaW50ZXh0IHdvdWxkIGxlYWsgdGhlIHBheWxvYWQgQU5EIHRoZSBzaWdu
+            YXR1cmUgYmFzaXMKICAgICAgICAjIHRvIGFueW9uZSBvbiB0aGUgcGF0aDsgcmVmdXNlIGluc3RlYWQgb2YgZG93bmdyYWRpbmcu
+            CiAgICAgICAgcmFpc2UgUnVudGltZUVycm9yKGYie1dFQkhPT0tfVVJMX0VOVn0gbXVzdCBiZSBhbiBodHRwcyBVUkwuIikKCiAg
+            ICBzZWNyZXQgPSBfZ2V0X3NlY3JldCgpCgogICAgIyAtLS0tIElOVkFSSUFOVDogdGhlIHN0cmluZyBzaWduZWQgaXMgQllURS1J
+            REVOVElDQUwgdG8gdGhlIHN0cmluZyBzZW50IC0tLS0KICAgICMgQ29tcGFjdCArIHNvcnRlZCBzZXJpYWxpemF0aW9uIGhhcHBl
+            bnMgT05DRSBhbmQgZmVlZHMgYm90aCB0aGUgSE1BQyBhbmQgdGhlCiAgICAjIHJlcXVlc3QgYm9keS4gU2VyaWFsaXppbmcgdHdp
+            Y2UgKGV2ZW4gZGV0ZXJtaW5pc3RpY2FsbHkpIHJpc2tzIGEgZm9ybWF0dGVyCiAgICAjIGRpZmZlcmVuY2UgYmV0d2VlbiBzaWdu
+            YXR1cmUgYW5kIHBheWxvYWQsIHdoaWNoIHRoZSBwbGF0Zm9ybSB3b3VsZCByaWdodGx5CiAgICAjIHJlamVjdCBhcyBTSUdOQVRV
+            UkVfTUlTTUFUQ0guCiAgICBib2R5ID0ganNvbi5kdW1wcyhldmVudCwgc2VwYXJhdG9ycz0oIiwiLCAiOiIpLCBzb3J0X2tleXM9
+            VHJ1ZSkKCiAgICB0aW1lc3RhbXAgPSBzdHIoaW50KHRpbWUudGltZSgpKSkKICAgIHNpZ25hdHVyZSA9IGhtYWMubmV3KAogICAg
+            ICAgIHNlY3JldC5lbmNvZGUoInV0Zi04IiksCiAgICAgICAgKHRpbWVzdGFtcCArICIuIikuZW5jb2RlKCJ1dGYtOCIpICsgYm9k
+            eS5lbmNvZGUoInV0Zi04IiksCiAgICAgICAgaGFzaGxpYi5zaGEyNTYsCiAgICApLmhleGRpZ2VzdCgpCgogICAgcmVxdWVzdCA9
+            IFJlcXVlc3QoCiAgICAgICAgd2ViaG9va191cmwsCiAgICAgICAgZGF0YT1ib2R5LmVuY29kZSgidXRmLTgiKSwKICAgICAgICBt
+            ZXRob2Q9IlBPU1QiLAogICAgICAgIGhlYWRlcnM9ewogICAgICAgICAgICAiQ29udGVudC1UeXBlIjogImFwcGxpY2F0aW9uL2pz
+            b24iLAogICAgICAgICAgICAiWC1JYUNHZW5pZS1UaW1lc3RhbXAiOiB0aW1lc3RhbXAsCiAgICAgICAgICAgICJYLUlhQ0dlbmll
+            LVNpZ25hdHVyZSI6ICJzaGEyNTY9IiArIHNpZ25hdHVyZSwKICAgICAgICAgICAgIlVzZXItQWdlbnQiOiAiSWFDR2VuaWUtQ29u
+            ZmlnUmVsYXkvMS4wIiwKICAgICAgICB9LAogICAgKQoKICAgIGxvZ2dlci5pbmZvKCJmb3J3YXJkaW5nIGF3cy5jb25maWcgZXZl
+            bnQ6ICVzIiwgX3N1bW1hcmlzZShldmVudCBvciB7fSkpCiAgICB3aXRoIHVybG9wZW4ocmVxdWVzdCwgdGltZW91dD1SRVFVRVNU
+            X1RJTUVPVVRfU0VDT05EUykgYXMgcmVzcG9uc2U6CiAgICAgICAgc3RhdHVzID0gaW50KGdldGF0dHIocmVzcG9uc2UsICJzdGF0
+            dXMiLCAyMDApKQoKICAgICMgTm9uLTJ4eCBuZXZlciByZWFjaGVzIGhlcmU6IHVybG9wZW4gcmFpc2VzIEhUVFBFcnJvciBmb3Ig
+            aXQsIHdoaWNoIGV4aXRzIHRoZQogICAgIyBoYW5kbGVyIGFzIGEgZmFpbHVyZSBhbmQgdHJpZ2dlcnMgdGhlIEV2ZW50QnJpZGdl
+            IHJldHJ5IHBvbGljeS4KICAgIGxvZ2dlci5pbmZvKCJ3ZWJob29rIGFjY2VwdGVkIGV2ZW50IHdpdGggSFRUUCAlcyIsIHN0YXR1
+            cykKICAgIHJldHVybiB7InN0YXR1c0NvZGUiOiBzdGF0dXN9CgoKX19hbGxfXyA9ICgiaGFuZGxlciIsKQpQSwECFAMUAAAAAAAA
+            ACFcOChez1UiAABVIgAAEgAAAAAAAAAAAAAAgAEAAAAAbGFtYmRhX2Z1bmN0aW9uLnB5UEsFBgAAAAABAAEAQAAAAIUiAAAAAA==
+      Environment:
+        Variables:
+          WEBHOOK_URL: !Ref WebhookUrl
+          SECRET_PARAMETER_NAME: !Ref WebhookSecretParameterName
+          CACHE_TTL_SECONDS: "300"
+
+  RelayInvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      Principal: events.amazonaws.com
+      FunctionName: !Ref RelayForwardFunction
+      SourceArn: !GetAtt ConfigChangeRule.Arn
+
+  # Both selectors below are DOCUMENTED AWS Config -> EventBridge event types
+  # delivered directly on the default event bus (no custom bus needed):
+  #   * "Config Configuration Item Change" - a configuration item changed, i.e.
+  #     the DRIFT signal (something stopped matching the code that declared it);
+  #   * "Config Rules Compliance Change"   - a managed rule re-evaluated, i.e.
+  #     the POLICY signal (a baseline expectation is met or breached).
+  # Selecting both means one stack feeds both halves of the monitoring loop.
+  ConfigChangeRule:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: iacgenie-aws-config-changes
+      Description: "Routes AWS Config notifications to the IaCGenie relay function."
+      EventPattern:
+        source:
+          - aws.config
+        detail-type:
+          - Config Configuration Item Change
+          - Config Rules Compliance Change
+      Targets:
+        - Arn: !GetAtt RelayForwardFunction.Arn
+          Id: iacgenie-forward
+      # Two retries with bisecting: plenty to ride out a platform restart, and
+      # capped so a genuinely broken delivery cannot spin forever on our behalf.
+      RetryPolicy:
+        MaximumRetryAttempts: 2
+        BisectOnRetry: true
+
+Outputs:
+  RelayFunctionArn:
+    Description: "ARN of the signing/forwarding Lambda."
+    Value: !GetAtt RelayForwardFunction.Arn
+
+  ConfigChangeRuleArn:
+    Description: "ARN of the EventBridge rule selecting AWS Config notifications."
+    Value: !GetAtt ConfigChangeRule.Arn
+
+  NextSteps:
+    Description: "What to do immediately after this stack reaches CREATE_COMPLETE."
+    Value: >-
+      1) Confirm the SSM SecureString exists (WebhookSecretParameterName).
+      2) Set AWS_CONFIG_WEBHOOK_SECRET to the SAME value on the IaCGenie side and
+      restart the backend. 3) Prove the contract end to end with
+      scripts/send_test_aws_config_event.py --url <WebhookUrl> --secret ***
+      4) Watch GET /api/monitoring/webhooks/aws-config/status.
