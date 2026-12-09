@@ -40,6 +40,9 @@ import type { TofuPlanResponse } from '../services/tofuPlanService';
 import SimulatedApplySection from './SimulatedApplySection';
 import { SimApplyConfirmModal } from './SimulatedApplySection';
 import SimulatedWatermarkBadge from './SimulatedWatermarkBadge';
+// F7.9: one-click rollback to a pre-apply snapshot (state + code), mounted with the
+// apply controls rather than inside the plan banner.
+import RollbackControl from './RollbackControl';
 
 /** How many retained snapshots we replay before admitting defeat (VFY-1.4). */
 const SNAPSHOT_PROBE_LIMIT = 5;
@@ -1323,6 +1326,16 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
         }
         applySimulatedBadge={<SimulatedWatermarkBadge compact />}
       />
+
+      {/* F7.9 — rollback entry point, parked WITH the apply controls (deliberately
+          outside the plan banner): going back is an apply-adjacent decision. */}
+      <div className="shrink-0 flex items-center justify-end gap-2 px-4 pb-2">
+        <RollbackControl
+          sessionId={workspaceId ?? ''}
+          disabled={tofu.isExecuting}
+          onRolledBack={() => { void loadPlan(); }}
+        />
+      </div>
 
       {/* VFY-3.4 — simulated-apply confirmation (enumerates the real planned actions) */}
       <SimApplyConfirmModal
