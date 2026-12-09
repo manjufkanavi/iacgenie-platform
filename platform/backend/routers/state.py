@@ -1,6 +1,6 @@
 from fastapi import APIRouter, HTTPException, Depends, Path, Body
 
-from typing import Dict, Any, Optional
+from typing import Dict, Any, List, Optional
 
 from pydantic import BaseModel, Field
 
@@ -9,6 +9,15 @@ from repositories.state_repository import StateRepository
 from observability.audit_logger import AuditLogger
 
 from middleware.auth_middleware import verify_access_token
+
+# F2.1: remote OpenTofu state (MinIO/S3 backend + native locking). Imported as
+# a MODULE so tests can swap ``state_backend.state_backend_service`` wholesale;
+# the module itself only imports the standard library at import time.
+from services import state_backend
+
+# F2.1: the same project-level RBAC helper routers/code.py uses for mutations -
+# flipping a project's state backend is a mutation with operational blast radius.
+from utils.workspace_security import check_edit_permissions
 
 import logging
 
@@ -51,7 +60,294 @@ class RestoreRequest(BaseModel):
     checkpoint_id: Optional[str] = Field(None, description="Optional checkpoint ID")
 
 
+class BackendProvisionRequest(BaseModel):
+    project_ids: Optional[List[str]] = Field(
+        default=None,
+        description="Projects to provision; omit/empty = every project",
+    )
+
+
+class BackendSettingRequest(BaseModel):
+    enabled: Optional[bool] = Field(
+        default=None, description="Switch remote state on/off for the project"
+    )
+    key_prefix: Optional[str] = Field(
+        default=None, description="Object-prefix namespace inside the bucket"
+    )
+
+
 # API Endpoints
+
+# ===========================================================================
+# F2.1 - remote state backends (MinIO/S3 + native locking)
+# ===========================================================================
+# DECLARATION ORDER IS LOAD-BEARING: ``GET /{session_id}`` below would swallow
+# the literal path ``/backends`` (and ``/backends/provision``) as a session id.
+# Every static route therefore lives ABOVE the single-parameter catch-alls, the
+# same discipline routers/tofu.py documents for its stage routes.
+
+
+def _backend_http_error(message: str, error_class: str) -> HTTPException:
+    """Structured failure in the shape this router already answers with."""
+    return HTTPException(status_code=400, detail={"error": message, "error_class": error_class})
+
+
+def _backend_user_id(user: Any) -> str:
+    return str((user or {}).get("uid") or (user or {}).get("sub") or "")
+
+
+async def _require_can_edit(project_id: str, user: Any) -> None:
+    """403 unless the caller may mutate ``project_id`` (structured detail)."""
+    if not await check_edit_permissions(project_id, user or {}):
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "error": "Insufficient edit permissions for project",
+                "error_class": "state_backend_forbidden",
+            },
+        )
+
+
+def _require_admin_principal(user: Any) -> None:
+    """403 unless the principal is an admin (fleet-wide provisioning only)."""
+    from config.roles import is_admin
+
+    role = str((user or {}).get("role") or "user")
+    if not is_admin(role):
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "error": "Admin privileges required to provision every project",
+                "error_class": "state_backend_admin_required",
+            },
+        )
+
+
+@router.get("/backends")
+async def list_state_backends(
+    user: Any = Depends(verify_access_token),
+) -> Dict[str, Any]:
+    """
+    List every project's remote-state configuration.
+    Rows come from ``project_state_backends`` (migration 025) enriched with the
+    bucket's live versioning flag - the introspection feed for the F2.3 UI.
+    Returns:
+        {"success": true, "backends": [...], "count": n}
+    """
+    try:
+        backends = await state_backend.state_backend_service.list_backends()
+        audit_logger.log_event(
+            "state_backends_listed",
+            {"count": len(backends), "actor": _backend_user_id(user)},
+        )
+        return {"success": True, "backends": backends, "count": len(backends)}
+    except Exception as e:
+        logger.error(f"Failed to list state backends: {str(e)}")
+        raise HTTPException(
+            status_code=500,
+            detail={
+                "error": str(e),
+                "error_class": "state_backend_listing_failed",
+            },
+        )
+
+
+@router.post("/backends/provision")
+async def provision_state_backends(
+    payload: Optional[BackendProvisionRequest] = Body(default=None),
+    user: Any = Depends(verify_access_token),
+) -> Dict[str, Any]:
+    """
+    Create the state bucket (WITH VERSIONING) and upsert project rows.
+    Args:
+        payload: {"project_ids": [...]} - omit or send [] for every project
+                 (an admin-only flavour: it mutates projects the caller may not
+                 own, so it is gated on the admin role instead of per-project
+                 edit rights).
+    Returns:
+        {"success": true, "bucket": ..., "projects": [...], "count": n}
+    """
+    try:
+        requested = list((payload.project_ids if payload else None) or [])
+        if requested:
+            for project_id in requested:
+                await _require_can_edit(str(project_id), user)
+        else:
+            _require_admin_principal(user)
+
+        ok = await state_backend.state_backend_service.provision_bucket(
+            requested or None
+        )
+        if not ok:
+            # Rule 1 of the newer routers: never fake success. A storage outage
+            # is reported, not smoothed over with a fictional 200.
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    # Covers BOTH halves: the bucket/versioning call and the
+                    # project rows. Saying "the bucket" would be a lie when the
+                    # bucket is fine and the rows did not land.
+                    "error": "State backend provisioning did not complete",
+                    "error_class": "state_backend_provision_failed",
+                },
+            )
+        backends = await state_backend.state_backend_service.list_backends()
+        selected = requested or [row.get("project_id") for row in backends]
+        views = [row for row in backends if row.get("project_id") in set(selected)]
+        audit_logger.log_event(
+            "state_backend_provisioned",
+            {
+                "project_ids": [str(pid) for pid in selected],
+                "bucket": state_backend.state_bucket(),
+                "actor": _backend_user_id(user),
+            },
+        )
+        return {
+            "success": True,
+            "bucket": state_backend.state_bucket(),
+            "versioning": bool(views and views[0].get("versioning")),
+            "projects": views,
+            "count": len(views),
+        }
+    except HTTPException:
+        # Already shaped for the client (403/503) - never re-wrap it as a 500.
+        raise
+    except Exception as e:
+        logger.error(f"Failed to provision state backends: {str(e)}")
+        raise HTTPException(
+            status_code=500,
+            detail={
+                "error": str(e),
+                "error_class": "state_backend_provision_failed",
+            },
+        )
+
+
+@router.get("/{project_id}/backend")
+async def get_project_backend(
+    user: Any = Depends(verify_access_token),
+    project_id: str = Path(..., description="Project ID"),
+) -> Dict[str, Any]:
+    """
+    Describe one project's remote-state backend.
+    The rendered ``backend_hcl`` is SECRET-FREE by construction (credentials
+    travel in the tofu child environment, never in HCL), so it is safe to show
+    an operator or paste into a ticket.
+    Returns:
+        {project_id, enabled, bucket, key_template, region, endpoint,
+         versioning, backend_hcl, lock_mode}
+    """
+    try:
+        description = await state_backend.state_backend_service.describe_backend(
+            project_id
+        )
+        if not description:
+            raise HTTPException(
+                status_code=404,
+                detail={
+                    "error": f"No state backend provisioned for project: {project_id}",
+                    "error_class": "state_backend_not_found",
+                },
+            )
+        audit_logger.log_event(
+            "state_backend_described",
+            {"project_id": project_id, "actor": _backend_user_id(user)},
+        )
+        return description
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Failed to get project backend: {str(e)}")
+        raise HTTPException(
+            status_code=500,
+            detail={"error": str(e), "error_class": "state_backend_retrieval_failed"},
+        )
+
+
+@router.patch("/{project_id}/backend")
+async def update_project_backend(
+    payload: BackendSettingRequest = Body(...),
+    user: Any = Depends(verify_access_token),
+    project_id: str = Path(..., description="Project ID"),
+) -> Dict[str, Any]:
+    """
+    Change a project's remote-state switch and/or object prefix.
+    Args:
+        project_id: Project whose backend setting changes
+        payload: {"enabled"?: bool, "key_prefix"?: str}
+    Returns:
+        The refreshed backend description (same shape as GET).
+    """
+    try:
+        if payload.enabled is None and payload.key_prefix is None:
+            raise _backend_http_error(
+                "Provide at least one of 'enabled' or 'key_prefix'",
+                "state_backend_update_empty",
+            )
+        key_prefix = payload.key_prefix
+        if key_prefix is not None:
+            cleaned = str(key_prefix).strip().strip("/")
+            if not cleaned or not state_backend.KEY_PREFIX_RE.fullmatch(cleaned):
+                raise _backend_http_error(
+                    "'key_prefix' may only contain letters, digits, '/', '_' and '-'",
+                    "state_backend_invalid_key_prefix",
+                )
+            key_prefix = cleaned
+
+        await _require_can_edit(project_id, user)
+
+        existing = await state_backend.state_backend_service.get_project_setting(
+            project_id
+        )
+        if not existing:
+            raise HTTPException(
+                status_code=404,
+                detail={
+                    "error": f"No state backend provisioned for project: {project_id}",
+                    "error_class": "state_backend_not_found",
+                },
+            )
+
+        enabled_now = (
+            bool(payload.enabled)
+            if payload.enabled is not None
+            else bool(existing.get("enabled"))
+        )
+        prefix_now = key_prefix if key_prefix is not None else existing.get("key_prefix")
+        updated = await state_backend.state_backend_service.set_project_setting(
+            project_id, enabled=enabled_now, key_prefix=prefix_now
+        )
+        if not updated:
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    "error": "State backend setting could not be persisted",
+                    "error_class": "state_backend_persistence_failed",
+                },
+            )
+        audit_logger.log_event(
+            "state_backend_updated",
+            {
+                "project_id": project_id,
+                "enabled": enabled_now,
+                "key_prefix": prefix_now,
+                "actor": _backend_user_id(user),
+            },
+        )
+        description = await state_backend.state_backend_service.describe_backend(
+            project_id
+        )
+        if description:
+            return description
+        return {"success": True, **updated}
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Failed to update project backend: {str(e)}")
+        raise HTTPException(
+            status_code=500,
+            detail={"error": str(e), "error_class": "state_backend_update_failed"},
+        )
 
 
 @router.get("/{session_id}", response_model=StateResponse)

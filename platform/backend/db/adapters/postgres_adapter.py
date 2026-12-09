@@ -142,6 +142,30 @@ class PostgreSQLAdapter:
             ),
             Column("metadata", JSON),
         )
+        # Remote OpenTofu state control plane (migration 025, EVOLUTION-PLAN
+        # F2.1): one row per project recording WHERE its tofu state lives and
+        # whether remote state is switched on. Mirrored here (rather than
+        # queried through raw SQL alone) so the adapter owns the schema shape
+        # like every other core table; PostgresAdapter only - SupabaseAdapter
+        # parity is not required for this feature, matching the cm_tool
+        # precedent from migration 019.
+        self.project_state_backends_table = Table(
+            "project_state_backends",
+            self.metadata,
+            Column("project_id", String, primary_key=True),
+            Column("state_backend_enabled", Boolean, nullable=False, default=True),
+            # Coordinates frozen at provisioning time so a row stays truthful
+            # even after the service defaults move.
+            Column("bucket", String, nullable=False, default="state"),
+            Column("key_prefix", String, nullable=False, default="iacgenie/states"),
+            Column("created_at", DateTime, default=datetime.utcnow),
+            Column(
+                "updated_at",
+                DateTime,
+                default=datetime.utcnow,
+                onupdate=datetime.utcnow,
+            ),
+        )
         # AI Generations table
         self.generations_table = Table(
             "ai_generations",

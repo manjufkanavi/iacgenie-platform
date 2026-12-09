@@ -676,6 +676,56 @@ async def create_idempotency_record(
 
 # ============================================================================
 
+# Remote State Summary Endpoint (F2.1)
+
+# ============================================================================
+
+
+@router.get("/state-summary", response_model=dict, summary="Remote State Summary")
+async def state_summary(
+    user: Any = Depends(verify_access_token),
+) -> Dict[str, Any]:
+    """
+    Summarise every project's remote OpenTofu state configuration.
+    Thin read-only projection of ``project_state_backends`` (migration 025) for
+    dashboards that already talk to the persistence API. The rows come from the
+    SHARED helper ``services.state_backend.state_backend_service.list_backends()``
+    so this surface and ``GET /api/state/backends`` can never disagree about
+    what is provisioned.
+    **Authentication Required**: API token in Authorization header
+    """
+    try:
+        from services import state_backend
+
+        rows = await state_backend.state_backend_service.list_backends()
+        projects = [
+            {
+                "project_id": row.get("project_id"),
+                "name": row.get("name") or "",
+                "state_backend_enabled": bool(row.get("enabled")),
+                "bucket": row.get("bucket"),
+                "key_prefix": row.get("key_prefix"),
+                "versioning": bool(row.get("versioning")),
+            }
+            for row in rows
+        ]
+        return {
+            "success": True,
+            "projects": projects,
+            "count": len(projects),
+        }
+    except Exception as e:
+        logger.error(f"Failed to summarise remote state: {str(e)}")
+        error_response = error_handler.create_error_response(
+            message="Failed to summarise remote state",
+            error_code="INTERNAL_ERROR",
+            status_code=500,
+        )
+        raise HTTPException(status_code=500, detail=error_response)
+
+
+# ============================================================================
+
 # Health Check Endpoint
 
 # ============================================================================

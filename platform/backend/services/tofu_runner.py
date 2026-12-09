@@ -38,7 +38,7 @@ import re
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Literal, Optional
+from typing import Any, Callable, Dict, List, Literal, Optional
 from urllib.error import URLError
 from urllib.request import Request, urlopen
 
@@ -74,6 +74,15 @@ TAIL_BYTES = 4096
 
 #: Default sidecar HTTP endpoint (used when mode=sidecar).
 SIDECAR_DEFAULT_URL = "http://iacgenie-tofu-runner:8080"
+
+#: F2.1: optional hook ``session_id -> extra child env`` carrying the
+#: state-bucket-scoped MinIO credentials; registering it ALSO makes
+#: services.state_backend materialise the workspace's generated backend block.
+#: Installed by :func:`services.state_backend.install_runner_hook`, which wraps
+#: the callback defensively THERE - this stdlib-only module neither imports nor
+#: trusts the registrant. ``None`` (the default) means "no remote state", i.e.
+#: exactly the pre-F2.1 behaviour.
+CHILD_ENV_HOOK: Optional[Callable[[str], Optional[Dict[str, str]]]] = None
 
 #: Strict allow-list for session identifiers (blocks path traversal & injection).
 _SESSION_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
@@ -364,7 +373,19 @@ class TofuRunner:
         if command == "fmt":
             return [bin_arg, "fmt", "-recursive"]
         if command == "init":
-            return [bin_arg, "init", "-input=false", "-no-color"]
+            argv = [bin_arg, "init", "-input=false", "-no-color"]
+            # F2.1: when services/state_backend.py materialised a generated S3
+            # backend block in this sandbox, ADOPT the local state into the
+            # remote backend silently. ``-reconfigure`` stops tofu from asking
+            # about a backend change versus a stale
+            # ``.terraform/terraform.tfstate``; ``-force-copy`` suppresses the
+            # local->remote copy prompt that would otherwise stall forever
+            # under ``-input=false``. The filename literal is DUPLICATED on
+            # purpose (this module stays stdlib/import-light): it mirrors
+            # ``services.state_backend.GEN_BACKEND_FILENAME``.
+            if (cwd / "iacgenie_backend.gen.tf").exists():
+                argv += ["-reconfigure", "-force-copy"]
+            return argv
         if command == "validate":
             return [bin_arg, "validate", "-json", "-no-color"]
         if command == "plan":
@@ -419,14 +440,31 @@ class TofuRunner:
     )
 
     #: Prefixes considered safe (OpenTofu knobs and locale).
+    #:
+    #: F2.1 NOTE: the allow-list itself is UNTOUCHED. The single sanctioned way
+    #: additional variables reach a child is :data:`CHILD_ENV_HOOK`, which
+    #: injects ONLY state-bucket-scoped credentials (AWS_ACCESS_KEY_ID /
+    #: AWS_SECRET_ACCESS_KEY / AWS_REGION) for the generated S3 backend - per
+    #: sandbox, by design, and never straight from the ambient environment.
     _SAFE_CHILD_ENV_PREFIXES = ("TF_", "LC_")
 
-    def _child_env(self, extra_env: Optional[Dict[str, str]]) -> Dict[str, str]:
+    def _child_env(
+        self,
+        extra_env: Optional[Dict[str, str]],
+        session_id: Optional[str] = None,
+    ) -> Dict[str, str]:
         """Build the tofu child environment from an ALLOW-LIST (VFY-4.1).
+
+        Args:
+            extra_env: Caller-supplied overrides (merged LAST, always winning).
+            session_id: Sandbox the child runs in; forwarded to
+                :data:`CHILD_ENV_HOOK` so that hook can materialise this
+                workspace's remote-state wiring. ``None`` skips the hook.
 
         Explicit ``extra_env`` (simulation overrides such as the floci
         endpoint) is merged LAST and always wins — callers pass only values
-        they intend the child to see.
+        they intend the child to see. A hook that RAISES is logged and ignored:
+        losing remote state degrades a stage, breaking the stage would not.
         """
         env = {
             key: val
@@ -436,6 +474,16 @@ class TofuRunner:
         }
         env.setdefault("TF_IN_AUTOMATION", "1")
         env["CHECKPOINT_DISABLE"] = "1"
+        if session_id and CHILD_ENV_HOOK is not None:
+            try:
+                hooked = CHILD_ENV_HOOK(session_id) or {}
+                env.update(hooked)
+            except Exception:  # noqa: BLE001 - the stage outranks the wiring
+                logger.warning(
+                    "state backend hook failed for session=%s",
+                    session_id,
+                    exc_info=True,
+                )
         env.update(self.extra_env or {})
         env.update(extra_env or {})
         return env
@@ -602,8 +650,14 @@ class TofuRunner:
         if not cwd.is_dir():
             return failure(f"workspace directory does not exist: {cwd}")
 
+        # F2.1 ORDER MATTERS: the child env is built FIRST because the
+        # state-backend hook materialises this sandbox's generated backend block
+        # as a side effect - ``_build_argv`` inspects that very file to decide
+        # whether ``init`` needs ``-reconfigure -force-copy``. Building argv
+        # first would miss the flags on exactly the transition run that needs
+        # them (local state -> remote backend).
+        env = self._child_env(extra_env, sid)
         argv = self._build_argv(command, cwd)
-        env = self._child_env(extra_env)
 
         sem = self._ensure_sem()
         async with sem:
@@ -807,7 +861,7 @@ class TofuRunner:
             return None
 
         argv = [self.tofu_bin, "show", "-json", "tfplan"]
-        env = self._child_env(None)
+        env = self._child_env(None, sid)
         try:
             proc = await self._spawn(argv, cwd, env)
             stdout_raw, _stderr_raw = await asyncio.wait_for(

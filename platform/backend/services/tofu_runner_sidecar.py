@@ -191,6 +191,19 @@ class Handler(BaseHTTPRequestHandler):
 
 def main():
     """Start the HTTP server."""
+    # F2.1: install the state-backend hook HERE TOO. The tofu child runs inside
+    # this container, so this is the process that must materialise the generated
+    # backend block and hand it the state-bucket credentials - otherwise the
+    # sidecar transport would silently diverge from the inline one. Pure config
+    # + filesystem work, so the hardened (DB-less, segmented-network) sidecar can
+    # do it; a failure only means stages stay on local state.
+    try:
+        from services.state_backend import install_runner_hook
+
+        install_runner_hook()
+    except Exception as exc:  # noqa: BLE001 - never refuse to serve over state
+        logger.warning("state backend hook not installed in sidecar: %s", exc)
+
     port = int(os.environ.get("PORT", "8080"))
     server = ThreadingHTTPServer(("0.0.0.0", port), Handler)
     logger.info("Starting tofu runner sidecar on port %d", port)

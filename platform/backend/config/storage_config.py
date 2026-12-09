@@ -30,6 +30,15 @@ class StorageConfig(BaseSettings):
     MINIO_LOGS_BUCKET: str = "logs"
     MINIO_PLANS_BUCKET: str = "plans"
     MINIO_OUTPUTS_BUCKET: str = "outputs"
+    # F2.1 (EVOLUTION-PLAN §F2 item 1): bucket holding every project's
+    # OpenTofu REMOTE state. Written by the tofu child itself through the S3
+    # API (credentials travel in the child env, never in the generated .tf),
+    # so it is deliberately NOT part of :attr:`minio_buckets` - that list is
+    # the artifact-store vocabulary, whereas this bucket is provisioned (and
+    # VERSIONED) by services/state_backend.StateBackendService.provision_bucket.
+    # Honour both STORAGE_MINIO_STATE_BUCKET and the bare MINIO_STATE_BUCKET
+    # spelling the compose/Ansible suppliers export (_bare_env_compat).
+    MINIO_STATE_BUCKET: str = "state"
 
     @property
     def minio_buckets(self) -> List[str]:

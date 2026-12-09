@@ -187,6 +187,9 @@ services:
       - "127.0.0.1:${MINIO_CONSOLE_PORT:-9001}:9001"
     networks:
       - iacgenie-backend
+      # F2.1: state-only segment shared with the tofu runner, so a tofu child
+      # can reach the state store without rejoining the flat backend bridge.
+      - iacgenie-state-net
     healthcheck:
       test:
         - CMD
@@ -474,6 +477,12 @@ services:
       CM_VERIFY_TIMEOUT_SECONDS: ${CM_VERIFY_TIMEOUT_SECONDS:-900}
       CM_DRY_RUN_TIMEOUT_SECONDS: ${CM_DRY_RUN_TIMEOUT_SECONDS:-300}
       DOCKER_BIN: ${DOCKER_BIN:-docker}
+      # F2.1: remote OpenTofu state on MinIO (S3 API) with native lockfiles.
+      # The backend already reaches minio on iacgenie-backend, so no extra
+      # segment is needed here - only the switch plus the key namespace.
+      STATE_BACKEND_ENABLED: ${STATE_BACKEND_ENABLED:-true}
+      STATE_BACKEND_KEY_PREFIX: ${STATE_BACKEND_KEY_PREFIX:-iacgenie/states}
+      STORAGE_MINIO_STATE_BUCKET: ${STORAGE_MINIO_STATE_BUCKET:-state}
     ports:
       - "127.0.0.1:${IACGENIE_BACKEND_PORT:-3003}:8010"
     networks:
@@ -617,6 +626,13 @@ services:
       SIM_GC_INTERVAL_SECONDS: ${SIM_GC_INTERVAL_SECONDS:-60}
       # VFY-4.1: sidecar RPC secret (worker may run tofu in sidecar mode).
       TOFU_SIDECAR_TOKEN: ${TOFU_SIDECAR_TOKEN:-}
+      # F2.1: remote OpenTofu state. Drift scans and orchestrated stages run
+      # tofu INSIDE this worker (celery_worker.py installs the same runner
+      # hook), and it already reaches minio on iacgenie-backend, so only the
+      # switch and the namespace are needed here.
+      STATE_BACKEND_ENABLED: ${STATE_BACKEND_ENABLED:-true}
+      STATE_BACKEND_KEY_PREFIX: ${STATE_BACKEND_KEY_PREFIX:-iacgenie/states}
+      STORAGE_MINIO_STATE_BUCKET: ${STORAGE_MINIO_STATE_BUCKET:-state}
       # F1.2: configuration management — identical contract to iacgenie-backend
       # (see the comment there). The worker is where cm_converge / cm_verify
       # actually docker-run the pinned runner images.
@@ -709,6 +725,18 @@ services:
       PORT: "8080"
       # VFY-4.1: shared secret for inbound /run RPC (X-Sidecar-Token).
       TOFU_SIDECAR_TOKEN: ${TOFU_SIDECAR_TOKEN:-}
+      # F2.1: remote state. services/tofu_runner_sidecar.py installs the same
+      # child-env hook the backend does, so a stage executed HERE writes state
+      # to MinIO instead of the sandbox volume. Credentials are injected per
+      # tofu child (never argv, never the generated .tf) and the endpoint is
+      # resolvable only because of iacgenie-state-net below.
+      STATE_BACKEND_ENABLED: ${STATE_BACKEND_ENABLED:-true}
+      STATE_BACKEND_ENDPOINT: http://minio:9000
+      STORAGE_MINIO_ENDPOINT: ${STORAGE_MINIO_ENDPOINT:-http://minio:9000}
+      STORAGE_MINIO_ACCESS_KEY: ${STORAGE_MINIO_ACCESS_KEY:-minioadmin}
+      STORAGE_MINIO_SECRET_KEY: ${STORAGE_MINIO_SECRET_KEY:-minioadmin}
+      STORAGE_MINIO_REGION: ${STORAGE_MINIO_REGION:-us-east-1}
+      STORAGE_MINIO_STATE_BUCKET: ${STORAGE_MINIO_STATE_BUCKET:-state}
     volumes:
       - iacgenie_workspaces:/workspace/sandboxes
       - iacgenie_plugin_cache:/tf-plugin-cache
@@ -718,6 +746,10 @@ services:
       # reachable from a tofu workload) and sits on the dedicated runner
       # segment with only its two peers: backend (RPC) + floci (sim apply).
       - iacgenie-runner-net
+      # F2.1: PLUS the state-only segment (minio only). Segmentation is
+      # preserved rather than weakened: a tofu workload still sees the state
+      # store and nothing else - no postgres, redis, keycloak, gitea or openbao.
+      - iacgenie-state-net
     depends_on:
       iacgenie-workspace-init:
         condition: service_completed_successfully
@@ -910,3 +942,12 @@ networks:
   # works via the bridge's NAT.
   iacgenie-runner-net:
     driver: bridge
+  # F2.1: state-only segment. Joins exactly two peers - minio (the state store)
+  # and iacgenie-tofu-runner (whose tofu children write/read state through it).
+  # `internal: true` mirrors the runner-net posture for DATA PLANE traffic: the
+  # state hop never touches the internet, so a compromised provider cannot use
+  # the state path as egress. Registry egress still flows through the regular
+  # bridges, which is unaffected.
+  iacgenie-state-net:
+    driver: bridge
+    internal: true

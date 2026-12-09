@@ -31,6 +31,20 @@ redis_url = os.getenv("REDIS_URL", "redis://localhost:6379/0")
 celery_app = Celery("iacgenie", broker=redis_url, backend=redis_url)
 
 
+# F2.1: remote OpenTofu state. Tasks AND the drift beat construct their own
+# TofuRunner inside THIS process (see _get_drift_runner and the orchestrator),
+# and this worker never boots the FastAPI app - so the state-backend hook has to
+# be registered here too, or async stages would quietly stay on local state
+# while API-driven stages moved to MinIO. Idempotent and non-fatal: a failure
+# only means stages keep the pre-F2.1 behaviour.
+try:
+    from services.state_backend import install_runner_hook
+
+    install_runner_hook()
+except Exception:  # noqa: BLE001 - state wiring must never block a worker boot
+    logger.warning("F2.1 state backend hook was not installed in the worker", exc_info=True)
+
+
 # Effective minimum output budget for the inline CODER call. Configured
 # values below this are raised (never lowered) so a stale model-config row
 # cannot silently truncate multi-file generations.
@@ -1726,13 +1740,19 @@ def gate_run(
     category: Optional[str] = None,
     bundle: Optional[str] = None,
     kinds: Optional[list] = None,
+    include_g3: bool = False,
+    destroy_confirmed: bool = False,
 ) -> Dict[str, Any]:
-    """Run the deterministic G1/G2 gates over a materialised workspace (F7.4).
+    """Run the deterministic G1/G2 gates over a materialised workspace (F7.4), plus opt-in G3 (F7.5).
 
     Side-effect-free (read-only judgement of files + runner containers), so
     transient docker/broker faults ARE safely retried — same doctrine as
     cm_verify. The F7.3 proposal flow calls this to populate a proposal's
     gate checklist; the API can equally call the engine in-process.
+    ``include_g3`` adds the semantic plan check (a real ``tofu plan``, so it is
+    opted into rather than assumed); ``destroy_confirmed`` records that an
+    administrator typed the destroy acknowledgement — it discloses, it does not
+    authorise the apply.
     """
     del self  # bound; retry policy lives in the decorator, not by hand
     from services.gates import run_gates, serialise_reports  # lazy: keeps worker imports lean
@@ -1743,6 +1763,8 @@ def gate_run(
         severity=severity,
         category=category,
         bundle=bundle,
+        include_g3=include_g3,
+        destroy_confirmed=destroy_confirmed,
     )
     return serialise_reports(reports)
 
