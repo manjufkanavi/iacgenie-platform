@@ -782,12 +782,18 @@ async def record_apply_lifecycle(
     retention_override: Optional[float] = None,
     persister: Any = _AUTO,
     repo: Any = _AUTO,
+    checklist: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Record a successful simulated apply: verify, schedule destruction, archive, announce.
 
     Every step is independently guarded — a broken probe, storage outage or broadcast
     hiccup degrades the returned descriptor instead of raising, because the APPLY ITSELF
     already succeeded and must not be blamed for our bookkeeping.
+
+    ``checklist`` lets a caller that ALREADY ran the verification pass (the G4
+    sandbox gate, F7.6) hand its result in: re-probing the same freshly applied
+    sandbox twice would be waste, not rigour. ``None`` (default) keeps the historic
+    behaviour of verifying here.
     """
     # NB: the override parameter is deliberately NOT named ``retention_hours`` — that
     # would shadow the module-level :func:`retention_hours` reader inside this frame.
@@ -801,11 +807,14 @@ async def record_apply_lifecycle(
         repo = _auto_repo()
 
     # 2) honest verification against Floci (probers may fail soft -> found False).
-    checklist: Dict[str, Any] = {}
-    try:
-        checklist = verify_checklist(ws_dir, endpoint)
-    except Exception as exc:  # noqa: BLE001 - verification must never mask the apply
-        logger.warning("sim lifecycle: verification failed for %s (non-fatal): %s", session_id, exc)
+    verified: Dict[str, Any] = {}
+    if checklist is not None:
+        verified = checklist
+    else:
+        try:
+            verified = verify_checklist(ws_dir, endpoint)
+        except Exception as exc:  # noqa: BLE001 - verification must never mask the apply
+            logger.warning("sim lifecycle: verification failed for %s (non-fatal): %s", session_id, exc)
 
     # A fresh apply supersedes any earlier teardown claim (sandboxes are reused).
     release_stale_claim(ws_dir, session_id)
@@ -817,7 +826,7 @@ async def record_apply_lifecycle(
         "applied_at": _iso(applied_at),
         "retention_hours": hours,
         "destroy_due_at": _iso(deadline),
-        "verify": checklist,
+        "verify": verified,
         "artifacts": [],
         "destroy": None,
     }
@@ -842,7 +851,7 @@ async def record_apply_lifecycle(
     except Exception as exc:  # noqa: BLE001 - absurd, but the guard is uniform
         logger.warning("sim lifecycle: apply log encoding failed: %s", exc)
     try:
-        checklist_bytes = json.dumps(checklist, indent=2, sort_keys=True, default=str).encode("utf-8")
+        checklist_bytes = json.dumps(verified, indent=2, sort_keys=True, default=str).encode("utf-8")
         archives.append(("log", f"sim-verify-{stamp}.json", checklist_bytes, "application/json",
                          f"Floci simulated-apply verification checklist ({session_id})"))
     except Exception as exc:  # noqa: BLE001
@@ -882,9 +891,9 @@ async def record_apply_lifecycle(
                     "event": "sim_apply_recorded",
                     "due": state.get("destroy_due_at"),
                     "verify": {
-                        "total": checklist.get("total"),
-                        "found_count": checklist.get("found_count"),
-                        "all_found": checklist.get("all_found"),
+                        "total": verified.get("total"),
+                        "found_count": verified.get("found_count"),
+                        "all_found": verified.get("all_found"),
                     },
                 },
             )
@@ -896,7 +905,7 @@ async def record_apply_lifecycle(
         session_id,
         state.get("destroy_due_at"),
         len(state["artifacts"]),
-        checklist.get("all_found"),
+        verified.get("all_found"),
     )
     return state
 

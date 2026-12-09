@@ -10,6 +10,12 @@ Public surface:
   (F7.5): ephemeral-workspace ``tofu plan`` classified as converges-to-code /
   introduces-destroys / no-effect, with destroys hard-stopped unless an
   administrator typed the confirmation phrase.
+* :func:`services.gates.sandbox_g4.run_g4` /
+  :func:`services.gates.sandbox_g4.run_g4_sync` — the G4 sandbox gate (F7.6):
+  ephemeral Floci-sandbox ``tofu apply`` + probe-backed smoke verification +
+  automatic claim-guarded teardown, built on the sim_* services.
+* :func:`services.gates.result_store.attach_gate_report` — persists a gate
+  verdict onto its remediation proposal (best effort; migration 027).
 * :func:`services.gates.policies_repo.policies_status` /
   :func:`select_bundle` — the SEPARATE policies-repo contract (read-only,
   versioned, severity-driven bundle selection).
@@ -21,6 +27,8 @@ lets a proposal exempt itself from judgment.
 from .gate_runner import GateInputError, run_gates, runner_images, serialise_reports
 from .models import CheckResult, GateReport, Reason, Verdict, worst
 from .semantic_g3 import classify_plan, run_g3
+from .sandbox_g4 import run_g4, run_g4_sync, run_g4_with_attachment
+from .result_store import attach_gate_report, fetch_gate_results
 from .policies_repo import (
     PoliciesRepoError,
     PoliciesStatus,
@@ -37,11 +45,16 @@ __all__ = [
     "PoliciesStatus",
     "Reason",
     "Verdict",
+    "attach_gate_report",
     "classify_plan",
+    "fetch_gate_results",
     "policies_dir",
     "policies_status",
     "runner_images",
     "run_g3",
+    "run_g4",
+    "run_g4_sync",
+    "run_g4_with_attachment",
     "run_gates",
     "select_bundle",
     "serialise_reports",

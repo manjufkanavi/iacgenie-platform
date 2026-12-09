@@ -10,6 +10,10 @@ feed the approval flow, so anonymity buys nothing here):
 * ``POST /api/gates/g3`` — the SEMANTIC plan check (F7.5): what would this change
   actually do? Destroys are a hard stop that only an administrator can wave
   through by typing an exact phrase.
+* ``POST /api/gates/g4`` — the SANDBOX gate (F7.6): apply the candidate in an
+  ephemeral Floci sandbox, smoke-verify every resource with real probes, then
+  tear the sandbox down automatically. Optionally attaches the verdict to a
+  remediation proposal (``proposal_id``).
 * ``GET /api/gates/policies/status`` — the SEPARATE policies-repo contract:
   resolved path, bundle version, git HEAD, available bundles, and whether the
   service can (spoiler: it should not be able to) write there.
@@ -39,9 +43,11 @@ from pydantic import BaseModel, Field
 from middleware.auth_middleware import verify_access_token
 from services.gates import (
     GateInputError,
+    attach_gate_report,
     policies_dir,
     policies_status,
     run_g3,
+    run_g4,
     run_gates,
     serialise_reports,
 )
@@ -103,6 +109,24 @@ class GateG3Request(BaseModel):
         description=(
             "Administrator acknowledgement of destroys — must equal "
             "'APPLY CHANGES THAT DESTROY RESOURCES' exactly (case-sensitive)"
+        ),
+    )
+
+
+class GateG4Request(BaseModel):
+    """Body of ``POST /api/gates/g4`` (the sandbox apply + smoke gate)."""
+
+    workspace_path: str = Field(..., description="Candidate IaC tree to sandbox-apply (confined to the allowed gate roots)")
+    diff: Optional[str] = Field(
+        default=None,
+        description="Unified diff of the proposal; applied inside the sandbox before transform/apply",
+    )
+    proposal_id: Optional[str] = Field(
+        default=None,
+        description=(
+            "Remediation proposal this run judges; when supplied the verdict is "
+            "ATTACHED to the proposal (gate_results, best effort — failure never "
+            "changes the gate verdict, it is disclosed in the response)"
         ),
     )
 
@@ -295,6 +319,42 @@ async def run_semantic_gate(
         "state_file_supplied": state_file is not None,
         "destroy_confirmation_supplied": presented,
         "destroy_confirmation_accepted": valid,
+    }
+    return payload
+
+
+@router.post("/g4")
+async def run_sandbox_gate(
+    request: GateG4Request,
+    user: Dict[str, Any] = Depends(verify_access_token),
+) -> Dict[str, Any]:
+    """Apply a workspace in an ephemeral Floci sandbox, smoke it, tear it down (F7.6).
+
+    The LAST deterministic gate and the only one that observes real behaviour:
+    every created resource is probed back into existence against the emulator
+    before the sandbox is destroyed (emptiness proved by re-probing). Requires
+    ``IACGENIE_SIM_ENABLED`` and a reachable Floci endpoint; without them the
+    gate answers an honest SKIP that names the missing provisioning.
+
+    ``proposal_id`` attaches the verdict to a remediation proposal
+    (``gate_results``); attachment problems are disclosed in ``attachment``
+    and NEVER alter the gate verdict.
+    """
+    workspace = _confine_workspace(request.workspace_path)
+    try:
+        report = await run_g4(workspace, diff=request.diff, proposal_id=request.proposal_id)
+    except GateInputError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception:  # noqa: BLE001 - never leak a traceback into the proposal flow
+        logger.exception("G4 sandbox gate failed on workspace %s", workspace)
+        raise HTTPException(status_code=500, detail="gate execution failed; see controller logs") from None
+
+    payload = serialise_reports([report])
+    payload["attachment"] = await attach_gate_report(report, proposal_id=request.proposal_id)
+    payload["requested"] = {
+        "workspace_path": str(workspace),
+        "diff_supplied": bool(request.diff and request.diff.strip()),
+        "proposal_id": (request.proposal_id or "").strip() or None,
     }
     return payload
 

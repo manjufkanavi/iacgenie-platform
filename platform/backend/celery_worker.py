@@ -1769,6 +1769,41 @@ def gate_run(
     return serialise_reports(reports)
 
 
+@celery_app.task(
+    bind=True,
+    name="celery_worker.sandbox_apply_smoke",
+    max_retries=0,
+)
+def sandbox_apply_smoke(
+    self: Any,
+    workspace_path: str,
+    diff: Optional[str] = None,
+    proposal_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Run the G4 sandbox gate over a materialised workspace (F7.6).
+
+    Applies the candidate in an ephemeral Floci sandbox (sim_profiles honesty
+    guard + sim_lifecycle verification/teardown), smoke-tests every created
+    resource with real emulator probes, destroys the sandbox automatically and
+    proves emptiness — then optionally ATTACHES the verdict to a remediation
+    proposal (``gate_results``; attachment failure is disclosed, never fatal).
+
+    Unlike :func:`gate_run` this task sets ``max_retries=0`` ON PURPOSE: an
+    apply is a MUTATING act against the emulator namespace, and blind retries
+    would multiply side effects while obscuring which run produced the verdict.
+    Every invocation gets a fresh uniquely-named sandbox, so a RE-REQUEST by
+    the caller is always safe — but the worker never re-requests on its own.
+    The async engine runs on a private event loop (``asyncio.run``); the Celery
+    prefork worker hosts no loop of its own, so this is conflict-free.
+    """
+    del self  # bound; retry policy lives in the decorator, not by hand
+    import asyncio  # lazy: only this task needs the loop wrangler
+
+    from services.gates import run_g4_with_attachment  # lazy: keeps worker imports lean
+
+    return asyncio.run(run_g4_with_attachment(workspace_path, diff=diff, proposal_id=proposal_id))
+
+
 # ══ Continuous drift detection (EVOLUTION-PLAN F2.4, Layer A) ═══════════════
 
 #: Period of the sweeping beat. Deliberately FINER than the fastest legal cadence
