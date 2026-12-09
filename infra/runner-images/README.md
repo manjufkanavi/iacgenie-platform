@@ -29,6 +29,7 @@ scripts/build-runner-images.sh ← build + --refresh-checksums + --smoke
 | `iacgenie-runner-cm-ansible` | `:1.0.0` | ansible-core + pinned galaxy collections | `role=cm-ansible` |
 | `iacgenie-runner-cm-chef` | `:1.0.0` | chef-bin (`knife`) + inspec (**BYO licence**) | `role=cm-chef` |
 | `iacgenie-runner-cm-puppet` | `:1.0.0` | bolt + puppet-agent + Puppetfile template | `role=cm-puppet` |
+| `iacgenie-runner-scan` | `:1.0.0` | discovery/import runner — vendored aws-samples/aws2tf (pinned tag, MIT) + CPython 3.12 venv (boto3/requests/tqdm pinned) + disclosing terraform→tofu shim + `iacgenie-scan` / `iacgenie-scan-converge` / `iacgenie-scan-selftest` wrappers | `role=scan` (lineage `F6.2`) |
 
 Guarantees encoded in the Dockerfiles:
 
@@ -192,3 +193,121 @@ services here; `images.compose.yml` is inert (profile-guarded) and starts nothin
 | smoke `FAIL label io.iacgenie.tool.…` | stale image from before a bump → rebuild (`--no-cache` if suspicious) |
 | `docker build` fails resolving `apt.puppet.com` | corporate proxy/offline builder — see limitations above |
 | `inspec`/`knife` missing in `cm-chef` | the gem builder stage failed; rerun with `--no-cache` and read the gem output |
+
+
+## The scan image (F6.2)
+
+`iacgenie-runner-scan` is the **brownfield discovery/import** runner of the
+lineage (`EVOLUTION-PLAN.md` §F6, step 3): it turns a live AWS account into
+reviewable Terraform/OpenTofu configuration instead of assuming greenfield.
+Like every image here it is a **dumb exec target** — `CMD ["sleep","infinity"]`,
+non-root uid 1001, writable `/workspace` — driven by `docker exec` today and by
+k8s Job command overrides tomorrow; **F6.3** wires the actual sessions,
+credentials injection and review flow. Nothing in this task talks to the
+running stack.
+
+### Why aws2tf (selection decision)
+
+* **Chosen: [`aws-samples/aws2tf`](https://github.com/aws-samples/aws2tf)** —
+  official aws-samples project, actively released, and it does the three things a
+  brownfield importer must: writes native `import` blocks alongside the
+  generated HCL, **de-references** hardcoded ids/accounts/regions, and runs its
+  own plan-convergence stages until the plan stops changing. MIT licensed.
+* **Noted for later: CloudtoRepo** — MIT, but young and effectively
+  single-maintainer. Worth revisiting if F6.3 wants its per-service
+  scaffolding/output layout.
+* **Avoided: terraformer** — unmaintained; banned outright by the plan.
+* **Avoided: Former2** — browser/desktop centric; not usable as a headless
+  runner.
+
+### Supply chain
+
+Upstream publishes **source-only** releases (no wheels/assets), so the image
+fetches the pinned tag tarball at build time and verifies it against
+`checksums.sha256` — **fail-closed**: a pin with no recorded digest aborts the
+build. Interpreter and dependencies come from the same doctrine:
+
+| Component | Pin | Notes |
+| --- | --- | --- |
+| aws2tf | `AWS2TF_VERSION` (v6.53.2) | tag tarball, SHA256-gated |
+| CPython | `PYTHON_SCAN_VERSION` 3.12.16 via python-build-standalone `20261201` | bookworm has no 3.12 and aws2tf documents 3.12+, so the documented floor is honoured without compiling anything |
+| boto3 / requests / tqdm | `1.44.21` / `2.34.2` / `4.70.1` | isolated venv at `/opt/iacgenie/scan-venv`; upstream floors (≥1.42.16 / ≥2.33.1 / ≥4.66.0) satisfied |
+
+The exact resolution is recorded in the image at
+`/opt/iacgenie/scan-pip-freeze.txt` and echoed into
+`/opt/iacgenie/build-info.txt`.
+
+### The `terraform` shim (disclosure)
+
+**Why:** aws2tf shells out to the literal binary name `terraform`
+(`shutil.which("terraform")`) and gates on `terraform version`, parsing the
+banner by splitting on `"rm v"`. This lineage runs **OpenTofu**.
+**What it does:** `/usr/local/bin/terraform` forwards *everything* untouched to
+`tofu`, and special-cases only `version` / `-version`, printing the emulated
+banner line aws2tf parses plus a truthful disclosure line naming OpenTofu as
+the backing runtime. **No HashiCorp code is distributed** with this image —
+the shim is ours, and the disclosed banner exists purely so upstream's version
+gate accepts the OpenTofu version number that *is* the engine that will run.
+
+### Usage
+
+```bash
+docker exec -e AWS_ACCESS_KEY_ID=... iacgenie-runner-scan:1.0.0 \
+  iacgenie-scan -t vpc -r eu-west-1
+# then, inside the generated workspace:
+iacgenie-scan-converge -w generated/tf-123456789012-eu-west-1 -n 5
+```
+
+Credentials and region arrive through the standard AWS mechanisms
+(`AWS_PROFILE`, keys, `AWS_REGION`/`AWS_DEFAULT_REGION`) or aws2tf flags; the
+wrappers never handle secrets themselves.
+
+**Exit-code contract** (consumed by the F6.3 backend): `0` converged (empty
+plan) · `2` residual diff after the iteration budget · `1` error.
+
+**SAFETY:** `iacgenie-scan-converge` runs `init`, `validate`, `plan` and `show`
+**only** — it never applies, imports, destroys or writes state. Mutation
+decisions belong to the platform review flow, never to the runner.
+
+### Offline self-test
+
+```bash
+docker run --rm iacgenie-runner-scan:1.0.0 iacgenie-scan-selftest
+```
+
+Proves the layer works with **no credentials and no network**: shim banner +
+parse rule, venv stdlib/deps, `iacgenie-scan -h` boot, and two converge-loop
+scenarios driven by a stubbed engine (residuals shrinking ⇒ exit 0; permanent
+residual ⇒ exit 2). It is also wired into `scripts/build-runner-images.sh
+--smoke`, so CI exercises it on every PR touching `infra/runner-images/**`.
+
+### Attribution
+
+aws2tf is MIT-licensed, © Amazon.com. Its `LICENSE` and `DISCLAIMER.md` ship
+inside the image at `/opt/iacgenie/aws2tf/` (asserted by the smoke suite), and
+the licence/upstream are recorded in the image labels
+(`io.iacgenie.tool.aws2tf.license`, `…aws2tf.upstream`).
+
+### Known limitations
+
+* Runtime provider downloads need registry access (or a provider mirror) —
+  bundling providers is F6.3 / air-gap-bundle territory, not F6.2.
+* aws2tf state handling is **local-file only**; remote state backends are out.
+* IAM is the roughest domain to reverse-engineer — upstream admits it; expect
+  review attention there.
+* First-run scans of large accounts are slow; narrow with `-t` type selectors or
+  `-f` fast mode.
+
+### Refreshing pins
+
+Unchanged from the rest of the lineage: bump the pins in
+`infra/runner-images/versions.env`, then
+
+```bash
+scripts/build-runner-images.sh --refresh-checksums   # reviews the diff
+make build-runners && make runner-smoke              # rebuild + prove
+```
+
+Commit `versions.env` and `checksums.sha256` together — CI enforces that every
+pinned artefact (including the aws2tf tarball and the CPython archive) has a
+valid SHA256 entry before it builds anything.

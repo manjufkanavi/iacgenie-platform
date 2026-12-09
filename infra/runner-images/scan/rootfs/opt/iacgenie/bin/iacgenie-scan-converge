@@ -1,0 +1,254 @@
+#!/usr/bin/env bash
+# =============================================================================
+# iacgenie-scan-converge — iteration-until-empty-plan driver (task F6.2)
+# =============================================================================
+# Operates on an aws2tf workspace (generated/tf-<acct>-<region>/) and loops:
+#   tofu validate -> tofu plan (-generate-config-out on iterations >= 2)
+#   -> tofu show -json -> count non-no-op resource changes
+# Stops when a plan reports ZERO non-no-op changes (empty plan => converged)
+# or when the iteration budget is exhausted (=> residual-diff report).
+#
+# HARD SAFETY RULE: this script runs `init`, `validate`, `plan` and `show`
+# ONLY. It NEVER runs apply/import/destroy/state-write commands. Analysis of
+# live-state-derived config is read-only by construction; mutation decisions
+# belong to the platform review flow (F6.3/F6.4), never to the runner.
+#
+# USAGE
+#   iacgenie-scan-converge [-w WORKSPACE] [-n MAX_ITERS] [-o REPORT_DIR]
+#                          [--keep-plans]
+#   -w  workspace dir (default: $PWD — typically the aws2tf generated/tf-* dir)
+#   -n  max plan iterations (default: $SCAN_MAX_ITERATIONS or 5)
+#   -o  report dir (default: <workspace>/../scan-reports, created)
+#       --keep-plans  retain the binary plan files (default: prune them;
+#                     the JSON renders are always kept)
+#   Environment:
+#       TOFU_BIN  tofu executable (default: tofu). Overridable so the offline
+#                 self-test can drive the loop with a stubbed engine.
+#
+# EXIT CODES (contract consumed by the F6.3 backend)
+#   0  CONVERGED — final plan is empty (no non-no-op resource changes)
+#   2  RESIDUAL  — iteration budget exhausted with a non-empty plan;
+#                  residuals are classified in the report
+#   1  ERROR     — bad workspace / engine failure / unreadable plan JSON
+#
+# OUTPUTS (in REPORT_DIR)
+#   plan.<i>.json      full `show -json` render of iteration i
+#   residuals.ndjson   one JSON object per non-no-op change, per iteration
+#   report.json        machine-readable summary (status, iterations_used,
+#                      per-iteration counts, residual list)
+#   report.md          human-readable summary
+# =============================================================================
+set -uo pipefail
+
+TOFU_BIN="${TOFU_BIN:-tofu}"
+MAX_ITERS="${SCAN_MAX_ITERATIONS:-5}"
+WORKSPACE="$PWD"
+REPORT_DIR=""
+KEEP_PLANS=0
+
+usage() { sed -n '2,40p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -w) WORKSPACE="${2:?-w needs a value}"; shift 2 ;;
+    -n) MAX_ITERS="${2:?-n needs a value}"; shift 2 ;;
+    -o) REPORT_DIR="${2:?-o needs a value}"; shift 2 ;;
+    --keep-plans) KEEP_PLANS=1; shift ;;
+    -h|--help) usage; exit 0 ;;
+    *) echo "ERROR: unknown argument: $1 (see --help)" >&2; exit 1 ;;
+  esac
+done
+
+case "$MAX_ITERS" in
+  ''|*[!0-9]*) echo "ERROR: MAX_ITERS must be a positive integer, got '$MAX_ITERS'" >&2; exit 1 ;;
+esac
+[ "$MAX_ITERS" -ge 1 ] || { echo "ERROR: MAX_ITERS must be >= 1" >&2; exit 1; }
+
+command -v jq >/dev/null 2>&1 || { echo "ERROR: jq is required (present in the runner base image)" >&2; exit 1; }
+[ -d "$WORKSPACE" ] || { echo "ERROR: workspace '$WORKSPACE' is not a directory" >&2; exit 1; }
+if [ -z "$REPORT_DIR" ]; then
+  REPORT_DIR="$(dirname "$WORKSPACE")/scan-reports"
+fi
+mkdir -p "$REPORT_DIR" || { echo "ERROR: cannot create report dir '$REPORT_DIR'" >&2; exit 1; }
+
+RESIDUALS_NDJSON="$REPORT_DIR/residuals.ndjson"
+: > "$RESIDUALS_NDJSON"
+PER_ITER_JSON="$REPORT_DIR/.per-iter.ndjson"
+: > "$PER_ITER_JSON"
+PLAN_BINS=()
+
+die() { echo "ERROR: $*" >&2; exit 1; }
+
+# Iterate over non-no-op resource changes of a plan JSON; appends NDJSON lines.
+collect_residuals() { # collect_residuals <iter#> <plan.json>
+  local iter="$1" pjson="$2"
+  jq -c --argjson iter "$iter" \
+    '.resource_changes[]? | select((.change.actions // []) != ["no-op"])
+     | {iteration: $iter, address, type, name, actions: .change.actions, mode: (.mode // "managed")}' \
+    "$pjson" >> "$RESIDUALS_NDJSON"
+}
+
+non_no_op_count() { # non_no_op_count <plan.json>
+  jq '[.resource_changes[]? | select((.change.actions // []) != ["no-op"])] | length' "$1"
+}
+
+STATUS="" ITER_USED=0
+
+write_report() { # write_report <status> <iterations_used>
+  local status="$1" used="$2"
+  local residual_count
+  residual_count="$(wc -l < "$RESIDUALS_NDJSON" | tr -d ' ')"
+
+  jq -n \
+    --arg status "$status" \
+    --argjson iterations_used "$used" \
+    --argjson max_iterations "$MAX_ITERS" \
+    --arg workspace "$WORKSPACE" \
+    --arg tofu_bin "$TOFU_BIN" \
+    --arg generated_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    --argjson residual_count "$residual_count" \
+    --slurpfile per_iter <(jq -cs '.' "$PER_ITER_JSON") \
+    --slurpfile residuals <(jq -cs '.' "$RESIDUALS_NDJSON") \
+    '{
+      tool: "iacgenie-scan-converge",
+      task: "F6.2",
+      status: $status,
+      generated_at: $generated_at,
+      workspace: $workspace,
+      tofu_bin: $tofu_bin,
+      max_iterations: $max_iterations,
+      iterations_used: $iterations_used,
+      residual_count: $residual_count,
+      iterations: $per_iter,
+      residuals: $residuals
+    }' > "$REPORT_DIR/report.json" || die "failed to write report.json"
+
+  {
+    echo "# iacgenie-scan-converge report"
+    echo
+    echo "- Status: **$status**"
+    echo "- Generated: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    echo "- Workspace: \`$WORKSPACE\`"
+    echo "- Engine: \`$TOFU_BIN\`"
+    echo "- Iterations used: $used / $MAX_ITERS"
+    echo "- Residual (non-no-op) changes recorded: $residual_count"
+    echo
+    echo "| Iter | Resource changes | Non-no-op |"
+    echo "|------|------------------|-----------|"
+    jq -r '"| \(.iteration) | \(.total_resource_changes) | \(.non_no_op) |"' "$PER_ITER_JSON"
+    if [ "$residual_count" -gt 0 ]; then
+      echo
+      echo "## Residual changes (latest occurrence per address)"
+      echo
+      echo "| Address | Type | Actions | Last seen (iter) |"
+      echo "|---------|------|---------|------------------|"
+      jq -sr 'group_by(.address) | map(max_by(.iteration))
+              | .[] | "| \(.address) | \(.type) | \(.actions | join(",")) | \(.iteration) |"' \
+         "$RESIDUALS_NDJSON"
+      echo
+      echo "Residuals mean the generated configuration does not yet reproduce"
+      echo "live state exactly. Review report.json / the platform DiffPanel;"
+      echo "this tool never mutates infrastructure (plan/show only)."
+    else
+      echo
+      echo "Empty plan achieved: configuration reproduces live state with no"
+      echo "adds/changes/deletes. Import blocks can be considered for removal"
+      echo "per the adoption workflow (F6.7 lint strips them post-adoption)."
+    fi
+  } > "$REPORT_DIR/report.md"
+
+  echo "==> reports: $REPORT_DIR/report.json , $REPORT_DIR/report.md"
+}
+
+cleanup_plans() {
+  if [ "$KEEP_PLANS" -eq 0 ]; then
+    local f
+    for f in "${PLAN_BINS[@]:-}"; do [ -n "$f" ] && rm -f "$f"; done
+  fi
+  rm -f "$PER_ITER_JSON"
+}
+
+# ---------------------------------------------------------------- preflight --
+command -v "$TOFU_BIN" >/dev/null 2>&1 \
+  || die "tofu engine '$TOFU_BIN' not found on PATH (set TOFU_BIN to override)"
+
+echo "==> iacgenie-scan-converge: workspace=$WORKSPACE max_iters=$MAX_ITERS engine=$TOFU_BIN"
+echo "==> SAFETY: plan/show only — this tool never applies changes"
+
+"$TOFU_BIN" -chdir="$WORKSPACE" init -backend=false -input=false -no-color >/dev/null 2>"$REPORT_DIR/.init.err" \
+  || { cat "$REPORT_DIR/.init.err" >&2; rm -f "$REPORT_DIR/.init.err"; \
+       die "tofu init failed — is this an aws2tf workspace (generated/tf-*) with state? Run iacgenie-scan first."; }
+rm -f "$REPORT_DIR/.init.err"
+
+"$TOFU_BIN" -chdir="$WORKSPACE" validate -no-color >/dev/null 2>"$REPORT_DIR/.validate.err" \
+  || { cat "$REPORT_DIR/.validate.err" >&2; rm -f "$REPORT_DIR/.validate.err"; \
+       die "tofu validate failed on the workspace — generated config is syntactically invalid"; }
+
+# ------------------------------------------------------------------- loop ----
+ITER=0
+while [ "$ITER" -lt "$MAX_ITERS" ]; do
+  ITER=$((ITER + 1))
+  PLAN_BIN_ABS="$REPORT_DIR/tfplan.${ITER}"
+  PLAN_JSON="$REPORT_DIR/plan.${ITER}.json"
+  GEN_FLAG=()
+  GEN_NAME=""
+  if [ "$ITER" -gt 1 ]; then
+    # Iterations >= 2 ask the engine to materialise config for state resources
+    # that still lack it (unique name per iteration: the engine refuses to
+    # overwrite an existing generated file).
+    GEN_NAME="generated.iter-${ITER}.tf"
+    GEN_FLAG=(-generate-config-out="$GEN_NAME")
+  fi
+
+  echo "==> iteration ${ITER}/${MAX_ITERS}: plan"
+  PLAN_ERR="$REPORT_DIR/.plan.${ITER}.err"
+  if ! "$TOFU_BIN" -chdir="$WORKSPACE" plan -input=false -lock=false -no-color \
+        -out="$PLAN_BIN_ABS" "${GEN_FLAG[@]}" >"$PLAN_ERR" 2>&1; then
+    if [ "$ITER" -gt 1 ]; then
+      # -generate-config-out can fail when there is nothing left to generate;
+      # degrade to a plain plan rather than losing the whole iteration.
+      echo "    (generate-config-out pass failed — retrying with plain plan)" >&2
+      if ! "$TOFU_BIN" -chdir="$WORKSPACE" plan -input=false -lock=false -no-color \
+            -out="$PLAN_BIN_ABS" >"$PLAN_ERR" 2>&1; then
+        cat "$PLAN_ERR" >&2; rm -f "$PLAN_ERR"
+        die "tofu plan failed at iteration ${ITER}"
+      fi
+      GEN_NAME=""
+    else
+      cat "$PLAN_ERR" >&2; rm -f "$PLAN_ERR"
+      die "tofu plan failed at iteration ${ITER}"
+    fi
+  fi
+  rm -f "$PLAN_ERR"
+  PLAN_BINS+=("$PLAN_BIN_ABS")
+
+  "$TOFU_BIN" -chdir="$WORKSPACE" show -json "$PLAN_BIN_ABS" > "$PLAN_JSON" 2>"$REPORT_DIR/.show.${ITER}.err" \
+    || { cat "$REPORT_DIR/.show.${ITER}.err" >&2; rm -f "$REPORT_DIR/.show.${ITER}.err"; \
+         die "tofu show -json failed at iteration ${ITER}"; }
+  rm -f "$REPORT_DIR/.show.${ITER}.err"
+  jq -e 'has("resource_changes")' >/dev/null 2>&1 "$PLAN_JSON" \
+    || die "plan.${ITER}.json is not a recognisable terraform/OpenTofu plan render"
+
+  TOTAL="$(jq '[.resource_changes[]?] | length' "$PLAN_JSON")"
+  NONOP="$(non_no_op_count "$PLAN_JSON")"
+  collect_residuals "$ITER" "$PLAN_JSON"
+  jq -cn --argjson i "$ITER" --argjson t "$TOTAL" --argjson n "$NONOP" \
+     --arg gen "$GEN_NAME" \
+     '{iteration: $i, total_resource_changes: $t, non_no_op: $n, generated_config: $gen}' \
+     >> "$PER_ITER_JSON"
+  echo "    iteration ${ITER}: ${TOTAL} resource change(s), ${NONOP} non-no-op"
+
+  if [ "$NONOP" -eq 0 ]; then
+    STATUS="converged"; ITER_USED="$ITER"
+    write_report "$STATUS" "$ITER_USED"
+    cleanup_plans
+    echo "==> CONVERGED: empty plan after ${ITER} iteration(s)"
+    exit 0
+  fi
+done
+
+STATUS="residual"; ITER_USED="$MAX_ITERS"
+write_report "$STATUS" "$ITER_USED"
+cleanup_plans
+echo "==> RESIDUAL DIFF: plan still non-empty after ${MAX_ITERS} iteration(s) — see report"
+exit 2

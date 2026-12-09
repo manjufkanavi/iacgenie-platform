@@ -1,0 +1,155 @@
+#!/usr/bin/env bash
+# =============================================================================
+# iacgenie-scan-selftest — OFFLINE functional self-test (task F6.2)
+# =============================================================================
+# Proves the scan layer works WITHOUT AWS credentials and WITHOUT network:
+#   1. terraform->tofu shim: banner emulation + aws2tf's exact parse rule
+#      (split on "rm v", take [0] after newline) + passthrough forwarding
+#   2. CPython 3.12 venv: ssl/sqlite3/lzma/bz2/ctypes + boto3/requests/tqdm
+#      importable, boto3 clears aws2tf's 1.42.16 floor
+#   3. vendored aws2tf boots: `iacgenie-scan -h` exits 0 from a scratch cwd
+#   4. converge loop: TWO scenarios driven by a stubbed tofu engine —
+#      A) residuals shrink to an empty plan  => exit 0, status=converged
+#      B) permanent residual, budget 2       => exit 2, status=residual
+# Exit code 0 iff every check passes. Wired into build-runner-images.sh
+# --smoke and reusable in CI.
+# =============================================================================
+set -uo pipefail
+
+PASS=*** FAIL=0
+ok()   { PASS=*** printf '  ok   %s\n' "$1"; }
+bad()  { FAIL=$((FAIL+1)); printf '  FAIL %s\n' "$1"; }
+check() { # check <desc> <cmd...>
+  local desc="$1"; shift
+  if out="$("$@" 2>&1)"; then ok "$desc"; else bad "$desc :: $(printf '%s' "$out" | tail -n1)"; fi
+}
+
+PY="${SCAN_PYTHON:-/opt/iacgenie/scan-venv/bin/python}"
+AWS2TF_HOME_V="${AWS2TF_HOME:-/opt/iacgenie/aws2tf}"
+
+echo "== 1. terraform->tofu shim =="
+VOUT="$(terraform version 2>/dev/null || true)"
+FIRST_LINE="$(printf '%s\n' "$VOUT" | head -n1)"
+SECOND_LINE="$(printf '%s\n' "$VOUT" | sed -n '2p')"
+case "$FIRST_LINE" in
+  "Terraform v"*[0-9]*) ok "banner line 1 emulates 'Terraform vX.Y.Z' ($FIRST_LINE)" ;;
+  *) bad "banner line 1 unexpected: '$FIRST_LINE'" ;;
+esac
+case "$SECOND_LINE" in
+  *"OpenTofu"*) ok "banner line 2 discloses OpenTofu backing" ;;
+  *) bad "disclosure line missing: '$SECOND_LINE'" ;;
+esac
+# Replicate aws2tf's parser EXACTLY: split on "rm v", keep [0] up to newline.
+PARSED="${VOUT#*"rm v"}"; PARSED="${PARSED%%$'\n'*}"
+REAL_TOFU_VER="$(tofu version | head -n1 | sed -nE 's/.*v([0-9][0-9.]*)[^0-9.]*$/\1/p')"
+if [ "$PARSED" = "$REAL_TOFU_VER" ]; then
+  ok "aws2tf parse-rule yields the true engine version ($PARSED)"
+else
+  bad "aws2tf parse-rule yielded '$PARSED', tofu is '$REAL_TOFU_VER'"
+fi
+check "passthrough: 'terraform fmt -help' proxies to tofu" terraform fmt -help
+check "uid is 1001 (non-root runner)" env sh -c '[ "$(id -u)" = "1001" ]'
+
+echo "== 2. CPython 3.12 venv + pinned deps =="
+check "interpreter is 3.12 with stdlib crypto/db/compression" \
+  env "$PY" -c 'import sys, ssl, hashlib, sqlite3, lzma, bz2, ctypes; assert sys.version_info[:2]==(3,12), sys.version; print(sys.version.split()[0])'
+check "boto3/requests/tqdm import; boto3 >= 1.42.16 floor" \
+  env "$PY" -c 'import boto3, requests, tqdm; v=tuple(int(x) for x in boto3.__version__.split(".")[:3]); assert v>=(1,42,16), boto3.__version__; print("boto3", boto3.__version__, "requests", requests.__version__, "tqdm", tqdm.__version__)'
+
+echo "== 3. vendored aws2tf boots (no credentials touched) =="
+SCRATCH="$(mktemp -d)"
+check "iacgenie-scan -h exits 0 from scratch cwd" \
+  env sh -c "cd '$SCRATCH' && iacgenie-scan -h >/dev/null"
+check "aws2tf LICENSE + DISCLAIMER.md shipped" \
+  env sh -c "test -s '$AWS2TF_HOME_V/LICENSE' && test -s '$AWS2TF_HOME_V/DISCLAIMER.md'"
+
+echo "== 4. converge loop (stubbed engine, offline) =="
+make_stub() { # make_stub <dir> <mode: shrinking|sticky>
+  local dir="$1" mode="$2" stub="$1/stub-tofu"
+  cat > "$stub" <<STUB
+#!/usr/bin/env bash
+# stub tofu engine: understands -chdir W init|validate|plan|show -json F
+set -uo pipefail
+sub=""
+while [ \$# -gt 0 ]; do
+  case "\$1" in
+    init|validate|plan|show) sub="\$1"; break ;;
+  esac
+  shift
+done
+cnt_file="$dir/.stub-counter"
+next_cnt() { local c=0; [ -f "\$cnt_file" ] && c="\$(cat "\$cnt_file")"; c=\$((c+1)); echo "\$c" > "\$cnt_file"; echo "\$c"; }
+case "\$sub" in
+  init|validate) exit 0 ;;
+  plan)
+    out=""
+    for a in "\$@"; do
+      case "\$a" in -out=*) out="\${a#-out=}" ;; esac
+    done
+    [ -n "\$out" ] && : > "\$out"
+    exit 0 ;;
+  show)
+    f=""
+    prev=""
+    while [ \$# -gt 0 ]; do [ "\$prev" = "-json" ] && f="\$1"; prev="\$1"; shift; done
+    [ -n "\$f" ] || exit 1
+    c="\$(next_cnt)"
+    if [ "$mode" = "shrinking" ] && [ "\$c" -ge 3 ]; then
+      cat <<'EMPTY'
+{"format_version":"1.2","terraform_version":"1.12.5","resource_changes":[],"output_changes":{}}
+EMPTY
+    elif [ "$mode" = "sticky" ]; then
+      cat <<'STICKY'
+{"format_version":"1.2","terraform_version":"1.12.5","resource_changes":[{"address":"aws_instance.web","type":"aws_instance","name":"web","change":{"actions":["update"],"before":{},"after":{},"after_unknown":{}}}],"output_changes":{}}
+STICKY
+    else
+      cat <<'RESID'
+{"format_version":"1.2","terraform_version":"1.12.5","resource_changes":[{"address":"aws_instance.web","type":"aws_instance","name":"web","change":{"actions":["update"],"before":{},"after":{},"after_unknown":{}}},{"address":"aws_s3_bucket.logs","type":"aws_s3_bucket","name":"logs","change":{"actions":["create"],"before":null,"after":{},"after_unknown":{}}}],"output_changes":{}}
+RESID
+    fi
+    exit 0 ;;
+  *) exit 0 ;;
+esac
+STUB
+  chmod +x "$stub"
+  echo "$stub"
+}
+
+# Scenario A: residuals shrink to empty => converged at iteration 3
+WA="$(mktemp -d)"; OA="$WA/out"
+printf '# synthetic workspace for selftest\n' > "$WA/main.tf"
+STUB_A="$(make_stub "$WA" shrinking)"
+rcA=0
+TOFU_BIN="$STUB_A" iacgenie-scan-converge -w "$WA" -n 5 -o "$OA" >/dev/null 2>&1 || rcA=$?
+if [ "$rcA" = "0" ] \
+   && [ "$(jq -r '.status' "$OA/report.json" 2>/dev/null)" = "converged" ] \
+   && [ "$(jq -r '.iterations_used' "$OA/report.json" 2>/dev/null)" = "3" ]; then
+  ok "scenario A: converges to empty plan (exit 0, status=converged, iterations_used=3)"
+else
+  bad "scenario A: rc=$rcA status=$(jq -r '.status' "$OA/report.json" 2>/dev/null) used=$(jq -r '.iterations_used' "$OA/report.json" 2>/dev/null)"
+fi
+
+# Scenario B: permanent residual, budget 2 => exit 2, status=residual
+WB="$(mktemp -d)"; OB="$WB/out"
+printf '# synthetic workspace for selftest\n' > "$WB/main.tf"
+STUB_B="$(make_stub "$WB" sticky)"
+rcB=0
+TOFU_BIN="$STUB_B" iacgenie-scan-converge -w "$WB" -n 2 -o "$OB" >/dev/null 2>&1 || rcB=$?
+if [ "$rcB" = "2" ] \
+   && [ "$(jq -r '.status' "$OB/report.json" 2>/dev/null)" = "residual" ] \
+   && [ "$(jq -r '.iterations_used' "$OB/report.json" 2>/dev/null)" = "2" ] \
+   && [ "$(jq -r '.residual_count' "$OB/report.json" 2>/dev/null)" = "2" ]; then
+  ok "scenario B: residual after budget (exit 2, status=residual, residual_count=2)"
+else
+  bad "scenario B: rc=$rcB status=$(jq -r '.status' "$OB/report.json" 2>/dev/null) count=$(jq -r '.residual_count' "$OB/report.json" 2>/dev/null)"
+fi
+
+rm -rf "$SCRATCH" "$WA" "$WB"
+
+echo
+if [ "$FAIL" -gt 0 ]; then
+  echo "SELFTEST FAIL: $FAIL of $((PASS+$FAIL)) checks failed"
+  exit 1
+fi
+echo "SELFTEST PASS ($PASS/$PASS checks green)"
+exit 0

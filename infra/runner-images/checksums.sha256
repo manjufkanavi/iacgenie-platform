@@ -9,10 +9,13 @@
 # Regenerate after touching infra/runner-images/versions.env:
 #   scripts/build-runner-images.sh --refresh-checksums
 # Review the diff, commit the file, then re-run --smoke.
+b55694a3baa60bb071f2840123b47ef8409fc13880db6fc1467766d37490b48c  aws2tf-6.53.2.tar.gz
 2e962fb09daa93fc89497c5bced4aa8259b007720390335c4583ebc13458ac55  awscli-exe-linux-aarch64-2.43.5.zip
 79708dd15abac523dbc878ee4354169651b35c3b7590794402ce9bfe01117606  awscli-exe-linux-x86_64-2.43.5.zip
 218c682e110ae7e826dc14a746a6f9b43eb782643dbe730b771fd305634e3f47  conftest_0.71.1_Linux_arm64.tar.gz
 c3f6b2a753bd56e377a1e51a95ae3e057f926f2e9139f7d5b5dfbbaf810f7985  conftest_0.71.1_Linux_x86_64.tar.gz
+e1ce94941e27f99e4cdbabdfe5e82d05a35b76afbae977b8531d4afcd35b2566  cpython-3.12.16+20261201-aarch64-unknown-linux-gnu-install_only.tar.gz
+ed82eead6b80ced86c75b6c7ecaa204e2dc4cb5b780eea0475f68414595afe55  cpython-3.12.16+20261201-x86_64-unknown-linux-gnu-install_only.tar.gz
 42d83073f2d7a28ed408840138b0312111a8d4b2f5617086f009150336dad6d4  openbao_2.6.0_linux_amd64.tar.gz
 8c3400b4c12991fbd8819bb50b06dddfcf56bc3b10d069d9e3c549276cabeab5  openbao_2.6.0_linux_arm64.tar.gz
 dade9650e6b74fc7a8b986bd8717497d32f9e09cf82e479afef4977fa3085536  tofu_1.12.5_linux_amd64.zip

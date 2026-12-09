@@ -2,7 +2,7 @@
 # =============================================================================
 # IaCGenie runner image builder — task F1.1
 # =============================================================================
-# Builds the four-image runner lineage described in infra/runner-images/:
+# Builds the five-image runner lineage described in infra/runner-images/:
 #
 #   iacgenie-runner-base:<RUNNER_VERSION>        tofu/git/ssh/awscli/openbao/
 #                                                conftest/trivy (common base)
@@ -10,6 +10,9 @@
 #   iacgenie-runner-cm-chef:<RUNNER_VERSION>     chef-bin(knife) + inspec
 #                                                (BYO licence — nothing baked in)
 #   iacgenie-runner-cm-puppet:<RUNNER_VERSION>   bolt + puppet-agent
+#   iacgenie-runner-scan:<RUNNER_VERSION>        vendored aws2tf generator
+#                                                + python3.12 venv + tofu shim
+#                                                (iteration-until-empty-plan)
 #
 # Every pin lives in infra/runner-images/versions.env (single source of truth);
 # every downloaded archive is SHA256-checked against
@@ -29,7 +32,7 @@
 #                        (default: the docker daemon's native platform).
 #   --no-cache           Build with --no-cache.
 #   --only IMAGE         Build a subset (repeatable). Names: base, cm-ansible,
-#                        cm-chef, cm-puppet. Default: all four.
+#                        cm-chef, cm-puppet, scan. Default: all five.
 #   --skip-builds        Only run --smoke against images that already exist.
 #   -h, --help           Show this help.
 #
@@ -97,6 +100,8 @@ REQUIRED_VARS=(
   COMMUNITY_GENERAL_COLLECTION_VERSION ANSIBLE_POSIX_COLLECTION_VERSION
   CHEF_BIN_VERSION INSPEC_VERSION
   BOLT_VERSION PUPPET_AGENT_MAJOR PUPPET_AGENT_VERSION
+  AWS2TF_VERSION PYTHON_BUILD_STANDALONE_RELEASE PYTHON_SCAN_VERSION
+  BOTO3_VERSION REQUESTS_VERSION TQDM_VERSION SCAN_MAX_ITERATIONS
 )
 for v in "${REQUIRED_VARS[@]}"; do
   [[ -n "${!v:-}" ]] || err "$v is not set — $VERSIONS_FILE is the single source of truth"
@@ -136,14 +141,14 @@ check_requirements_pins() {
 
 # ------------------------------------------------------- checksum refreshing --
 # Artefact matrix: <tool> -> per-arch download URL + on-disk artefact name.
-artifact_urls() { # artifact_urls <arch>  -> lines "<filename>\t<url>"
-  local arch="$1" goarch cpu conf_arch trivy_os
+artifact_urls() { # artifact_urls <arch> <emit_universal:0|1>
+  local arch="$1" emit_universal="${2:-0}" goarch cpu conf_arch trivy_os pbs_arch
   # Vendor-specific arch spellings (must mirror base/Dockerfile exactly):
   #   opentofu/openbao -> amd64|arm64, awscli -> x86_64|aarch64,
   #   conftest -> x86_64|arm64, trivy -> 64bit|ARM64
   case "$arch" in
-    amd64) goarch="amd64"; cpu="x86_64";  conf_arch="x86_64"; trivy_os="64bit" ;;
-    arm64) goarch="arm64"; cpu="aarch64"; conf_arch="arm64";  trivy_os="ARM64" ;;
+    amd64) goarch="amd64"; cpu="x86_64";  conf_arch="x86_64"; trivy_os="64bit"; pbs_arch="x86_64" ;;
+    arm64) goarch="arm64"; cpu="aarch64"; conf_arch="arm64";  trivy_os="ARM64"; pbs_arch="aarch64" ;;
     *)     err "unsupported arch for --refresh-checksums: $arch (want amd64|arm64)" ;;
   esac
   printf '%s\thttps://github.com/opentofu/opentofu/releases/download/v%s/tofu_%s_linux_%s.zip\n' \
@@ -156,6 +161,17 @@ artifact_urls() { # artifact_urls <arch>  -> lines "<filename>\t<url>"
     "conftest_${CONFTEST_VERSION}_Linux_${conf_arch}.tar.gz" "$CONFTEST_VERSION" "$CONFTEST_VERSION" "$conf_arch"
   printf '%s\thttps://github.com/aquasecurity/trivy/releases/download/v%s/trivy_%s_Linux-%s.tar.gz\n' \
     "trivy_${TRIVY_VERSION}_Linux-${trivy_os}.tar.gz" "$TRIVY_VERSION" "$TRIVY_VERSION" "$trivy_os"
+  # Universal (arch-independent) artefacts — emitted ONCE per refresh run
+  # (the duplicate-detector in refresh_checksums would otherwise reject the
+  # second copy). Source tarball of the pinned aws2tf tag.
+  if [ "$emit_universal" = "1" ]; then
+    printf '%s\thttps://github.com/aws-samples/aws2tf/archive/refs/tags/v%s.tar.gz\n' \
+      "aws2tf-${AWS2TF_VERSION}.tar.gz" "$AWS2TF_VERSION"
+  fi
+  # CPython via python-build-standalone (scan image venv interpreter).
+  printf '%s\thttps://github.com/astral-sh/python-build-standalone/releases/download/%s/cpython-%s+%s-%s-unknown-linux-gnu-install_only.tar.gz\n' \
+    "cpython-${PYTHON_SCAN_VERSION}+${PYTHON_BUILD_STANDALONE_RELEASE}-${pbs_arch}-unknown-linux-gnu-install_only.tar.gz" \
+    "$PYTHON_BUILD_STANDALONE_RELEASE" "$PYTHON_SCAN_VERSION" "$PYTHON_BUILD_STANDALONE_RELEASE" "$pbs_arch"
 }
 
 refresh_checksums() {
@@ -164,6 +180,7 @@ refresh_checksums() {
   tmpdir="$(mktemp -d "${TMPDIR:-/tmp}/iacgenie-sums.XXXXXX")"
   SUMS_TMPDIR="$tmpdir"          # removed by the EXIT trap (also on failure)
   pairs="$tmpdir/pairs.txt"; : > "$pairs"
+  local first=1
   for arch in "${arches[@]}"; do
     while IFS=$'\t' read -r fname url; do
       [[ -z "$fname" ]] && continue
@@ -171,7 +188,8 @@ refresh_checksums() {
       curl --proto '=https' --tlsv1.2 -fsSL --retry 3 --retry-delay 2 -o "$tmpdir/$fname" "$url" \
         || err "download failed: $url"
       printf '%s  %s\n' "$(sha256_of "$tmpdir/$fname")" "$fname" >> "$pairs"
-    done < <(artifact_urls "$arch")
+    done < <(artifact_urls "$arch" "$first")
+      first=0
   done
   # one digest per artefact name — a duplicated name means the URL matrix and
   # the checksum file disagreed, which must never slip through silently
@@ -215,11 +233,20 @@ docker_build() { # docker_build <tag-suffix> <dockerfile-rel-path> [extra args..
 }
 
 host_targetarch() { # best-effort TARGETARCH for the chosen platform
-  local p="${PLATFORM:-}"
+  # The Dockerfiles' arch case statements accept ONLY the canonical Go names
+  # (amd64|arm64). `docker info --format {{.Architecture}}` reports raw kernel
+  # names (x86_64 / aarch64) and `uname -m` likewise — normalise here so the
+  # build-arg is always canonical (observed live on Docker Desktop aarch64).
+  local p="${PLATFORM:-}" a
   case "$p" in
-    *amd64|x86_64*) echo "amd64" ;;
-    *arm64|aarch64*) echo "arm64" ;;
-    *) docker info --format '{{.Architecture}}' 2>/dev/null || uname -m ;;
+    *amd64|x86_64*)  echo "amd64"; return ;;
+    *arm64|aarch64*) echo "arm64"; return ;;
+  esac
+  a="$(docker info --format '{{.Architecture}}' 2>/dev/null || uname -m)"
+  case "$a" in
+    amd64|x86_64)   echo "amd64" ;;
+    arm64|aarch64)  echo "arm64" ;;
+    *)              echo "$a" ;;   # loud failure downstream beats silent guesses
   esac
 }
 
@@ -237,10 +264,13 @@ build_all() {
       --build-arg "TRIVY_VERSION=${TRIVY_VERSION}"
   fi
 
-  local base_arg="--build-arg BASE_IMAGE=${IMAGE_PREFIX}base:${RUNNER_VERSION}"
+  # ARRAY (not scalar): docker_build appends its extra args as individual argv
+  # elements; a single "--build-arg KEY=VAL" STRING would reach docker as one
+  # word and buildx's parser rejects it ("unknown flag: --build-arg BASE_IMAGE").
+  local -a base_arg=(--build-arg "BASE_IMAGE=${IMAGE_PREFIX}base:${RUNNER_VERSION}")
 
   if wanted cm-ansible; then
-    docker_build cm-ansible cm-ansible/Dockerfile "$base_arg" \
+    docker_build cm-ansible cm-ansible/Dockerfile "${base_arg[@]}" \
       --build-arg "ANSIBLE_CORE_VERSION=${ANSIBLE_CORE_VERSION}" \
       --build-arg "AMAZON_AWS_COLLECTION_VERSION=${AMAZON_AWS_COLLECTION_VERSION}" \
       --build-arg "COMMUNITY_GENERAL_COLLECTION_VERSION=${COMMUNITY_GENERAL_COLLECTION_VERSION}" \
@@ -248,21 +278,42 @@ build_all() {
   fi
 
   if wanted cm-chef; then
-    docker_build cm-chef cm-chef/Dockerfile "$base_arg" \
+    docker_build cm-chef cm-chef/Dockerfile "${base_arg[@]}" \
       --build-arg "CHEF_BIN_VERSION=${CHEF_BIN_VERSION}" \
       --build-arg "INSPEC_VERSION=${INSPEC_VERSION}"
   fi
 
   if wanted cm-puppet; then
-    docker_build cm-puppet cm-puppet/Dockerfile "$base_arg" \
+    docker_build cm-puppet cm-puppet/Dockerfile "${base_arg[@]}" \
       --build-arg "BOLT_VERSION=${BOLT_VERSION}" \
       --build-arg "PUPPET_AGENT_MAJOR=${PUPPET_AGENT_MAJOR}" \
       --build-arg "PUPPET_AGENT_VERSION=${PUPPET_AGENT_VERSION}"
+  fi
+
+  if wanted scan; then
+    docker_build scan scan/Dockerfile "${base_arg[@]}" \
+      --build-arg "TARGETARCH=${targarch}" \
+      --build-arg "AWS2TF_VERSION=${AWS2TF_VERSION}" \
+      --build-arg "PYTHON_BUILD_STANDALONE_RELEASE=${PYTHON_BUILD_STANDALONE_RELEASE}" \
+      --build-arg "PYTHON_SCAN_VERSION=${PYTHON_SCAN_VERSION}" \
+      --build-arg "BOTO3_VERSION=${BOTO3_VERSION}" \
+      --build-arg "REQUESTS_VERSION=${REQUESTS_VERSION}" \
+      --build-arg "TQDM_VERSION=${TQDM_VERSION}" \
+      --build-arg "SCAN_MAX_ITERATIONS=${SCAN_MAX_ITERATIONS}"
   fi
 }
 
 # --------------------------------------------------------------------- smoke --
 SMOKE_FAILURES=0 SMOKE_CHECKS=0
+
+img_present() { docker image inspect "$1" >/dev/null 2>&1; }
+skip_section() { # skip_section <image> <name> — honour --only subsets
+  if [[ ${#ONLY[@]} -gt 0 ]] && ! img_present "$1"; then
+    warn "--only subset: image $1 not present locally — skipping $2 smoke section"
+    return 0
+  fi
+  return 1
+}
 
 smoke_run() { # smoke_run <image> <description> <command...>
   local img="$1" desc="$2"; shift 2
@@ -303,61 +354,108 @@ run_smoke() {
   local ans="${IMAGE_PREFIX}cm-ansible:${RUNNER_VERSION}"
   local chef="${IMAGE_PREFIX}cm-chef:${RUNNER_VERSION}"
   local pup="${IMAGE_PREFIX}cm-puppet:${RUNNER_VERSION}"
+  local scan="${IMAGE_PREFIX}scan:${RUNNER_VERSION}"
 
-  info "SMOKE — base image ($base)"
-  smoke_grep "$base" "tofu version == $TOFU_VERSION"        "$TOFU_VERSION" tofu version
-  smoke_run    "$base" "git present"                          git --version
-  smoke_run    "$base" "openssh client present"               ssh -V
-  smoke_grep "$base" "awscli version == $AWSCLI_VERSION"     "$AWSCLI_VERSION" aws --version
-  smoke_grep "$base" "openbao cli version == $OPENBAO_VERSION" "$OPENBAO_VERSION" bao version
-  smoke_grep "$base" "conftest version == $CONFTEST_VERSION" "$CONFTEST_VERSION" conftest --version
-  smoke_grep "$base" "trivy version == $TRIVY_VERSION"       "$TRIVY_VERSION" trivy --version
-  smoke_grep "$base" "runs as uid 1001"                       "^1001$" id -u
-  smoke_run    "$base" "build provenance file present"       cat /opt/iacgenie/build-info.txt
+  if ! skip_section "$base" "base"; then
+    info "SMOKE — base image ($base)"
+    smoke_grep "$base" "tofu version == $TOFU_VERSION"        "$TOFU_VERSION" tofu version
+    smoke_run    "$base" "git present"                          git --version
+    smoke_run    "$base" "openssh client present"               ssh -V
+    smoke_grep "$base" "awscli version == $AWSCLI_VERSION"     "$AWSCLI_VERSION" aws --version
+    smoke_grep "$base" "openbao cli version == $OPENBAO_VERSION" "$OPENBAO_VERSION" bao version
+    smoke_grep "$base" "conftest version == $CONFTEST_VERSION" "$CONFTEST_VERSION" conftest --version
+    smoke_grep "$base" "trivy version == $TRIVY_VERSION"       "$TRIVY_VERSION" trivy --version
+    smoke_grep "$base" "runs as uid 1001"                       "^1001$" id -u
+    smoke_run    "$base" "build provenance file present"       cat /opt/iacgenie/build-info.txt
+  fi
 
-  info "SMOKE — cm-ansible ($ans)"
-  smoke_grep "$ans" "ansible-core == $ANSIBLE_CORE_VERSION" "core $ANSIBLE_CORE_VERSION" ansible --version
-  smoke_grep "$ans" "collection amazon.aws installed"       "amazon\.aws" ansible-galaxy collection list
-  smoke_grep "$ans" "collection community.general installed" "community\.general" ansible-galaxy collection list
-  smoke_grep "$ans" "collection ansible.posix installed"     "ansible\.posix" ansible-galaxy collection list
-  smoke_grep "$ans" "inherits base tofu"                    "$TOFU_VERSION" tofu version
+  if ! skip_section "$ans" "cm-ansible"; then
+    info "SMOKE — cm-ansible ($ans)"
+    smoke_grep "$ans" "ansible-core == $ANSIBLE_CORE_VERSION" "core $ANSIBLE_CORE_VERSION" ansible --version
+    smoke_grep "$ans" "collection amazon.aws installed"       "amazon\.aws" ansible-galaxy collection list
+    smoke_grep "$ans" "collection community.general installed" "community\.general" ansible-galaxy collection list
+    smoke_grep "$ans" "collection ansible.posix installed"     "ansible\.posix" ansible-galaxy collection list
+    smoke_grep "$ans" "inherits base tofu"                    "$TOFU_VERSION" tofu version
+  fi
 
-  info "SMOKE — cm-chef ($chef)"
-  smoke_run    "$chef" "knife present"                       knife --version
-  smoke_grep "$chef" "inspec == $INSPEC_VERSION"             "$INSPEC_VERSION" inspec --version
-  smoke_grep "$chef" "licence dir exists and is EMPTY (BYO)" "^0$" sh -c 'ls -A /etc/chef | wc -l'
-  smoke_grep "$chef" "CHEF_LICENSE_PATH advertised"         "^/etc/chef/license\.json$" sh -c 'echo "$CHEF_LICENSE_PATH"'
-  smoke_grep "$chef" "inherits base tofu"                   "$TOFU_VERSION" tofu version
+  if ! skip_section "$chef" "cm-chef"; then
+    info "SMOKE — cm-chef ($chef)"
+    smoke_run    "$chef" "knife present"                       knife --version
+    smoke_grep "$chef" "inspec == $INSPEC_VERSION"             "$INSPEC_VERSION" inspec --version
+    smoke_grep "$chef" "licence dir exists and is EMPTY (BYO)" "^0$" sh -c 'ls -A /etc/chef | wc -l'
+    smoke_grep "$chef" "CHEF_LICENSE_PATH advertised"         "^/etc/chef/license\.json$" sh -c 'echo "$CHEF_LICENSE_PATH"'
+    smoke_grep "$chef" "inherits base tofu"                   "$TOFU_VERSION" tofu version
+  fi
 
-  info "SMOKE — cm-puppet ($pup)"
-  smoke_grep "$pup" "bolt == $BOLT_VERSION"                  "$BOLT_VERSION" bolt --version
-  smoke_grep "$pup" "puppet-agent == $PUPPET_AGENT_VERSION"  "${PUPPET_AGENT_VERSION%%-*}" /opt/puppetlabs/bin/puppet --version
-  smoke_grep "$pup" "runs as uid 1001"                       "^1001$" id -u
-  smoke_run    "$pup" "Puppetfile template shipped"          cat /opt/puppet/Puppetfile.template
-  smoke_grep "$pup" "inherits base tofu"                    "$TOFU_VERSION" tofu version
+  if ! skip_section "$pup" "cm-puppet"; then
+    info "SMOKE — cm-puppet ($pup)"
+    smoke_grep "$pup" "bolt == $BOLT_VERSION"                  "$BOLT_VERSION" bolt --version
+    smoke_grep "$pup" "puppet-agent == $PUPPET_AGENT_VERSION"  "${PUPPET_AGENT_VERSION%%-*}" /opt/puppetlabs/bin/puppet --version
+    smoke_grep "$pup" "runs as uid 1001"                       "^1001$" id -u
+    smoke_run    "$pup" "Puppetfile template shipped"          cat /opt/puppet/Puppetfile.template
+    smoke_grep "$pup" "inherits base tofu"                    "$TOFU_VERSION" tofu version
+  fi
+
+  if ! skip_section "$scan" "scan"; then
+    info "SMOKE — scan ($scan)"
+    smoke_grep "$scan" "scan venv python == $PYTHON_SCAN_VERSION" \
+      "Python $PYTHON_SCAN_VERSION" sh -c '"$SCAN_PYTHON" -VV'
+    smoke_run    "$scan" "boto3/requests/tqdm importable (floor 1.42.16)" \
+      sh -c '"$SCAN_PYTHON" -c "import boto3,requests,tqdm; assert tuple(map(int,boto3.__version__.split(\".\")[:3]))>=(1,42,16)"'
+    smoke_run    "$scan" "vendored aws2tf -h exits 0" \
+      sh -c 'cd /workspace && iacgenie-scan -h >/dev/null'
+    smoke_run    "$scan" "aws2tf LICENSE + DISCLAIMER shipped" \
+      sh -c 'test -s /opt/iacgenie/aws2tf/LICENSE && test -s /opt/iacgenie/aws2tf/DISCLAIMER.md'
+    smoke_grep "$scan" "terraform shim discloses OpenTofu" "OpenTofu" terraform version
+    smoke_grep "$scan" "shim banner parses as Terraform vX.Y.Z" "^Terraform v[0-9]" sh -c 'terraform version | head -n1'
+    smoke_run    "$scan" "converge offline self-test (stubbed engine)" \
+      iacgenie-scan-selftest
+    smoke_grep "$scan" "inherits base tofu" "$TOFU_VERSION" tofu version
+    smoke_grep "$scan" "runs as uid 1001" "^1001$" id -u
+  fi
 
   info "SMOKE — labels"
-  smoke_label "$base" "org.opencontainers.image.version"    "$RUNNER_VERSION"
-  smoke_label "$base" "io.iacgenie.runner.role"             "common-base"
-  smoke_label "$base" "io.iacgenie.tool.opentofu.version"   "$TOFU_VERSION"
-  smoke_label "$base" "io.iacgenie.tool.awscli.version"     "$AWSCLI_VERSION"
-  smoke_label "$base" "io.iacgenie.tool.openbao.version"    "$OPENBAO_VERSION"
-  smoke_label "$base" "io.iacgenie.tool.conftest.version"   "$CONFTEST_VERSION"
-  smoke_label "$base" "io.iacgenie.tool.trivy.version"      "$TRIVY_VERSION"
-  smoke_label "$base" "io.iacgenie.runner.lineage"           "F1.1"
-  smoke_label "$ans"  "io.iacgenie.runner.role"             "cm-ansible"
-  smoke_label "$ans"  "io.iacgenie.tool.ansible-core.version" "$ANSIBLE_CORE_VERSION"
-  smoke_label "$ans"  "io.iacgenie.collection.amazon.aws.version"        "$AMAZON_AWS_COLLECTION_VERSION"
-  smoke_label "$ans"  "io.iacgenie.collection.community.general.version" "$COMMUNITY_GENERAL_COLLECTION_VERSION"
-  smoke_label "$ans"  "io.iacgenie.collection.ansible.posix.version"     "$ANSIBLE_POSIX_COLLECTION_VERSION"
-  smoke_label "$chef" "io.iacgenie.runner.role"             "cm-chef"
-  smoke_label "$chef" "io.iacgenie.tool.chef-bin.version"   "$CHEF_BIN_VERSION"
-  smoke_label "$chef" "io.iacgenie.tool.inspec.version"     "$INSPEC_VERSION"
-  smoke_label "$chef" "io.iacgenie.license.mount-point"     "/etc/chef/license.json"
-  smoke_label "$pup"  "io.iacgenie.runner.role"             "cm-puppet"
-  smoke_label "$pup"  "io.iacgenie.tool.bolt.version"       "$BOLT_VERSION"
-  smoke_label "$pup"  "io.iacgenie.tool.puppet-agent.version" "$PUPPET_AGENT_VERSION"
-  smoke_label "$pup"  "io.iacgenie.tool.puppet-collection.major" "$PUPPET_AGENT_MAJOR"
+  if ! skip_section "$base" "labels"; then
+    smoke_label "$base" "org.opencontainers.image.version"    "$RUNNER_VERSION"
+    smoke_label "$base" "io.iacgenie.runner.role"             "common-base"
+    smoke_label "$base" "io.iacgenie.tool.opentofu.version"   "$TOFU_VERSION"
+    smoke_label "$base" "io.iacgenie.tool.awscli.version"     "$AWSCLI_VERSION"
+    smoke_label "$base" "io.iacgenie.tool.openbao.version"    "$OPENBAO_VERSION"
+    smoke_label "$base" "io.iacgenie.tool.conftest.version"   "$CONFTEST_VERSION"
+    smoke_label "$base" "io.iacgenie.tool.trivy.version"      "$TRIVY_VERSION"
+    smoke_label "$base" "io.iacgenie.runner.lineage"           "F1.1"
+  fi
+
+  if ! skip_section "$ans" "labels"; then
+    smoke_label "$ans"  "io.iacgenie.runner.role"             "cm-ansible"
+    smoke_label "$ans"  "io.iacgenie.tool.ansible-core.version" "$ANSIBLE_CORE_VERSION"
+    smoke_label "$ans"  "io.iacgenie.collection.amazon.aws.version"        "$AMAZON_AWS_COLLECTION_VERSION"
+    smoke_label "$ans"  "io.iacgenie.collection.community.general.version" "$COMMUNITY_GENERAL_COLLECTION_VERSION"
+    smoke_label "$ans"  "io.iacgenie.collection.ansible.posix.version"     "$ANSIBLE_POSIX_COLLECTION_VERSION"
+  fi
+
+  if ! skip_section "$chef" "labels"; then
+    smoke_label "$chef" "io.iacgenie.runner.role"             "cm-chef"
+    smoke_label "$chef" "io.iacgenie.tool.chef-bin.version"   "$CHEF_BIN_VERSION"
+    smoke_label "$chef" "io.iacgenie.tool.inspec.version"     "$INSPEC_VERSION"
+    smoke_label "$chef" "io.iacgenie.license.mount-point"     "/etc/chef/license.json"
+  fi
+
+  if ! skip_section "$pup" "labels"; then
+    smoke_label "$pup"  "io.iacgenie.runner.role"             "cm-puppet"
+    smoke_label "$pup"  "io.iacgenie.tool.bolt.version"       "$BOLT_VERSION"
+    smoke_label "$pup"  "io.iacgenie.tool.puppet-agent.version" "$PUPPET_AGENT_VERSION"
+    smoke_label "$pup"  "io.iacgenie.tool.puppet-collection.major" "$PUPPET_AGENT_MAJOR"
+  fi
+
+  if ! skip_section "$scan" "labels"; then
+    smoke_label "$scan" "io.iacgenie.runner.role"               "scan"
+    smoke_label "$scan" "io.iacgenie.runner.lineage"            "F6.2"
+    smoke_label "$scan" "io.iacgenie.tool.aws2tf.version"       "$AWS2TF_VERSION"
+    smoke_label "$scan" "io.iacgenie.tool.python.version"       "$PYTHON_SCAN_VERSION"
+    smoke_label "$scan" "io.iacgenie.tool.boto3.version"        "$BOTO3_VERSION"
+    smoke_label "$scan" "io.iacgenie.generator.iteration-support" "until-empty-plan"
+  fi
 
   printf '\n'
   if [[ $SMOKE_FAILURES -gt 0 ]]; then

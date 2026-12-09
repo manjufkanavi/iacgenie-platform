@@ -44,3 +44,9 @@ services:
     profiles: ["runner-images-not-a-service"]
     command: ["sleep", "infinity"]
     restart: "no"
+
+  iacgenie-runner-scan:
+    image: iacgenie-runner-scan:${IACGENIE_RUNNER_VERSION:-1.0.0}
+    profiles: ["runner-images-not-a-service"]
+    command: ["sleep", "infinity"]
+    restart: "no"

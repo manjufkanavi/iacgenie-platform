@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# =============================================================================
+# iacgenie-scan — run the vendored aws2tf generator (task F6.2)
+# =============================================================================
+# Contract:
+#   * Every aws2tf CLI flag passes through verbatim, e.g.:
+#       iacgenie-scan -t vpc -r eu-west-1
+#       iacgenie-scan -t aws_s3_bucket -i my-bucket -m -s
+#       iacgenie-scan --resume
+#   * The CWD at invocation is the scan workspace root; aws2tf creates
+#     generated/tf-<prefix><account>-<region>/ underneath it and works there.
+#   * Credentials/region arrive via the STANDARD AWS mechanisms (AWS_PROFILE,
+#     AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY, AWS_REGION/AWS_DEFAULT_REGION)
+#     or aws2tf flags. The platform injects them per-session (F6.3); this
+#     wrapper never handles credentials itself.
+#
+# WHY PYTHONPATH IS EXPORTED HERE (verified against v6.53.2 source):
+#   aws2tf.py begins with sys.path.insert(0, './code') — RELATIVE to the
+#   caller's cwd — and lazily imports code/ modules (e.g. timed_interrupt)
+#   even AFTER os.chdir()-ing into its generated workspace. An absolute
+#   PYTHONPATH entry keeps every code/ import resolvable regardless of cwd,
+#   so the workspace can live in /workspace instead of inside the tool home.
+# =============================================================================
+set -euo pipefail
+
+AWS2TF_HOME="${AWS2TF_HOME:-/opt/iacgenie/aws2tf}"
+SCAN_PYTHON="${SCAN_PYTHON:-/opt/iacgenie/scan-venv/bin/python}"
+
+if [ ! -x "$SCAN_PYTHON" ]; then
+  echo "ERROR: scan venv python not found/executable at '$SCAN_PYTHON'" >&2
+  exit 1
+fi
+if [ ! -f "$AWS2TF_HOME/aws2tf.py" ]; then
+  echo "ERROR: vendored aws2tf not found at '$AWS2TF_HOME/aws2tf.py'" >&2
+  exit 1
+fi
+
+export PYTHONUNBUFFERED=1
+export PYTHONPATH="${AWS2TF_HOME}/code${PYTHONPATH:+:${PYTHONPATH}}"
+
+exec "$SCAN_PYTHON" "$AWS2TF_HOME/aws2tf.py" "$@"

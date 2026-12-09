@@ -30,7 +30,7 @@ concurrency:
 jobs:
   build-and-smoke:
     runs-on: ubuntu-latest
-    timeout-minutes: 40 # 4 images; chef/inspec gem compiles dominate the budget
+    timeout-minutes: 50 # 5 images; chef/inspec gems + PBS python dominate the budget
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -41,8 +41,8 @@ jobs:
           docker compose -f infra/runner-images/images.compose.yml config -q
           refs=$(sed -nE 's/^[[:space:]]*image:[[:space:]]*(.*)$/\1/p' \
                    infra/runner-images/images.compose.yml | wc -l | tr -d ' ')
-          if [ "$refs" -ne 4 ]; then
-            echo "::error::expected 4 image refs in images.compose.yml, found $refs"
+          if [ "$refs" -ne 5 ]; then
+            echo "::error::expected 5 image refs in images.compose.yml, found $refs"
             exit 1
           fi
           echo "image manifest OK ($refs refs)"
@@ -57,16 +57,19 @@ jobs:
             "awscli-exe-linux-x86_64-${AWSCLI_VERSION}.zip" \
             "openbao_${OPENBAO_VERSION}_linux_amd64.tar.gz" \
             "conftest_${CONFTEST_VERSION}_Linux_x86_64.tar.gz" \
-            "trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
+            "trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz" \
+            "aws2tf-${AWS2TF_VERSION}.tar.gz" \
+            "cpython-${PYTHON_SCAN_VERSION}+${PYTHON_BUILD_STANDALONE_RELEASE}-x86_64-unknown-linux-gnu-install_only.tar.gz"
           do
-            if ! grep -Eq "^[0-9a-f]{64}  ${artefact}$" infra/runner-images/checksums.sha256; then
-              echo "::error::checksums.sha256 has no entry for $artefact"
+            if ! awk -v f="$artefact" '$2 == f && $1 ~ /^[0-9a-f][0-9a-f]*$/ { found=1 } END { exit found ? 0 : 1 }' \
+                 infra/runner-images/checksums.sha256; then
+              echo "::error::checksums.sha256 has no valid SHA256 entry for $artefact"
               missing=1
             fi
           done
           exit "$missing"
 
-      - name: Build all four runner images
+      - name: Build all five runner images
         run: bash scripts/build-runner-images.sh
 
       - name: Smoke-test images (versions, labels, non-root, inheritance)

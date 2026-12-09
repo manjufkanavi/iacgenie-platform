@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# =============================================================================
+# DISCLOSING COMPATIBILITY SHIM — `terraform` CLI -> OpenTofu (task F6.2)
+# =============================================================================
+# WHY THIS EXISTS
+#   The vendored generator (aws-samples/aws2tf v6.53.2) invokes the literal
+#   binary name `terraform` (shutil.which("terraform")) and gates on
+#   `terraform version`, parsing the banner by splitting on "rm v" — i.e. it
+#   expects the string "Terraform vX.Y.Z". The IaCGenie runner lineage runs
+#   OPENTOFU (tofu), a flag-compatible fork. This shim:
+#     * forwards EVERY invocation untouched to `tofu`;
+#     * special-cases ONLY `version` / `-version`, printing the emulated
+#       Terraform banner line (what aws2tf parses) PLUS a truthful disclosure
+#       line naming OpenTofu as the backing runtime.
+#   No Terraform-proprietary code is distributed with this image; the emulated
+#   banner exists solely so upstream's version gate accepts the OpenTofu
+#   version number, which IS the engine that will run.
+# WHERE IT'S RECORDED
+#   image label io.iacgenie.tool.aws2tf.*, /opt/iacgenie/build-info.txt,
+#   infra/runner-images/README.md ("The scan image" section).
+# =============================================================================
+set -euo pipefail
+
+case "${1:-}" in
+  version|-version)
+    real="$(tofu version 2>/dev/null | head -n1 || true)"
+    ver="$(printf '%s' "$real" | sed -nE 's/.*v([0-9][0-9.]*)[^0-9.]*$/\1/p')"
+    if [ -z "$ver" ]; then
+      echo "terraform shim: cannot parse version from 'tofu version' output: '${real}'" >&2
+      exit 1
+    fi
+    # Line 1: the banner aws2tf parses. Line 2: the honest disclosure.
+    echo "Terraform v${ver}"
+    echo "(iacgenie shim -> OpenTofu v${ver}: this image runs OpenTofu, not HashiCorp Terraform)"
+    exit 0
+    ;;
+esac
+
+exec tofu "$@"

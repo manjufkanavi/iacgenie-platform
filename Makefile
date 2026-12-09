@@ -63,13 +63,13 @@ dev-verify: ## Health-check the dev stack (containers + localhost ports)
 dev-seed: ## Seed dev data: dummy users, MinIO artifacts, Keycloak realm
 	./scripts/seed-dev-data.sh
 
-# --- F1 runner images (task F1.1) --------------------------------------------
+# --- F1 runner images (task F1.1; scan layer added by F6.2) ------------------
 # Standalone image lineage under infra/runner-images/ (base + cm-ansible /
-# cm-chef / cm-puppet). Pins live in infra/runner-images/versions.env; these
-# images are NOT wired into the compose stack yet (F1.2 does that).
+# cm-chef / cm-puppet / scan). Pins live in infra/runner-images/versions.env;
+# these images are NOT wired into the compose stack yet (F1.2 does that).
 .PHONY: build-runners runner-smoke
 
-build-runners: ## Build iacgenie runner images (base + cm-ansible/chef/puppet)
+build-runners: ## Build iacgenie runner images (base + cm-ansible/chef/puppet/scan)
 	bash scripts/build-runner-images.sh
 
 runner-smoke: ## Smoke-test built runner images (versions + labels)
