@@ -15,6 +15,8 @@ POST /api/tofu/{session_id}/sim-destroy
 POST /api/tofu/{session_id}/sim-policy
 POST /api/tofu/{session_id}/plan/approve
 POST /api/tofu/{session_id}/plan/revoke
+GET  /api/tofu/{session_id}/rollback-artifacts
+POST /api/tofu/{session_id}/rollback
 
 Human gate (VFY-2.2): ``apply`` — here and in the orchestrator's ``applying`` node — is
 REFUSED with HTTP 409 unless a ``plan_approvals`` row (migration 012) binds this session
@@ -46,6 +48,20 @@ profile the deterministic provider-overrides transformer runs first and its outp
 pass ``tofu validate`` before the apply is allowed to execute; the response then carries
 a ``sim`` descriptor and ``GET /{session_id}/sim-report`` exposes the skip report.
 Nothing is ever faked: resources Floci cannot emulate are commented out and reported.
+
+F7.9 rollback artifacts: every APPROVED apply first captures a versioned triad
+(the live state bytes + the ``*.tf``/``*.tfvars`` code tree + the plan a human
+signed) into the ``rollback_artifacts`` ledger (migration 031) under
+``_rollbacks/`` — MinIO when the F2.1 state backend is on, the sandbox
+filesystem otherwise. Capture runs AFTER every refusal gate and IMMEDIATELY
+BEFORE the runner executes, and is FAIL-CLOSED when a database adapter exists
+(HTTP 503, structured ``{"gate": "rollback_artifact"}``) while degrading with
+disclosure when the process has no database at all. ``POST /{session_id}/rollback``
+is the one-click undo: it backs up the CURRENT state+code first (``pre_restore``,
+so the rollback is itself reversible), restores the selected triad with read-back
+SHA-256 verification, revokes the plan approval (restored code invalidates it)
+and marks the artifact consumed. ``GET /{session_id}/rollback-artifacts`` lists
+the rollback points.
 
 Contract: docs/TOFU_VERIFY_LOOP_PLAN.md §4.1 / §4.1.1 / §5.
 Execution is delegated exclusively to services.tofu_runner.TofuRunner
@@ -87,6 +103,7 @@ from middleware.rate_limiting import RateLimiter
 from db.db_provider import db_provider
 from human_loop.approval_service import ApprovalService
 from services import plan_pipeline
+from services import rollback_artifacts
 from services import sim_lifecycle
 from services import sim_profiles
 from services import sim_templates
@@ -1556,6 +1573,292 @@ async def _enforce_budget_gate(
     )
 
 
+# ---------------------------------------------------------------------------
+# F7.9 — rollback artifacts + one-click rollback
+# ---------------------------------------------------------------------------
+# Placed ABOVE the generic POST /{session_id}/{stage} route on purpose: FastAPI
+# matches routes in REGISTRATION order, and the generic stage route would
+# otherwise swallow POST /{session_id}/rollback as an "unknown stage". The
+# apply hook further up resolves these names at CALL time, so one legible
+# block beats sprinkling edits through the stage machinery.
+
+
+class RollbackRequest(BaseModel):
+    """Body of ``POST /{session_id}/rollback`` — every field optional."""
+
+    artifact_id: Optional[str] = Field(
+        default=None,
+        max_length=64,
+        description=(
+            "Explicit rollback artifact to restore; when omitted the newest "
+            "pre_apply artifact carrying state for this session is used."
+        ),
+    )
+
+
+def _actor_uid(user: Optional[Dict[str, Any]]) -> Optional[str]:
+    """Attribution principal, same uid-or-sub convention as the F2.3 capture."""
+    actor = str((user or {}).get("uid") or (user or {}).get("sub") or "")
+    return actor or None
+
+
+async def _approved_plan_sha(session_id: str) -> Optional[str]:
+    """Digest of the CURRENT approval for ``session_id`` (None when absent/broken)."""
+    try:
+        approval = await plan_approval_service.get_plan_approval(session_id)
+    except Exception as e:  # noqa: BLE001 - the audit binding is advisory
+        logger.debug("approval lookup failed for %s: %s", session_id, e)
+        return None
+    if isinstance(approval, dict):
+        sha = approval.get("plan_sha256")
+        return str(sha) if isinstance(sha, str) and sha.strip() else None
+    return None
+
+
+async def _capture_rollback_safety_net(
+    session_id: str, user: Dict[str, Any], *, run_id: Optional[str]
+) -> Optional[Dict[str, Any]]:
+    """Capture the pre-apply triad; ``None`` means "no database — degrade".
+
+    POLICY (F7.9): with a database adapter present a capture fault is FATAL for
+    the apply (HTTPException 503, structured gate descriptor) — a silent gap in
+    the safety net would void the promise the F7 loop makes ("approved apply →
+    rollback artifact"). Without an adapter (bare dev, sidecar processes that
+    legitimately have no DB) the apply proceeds and the RESPONSE discloses the
+    gap; honesty over theatre.
+    """
+    adapter = getattr(db_provider, "adapter", None)
+    if adapter is None:
+        logger.warning(
+            "rollback artifact: no database adapter in this process - session %s "
+            "applies WITHOUT a safety net (disclosed in the response)",
+            session_id,
+        )
+        return None
+    plan_descriptor = await _latest_plan_entry(session_id)
+    try:
+        descriptor = await rollback_artifacts.capture_snapshot(
+            session_id=session_id,
+            workspace_root=get_runner().workspace_root,
+            purpose=rollback_artifacts.PURPOSE_PRE_APPLY,
+            actor_uid=_actor_uid(user),
+            plan_descriptor=plan_descriptor,
+            apply_run_id=run_id,
+            approved_plan_sha256=await _approved_plan_sha(session_id),
+        )
+    except rollback_artifacts.CaptureError as e:
+        logger.error(
+            "rollback artifact capture FAILED for session %s: %s", session_id, e
+        )
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "gate": "rollback_artifact",
+                "reason": str(e)[:400],
+                "remedy": (
+                    "The pre-apply safety net could not be captured; the apply "
+                    "was refused. Fix the storage/database fault and retry."
+                ),
+            },
+        )
+    descriptor["captured"] = True
+    return descriptor
+
+
+@router.get("/{session_id}/rollback-artifacts")
+async def list_rollback_artifacts(
+    session_id: str,
+    request: Request,
+    user: dict = Depends(verify_access_token),
+) -> Dict[str, Any]:
+    """Rollback points captured for this session, newest first (read-only)."""
+    _check_session_id(session_id)
+    _enforce_rate_limit(request, status_limiter, "rollback_artifacts_list")
+    await _authorize_session(session_id, user)
+    artifacts = await rollback_artifacts.list_artifacts(session_id=session_id)
+    return {"session_id": session_id, "artifacts": artifacts, "count": len(artifacts)}
+
+
+@router.post("/{session_id}/rollback")
+async def rollback_to_artifact(
+    session_id: str,
+    request: Request,
+    user: dict = Depends(verify_access_token),
+    payload: Optional[RollbackRequest] = None,
+) -> Dict[str, Any]:
+    """ONE-CLICK rollback (F7.9): restore a pre-apply triad over the live session.
+
+    Sequence (each step disclosed in the response):
+      1. select the target artifact (explicit id, else newest usable pre_apply);
+      2. capture a ``pre_restore`` safety backup of the CURRENT state+code — the
+         rollback is itself reversible;
+      3. restore the state bytes to the canonical live location and VERIFY the
+         read-back SHA-256 (a mismatch refuses to claim success);
+      4. restore the code tree (wipe-first fidelity, strict path validation);
+      5. revoke the plan approval — restored code invalidates the old approval,
+         so the next apply demands a fresh plan + approve;
+      6. mark the artifact consumed and audit the whole operation.
+    Mutating => stage rate-limit quota, same as any stage run.
+    """
+    _check_session_id(session_id)
+    _enforce_rate_limit(request, stage_limiter, "tofu_rollback")
+    await _authorize_session(session_id, user)
+    if getattr(db_provider, "adapter", None) is None:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "gate": "rollback_artifact",
+                "reason": (
+                    "no database in this process - rollback artifacts cannot be "
+                    "looked up or persisted"
+                ),
+            },
+        )
+    workspace_root = get_runner().workspace_root
+
+    # -- 1) target selection --------------------------------------------------
+    requested_id = (payload.artifact_id or "").strip() if payload else ""
+    if requested_id:
+        row = await rollback_artifacts.get_artifact(requested_id)
+        if row is None or str(row.get("session_id") or "") != session_id:
+            raise HTTPException(
+                status_code=404,
+                detail=(
+                    f"No rollback artifact {requested_id!r} belongs to session {session_id}"
+                ),
+            )
+        if not row.get("state_present"):
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "The requested artifact carries no state bytes (first-apply "
+                    "snapshot) - nothing to roll back to"
+                ),
+            )
+    else:
+        rows = await rollback_artifacts.list_artifacts(session_id=session_id, limit=50)
+        candidates = [
+            r
+            for r in rows
+            if r.get("purpose") == rollback_artifacts.PURPOSE_PRE_APPLY
+            and r.get("state_present")
+            and not r.get("rolled_back_at")
+        ]
+        if not candidates:
+            raise HTTPException(
+                status_code=404,
+                detail=(
+                    "No rollback point available for this session - one is captured "
+                    "automatically before every approved apply"
+                ),
+            )
+        row = candidates[0]
+
+    # -- 2) safety backup FIRST (fail-closed: no backup, no rollback) ---------
+    try:
+        safety = await rollback_artifacts.capture_snapshot(
+            session_id=session_id,
+            workspace_root=workspace_root,
+            purpose=rollback_artifacts.PURPOSE_PRE_RESTORE,
+            actor_uid=_actor_uid(user),
+            plan_descriptor=await _latest_plan_entry(session_id),
+            restored_from_id=str(row.get("id")),
+        )
+    except rollback_artifacts.CaptureError as e:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "gate": "rollback_artifact",
+                "reason": f"safety backup failed, NOTHING was changed: {e}"[:400],
+            },
+        )
+
+    # -- 3) state restore (verified; a fault here changes NOTHING) ------------
+    try:
+        state_result = await rollback_artifacts.restore_state(
+            row, workspace_root=workspace_root
+        )
+    except rollback_artifacts.RestoreError as e:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error": f"state restore failed, infrastructure state NOT changed: {e}",
+                "safety_backup_id": safety.get("artifact_id"),
+            },
+        )
+
+    # -- 4) code restore (state is already back; a fault here is DISCLOSED) ---
+    code_partial = False
+    try:
+        code_result = await rollback_artifacts.restore_code(
+            row, workspace_root=workspace_root
+        )
+    except rollback_artifacts.RestoreError as e:
+        logger.error(
+            "rollback: code restore PARTIAL for session %s (state restored): %s",
+            session_id,
+            e,
+        )
+        code_result = {"restored": [], "skipped": [], "wiped": 0, "error": str(e)}
+        code_partial = True
+
+    # -- 5) revoke the plan approval (restored code invalidates it) ------------
+    approval_revoked = False
+    try:
+        approval_revoked = bool(
+            await plan_approval_service.revoke_plan_approval(session_id)
+        )
+    except Exception as e:  # noqa: BLE001 - disclosed, never silent
+        logger.warning(
+            "rollback: approval revocation failed for %s: %s", session_id, e
+        )
+
+    # -- 6) consume + audit ----------------------------------------------------
+    try:
+        await rollback_artifacts.mark_rolled_back(
+            str(row.get("id")), actor_uid=_actor_uid(user)
+        )
+    except Exception as e:  # noqa: BLE001 - the restore HAPPENED; bookkeeping degrades
+        logger.warning(
+            "rollback: marking artifact %s consumed failed: %s", row.get("id"), e
+        )
+
+    body = {
+        "session_id": session_id,
+        "rolled_back": True,
+        "partial": code_partial,
+        "artifact": row,
+        "safety_backup": safety,
+        "state": state_result,
+        "code": code_result,
+        "approval_revoked": approval_revoked,
+        "notice": (
+            "State and code restored. Re-run plan and approve before the next apply."
+            if not code_partial
+            else "State restored but CODE RESTORE WAS PARTIAL - inspect the sandbox before proceeding."
+        ),
+    }
+    await _audit(
+        user,
+        request,
+        session_id,
+        "rollback",
+        {
+            "ok": not code_partial,
+            "stage": "rollback",
+            "exit_code": 0,
+            "duration_ms": None,
+            "attempt": None,
+            "artifact_id": row.get("id"),
+            "safety_backup_id": safety.get("artifact_id"),
+            "approval_revoked": approval_revoked,
+        },
+        len(code_result.get("restored") or []),
+    )
+    return body
+
+
+
 @router.post("/{session_id}/{stage}")
 async def run_tofu_stage(
     session_id: str,
@@ -1661,6 +1964,32 @@ async def run_tofu_stage(
                 logger.warning("sim_update broadcast failed (non-fatal): %s", e)
 
     run_id = await asyncio.to_thread(_persist_run_start, session_id, stage, attempt_from_payload)
+    # F7.9 rollback artifact: the state+code+plan triad is captured AFTER every
+    # refusal gate (approval digest, budget, sim guard — refusals stay inert) and
+    # IMMEDIATELY BEFORE the runner touches anything, so the snapshot describes
+    # exactly the world the apply is about to change. Policy: fail-CLOSED when a
+    # database adapter exists (a silent gap in the safety net would void the F7
+    # promise); degrade-with-disclosure when the process has no database at all.
+    rollback_descriptor: Optional[Dict[str, Any]] = None
+    if stage == "apply":
+        try:
+            rollback_descriptor = await _capture_rollback_safety_net(
+                session_id, user, run_id=run_id
+            )
+        except Exception as exc:
+            # A STARTED run must never dangle: close the row honestly, then let
+            # the refusal (503) or the fault (500) propagate.
+            await asyncio.to_thread(
+                _persist_run_finish,
+                run_id,
+                {"ok": False, "stage": stage, "error": f"rollback artifact capture failed: {exc}"},
+            )
+            raise
+        if rollback_descriptor is None:
+            rollback_descriptor = {
+                "captured": False,
+                "reason": "no database in this process - apply proceeded without a rollback safety net",
+            }
     try:
         result = await get_runner().run(session_id, stage, attempt=attempt_from_payload)
     except ValueError as e:
@@ -1669,6 +1998,10 @@ async def run_tofu_stage(
     if stage == "apply":
         # Non-apply stages keep their historical schema untouched.
         body["sim"] = sim_extra
+        # F7.9: disclose the rollback safety net (captured descriptor, or the
+        # honest "no database" degradation) alongside the sim descriptor.
+        if rollback_descriptor is not None:
+            body["rollback_artifact"] = rollback_descriptor
         # VFY-4.2: simulated-apply outcome counter (execution happened; the
         # lifecycle bookkeeping below stays best-effort as before).
         _record_sim_apply_metric("success" if body.get("ok") else "failure")
