@@ -19,7 +19,9 @@ drives them from outside with ``docker run``. This module is that driver:
 2. :func:`prepare_workspace` renders the inventory/attribute files the tool
    expects into ``<CM_WORKSPACE_ROOT>/<project_id>/<binding_id>/``.
 3. :func:`build_argv` produces the argument vector (defaults per tool+mode,
-   optionally overridden by the binding, checked against a basename allowlist).
+   optionally overridden by the binding, checked against a basename allowlist;
+   F1.4 adds the ``preview`` MODE - an alias of the look-only vectors, because
+   the mechanism-specific preview vectors live in :mod:`services.preview`).
 4. :func:`run_stream` spawns ``docker run`` and streams merged output line by
    line while enforcing a hard wall-clock timeout.
 5. :func:`execute_cm_run` ties it together and persists every transition to
@@ -85,7 +87,9 @@ IMAGE_BY_TYPE: Dict[str, str] = {
 ARGV_ALLOWLIST: Dict[str, frozenset] = {
     "ansible": frozenset({"ansible-playbook", "ansible", "ansible-lint", "ansible-galaxy"}),
     "chef": frozenset({"chef-client", "inspec", "cookstyle", "ohai", "chef-apply"}),
-    "puppet": frozenset({"bolt", "puppet", "librarian-puppet"}),
+    # "facter" ships inside puppet-agent (infra/runner-images/cm-puppet/
+    # Dockerfile) - the F1.4 puppet_facts preview mechanism invokes it.
+    "puppet": frozenset({"bolt", "puppet", "librarian-puppet", "facter"}),
 }
 
 #: Default argv vectors, split by whether the mode MUTATES (converge) or only
@@ -111,12 +115,14 @@ TIMEOUT_ENV_BY_KIND: Dict[str, str] = {
     "converge": "CM_CONVERGE_TIMEOUT_SECONDS",
     "verify": "CM_VERIFY_TIMEOUT_SECONDS",
     "dry-run": "CM_DRY_RUN_TIMEOUT_SECONDS",
+    "preview": "CM_PREVIEW_TIMEOUT_SECONDS",
 }
 
 TIMEOUT_DEFAULTS_BY_KIND: Dict[str, int] = {
     "converge": 1800,
     "verify": 900,
     "dry-run": 300,
+    "preview": 300,
 }
 
 #: Run statuses written to ``cm_runs.status`` (migration 017 CHECK).
@@ -626,6 +632,9 @@ def build_argv(
     ``converge``       mutate reality (apply the playbook / client run)
     ``verify``         look only (check-mode, inspec preflight, bolt show --noop)
     ``dry-run``        same vector as ``verify`` - see the CHEF caveat below
+    ``preview``        same vector as ``verify`` (F1.4); the mechanism-specific
+                       preview vectors come from :mod:`services.preview`, never
+                       from this table
     =================  ==========================================================
 
     ``override_argv`` replaces the default vector when the binding supplies
@@ -648,7 +657,7 @@ def build_argv(
             f"{', '.join(SUPPORTED_CM_TYPES)}"
         )
     normalized_mode = str(mode or "").strip().lower()
-    if normalized_mode not in {"converge", "verify", "dry-run"}:
+    if normalized_mode not in {"converge", "verify", "dry-run", "preview"}:
         raise ValueError(f"unknown cm run mode {mode!r}")
 
     if override_argv is None:

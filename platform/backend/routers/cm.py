@@ -1,6 +1,6 @@
 """Configuration-Management API surface (EVOLUTION-PLAN F1.2).
 
-Seven verbs over the pinned runner images shipped by F1.1
+Nine verbs over the pinned runner images shipped by F1.1
 (``infra/runner-images/``) and executed by :mod:`services.cm_runner`:
 
 ================================================================  ==========================================
@@ -9,6 +9,8 @@ Seven verbs over the pinned runner images shipped by F1.1
 ``POST /api/cm/{pid}/runs``                                        Enqueue a CONVERGE (mutating) run.
 ``POST /api/cm/{pid}/verify``                                      Enqueue a VERIFY (look-only) run.
 ``POST /api/cm/{pid}/dry-run``                                     Run check-mode SYNCHRONOUSLY.
+``GET  /api/cm/{pid}/preview-specs``                               Which previews exist + fidelity badges.
+``POST /api/cm/{pid}/preview``                                     Run ONE preview mechanism SYNCHRONOUSLY.
 ``GET  /api/cm/{pid}/runs``                                        Run history, newest first.
 ``GET  /api/cm/{pid}/inventory``                                   Aggregate every binding's targets.
 ================================================================  ==========================================
@@ -39,7 +41,9 @@ FOUR RULES THIS MODULE REFUSES TO BREAK
 4. A DRY-RUN IS LABELLED AS ONE. It executes the LOOK-ONLY vector of the tool
    (``--check --diff`` / ``bolt plan show --noop`` / an InsSpec profile preflight)
    and reports the tool's own exit code. Chef has no native noop; its "dry-run"
-   is a profile preflight and the response never pretends otherwise. Secrets are
+   is a profile preflight and the response never pretends otherwise. F1.4
+   generalises the label: ``/preview`` responses carry an explicit fidelity
+   badge, and an advisory badge ALWAYS ships its caveat. Secrets are
    deliberately NOT resolved in the API process (see the endpoint docstring).
 
 House style: request/response models live here, auth is the shared
@@ -56,13 +60,14 @@ import time
 import uuid
 from datetime import date, datetime
 from pathlib import Path
-from typing import Any, Dict, List, Literal, Optional
+from typing import Any, Callable, Dict, List, Literal, Optional, Tuple
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from middleware.auth_middleware import verify_access_token
 from services import cm_runner
+from services import preview as preview_service
 from services.cm_runner import (
     CmArgvRejected,
     CmBindingRejected,
@@ -244,6 +249,9 @@ _RUN_COLUMNS = (
     "project_id",
     "binding_id",
     "kind",
+    # F1.4: WHICH preview mechanism produced a kind='preview' row (NULL
+    # otherwise); the vocabulary lives in services/preview.py, not the schema.
+    "mechanism",
     "status",
     "image",
     "exit_code",
@@ -257,11 +265,12 @@ _RUN_COLUMNS = (
 )
 
 _INSERT_RUN_SQL = (
-    "INSERT INTO cm_runs (id, project_id, binding_id, kind, status, celery_task_id, "
-    "created_by) VALUES (%(id)s, %(project_id)s, %(binding_id)s, %(kind)s, "
-    "%(status)s, %(celery_task_id)s, %(created_by)s) RETURNING "
-    "id, project_id, binding_id, kind, status, image, exit_code, summary, "
-    "celery_task_id, error, created_by, started_at, finished_at, created_at"
+    "INSERT INTO cm_runs (id, project_id, binding_id, kind, mechanism, status, "
+    "celery_task_id, created_by) VALUES (%(id)s, %(project_id)s, %(binding_id)s, "
+    "%(kind)s, %(mechanism)s, %(status)s, %(celery_task_id)s, %(created_by)s) "
+    "RETURNING id, project_id, binding_id, kind, mechanism, status, image, "
+    "exit_code, summary, celery_task_id, error, created_by, started_at, "
+    "finished_at, created_at"
 )
 
 _SET_TASK_ID_SQL = (
@@ -269,14 +278,14 @@ _SET_TASK_ID_SQL = (
 )
 
 _GET_RUN_SQL = (
-    "SELECT id, project_id, binding_id, kind, status, image, exit_code, summary, "
-    "celery_task_id, error, created_by, started_at, finished_at, created_at "
+    "SELECT id, project_id, binding_id, kind, mechanism, status, image, exit_code, "
+    "summary, celery_task_id, error, created_by, started_at, finished_at, created_at "
     "FROM cm_runs WHERE id = %(run_id)s AND project_id = %(project_id)s"
 )
 
 _LIST_RUNS_SQL = (
-    "SELECT id, project_id, binding_id, kind, status, image, exit_code, summary, "
-    "celery_task_id, error, created_by, started_at, finished_at, created_at "
+    "SELECT id, project_id, binding_id, kind, mechanism, status, image, exit_code, "
+    "summary, celery_task_id, error, created_by, started_at, finished_at, created_at "
     "FROM cm_runs WHERE project_id = %(project_id)s"
 )
 
@@ -284,6 +293,11 @@ _LIST_INVENTORY_SQL = (
     "SELECT id, name, cm_type, inventory FROM cm_bindings "
     "WHERE project_id = %(project_id)s AND enabled = TRUE ORDER BY name"
 )
+
+#: The project's configuration-manager choice (migration 019). Read ONLY by
+#: GET /preview-specs so the matrix can fall back to the project's declared
+#: tool when no enabled binding exists yet.
+_GET_PROJECT_CM_TOOL_SQL = "SELECT cm_tool FROM projects WHERE id = %(project_id)s"
 
 
 # ---------------------------------------------------------------------------
@@ -326,6 +340,7 @@ def _run_view(row: Any) -> Dict[str, Any]:
         "project_id": record.get("project_id"),
         "binding_id": record.get("binding_id"),
         "kind": record.get("kind"),
+        "mechanism": record.get("mechanism"),
         "status": record.get("status"),
         "image": record.get("image"),
         "exit_code": record.get("exit_code"),
@@ -409,6 +424,20 @@ class DryRunRequest(BaseModel):
     binding_id: str = Field(min_length=1)
 
 
+class PreviewRequest(BaseModel):
+    """Run ONE preview mechanism for a binding (synchronous, F1.4)."""
+
+    binding_id: str = Field(min_length=1)
+    mechanism: str = Field(
+        min_length=1,
+        description="Key into services.preview.PREVIEW_MECHANISMS (e.g. 'chef_why_run').",
+    )
+    session_id: Optional[str] = Field(
+        default=None,
+        description="REQUIRED only for the delegated 'tofu_plan' mechanism.",
+    )
+
+
 # ---------------------------------------------------------------------------
 # Data-access helpers
 # ---------------------------------------------------------------------------
@@ -472,6 +501,7 @@ async def _insert_run(
     status: str,
     celery_task_id: Optional[str],
     created_by: str,
+    mechanism: Optional[str] = None,
 ) -> Dict[str, Any]:
     run_id = uuid.uuid4().hex
     inserted = _rows(
@@ -483,6 +513,7 @@ async def _insert_run(
                 "project_id": project_id,
                 "binding_id": binding["id"],
                 "kind": kind,
+                "mechanism": mechanism,
                 "status": status,
                 "celery_task_id": celery_task_id,
                 "created_by": created_by,
@@ -498,6 +529,7 @@ async def _insert_run(
         "project_id": project_id,
         "binding_id": binding["id"],
         "kind": kind,
+        "mechanism": mechanism,
         "status": status,
         "image": None,
         "exit_code": None,
@@ -740,7 +772,7 @@ async def launch_verify(
 @router.get("/{project_id}/runs")
 async def list_runs(
     project_id: str,
-    kind: Optional[str] = Query(default=None, description="converge | verify | dry-run"),
+    kind: Optional[str] = Query(default=None, description="converge | verify | dry-run | preview"),
     status: Optional[str] = Query(default=None, description="queued | running | succeeded | failed"),
     limit: int = Query(default=DEFAULT_RUN_LIMIT, ge=1, le=MAX_RUN_LIMIT),
     offset: int = Query(default=0, ge=0),
@@ -818,50 +850,120 @@ async def get_inventory(
     }
 
 
-@router.post("/{project_id}/dry-run")
-async def dry_run(
-    project_id: str,
-    body: DryRunRequest,
-    user: Dict[str, Any] = Depends(verify_access_token),
-    adapter: Optional[Any] = Depends(get_cm_adapter),
-) -> Dict[str, Any]:
-    """Execute the LOOK-ONLY vector of a binding SYNCHRONOUSLY and report it.
+def _tofu_plan_inspector() -> Any:
+    """Seam for the tofu-plan delegation: the process-wide tofu runner.
 
-    Mechanics: render the workspace, build the ``dry-run`` argv, run the pinned
-    runner image in a worker THREAD (the API event loop stays free), persist the
-    outcome to ``cm_runs`` and answer with the tool's own exit code.
-
-    Two deliberate limitations, both documented rather than hidden:
-
-    * SECRETS ARE NOT RESOLVED HERE. Resolving ``secret_ref`` inside the API
-      process would spread credential-handling across hosts; a binding that needs
-      credentials will fail inside the container, which is the honest result for
-      a preview. Use ``/verify`` for the credentialed path.
-    * Requires the docker socket on the API container (compose grants it for
-      exactly this endpoint). Absent runtime => 503 ``RUNTIME_UNAVAILABLE``,
-      never a synthetic ``ok: true``.
+    Imported LAZILY (and rebound by tests) so importing this router never
+    drags the tofu stack - and its workspace assumptions - into a process
+    that only serves configuration-management traffic.
     """
-    pid = _clean_project_id(project_id)
-    if adapter is None:
-        raise _requires_database()
-    await _require_cm_manager(pid, user or {}, adapter)
-    binding = await _fetch_binding(adapter, pid, body.binding_id)
+    from routers.tofu import get_runner  # noqa: PLC0415 - lazy by design
 
+    return get_runner()
+
+
+async def _delegate_tofu_plan(session_id: str) -> Dict[str, Any]:
+    """Answer a ``tofu_plan`` preview from the tofu session pipeline.
+
+    No ``cm_runs`` row is written: the plan JSON is READ from an existing
+    session and nothing is executed here, so there is no run to audit. The
+    response wears the AUTHORITATIVE badge - ``tofu show -json`` IS the
+    solver's own output, which is why the plan pipeline is delegated to
+    instead of being re-implemented beside it.
+    """
+    if not session_id:
+        raise _rejected(
+            "The tofu plan lives in the tofu session pipeline; pass "
+            "'session_id' or use GET /api/tofu/sessions/{session_id}/plan.",
+            "USE_TOFU_PLAN_API",
+        )
+    runner = _tofu_plan_inspector()
+    try:
+        plan = await runner.show_plan_json(session_id)
+    except ValueError as exc:
+        raise _rejected(str(exc), "INVALID_SESSION_ID") from exc
+    return {
+        "run_id": None,
+        "ok": plan is not None,
+        "fidelity": preview_service.fidelity_badge(preview_service.TOFU_PLAN_MECHANISM_ID),
+        "plan": plan,
+        "source": "tofu_show_json",
+    }
+
+
+async def _execute_sync_preview(
+    adapter: Any,
+    *,
+    pid: str,
+    binding: Dict[str, Any],
+    kind: str,
+    mechanism_id: Optional[str],
+    build_plan: Callable[[], Tuple[str, List[str]]],
+    created_by: str,
+) -> Dict[str, Any]:
+    """ONE synchronous execution path shared by ``/dry-run`` and ``/preview``.
+
+    Identical sequence for BOTH callers - the F1.2/F1.3 invariant that
+    router-inline and Celery execution leave identically shaped rows behind:
+    insert the run row -> resolve image + argv and render the workspace
+    (``build_plan``) -> record the plan on the row BEFORE executing (a
+    crashed runner stays attributable) -> stream the pinned runner image in
+    a worker thread (the API event loop stays free) -> persist the terminal
+    state -> assemble the response.
+
+    ``mechanism_id`` separates the two flavours: ``None`` for the classic
+    dry-run, the mechanism key for an F1.4 preview. Previews additionally
+    persist ``cm_runs.mechanism`` and extend the ``summary`` JSON with the
+    fidelity badge plus the parsed preview summary; dry-run rows keep their
+    historical shape untouched.
+
+    SECRETS ARE STILL NOT RESOLVED HERE (house rule, both flavours): a
+    binding that needs credentials fails inside the container - the honest
+    result for a preview. Use ``/verify`` for the credentialed path.
+    """
+    cm_type = str(binding.get("cm_type") or "").strip().lower()
     run = await _insert_run(
         adapter,
         project_id=pid,
         binding=binding,
-        kind="dry-run",
+        kind=kind,
         status=cm_runner.STATUS_RUNNING,
         celery_task_id=None,
-        created_by=_user_id(user),
+        created_by=created_by,
+        mechanism=mechanism_id,
     )
     run_id = run["id"]
     started = time.monotonic()
 
+    def _preview_extras(tail_text: str) -> Dict[str, Any]:
+        """Summary/response additions for previews; ``{}`` for dry-runs."""
+        if mechanism_id is None:
+            return {}
+        extras: Dict[str, Any] = {"mechanism": mechanism_id}
+        try:
+            extras["fidelity"] = preview_service.fidelity_badge(mechanism_id)
+        except preview_service.PreviewUnknownMechanism:
+            # Unreachable through the API (validated before dispatch); a
+            # table edit racing an in-flight request must not corrupt rows.
+            logger.warning("preview mechanism %s vanished from the table", mechanism_id)
+            return extras
+        try:
+            extras["preview_summary"] = preview_service.parse_preview_output(
+                cm_type, mechanism_id, tail_text
+            )
+        except Exception as exc:  # noqa: BLE001 - parsing never sinks a record
+            logger.debug("preview summary parse failed for %s: %s", mechanism_id, exc)
+            extras["preview_summary"] = {"parsed": False}
+        return extras
+
     async def _finish(status: str, exit_code: Optional[int], tail: str, error: Optional[str],
                       duration_ms: int, timed_out: bool = False) -> None:
-        summary = {"duration_ms": duration_ms, "timed_out": timed_out, "channels": {}}
+        summary: Dict[str, Any] = {
+            "duration_ms": duration_ms,
+            "timed_out": timed_out,
+            "channels": {},
+        }
+        summary.update(_preview_extras(tail or ""))
         try:
             await _query(
                 adapter,
@@ -877,18 +979,12 @@ async def dry_run(
                 write=True,
             )
         except Exception as exc:  # noqa: BLE001 - losing the row must not mask the result
-            logger.warning("could not persist dry-run %s: %s", run_id, exc)
+            logger.warning("could not persist %s %s: %s", kind, run_id, exc)
 
     # Plan first, CONTAINER SECOND: recording the image + argv before execution
     # keeps a crashed runner attributable (same ordering as the Celery executor).
     try:
-        image = cm_runner.resolve_image(binding["cm_type"])
-        argv = cm_runner.build_argv(
-            binding["cm_type"],
-            "dry-run",
-            Path("."),
-            override_argv=(binding.get("config") or {}).get("argv"),
-        )
+        image, argv = build_plan()
         workspace = await asyncio.to_thread(cm_runner.prepare_workspace, pid, binding)
     except (CmArgvRejected, CmBindingRejected, ValueError) as exc:
         duration_ms = int((time.monotonic() - started) * 1000)
@@ -909,22 +1005,22 @@ async def dry_run(
             argv,
             workspace,
             {},
-            cm_runner.timeout_for_kind("dry-run"),
+            cm_runner.timeout_for_kind(kind),
             None,
         )
     except CmRuntimeError as exc:
         duration_ms = int((time.monotonic() - started) * 1000)
-        logger.error("dry-run for %s has no runtime: %s", pid, exc)
+        logger.error("%s for %s has no runtime: %s", kind, pid, exc)
         await _finish(cm_runner.STATUS_FAILED, None, "", "runtime_unavailable", duration_ms)
         raise _http(
             503,
             "RUNTIME_UNAVAILABLE",
             "The container runtime or the pinned runner image is unavailable, so "
-            "the dry-run could not be executed.",
+            f"the {kind} could not be executed.",
         ) from exc
     except Exception as exc:  # noqa: BLE001 - a crashed preview is a failed preview
         duration_ms = int((time.monotonic() - started) * 1000)
-        logger.exception("dry-run crashed for %s", pid)
+        logger.exception("%s crashed for %s", kind, pid)
         await _finish(
             cm_runner.STATUS_FAILED,
             None,
@@ -934,35 +1030,216 @@ async def dry_run(
         )
         raise _http(
             500,
-            "DRY_RUN_FAILED",
-            "The dry-run could not be completed.",
+            f"{kind.upper().replace('-', '_')}_FAILED",
+            f"The {kind} could not be completed.",
         ) from exc
 
     exit_code = result.get("exit_code")
     timed_out = bool(result.get("timed_out"))
     duration_ms = int((time.monotonic() - started) * 1000)
     ok = exit_code == 0 and not timed_out
+    tail = str(result.get("output_tail") or "")
     await _finish(
         cm_runner.STATUS_SUCCEEDED if ok else cm_runner.STATUS_FAILED,
         exit_code,
-        str(result.get("output_tail") or ""),
+        tail,
         "timeout" if timed_out else (None if ok else f"exit_{exit_code}"),
         duration_ms,
         timed_out,
     )
 
-    return {
+    payload: Dict[str, Any] = {
         "run_id": run_id,
         "ok": ok,
         "exit_code": exit_code,
         "duration_ms": duration_ms,
-        "output_tail": str(result.get("output_tail") or ""),
+        "output_tail": tail,
         "image": image,
         "argv": argv,
-        "note": (
+    }
+    if mechanism_id is None:
+        # Classic dry-run: historical response shape plus the additive
+        # "mechanism": None (F1.4 keeps ONE payload builder, not two).
+        payload["mechanism"] = None
+        payload["note"] = (
             "Look-only preview of the binding's dry-run vector; chef previews are "
             "InsSpec profile preflights (chef has no native noop)."
-            if binding["cm_type"] == "chef"
+            if cm_type == "chef"
             else "Look-only preview; no remote state was mutated."
+        )
+        return payload
+
+    extras = _preview_extras(tail)
+    payload["mechanism"] = mechanism_id
+    payload["fidelity"] = extras.get("fidelity")
+    payload["preview_summary"] = extras.get("preview_summary", {"parsed": False})
+    badge = payload["fidelity"] or {}
+    caveat = badge.get("caveat")
+    # The advisory caveat rides along in the RESPONSE BODY as well as the
+    # badge - a UI that renders only the note still tells the truth.
+    payload["note"] = (
+        str(caveat)
+        if badge.get("tier") == "advisory" and caveat
+        else "Look-only preview; no remote state was mutated."
+    )
+    return payload
+
+
+@router.post("/{project_id}/dry-run")
+async def dry_run(
+    project_id: str,
+    body: DryRunRequest,
+    user: Dict[str, Any] = Depends(verify_access_token),
+    adapter: Optional[Any] = Depends(get_cm_adapter),
+) -> Dict[str, Any]:
+    """Execute the LOOK-ONLY vector of a binding SYNCHRONOUSLY and report it.
+
+    Thin caller of :func:`_execute_sync_preview` (F1.4 moved the mechanics
+    there so ``/dry-run`` and ``/preview`` share ONE audited path). The
+    response shape is unchanged apart from the additive ``mechanism: null``.
+
+    Two deliberate limitations, both documented rather than hidden:
+
+    * SECRETS ARE NOT RESOLVED HERE. Resolving ``secret_ref`` inside the API
+      process would spread credential-handling across hosts; a binding that needs
+      credentials will fail inside the container, which is the honest result for
+      a preview. Use ``/verify`` for the credentialed path.
+    * Requires the docker socket on the API container (compose grants it for
+      exactly this endpoint). Absent runtime => 503 ``RUNTIME_UNAVAILABLE``,
+      never a synthetic ``ok: true``.
+    """
+    pid = _clean_project_id(project_id)
+    if adapter is None:
+        raise _requires_database()
+    await _require_cm_manager(pid, user or {}, adapter)
+    binding = await _fetch_binding(adapter, pid, body.binding_id)
+    cm_type = str(binding.get("cm_type") or "").strip().lower()
+    override_argv = (binding.get("config") or {}).get("argv")
+    return await _execute_sync_preview(
+        adapter,
+        pid=pid,
+        binding=binding,
+        kind="dry-run",
+        mechanism_id=None,
+        build_plan=lambda: (
+            cm_runner.resolve_image(cm_type),
+            cm_runner.build_argv(cm_type, "dry-run", Path("."), override_argv=override_argv),
         ),
+        created_by=_user_id(user),
+    )
+
+
+@router.get("/{project_id}/preview-specs")
+async def get_preview_specs(
+    project_id: str,
+    user: Dict[str, Any] = Depends(verify_access_token),
+    adapter: Optional[Any] = Depends(get_cm_adapter),
+) -> Dict[str, Any]:
+    """Which previews exist for this project, and how trustworthy each is.
+
+    Pure READ (authentication only, no manager role): the matrix is assembled
+    from the project's chosen ``cm_tool`` (migration 019) plus its ENABLED
+    bindings via :func:`services.preview.spec_matrix` - nothing is executed
+    here. Reads degrade like :func:`list_bindings`: no adapter => empty
+    matrix, honestly flagged ``db_connected: false``.
+    """
+    pid = _clean_project_id(project_id)
+    tiers = {tier: dict(meta) for tier, meta in preview_service.BADGE_META.items()}
+    if adapter is None:
+        return {"matrix": [], "tiers": tiers, "db_connected": False}
+
+    cm_tool = await _lookup_project_cm_tool(adapter, pid)
+    rows = _rows(
+        await _query(adapter, _LIST_BINDINGS_SQL + " AND enabled = TRUE", {"project_id": pid})
+    )
+    bindings = [view for view in (_binding_view(row) for row in rows) if view.get("enabled")]
+    return {
+        "matrix": preview_service.spec_matrix(cm_tool, bindings),
+        "tiers": tiers,
+        "db_connected": True,
     }
+
+
+async def _lookup_project_cm_tool(adapter: Any, project_id: str) -> Optional[str]:
+    """Best-effort read of ``projects.cm_tool``; ``None`` when unknowable.
+
+    A pre-019 database (or a driver quirk) must not sink the read: the matrix
+    still lists the universal tofu_plan pointer plus every enabled binding's
+    mechanisms - only the no-bindings fallback needs this column.
+    """
+    try:
+        rows = _rows(await _query(adapter, _GET_PROJECT_CM_TOOL_SQL, {"project_id": project_id}))
+    except Exception as exc:  # noqa: BLE001 - degradation beats a dead endpoint
+        logger.debug("projects.cm_tool unreadable for %s: %s", project_id, exc)
+        return None
+    if not rows:
+        return None
+    record = row_to_dict(rows[0], ("cm_tool",))
+    value = record.get("cm_tool")
+    return str(value).strip().lower() if value else None
+
+
+@router.post("/{project_id}/preview")
+async def run_preview(
+    project_id: str,
+    body: PreviewRequest,
+    user: Dict[str, Any] = Depends(verify_access_token),
+    adapter: Optional[Any] = Depends(get_cm_adapter),
+) -> Dict[str, Any]:
+    """Execute ONE preview mechanism for a binding SYNCHRONOUSLY (F1.4).
+
+    The uniform facade over :mod:`services.preview`: every executed response
+    carries the fidelity badge so the UI never guesses how much to trust a
+    preview. TWO honesty rules enforced structurally:
+
+    * an ADVISORY-tier response ALWAYS carries its ``caveat`` (repeated in
+      ``note`` as well as inside ``fidelity``);
+    * NO exit code upgrades a tier - a failing authoritative result is still
+      authoritative ABOUT the failure, never a promotion.
+
+    ``tofu_plan`` is DELEGATED, not re-implemented: with ``session_id`` the
+    plan JSON is fetched from the tofu runner (authoritative; no ``cm_runs``
+    row - nothing ran here); without one the call is refused with
+    ``USE_TOFU_PLAN_API``.
+
+    Same limits as ``/dry-run``: secrets are NOT resolved in the API process
+    and the docker socket must be reachable (absent runtime => 503
+    ``RUNTIME_UNAVAILABLE``, never a synthetic ``ok: true``).
+    """
+    pid = _clean_project_id(project_id)
+    if adapter is None:
+        raise _requires_database()
+    await _require_cm_manager(pid, user or {}, adapter)
+    binding = await _fetch_binding(adapter, pid, body.binding_id)
+
+    try:
+        mechanism = preview_service.get_mechanism(body.mechanism)
+    except preview_service.PreviewUnknownMechanism as exc:
+        raise _rejected(str(exc), "UNKNOWN_MECHANISM") from exc
+
+    if mechanism.id == preview_service.TOFU_PLAN_MECHANISM_ID:
+        # Checked BEFORE the tool match: no binding is ever cm_type 'tofu',
+        # so the mismatch guard below would swallow the delegation otherwise.
+        return await _delegate_tofu_plan(str(body.session_id or "").strip())
+
+    cm_type = str(binding.get("cm_type") or "").strip().lower()
+    if mechanism.tool != cm_type:
+        raise _rejected(
+            f"Mechanism '{mechanism.id}' previews '{mechanism.tool}', but binding "
+            f"'{binding.get('id')}' belongs to '{cm_type}'.",
+            "MECHANISM_MISMATCH",
+        )
+
+    override_argv = (binding.get("config") or {}).get("argv")
+    return await _execute_sync_preview(
+        adapter,
+        pid=pid,
+        binding=binding,
+        kind="preview",
+        mechanism_id=mechanism.id,
+        build_plan=lambda: (
+            cm_runner.resolve_image(cm_type),
+            preview_service.build_preview_argv(cm_type, mechanism.id, override_argv),
+        ),
+        created_by=_user_id(user),
+    )

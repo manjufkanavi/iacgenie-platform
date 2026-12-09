@@ -68,6 +68,7 @@ RUN_COLUMNS = (
     "project_id",
     "binding_id",
     "kind",
+    "mechanism",
     "status",
     "image",
     "exit_code",
@@ -222,6 +223,7 @@ class FakeCmAdapter:
                 "project_id": params["project_id"],
                 "binding_id": params["binding_id"],
                 "kind": params["kind"],
+                "mechanism": params.get("mechanism"),
                 "status": params["status"],
                 "image": None,
                 "exit_code": None,
@@ -304,9 +306,9 @@ class FakeCmAdapter:
             ]
 
         if statement.startswith(
-            "SELECT id, project_id, binding_id, kind, status, image, exit_code, "
-            "summary, celery_task_id, error, created_by, started_at, finished_at, "
-            "created_at FROM cm_runs WHERE id ="
+            "SELECT id, project_id, binding_id, kind, mechanism, status, image, "
+            "exit_code, summary, celery_task_id, error, created_by, started_at, "
+            "finished_at, created_at FROM cm_runs WHERE id ="
         ):
             run = self.runs.get(params["run_id"])
             if run is None or run["project_id"] != params["project_id"]:
@@ -314,9 +316,9 @@ class FakeCmAdapter:
             return [self._run_tuple(run)]
 
         if statement.startswith(
-            "SELECT id, project_id, binding_id, kind, status, image, exit_code, "
-            "summary, celery_task_id, error, created_by, started_at, finished_at, "
-            "created_at FROM cm_runs WHERE project_id ="
+            "SELECT id, project_id, binding_id, kind, mechanism, status, image, "
+            "exit_code, summary, celery_task_id, error, created_by, started_at, "
+            "finished_at, created_at FROM cm_runs WHERE project_id ="
         ):
             rows = [
                 run
@@ -838,6 +840,7 @@ def _seed_run(adapter: FakeCmAdapter, *, kind: str = "converge", **binding_overr
         "project_id": binding["project_id"],
         "binding_id": binding["id"],
         "kind": kind,
+        "mechanism": None,
         "status": "queued",
         "image": None,
         "exit_code": None,

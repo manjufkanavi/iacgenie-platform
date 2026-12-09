@@ -239,6 +239,15 @@ def test_repo_ships_a_readable_pin_so_the_default_resolution_is_real():
         ("puppet", "converge", ["bolt", "plan", "run", "iacgenie_configure"]),
         ("puppet", "verify", ["bolt", "plan", "show", "--noop"]),
         ("puppet", "dry-run", ["bolt", "plan", "show", "--noop"]),
+        # F1.4: "preview" aliases the LOOK-ONLY vectors; the mechanism-specific
+        # vectors live in services.preview, never in this table.
+        (
+            "ansible",
+            "preview",
+            ["ansible-playbook", "site.yml", "-i", "inventory.ini", "--check", "--diff"],
+        ),
+        ("chef", "preview", ["inspec", "exec", "profiles"]),
+        ("puppet", "preview", ["bolt", "plan", "show", "--noop"]),
     ],
 )
 def test_build_argv_matrix(cm_type: str, mode: str, expected: List[str]):
@@ -282,6 +291,13 @@ def test_validate_argv_rejects_a_program_from_another_tools_image():
         cm_runner.validate_argv("puppet", ["chef-client", "--once"])
 
     assert "chef-client" in str(excinfo.value)
+
+
+def test_facter_is_an_allowlisted_puppet_program_for_previews():
+    """F1.4: facter ships inside puppet-agent (cm-puppet image) for puppet_facts."""
+    assert "facter" in cm_runner.ARGV_ALLOWLIST["puppet"]
+
+    assert cm_runner.validate_argv("puppet", ["facter", "--json"]) == ["facter", "--json"]
 
 
 def test_build_argv_rejects_an_unknown_mode_and_tool():
@@ -625,6 +641,16 @@ def test_timeout_for_kind_reads_the_env_and_clamps(monkeypatch: pytest.MonkeyPat
     assert cm_runner.timeout_for_kind("converge") == 42
     assert cm_runner.timeout_for_kind("verify") == 1  # clamped, never zero/negative
     assert cm_runner.timeout_for_kind("dry-run") == 300  # documented default
+
+
+def test_preview_has_its_own_timeout_budget(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("CM_PREVIEW_TIMEOUT_SECONDS", "77")
+
+    assert cm_runner.TIMEOUT_ENV_BY_KIND["preview"] == "CM_PREVIEW_TIMEOUT_SECONDS"
+    assert cm_runner.timeout_for_kind("preview") == 77
+
+    monkeypatch.delenv("CM_PREVIEW_TIMEOUT_SECONDS")
+    assert cm_runner.timeout_for_kind("preview") == 300  # documented default
 
 
 def test_truncate_tail_keeps_the_most_recent_bytes():
