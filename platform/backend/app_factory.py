@@ -314,6 +314,7 @@ For detailed webhook documentation, see the Webhooks section.
     from routers.metrics import router as metrics_router
     from routers.architect import router as architect_router
     from routers.budget import router as budget_router
+    from routers.cm import router as cm_router
 
     app.include_router(auth_router)
     app.include_router(team_members_router)
@@ -351,6 +352,9 @@ For detailed webhook documentation, see the Webhooks section.
     # F3.6: budget policy surfaces (project ceilings, decision history and the
     # read-only "would this apply pass?" preview).
     app.include_router(budget_router)
+    # F1.2: configuration-management bindings, converge/verify runs, dry-run and
+    # inventory aggregation over the pinned runner images (infra/runner-images/).
+    app.include_router(cm_router)
 
     # Prometheus metrics endpoint
     @app.get("/api/metrics", tags=["metrics"])

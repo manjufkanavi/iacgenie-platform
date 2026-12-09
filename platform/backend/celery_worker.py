@@ -1,5 +1,6 @@
 from celery import Celery
 from celery.exceptions import Retry
+from celery.schedules import crontab
 
 import asyncio
 import json
@@ -11,7 +12,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import time
 import logging
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from dotenv import load_dotenv
 
@@ -254,6 +255,11 @@ celery_app.conf.update(
     task_routes={
         "celery_worker.execute_pipeline_phase": {"queue": "pipeline_phases"},
         "celery_worker.generate_code_as_celery_task": {"queue": "generations"},
+        # F1.2: configuration-management runs execute pinned runner IMAGES via
+        # docker; they get their OWN queue so a 30-minute converge can never
+        # starve a code generation or a pipeline phase (and vice versa).
+        "celery_worker.cm_converge": {"queue": "cm"},
+        "celery_worker.cm_verify": {"queue": "cm"},
     },
     # Per-task retry config
     task_annotations={
@@ -1472,6 +1478,28 @@ def push_to_github(
         raise
 
 
+# ══ Background-task plumbing ════════════════════════════════════════════════
+
+def _get_optional_adapter() -> Any:
+    """Reach for the database adapter, or return ``None`` and say so.
+
+    Workers boot in environments that legitimately have no database (fresh
+    clones, air-gapped dry runs, unit tests), and a beat task that dies on
+    connectivity is worse than one that degrades: prices stay at their previous
+    snapshot, drift scans announce themselves as disabled. Initialising lazily
+    here also keeps ``import celery_worker`` free of any connection attempt.
+    """
+    try:
+        from app_factory import db_provider
+
+        if not getattr(db_provider, "_is_initialized", False):
+            asyncio.run(db_provider.initialize())
+        return getattr(db_provider, "adapter", None)
+    except Exception as exc:  # pragma: no cover - environment dependent
+        logger.warning("background task continuing WITHOUT persistence: %s", exc)
+        return None
+
+
 # ── Offline-first price sync (EVOLUTION-PLAN F3.1a) ─────────────────────────
 
 #: Offers refreshed by the daily beat: the three services the generator emits by
@@ -1501,18 +1529,9 @@ def price_sync_daily() -> Dict[str, Any]:
     # Lazy imports: importing celery_worker must never require a database.
     from services.pricing.sync import PricingSyncError, fetch_and_ingest
 
-    adapter: Any = None
-    try:
-        from app_factory import db_provider
-
-        if not getattr(db_provider, "_is_initialized", False):
-            asyncio.run(db_provider.initialize())
-        adapter = getattr(db_provider, "adapter", None)
-    except Exception as exc:  # pragma: no cover - environment dependent
-        # Dry-run mode: parse + fingerprint, persist nothing. Crucially this does
-        # not stop the remaining services from being attempted.
-        logger.warning("price sync running WITHOUT persistence: %s", exc)
-        adapter = None
+    # Degrades to "parse + fingerprint, persist nothing" when no database is
+    # reachable, which does not stop the remaining services from being attempted.
+    adapter = _get_optional_adapter()
 
     results: Dict[str, Any] = {}
     for service_code, region in PRICE_SYNC_SERVICE_REGIONS:
@@ -1543,6 +1562,297 @@ def price_sync_daily() -> Dict[str, Any]:
             logger.exception("price sync crashed for %s", key)
             results[key] = {"status": "error", "error": repr(exc)}
 
+    return results
+
+
+# ═══════════════════════════════════════════════════════════════════════
+# F1.2 — Configuration Management tasks (dedicated queue: 'cm')
+# ═══════════════════════════════════════════════════════════════════════
+#
+# Both tasks are THIN wrappers over services.cm_runner.execute_cm_run (the
+# price-sync precedent: celery_worker.py routes, services/ executes). Their only
+# added responsibility is STREAMING: every progress line is published on the
+# Redis job channel keyed by the RUN id, which routers/ws_pipeline.py already
+# relays to browsers connected at /ws/{run_id} — so CM progress needs no
+# WebSocket changes whatsoever.
+
+
+def _run_cm_with_events(task_label: str, run_id: str) -> Dict[str, Any]:
+    """Execute one CM run and narrate it over the workflow event bus.
+
+    Per-task Redis client + broadcaster (generation-task precedent: nothing is
+    shared between tasks, so a poisoned connection cannot bleed into the next
+    run). Narration is BEST EFFORT — a Redis outage degrades the live view, it
+    must never fail a run that is happily converging.
+    """
+    from services.cm_runner import execute_cm_run
+
+    on_event: Optional[Callable[[str, Dict[str, Any]], None]] = None
+    redis_client: Any = None
+    try:
+        from modules.workflow_engine.config import WorkflowConfig
+        from modules.workflow_engine.event_broadcast import (
+            EventType,
+            EventBroadcastService,
+            WorkflowEvent,
+        )
+        from modules.workflow_engine.redis_client import RedisClient
+
+        redis_client = RedisClient(config=WorkflowConfig.from_env())
+        redis_client.connect()
+        broadcast = EventBroadcastService(redis_client=redis_client)
+
+        def emit(event_type: Any, data: Dict[str, Any]) -> None:
+            try:
+                broadcast.broadcast(
+                    WorkflowEvent(event_type=event_type, session_id=run_id, data=data)
+                )
+            except Exception as exc:  # noqa: BLE001 - narration is never fatal
+                logger.debug("cm event %s dropped for %s: %s", event_type, run_id, exc)
+
+        emit(EventType.STAGE_STARTED, {"stage": task_label, "run_id": run_id})
+
+        def bridge(kind: str, payload: Dict[str, Any]) -> None:
+            """Translate services.cm_runner events onto the workflow bus."""
+            if kind == "log":
+                emit(
+                    EventType.LOG_ENTRY,
+                    {
+                        "channel": payload.get("channel", "stdout"),
+                        "line": payload.get("line", ""),
+                        "stage": task_label,
+                    },
+                )
+                return
+            stage_done = {
+                "stage": task_label,
+                "exit_code": payload.get("exit_code"),
+                "run_id": run_id,
+            }
+            emit(EventType.STAGE_FINISHED, stage_done)
+            if kind == "complete":
+                emit(
+                    EventType.SESSION_COMPLETE,
+                    {"run_id": run_id, "exit_code": payload.get("exit_code")},
+                )
+            elif kind == "failed":
+                emit(
+                    EventType.SESSION_FAILED,
+                    {
+                        "run_id": run_id,
+                        "exit_code": payload.get("exit_code"),
+                        "error": payload.get("error"),
+                    },
+                )
+
+        on_event = bridge
+    except Exception as exc:  # noqa: BLE001 - run WITHOUT live narration
+        logger.warning(
+            "cm task %s running without event streaming (redis unavailable): %s",
+            task_label,
+            exc,
+        )
+        redis_client = None
+
+    try:
+        # Sync task, async executor: asyncio.run bridges them (price-sync style),
+        # and execute_cm_run itself pushes the blocking container work onto a
+        # thread so this worker's loop stays responsive.
+        summary = asyncio.run(execute_cm_run(run_id, on_event=on_event))
+        logger.info(
+            "cm task %s finished for run %s: %s",
+            task_label,
+            run_id,
+            summary.get("status"),
+        )
+        return summary
+    except Exception as exc:  # noqa: BLE001 - a crashed task is a REPORTED task
+        logger.exception("cm task %s crashed for run %s", task_label, run_id)
+        if on_event is not None:
+            try:
+                on_event("failed", {"run_id": run_id, "error": str(exc)[:512]})
+            except Exception:  # noqa: BLE001
+                logger.debug("cm crash event dropped for %s", run_id)
+        return {"run_id": run_id, "status": "failed", "error": repr(exc)}
+    finally:
+        if redis_client is not None:
+            try:
+                redis_client.disconnect()
+            except Exception:  # noqa: BLE001 - teardown is best effort
+                logger.debug("cm redis disconnect failed for %s", run_id)
+
+
+@celery_app.task(bind=True, name="celery_worker.cm_converge", max_retries=0)
+def cm_converge(self: Any, run_id: str) -> Dict[str, Any]:
+    """Apply configuration management to a project binding.
+
+    NO AUTO-RETRY BY DESIGN: converge mutates remote state; a blind retry after a
+    partial apply is unsafe (a half-configured fleet is worse than a failed one).
+    Operators re-fire from the API once the cause is understood.
+    """
+    del self  # bound but deliberately unused - retries are OFF for this task
+    return _run_cm_with_events("cm_converge", run_id)
+
+
+@celery_app.task(
+    bind=True,
+    name="celery_worker.cm_verify",
+    max_retries=2,
+    retry_backoff=True,
+    retry_backoff_max=120,
+)
+def cm_verify(self: Any, run_id: str) -> Dict[str, Any]:
+    """Idempotent compliance/idempotence check for a project binding.
+
+    Side-effect-free (check-mode), so TRANSIENT docker/redis faults ARE safely
+    retried — unlike cm_converge. A retry re-enters the same run row, which is
+    precisely what an idempotent verifier wants.
+    """
+    del self  # bound; retry policy lives in the decorator, not by hand
+    return _run_cm_with_events("cm_verify", run_id)
+
+
+# ══ Continuous drift detection (EVOLUTION-PLAN F2.4, Layer A) ═══════════════
+
+#: Period of the sweeping beat. Deliberately FINER than the fastest legal cadence
+#: (one hour): the sweep only ASKS which workspaces are due, it does not decide
+#: cadence, so a project narrowing its interval is respected within minutes
+#: without editing a schedule or redeploying a worker.
+DRIFT_SWEEP_MINUTES = "*/5"
+
+#: Self-imposed lease on one sweep. A sweep that outlives its lease is obsolete -
+#: the next tick recomputes what is due anyway - so letting it expire stops a slow
+#: broker from stacking duplicates of the same work.
+DRIFT_SWEEP_LEASE_SECONDS = 600
+
+
+#: Registered beat entries. Declared as data (mirroring PRICE_SYNC_SERVICE_REGIONS)
+#: so the schedule is inspectable by tests and printable in a startup log rather
+#: than buried inside imperative ``add_periodic_task`` calls.
+DRIFT_BEAT_SCHEDULE: Dict[str, Dict[str, Any]] = {
+    "drift-scan-all": {
+        "task": "celery_worker.drift_scan_all",
+        "schedule": crontab(minute=DRIFT_SWEEP_MINUTES),
+        "options": {"expires": DRIFT_SWEEP_LEASE_SECONDS},
+    },
+}
+
+celery_app.conf.beat_schedule = DRIFT_BEAT_SCHEDULE
+
+
+def _get_drift_runner() -> Any:
+    """Fresh :class:`~services.tofu_runner.TofuRunner` for one drift probe.
+
+    Constructed per scan rather than shared: the runner binds a concurrency
+    semaphore and per-session locks to a single event loop, and every Celery task
+    here drives its own loop via :func:`asyncio.run`. Sharing one instance across
+    loops would hand locks to a loop that has already finished.
+    """
+    from services.tofu_runner import TofuRunner
+
+    return TofuRunner()
+
+
+@celery_app.task(name="celery_worker.drift_scan_workspace")
+def drift_scan_workspace(workspace_info: Dict[str, Any]) -> Dict[str, Any]:
+    """Probe ONE sandbox for drift and record the verdict.
+
+    Enqueued by :func:`drift_scan_all` with a staggered countdown. The whole body
+    is contained: a missing binary, a timeout or a dead database surfaces as a
+    ``failed`` summary, never as a propagated exception, because one unhealthy
+    sandbox must not show up as a red beat.
+    """
+    from services.drift.scheduler import scan_one_workspace
+
+    payload = workspace_info if isinstance(workspace_info, dict) else {}
+    workspace_id = str(payload.get("workspace_id") or "")
+    if not workspace_id:
+        logger.warning("drift scan skipped: payload carries no workspace_id")
+        return {"status": "skipped", "error": "missing workspace_id"}
+
+    try:
+        summary = asyncio.run(
+            scan_one_workspace(
+                workspace_id=workspace_id,
+                project_id=payload.get("project_id"),
+                runner=_get_drift_runner(),
+                db=_get_optional_adapter(),
+                now=datetime.now(timezone.utc),
+            )
+        )
+    except Exception as exc:  # pragma: no cover - belt and braces
+        logger.warning("drift scan crashed for %s: %s", workspace_id, exc)
+        return {"workspace_id": workspace_id, "status": "failed", "error": str(exc)}
+
+    logger.info(
+        "drift scan %s -> %s (exit=%s persisted=%s)",
+        workspace_id,
+        summary.get("classification"),
+        summary.get("exit_code"),
+        summary.get("persisted"),
+    )
+    return summary
+
+
+@celery_app.task(name="celery_worker.drift_scan_all")
+def drift_scan_all() -> Dict[str, Any]:
+    """Periodic sweep: identify due workspaces, enqueue individual scans.
+
+    Two-phase on purpose. This task decides WHO is due and WHEN each may start;
+    the probing itself happens in ``drift_scan_workspace`` so a slow provider call
+    occupies one task slot instead of the beat dispatcher, and so retries and
+    observability attach to a sandbox rather than to the fleet.
+
+    Scans are SPREAD across the shortest cadence in the batch: a fleet born
+    together becomes due together, and a hundred simultaneous refresh-only plans
+    meet rate limits, retry storms and a burst of alarming-but-artificial drift.
+
+    Failure policy: LOG AND SWALLOW. An unreachable broker or a confused database
+    empties this sweep and leaves the next tick to try again - the previous scan
+    history stays authoritative either way.
+    """
+    from services.drift.scheduler import (
+        calculate_stagger_delay,
+        enumerate_due_workspaces,
+        stagger_window_seconds,
+    )
+
+    try:
+        adapter = _get_optional_adapter()
+        due = enumerate_due_workspaces(adapter, now=datetime.now(timezone.utc))
+    except Exception as exc:  # noqa: BLE001 - a sweep is disposable, the beat is not
+        logger.warning("drift sweep aborted, nothing enqueued: %s", exc)
+        return {}
+
+    results: Dict[str, Any] = {}
+    window_seconds = stagger_window_seconds(
+        [float(entry.get("interval_hours") or 0.0) for entry in due]
+    )
+
+    for index, entry in enumerate(due):
+        workspace_id = str(entry.get("workspace_id") or "")
+        if not workspace_id:
+            continue
+        try:
+            delay = calculate_stagger_delay(
+                entry.get("next_scan_after"),
+                index=index,
+                count=len(due),
+                window_seconds=window_seconds,
+            )
+            drift_scan_workspace.apply_async(args=(entry,), countdown=delay)
+        except Exception as exc:  # noqa: BLE001 - queue the rest regardless
+            logger.warning("could not queue drift scan for %s: %s", workspace_id, exc)
+            results[workspace_id] = {"enqueued": False, "error": str(exc)}
+            continue
+        results[workspace_id] = {"enqueued": True, "delay": delay}
+
+    if results:
+        logger.info(
+            "drift sweep queued %s scan(s) across a %.0fs window",
+            len(results),
+            window_seconds,
+        )
     return results
 
 

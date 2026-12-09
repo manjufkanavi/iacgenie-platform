@@ -486,8 +486,12 @@ def test_migration_chains_onto_the_previous_head():
 
     assert "016" in revisions, "budget gate migration must be numbered 016"
     assert revises["016"] == "015"
+    # Exactly ONE head, but NOT frozen at 016: every later feature (017 cm
+    # bindings/runs, 018 drift scans, ...) advances the tip by design. Freezing
+    # the number here would make this test fail on every migration added after
+    # F3.6 and tempt somebody into "fixing" it by renumbering history.
     heads = {rev for rev in revisions if rev not in set(revises.values())}
-    assert heads == {"016"}, f"expected a single head at 016, got {sorted(heads)}"
+    assert len(heads) == 1, f"expected exactly one migration head, got {sorted(heads)}"
 
 
 # ---------------------------------------------------------------------------
