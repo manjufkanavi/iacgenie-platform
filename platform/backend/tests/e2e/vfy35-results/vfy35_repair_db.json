@@ -7,6 +7,12 @@
       "exit_code": 0
     },
     {
+      "stage": "plan",
+      "attempt": 3,
+      "status": "success",
+      "exit_code": 0
+    },
+    {
       "stage": "fmt",
       "attempt": 1,
       "status": "success",
@@ -35,6 +41,54 @@
       "attempt": 2,
       "status": "success",
       "exit_code": 0
+    },
+    {
+      "stage": "plan",
+      "attempt": 1,
+      "status": "failed",
+      "exit_code": 1
+    },
+    {
+      "stage": "apply",
+      "attempt": 1,
+      "status": "failed",
+      "exit_code": 1
+    },
+    {
+      "stage": "destroy",
+      "attempt": 1,
+      "status": "success",
+      "exit_code": 0
+    },
+    {
+      "stage": "plan",
+      "attempt": 1,
+      "status": "success",
+      "exit_code": 0
+    },
+    {
+      "stage": "apply",
+      "attempt": 1,
+      "status": "success",
+      "exit_code": 0
+    },
+    {
+      "stage": "destroy",
+      "attempt": 1,
+      "status": "success",
+      "exit_code": 0
+    },
+    {
+      "stage": "validate",
+      "attempt": 1,
+      "status": "failed",
+      "exit_code": 1
+    },
+    {
+      "stage": "validate",
+      "attempt": 2,
+      "status": "failed",
+      "exit_code": 1
     }
   ],
   "validate_attempts": [
@@ -43,7 +97,7 @@
   ],
   "audits": [
     {
-      "n": 7
+      "n": 19
     }
   ]
 }

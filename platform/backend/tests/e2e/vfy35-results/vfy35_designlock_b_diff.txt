@@ -1,5 +1,8 @@
 range: 41011b8..HEAD
 commits:
+065184c VFY-4.1: security review doc — findings register, evidence, post-fix verification
+d60b665 VFY-4.1: security hardening — secret-safe tofu env, WS auth, sidecar token, argv git, rate-limit + segmentation fixes
+9ea4f6b test(vfy): VFY-3.5 master acceptance E2E — verify→repair→plan→sim-apply→destroy evidenced
 f4301bb fix(vfy): VFY-3.4 audit SIMULATED chip matches tofu.-prefixed actions
 c39780b feat(vfy): VFY-3.4 simulated apply panel — watermark, confirm, live log, checklist, destroy
 

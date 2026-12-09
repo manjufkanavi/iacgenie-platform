@@ -5,15 +5,15 @@
     "attempt": 1,
     "exit_code": 1,
     "ok": false,
-    "stdout_tail": "{\n  \"format_version\": \"1.0\",\n  \"valid\": false,\n  \"error_count\": 2,\n  \"warning_count\": 0,\n  \"diagnostics\": [\n    {\n      \"severity\": \"error\",\n      \"summary\": \"Invalid multi-line string\",\n      \"detail\": \"Quoted strings may not be split over multiple lines. To produce a multi-line string, either use the \\\\n escape to represent a newline character or use the \\\"heredoc\\\" multi-line template syntax.\",\n      \"range\": {\n        \"filename\": \"main.tf\",\n        \"start\": {\n          \"line\": 56,\n          \"column\": 38,\n          \"byte\": 1149\n        },\n        \"end\": {\n          \"line\": 57,\n          \"column\": 1,\n          \"byte\": 1150\n        }\n      },\n      \"snippet\": {\n        \"context\": \"resource \\\"aws_sqs_queue\\\" \\\"vfy35_repair_bait\\\"\",\n        \"code\": \"  name = \\\"this-string-is-never-closed\",\n        \"start_line\": 56,\n        \"highlight_start_offset\": 37,\n        \"highlight_end_offset\": 37,\n        \"values\": []\n      }\n    },\n    {\n      \"severity\": \"error\",\n      \"summary\": \"Unterminated template string\",\n      \"detail\": \"No closing marker was found for the string.\",\n      \"range\": {\n        \"filename\": \"main.tf\",\n        \"start\": {\n          \"line\": 56,\n          \"column\": 38,\n          \"byte\": 1149\n        },\n        \"end\": {\n          \"line\": 57,\n          \"column\": 1,\n          \"byte\": 1150\n        }\n      },\n      \"snippet\": {\n        \"context\": \"resource \\\"aws_sqs_queue\\\" \\\"vfy35_repair_bait\\\"\",\n        \"code\": \"  name = \\\"this-string-is-never-closed\",\n        \"start_line\": 56,\n        \"highlight_start_offset\": 37,\n        \"highlight_end_offset\": 37,\n        \"values\": []\n      }\n    }\n  ]\n}\n",
+    "stdout_tail": "{\n  \"format_version\": \"1.0\",\n  \"valid\": false,\n  \"error_count\": 3,\n  \"warning_count\": 0,\n  \"diagnostics\": [\n    {\n      \"severity\": \"error\",\n      \"summary\": \"Invalid multi-line string\",\n      \"detail\": \"Quoted strings may not be split over multiple lines. To produce a multi-line string, either use the \\\\n escape to represent a newline character or use the \\\"heredoc\\\" multi-line template syntax.\",\n      \"range\": {\n        \"filename\": \"main.tf\",\n        \"start\": {\n          \"line\": 44,\n          \"column\": 38,\n          \"byte\": 868\n        },\n        \"end\": {\n          \"line\": 45,\n          \"column\": 1,\n          \"byte\": 869\n        }\n      },\n      \"snippet\": {\n        \"context\": \"resource \\\"aws_sqs_queue\\\" \\\"vfy35_repair_bait\\\"\",\n        \"code\": \"  name = \\\"this-string-is-never-closed\",\n        \"start_line\": 44,\n        \"highlight_start_offset\": 37,\n        \"highlight_end_offset\": 37,\n        \"values\": []\n      }\n    },\n    {\n      \"severity\": \"error\",\n      \"summary\": \"Unterminated template string\",\n      \"detail\": \"No closing marker was found for the string.\",\n      \"range\": {\n        \"filename\": \"main.tf\",\n        \"start\": {\n          \"line\": 44,\n          \"column\": 38,\n          \"byte\": 868\n        },\n        \"end\": {\n          \"line\": 45,\n          \"column\": 1,\n          \"byte\": 869\n        }\n      },\n      \"snippet\": {\n        \"context\": \"resource \\\"aws_sqs_queue\\\" \\\"vfy35_repair_bait\\\"\",\n        \"code\": \"  name = \\\"this-string-is-never-closed\",\n        \"start_line\": 44,\n        \"highlight_start_offset\": 37,\n        \"highlight_end_offset\": 37,\n        \"values\": []\n      }\n    },\n    {\n      \"severity\": \"error\",\n      \"summary\": \"Duplicate provider configuration\",\n      \"detail\": \"A default (non-aliased) provider configuration for \\\"aws\\\" was already given at main.tf:10,1-15. If multiple configurations are required, set the \\\"alias\\\" argument for alternative configurations.\",\n      \"range\": {\n        \"filename\": \"provider_overrides.tf\",\n        \"start\": {\n          \"line\": 3,\n          \"column\": 1,\n          \"byte\": 198\n        },\n        \"end\": {\n          \"line\": 3,\n          \"column\": 15,\n          \"byte\": 212\n        }\n      },\n      \"snippet\": {\n        \"context\": null,\n        \"code\": \"provider \\\"aws\\\" {\",\n        \"start_line\": 3,\n        \"highlight_start_offset\": 0,\n        \"highlight_end_offset\": 14,\n        \"values\": []\n      }\n    }\n  ]\n}\n",
     "stderr_tail": "",
-    "duration_ms": 25,
+    "duration_ms": 28,
     "diagnostics": [
       {
         "severity": "error",
         "message": "Invalid multi-line string",
         "file": "main.tf",
-        "line": 56,
+        "line": 44,
         "column": 38,
         "snippet": "  name = \"this-string-is-never-closed"
       },
@@ -21,15 +21,23 @@
         "severity": "error",
         "message": "Unterminated template string",
         "file": "main.tf",
-        "line": 56,
+        "line": 44,
         "column": 38,
         "snippet": "  name = \"this-string-is-never-closed"
+      },
+      {
+        "severity": "error",
+        "message": "Duplicate provider configuration",
+        "file": "provider_overrides.tf",
+        "line": 3,
+        "column": 1,
+        "snippet": "provider \"aws\" {"
       }
     ],
     "artifacts": {},
-    "log_ref": "/workspace/sandboxes/_logs/d0084556-4112-4753-8387-ac3e116bda41/20261208-220834-validate-a1.log",
-    "session_id": "d0084556-4112-4753-8387-ac3e116bda41",
+    "log_ref": "/workspace/sandboxes/_logs/f21e878c-603e-4248-af0e-847b83f562e1/20261209-054742-validate-a1.log",
+    "session_id": "f21e878c-603e-4248-af0e-847b83f562e1",
     "files_saved": 1,
-    "snapshot": "20261208-220834-validate-a1-eb93aa"
+    "snapshot": "20261209-054742-validate-a1-7096d4"
   }
 }

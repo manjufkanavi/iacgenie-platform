@@ -2,7 +2,7 @@
   "schema_version": 1,
   "generated_by": "vfy-3.2-transform",
   "endpoint": "http://iacgenie-floci:4566",
-  "created_at_utc": "2026-12-08T22:14:35Z",
+  "created_at_utc": "2026-12-09T05:42:58Z",
   "resources_total": 4,
   "resources_kept": [
     {
@@ -27,6 +27,6 @@
     }
   ],
   "resources_skipped": [],
-  "provider_blocks_rewritten": 0,
+  "provider_blocks_rewritten": 1,
   "warnings": []
 }

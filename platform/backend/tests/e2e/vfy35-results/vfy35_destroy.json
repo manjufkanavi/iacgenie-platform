@@ -1,54 +1,38 @@
 {
   "http": 200,
   "response": {
-    "session_id": "d0084556-4112-4753-8387-ac3e116bda41",
+    "session_id": "f21e878c-603e-4248-af0e-847b83f562e1",
     "already_destroyed": false,
     "ok": true,
     "reason": "manual-api",
-    "resources_destroyed": 4,
+    "resources_destroyed": 0,
     "absence": {
-      "checked_at": "2026-12-08T22:16:05.930001+00:00",
+      "checked_at": "2026-12-09T05:43:19.988597+00:00",
       "endpoint": "http://iacgenie-floci:4566",
-      "items": [
-        {
-          "resource": "aws_dynamodb_table.user_sessions",
-          "expected": "user_sessions",
-          "present": false
-        },
-        {
-          "resource": "aws_s3_bucket.app_audit_logs",
-          "expected": "app_audit_logs",
-          "present": false
-        },
-        {
-          "resource": "aws_sqs_queue.job_notifications",
-          "expected": "job_notifications",
-          "present": false
-        }
-      ],
-      "total": 3,
+      "items": [],
+      "total": 0,
       "remaining_count": 0,
       "all_gone": true
     },
-    "destroyed_at": "2026-12-08T22:16:05.972638+00:00",
+    "destroyed_at": "2026-12-09T05:43:20.052346+00:00",
     "artifacts": [
       {
         "kind": "log",
-        "minio_key": "artifacts/sessions/d0084556-4112-4753-8387-ac3e116bda41/iter_1/sim-destroy-log-20261208-221605-abfa79.txt",
-        "size": 4096,
-        "sha256": "45154b659a1b4682885a194694cded80f85ffc752d4a9efe1dbf1ac5f4857129"
+        "minio_key": "artifacts/sessions/f21e878c-603e-4248-af0e-847b83f562e1/iter_1/sim-destroy-log-20261209-054319-8029fb.txt",
+        "size": 200,
+        "sha256": "1eeb00d8e762f92950acf8cc3b4b791079badedf8f14a52f97a8647ec64f9522"
       },
       {
         "kind": "state",
-        "minio_key": "artifacts/sessions/d0084556-4112-4753-8387-ac3e116bda41/iter_1/sim-state-post-destroy-20261208-221605-abfa79.json",
+        "minio_key": "artifacts/sessions/f21e878c-603e-4248-af0e-847b83f562e1/iter_1/sim-state-post-destroy-20261209-054319-8029fb.json",
         "size": 182,
-        "sha256": "d8f7215e7914a5dd06070ad35eb29885e8f746f2799b16e52025d9419a75c09f"
+        "sha256": "27fd0551503d7147baba9817328714edbf7b0307e1de635dc857efb8ba44e50f"
       },
       {
         "kind": "log",
-        "minio_key": "artifacts/sessions/d0084556-4112-4753-8387-ac3e116bda41/iter_1/sim-verify-absence-20261208-221605-abfa79.json",
-        "size": 548,
-        "sha256": "c8255bc65a4508334555ae587c3bd0dedda3fc43a18adaf634986e70a906ff31"
+        "minio_key": "artifacts/sessions/f21e878c-603e-4248-af0e-847b83f562e1/iter_1/sim-verify-absence-20261209-054319-8029fb.json",
+        "size": 171,
+        "sha256": "9ab04495076df509251bf00f397b4951734c1d40781b6967d6bde560c6167ea3"
       }
     ]
   }

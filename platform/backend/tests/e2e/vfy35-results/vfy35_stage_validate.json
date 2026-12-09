@@ -7,12 +7,12 @@
     "ok": true,
     "stdout_tail": "{\n  \"format_version\": \"1.0\",\n  \"valid\": true,\n  \"error_count\": 0,\n  \"warning_count\": 0,\n  \"diagnostics\": []\n}\n",
     "stderr_tail": "",
-    "duration_ms": 9327,
+    "duration_ms": 3724,
     "diagnostics": [],
     "artifacts": {},
-    "log_ref": "/workspace/sandboxes/_logs/d0084556-4112-4753-8387-ac3e116bda41/20261208-220824-validate-a1.log",
-    "session_id": "d0084556-4112-4753-8387-ac3e116bda41",
+    "log_ref": "/workspace/sandboxes/_logs/f21e878c-603e-4248-af0e-847b83f562e1/20261209-054206-validate-a1.log",
+    "session_id": "f21e878c-603e-4248-af0e-847b83f562e1",
     "files_saved": 0,
-    "snapshot": "20261208-220814-validate-a1-d633cf"
+    "snapshot": "20261209-054202-validate-a1-ca25b7"
   }
 }

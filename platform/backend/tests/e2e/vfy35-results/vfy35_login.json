@@ -4,8 +4,8 @@
     "success": true,
     "message": "Login successful",
     "data": {
-      "token": "<REDACTED-JWT len=368>",
-      "refreshToken": "0Pjai26n-QD6KZRTilBPReXXreSfbv6u1VsgWeg41tjk-NFEq4KtcskPR0Ee7YAanrd0M0GgJCPI1iCgiUdG-g",
+      "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJkOWEzZjhlMS0xMTExLTQ0NDQtODg4OC0wMDAwMDAwMDAwMDEiLCJlbWFpbCI6ImFsaWNlQGV4YW1wbGUuY29tIiwicm9sZSI6ImFkbWluIiwiaWF0IjoxNzk2NzkzOTc2LCJleHAiOjE3OTY3OTc1NzYsImlzcyI6ImlhY2dlbmllLWFwaSIsImF1ZCI6ImlhY2dlbmllLWZyb250ZW5kIiwianRpIjoiMTFlYmMzODUtODE2Ni00ZGQzLWJjOTktZjM5YjI5OGFkNmMzIn0.XQgMXq-89U31g7Iru32cueBRgt27OOlzXkVh_2h9wuk",
+      "refreshToken": "MQuRmLxh1dL408BeooTIKREx7Y1DSwCJehL8o3-kNwcbMtnjR0VZLgO4jWGOd2WeZWK_94koKimYEGGMEeFxPA",
       "expiresIn": 3600,
       "user": {
         "uid": "d9a3f8e1-1111-4444-8888-000000000001",
@@ -15,6 +15,6 @@
         "role": "admin"
       }
     },
-    "timestamp": "2026-12-08T21:49:15.293711"
+    "timestamp": "2026-12-09T05:26:16.834803"
   }
 }

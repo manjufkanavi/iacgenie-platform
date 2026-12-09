@@ -82,3 +82,7 @@ artifacts/
 
 # Playwright MCP session artifacts (ephemeral console/page captures)
 .playwright-mcp/
+
+# VFY-3.5/4.2 E2E driver runtime state — carries a live bearer token (login.token);
+# never commit. Regenerated per run by tests/e2e/vfy_acceptance.py.
+platform/backend/tests/e2e/vfy35_state.json

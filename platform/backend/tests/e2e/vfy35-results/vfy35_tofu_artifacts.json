@@ -1,114 +1,58 @@
 [
   {
-    "kind": "tfplan",
-    "minio_key": "artifacts/sessions/d0084556-4112-4753-8387-ac3e116bda41/iter_1/tfplan-20261208-221030-3cdaaa.bin",
-    "size": 3733,
-    "sha256": "08b2346f1fb5ee4db1c1801e17a1730bf9e3ee825dabb0ff5d13d532f07e2c38",
-    "stage": "plan",
-    "session_id": "d0084556-4112-4753-8387-ac3e116bda41"
-  },
-  {
-    "kind": "plan",
-    "minio_key": "artifacts/sessions/d0084556-4112-4753-8387-ac3e116bda41/iter_1/plan-20261208-221416-7008a2.json",
-    "size": 14003,
-    "sha256": "3358b62c85e08b3b2e138cb556c2d061fb2df7e728d24e23398e5f53e9f0e4e1",
-    "stage": "plan",
-    "session_id": "d0084556-4112-4753-8387-ac3e116bda41"
-  },
-  {
     "kind": "log",
-    "minio_key": "artifacts/sessions/d0084556-4112-4753-8387-ac3e116bda41/iter_1/sim-destroy-log-20261208-221605-abfa79.txt",
-    "size": 4096,
-    "sha256": "45154b659a1b4682885a194694cded80f85ffc752d4a9efe1dbf1ac5f4857129",
+    "minio_key": "artifacts/sessions/f21e878c-603e-4248-af0e-847b83f562e1/iter_1/sim-destroy-log-20261209-054319-8029fb.txt",
+    "size": 200,
+    "sha256": "1eeb00d8e762f92950acf8cc3b4b791079badedf8f14a52f97a8647ec64f9522",
     "stage": "destroy",
-    "session_id": "d0084556-4112-4753-8387-ac3e116bda41"
+    "session_id": "f21e878c-603e-4248-af0e-847b83f562e1"
   },
   {
     "kind": "state",
-    "minio_key": "artifacts/sessions/d0084556-4112-4753-8387-ac3e116bda41/iter_1/sim-state-20261208-221517-82bbac.json",
-    "size": 6866,
-    "sha256": "8ad11a6985fb4e27f8bc23f43bf77bd0235284d329fd77ef3f6529d13f0073b7",
-    "stage": "apply",
-    "session_id": "d0084556-4112-4753-8387-ac3e116bda41"
-  },
-  {
-    "kind": "log",
-    "minio_key": "artifacts/sessions/d0084556-4112-4753-8387-ac3e116bda41/iter_1/sim-verify-20261208-221517-82bbac.json",
-    "size": 771,
-    "sha256": "a7212a01425cba621965b4839495b84e2cc57999db71d09c7a0414c98cb7ab0e",
-    "stage": "apply",
-    "session_id": "d0084556-4112-4753-8387-ac3e116bda41"
-  },
-  {
-    "kind": "tfplan",
-    "minio_key": "artifacts/sessions/d0084556-4112-4753-8387-ac3e116bda41/iter_1/tfplan-20261208-215737-9c20d2.bin",
-    "size": 3734,
-    "sha256": "a77750deb54ad3f22a0d159862d70050e3f994b2708d90e0e2d61b44e47aa797",
-    "stage": "plan",
-    "session_id": "d0084556-4112-4753-8387-ac3e116bda41"
-  },
-  {
-    "kind": "plan",
-    "minio_key": "artifacts/sessions/d0084556-4112-4753-8387-ac3e116bda41/iter_1/plan-20261208-215737-9dfa3b.json",
-    "size": 13587,
-    "sha256": "b1e0f65a3ff1af697db7002cf9d8b8646e153b20201e3c61bcf4f42beaaee64d",
-    "stage": "plan",
-    "session_id": "d0084556-4112-4753-8387-ac3e116bda41"
-  },
-  {
-    "kind": "plan",
-    "minio_key": "artifacts/sessions/d0084556-4112-4753-8387-ac3e116bda41/iter_1/plan-20261208-220943-e26bca.json",
-    "size": 13587,
-    "sha256": "b1e0f65a3ff1af697db7002cf9d8b8646e153b20201e3c61bcf4f42beaaee64d",
-    "stage": "plan",
-    "session_id": "d0084556-4112-4753-8387-ac3e116bda41"
-  },
-  {
-    "kind": "plan",
-    "minio_key": "artifacts/sessions/d0084556-4112-4753-8387-ac3e116bda41/iter_1/plan-20261208-221030-eee3c2.json",
-    "size": 13587,
-    "sha256": "b1e0f65a3ff1af697db7002cf9d8b8646e153b20201e3c61bcf4f42beaaee64d",
-    "stage": "plan",
-    "session_id": "d0084556-4112-4753-8387-ac3e116bda41"
-  },
-  {
-    "kind": "tfplan",
-    "minio_key": "artifacts/sessions/d0084556-4112-4753-8387-ac3e116bda41/iter_1/tfplan-20261208-220943-ba9b9e.bin",
-    "size": 3736,
-    "sha256": "b2135d7392b47b250cbe89ef03f7d4b274d6546852014fe226ab4206196c1b0b",
-    "stage": "plan",
-    "session_id": "d0084556-4112-4753-8387-ac3e116bda41"
-  },
-  {
-    "kind": "log",
-    "minio_key": "artifacts/sessions/d0084556-4112-4753-8387-ac3e116bda41/iter_1/sim-verify-absence-20261208-221605-abfa79.json",
-    "size": 548,
-    "sha256": "c8255bc65a4508334555ae587c3bd0dedda3fc43a18adaf634986e70a906ff31",
-    "stage": "destroy",
-    "session_id": "d0084556-4112-4753-8387-ac3e116bda41"
-  },
-  {
-    "kind": "state",
-    "minio_key": "artifacts/sessions/d0084556-4112-4753-8387-ac3e116bda41/iter_1/sim-state-post-destroy-20261208-221605-abfa79.json",
+    "minio_key": "artifacts/sessions/f21e878c-603e-4248-af0e-847b83f562e1/iter_1/sim-state-post-destroy-20261209-054319-8029fb.json",
     "size": 182,
-    "sha256": "d8f7215e7914a5dd06070ad35eb29885e8f746f2799b16e52025d9419a75c09f",
+    "sha256": "27fd0551503d7147baba9817328714edbf7b0307e1de635dc857efb8ba44e50f",
     "stage": "destroy",
-    "session_id": "d0084556-4112-4753-8387-ac3e116bda41"
+    "session_id": "f21e878c-603e-4248-af0e-847b83f562e1"
   },
   {
     "kind": "tfplan",
-    "minio_key": "artifacts/sessions/d0084556-4112-4753-8387-ac3e116bda41/iter_1/tfplan-20261208-221416-2b1d81.bin",
-    "size": 4341,
-    "sha256": "e7e21180458433feddb0c01f5e38cb50db4dc0bb22ff4f78b48c1f56d75a8ff5",
+    "minio_key": "artifacts/sessions/f21e878c-603e-4248-af0e-847b83f562e1/iter_3/tfplan-20261209-053434-cc97f3.bin",
+    "size": 3247,
+    "sha256": "51c020c543bf92d74864ed73ed044be8feaddd50bb03f7d40287a9ace7dab167",
     "stage": "plan",
-    "session_id": "d0084556-4112-4753-8387-ac3e116bda41"
+    "session_id": "f21e878c-603e-4248-af0e-847b83f562e1"
+  },
+  {
+    "kind": "tfplan",
+    "minio_key": "artifacts/sessions/f21e878c-603e-4248-af0e-847b83f562e1/iter_1/tfplan-20261209-052827-2894d4.bin",
+    "size": 3737,
+    "sha256": "733cac5606de2b17f5baa85fb7e50450bea5e1d502b5a8dafaeeeacb8445b890",
+    "stage": "plan",
+    "session_id": "f21e878c-603e-4248-af0e-847b83f562e1"
   },
   {
     "kind": "log",
-    "minio_key": "artifacts/sessions/d0084556-4112-4753-8387-ac3e116bda41/iter_1/sim-apply-log-20261208-221517-82bbac.txt",
-    "size": 741,
-    "sha256": "f0a378c57d66f5ad4deb3791991ec88f4a88430b6b81b4b6ef429b4afe19b90b",
-    "stage": "apply",
-    "session_id": "d0084556-4112-4753-8387-ac3e116bda41"
+    "minio_key": "artifacts/sessions/f21e878c-603e-4248-af0e-847b83f562e1/iter_1/sim-verify-absence-20261209-054319-8029fb.json",
+    "size": 171,
+    "sha256": "9ab04495076df509251bf00f397b4951734c1d40781b6967d6bde560c6167ea3",
+    "stage": "destroy",
+    "session_id": "f21e878c-603e-4248-af0e-847b83f562e1"
+  },
+  {
+    "kind": "plan",
+    "minio_key": "artifacts/sessions/f21e878c-603e-4248-af0e-847b83f562e1/iter_1/plan-20261209-052827-5bc428.json",
+    "size": 13391,
+    "sha256": "bd09a3f21c878ebebc3197151d374007c982f1909a7e1cb3f96158218a72816e",
+    "stage": "plan",
+    "session_id": "f21e878c-603e-4248-af0e-847b83f562e1"
+  },
+  {
+    "kind": "plan",
+    "minio_key": "artifacts/sessions/f21e878c-603e-4248-af0e-847b83f562e1/iter_3/plan-20261209-053434-8f165e.json",
+    "size": 2778,
+    "sha256": "dd064d28d89a57bc3648a74540ccb50f70919110428175f7dd5d873d812e515a",
+    "stage": "plan",
+    "session_id": "f21e878c-603e-4248-af0e-847b83f562e1"
   }
 ]

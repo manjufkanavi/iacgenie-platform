@@ -1,18 +1,18 @@
 {
-  "at": "2026-12-08T21:49:11Z",
+  "at": "2026-12-09T05:26:14Z",
   "containers": {
-    "iacgenie_celery_worker": "Up 11 minutes (healthy)",
-    "iacgenie_backend": "Up 11 minutes (healthy)",
-    "iacgenie_frontend": "Up 13 minutes (healthy)",
-    "iacgenie_floci": "Up 2 hours (healthy)",
-    "iacgenie_openbao": "Up 3 hours (unhealthy)",
-    "iacgenie_tofu_runner": "Up 6 hours (healthy)",
-    "iacgenie_pgbouncer": "Up 7 hours (healthy)",
-    "iacgenie_keycloak": "Up 7 hours (healthy)",
-    "iacgenie_postgres": "Up 7 hours (healthy)",
-    "iacgenie_redis": "Up 7 hours (healthy)",
-    "iacgenie_minio": "Up 7 hours (healthy)",
-    "iacgenie_gitea": "Up 7 hours (healthy)"
+    "iacgenie_celery_worker": "Up 44 seconds (healthy)",
+    "iacgenie_backend": "Up 49 seconds (healthy)",
+    "iacgenie_tofu_runner": "Up 50 seconds (healthy)",
+    "iacgenie_openbao": "Up 4 minutes (unhealthy)",
+    "iacgenie_floci": "Up 25 minutes (healthy)",
+    "iacgenie_frontend": "Up 8 hours (healthy)",
+    "iacgenie_pgbouncer": "Up 15 hours (healthy)",
+    "iacgenie_keycloak": "Up 15 hours (healthy)",
+    "iacgenie_postgres": "Up 15 hours (healthy)",
+    "iacgenie_redis": "Up 15 hours (healthy)",
+    "iacgenie_minio": "Up 15 hours (healthy)",
+    "iacgenie_gitea": "Up 15 hours (healthy)"
   },
   "frontend_http": 200,
   "inner_probes": {
