@@ -53,10 +53,13 @@ def runner_images() -> Dict[str, str]:
         from services.cm_runner import IMAGE_BY_TYPE, runner_version
 
         version = runner_version() or "1.0.0"
+        # IMAGE_BY_TYPE maps cm_type -> image NAME (no tag); every leg must be
+        # pinned to the SAME generation as the base, or docker inspect misses
+        # the implicit :latest and the check honestly SKIPs on a missing image.
         return {
             "base": f"{BASE_IMAGE_FAMILY}:{version}",
-            "ansible": IMAGE_BY_TYPE.get("ansible", f"iacgenie-runner-cm-ansible:{version}"),
-            "puppet": IMAGE_BY_TYPE.get("puppet", f"iacgenie-runner-cm-puppet:{version}"),
+            "ansible": f"{IMAGE_BY_TYPE.get('ansible', 'iacgenie-runner-cm-ansible')}:{version}",
+            "puppet": f"{IMAGE_BY_TYPE.get('puppet', 'iacgenie-runner-cm-puppet')}:{version}",
         }
     except Exception:  # noqa: BLE001 - version file unreadable; degrade loudly-but-usably
         logger.exception("runner version resolution failed — falling back to :1.0.0 tags")

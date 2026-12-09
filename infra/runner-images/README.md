@@ -14,7 +14,7 @@ infra/runner-images/
 ├── versions.env               ← SINGLE SOURCE OF TRUTH for every pin
 ├── checksums.sha256           ← SHA256 of every downloaded archive (amd64+arm64)
 ├── images.compose.yml         ← compose-shaped manifest for build-bundle.sh
-├── base/Dockerfile            ← common base (tofu/git/ssh/awscli/openbao/conftest/trivy)
+├── base/Dockerfile            ← common base (tofu/git/ssh/awscli/openbao/conftest/trivy/checkov)
 ├── cm-ansible/{Dockerfile,requirements.yml}
 ├── cm-chef/{Dockerfile,LICENSE-README.md}
 └── cm-puppet/{Dockerfile,Puppetfile.template}
@@ -25,8 +25,8 @@ scripts/build-runner-images.sh ← build + --refresh-checksums + --smoke
 
 | Image | Tag | Adds on top of the base | Role label |
 | --- | --- | --- | --- |
-| `iacgenie-runner-base` | `:1.0.0` | opentofu, git, openssh-client, awscli v2, openbao-cli, conftest, trivy | `io.iacgenie.runner.role=common-base` |
-| `iacgenie-runner-cm-ansible` | `:1.0.0` | ansible-core + pinned galaxy collections | `role=cm-ansible` |
+| `iacgenie-runner-base` | `:1.0.0` | opentofu, git, openssh-client, awscli v2, openbao-cli, conftest, trivy, **checkov** (G2 policy cross-check — private CPython 3.12 venv, F7.4-followup) | `io.iacgenie.runner.role=common-base` |
+| `iacgenie-runner-cm-ansible` | `:1.0.0` | ansible-core + **ansible-lint** (G1 syntax gate, F7.4-followup) + pinned galaxy collections | `role=cm-ansible` |
 | `iacgenie-runner-cm-chef` | `:1.0.0` | chef/inspec gem **libraries** + chef-bin binstubs — **no knife/inspec CLI** (upstream gap, t_7b5f8634; **BYO licence**) | `role=cm-chef` |
 | `iacgenie-runner-cm-puppet` | `:1.0.0` | bolt + puppet-agent + Puppetfile template | `role=cm-puppet` |
 | `iacgenie-runner-scan` | `:1.0.0` | discovery/import runner — vendored aws-samples/aws2tf (pinned tag, MIT) + CPython 3.12 venv (boto3/requests/tqdm pinned) + disclosing terraform→tofu shim + `iacgenie-scan` / `iacgenie-scan-converge` / `iacgenie-scan-selftest` wrappers | `role=scan` (lineage `F6.2`) |
@@ -42,7 +42,12 @@ Guarantees encoded in the Dockerfiles:
   server. F1.2 drives them with `docker exec` / k8s Job command overrides.
 * **Non-root** — uid/gid `1001` (`runner`), writable `/workspace`.
 * **Checksummed inputs** — every downloaded archive is SHA256-verified before
-  unpacking; a pin without a recorded checksum **fails the build**.
+  unpacking; a pin without a recorded checksum **fails the build**. Pip-hosted
+  tools follow the same doctrine one level down: the **top-level wheel**
+  (`ansible_lint-*.whl`, `checkov-*.whl`) is SHA256-gated in
+  `checksums.sha256`; transitive deps resolve from PyPI at build time and are
+  frozen into the image for audit (`/opt/iacgenie/build-info.txt` pip-freeze
+  section, `/opt/iacgenie/checkov-pip-freeze.txt`).
 
 ## Building
 
@@ -109,7 +114,9 @@ Every pin in `versions.env` was checked to actually exist before committing:
 | `OPENBAO_VERSION=2.6.0` | GitHub release assets | matched to the `OPENBAO_IMAGE` server pin in `docker-compose.base.yml` |
 | `CONFTEST_VERSION=0.71.1` | GitHub release assets | newest release |
 | `TRIVY_VERSION=0.77.0` | GitHub release assets | newest release |
+| `CHECKOV_VERSION=3.4.14` | PyPI JSON | `requires_python>=3.10`; runs on the base's private CPython 3.12.16 (python-build-standalone `20261201` — same release the scan layer vendors, tarball checksum shared by filename); top-level wheel SHA256-gated |
 | `ANSIBLE_CORE_VERSION=2.19.15` | PyPI `requires_python` | ceiling forced by the bookworm base (python 3.11): 2.20+ needs ≥3.12, 2.22+ needs ≥3.13 |
+| `ANSIBLE_LINT_VERSION=26.11.1` | PyPI JSON | `requires_python>=3.10` (bookworm 3.11 OK) and `ansible-core>=2.16.19,!=2.17.*` (2.19.15 OK); joins the `/opt/ansible` venv; top-level wheel SHA256-gated |
 | collections | ansible-galaxy content index + each `meta/runtime.yml` | `requires_ansible` floors all satisfied by 2.19.15 |
 | `CHEF_BIN_VERSION`, `INSPEC_VERSION` | RubyGems API | `required_ruby_version` ≤ bookworm's ruby 3.1 |
 | `BOLT_VERSION` | RubyGems API | ruby ≥ 2.5 |
@@ -207,7 +214,6 @@ services here; `images.compose.yml` is inert (profile-guarded) and starts nothin
 | smoke `FAIL label io.iacgenie.tool.…` | stale image from before a bump → rebuild (`--no-cache` if suspicious) |
 | `docker build` fails resolving `apt.puppet.com` | corporate proxy/offline builder — see limitations above |
 | `knife`/`inspec` commands missing in `cm-chef` | **expected** — upstream ships no CLI in chef 19.x / inspec 7.x; see `cm-chef/LICENSE-README.md` § "The CLI gap". If `chef-client` is ALSO missing, the gem builder stage failed — rerun with `--no-cache` and read the gem output |
-
 
 ## The scan image (F6.2)
 

@@ -98,7 +98,9 @@ set -a; source "$VERSIONS_FILE"; set +a
 REQUIRED_VARS=(
   RUNNER_VERSION DEBIAN_VER
   TOFU_VERSION AWSCLI_VERSION OPENBAO_VERSION CONFTEST_VERSION TRIVY_VERSION
-  ANSIBLE_CORE_VERSION AMAZON_AWS_COLLECTION_VERSION
+  CHECKOV_VERSION CHECKOV_PYTHON_VERSION CHECKOV_PBS_RELEASE
+  ANSIBLE_CORE_VERSION ANSIBLE_LINT_VERSION
+  AMAZON_AWS_COLLECTION_VERSION
   COMMUNITY_GENERAL_COLLECTION_VERSION ANSIBLE_POSIX_COLLECTION_VERSION
   CHEF_BIN_VERSION INSPEC_VERSION
   BOLT_VERSION PUPPET_AGENT_MAJOR PUPPET_AGENT_VERSION
@@ -165,12 +167,22 @@ artifact_urls() { # artifact_urls <arch> <emit_universal:0|1>
     "trivy_${TRIVY_VERSION}_Linux-${trivy_os}.tar.gz" "$TRIVY_VERSION" "$TRIVY_VERSION" "$trivy_os"
   # Universal (arch-independent) artefacts — emitted ONCE per refresh run
   # (the duplicate-detector in refresh_checksums would otherwise reject the
-  # second copy). Source tarball of the pinned aws2tf tag.
+  # second copy). Source tarball of the pinned aws2tf tag + the top-level
+  # PyPI wheels for the F7.4-followup gate tools (ansible-lint in the
+  # cm-ansible venv, checkov in the base's private venv). URLs are immutable
+  # (content-addressed pythonhosted paths); digests cross-checked against the
+  # PyPI JSON API when a pin is bumped.
   if [ "$emit_universal" = "1" ]; then
     printf '%s\thttps://github.com/aws-samples/aws2tf/archive/refs/tags/v%s.tar.gz\n' \
       "aws2tf-${AWS2TF_VERSION}.tar.gz" "$AWS2TF_VERSION"
+    printf '%s\thttps://files.pythonhosted.org/packages/cf/03/966160a4d39059a77233af629c1dc36698178c81551ab898705af62e4d8e/ansible_lint-%s-py3-none-any.whl\n' \
+      "ansible_lint-${ANSIBLE_LINT_VERSION}-py3-none-any.whl" "$ANSIBLE_LINT_VERSION"
+    printf '%s\thttps://files.pythonhosted.org/packages/bb/02/bd19e80049706678cca35dd4ce2ed524cdbb0c045cf42cfea1233a40b36d/checkov-%s-py3-none-any.whl\n' \
+      "checkov-${CHECKOV_VERSION}-py3-none-any.whl" "$CHECKOV_VERSION"
   fi
-  # CPython via python-build-standalone (scan image venv interpreter).
+  # CPython via python-build-standalone (scan image venv interpreter; the base
+  # image's private checkov venv pins the SAME release/version via
+  # CHECKOV_PYTHON_VERSION/CHECKOV_PBS_RELEASE, so this one line covers both).
   printf '%s\thttps://github.com/astral-sh/python-build-standalone/releases/download/%s/cpython-%s+%s-%s-unknown-linux-gnu-install_only.tar.gz\n' \
     "cpython-${PYTHON_SCAN_VERSION}+${PYTHON_BUILD_STANDALONE_RELEASE}-${pbs_arch}-unknown-linux-gnu-install_only.tar.gz" \
     "$PYTHON_BUILD_STANDALONE_RELEASE" "$PYTHON_SCAN_VERSION" "$PYTHON_BUILD_STANDALONE_RELEASE" "$pbs_arch"
@@ -263,7 +275,10 @@ build_all() {
       --build-arg "AWSCLI_VERSION=${AWSCLI_VERSION}" \
       --build-arg "OPENBAO_VERSION=${OPENBAO_VERSION}" \
       --build-arg "CONFTEST_VERSION=${CONFTEST_VERSION}" \
-      --build-arg "TRIVY_VERSION=${TRIVY_VERSION}"
+      --build-arg "TRIVY_VERSION=${TRIVY_VERSION}" \
+      --build-arg "CHECKOV_VERSION=${CHECKOV_VERSION}" \
+      --build-arg "CHECKOV_PYTHON_VERSION=${CHECKOV_PYTHON_VERSION}" \
+      --build-arg "CHECKOV_PBS_RELEASE=${CHECKOV_PBS_RELEASE}"
   fi
 
   # ARRAY (not scalar): docker_build appends its extra args as individual argv
@@ -274,6 +289,7 @@ build_all() {
   if wanted cm-ansible; then
     docker_build cm-ansible cm-ansible/Dockerfile "${base_arg[@]}" \
       --build-arg "ANSIBLE_CORE_VERSION=${ANSIBLE_CORE_VERSION}" \
+      --build-arg "ANSIBLE_LINT_VERSION=${ANSIBLE_LINT_VERSION}" \
       --build-arg "AMAZON_AWS_COLLECTION_VERSION=${AMAZON_AWS_COLLECTION_VERSION}" \
       --build-arg "COMMUNITY_GENERAL_COLLECTION_VERSION=${COMMUNITY_GENERAL_COLLECTION_VERSION}" \
       --build-arg "ANSIBLE_POSIX_COLLECTION_VERSION=${ANSIBLE_POSIX_COLLECTION_VERSION}"
@@ -367,6 +383,7 @@ run_smoke() {
     smoke_grep "$base" "openbao cli version == $OPENBAO_VERSION" "$OPENBAO_VERSION" bao version
     smoke_grep "$base" "conftest version == $CONFTEST_VERSION" "$CONFTEST_VERSION" conftest --version
     smoke_grep "$base" "trivy version == $TRIVY_VERSION"       "$TRIVY_VERSION" trivy --version
+    smoke_grep "$base" "checkov version == $CHECKOV_VERSION"   "$CHECKOV_VERSION" checkov --version
     smoke_grep "$base" "runs as uid 1001"                       "^1001$" id -u
     smoke_run    "$base" "build provenance file present"       cat /opt/iacgenie/build-info.txt
   fi
@@ -374,6 +391,7 @@ run_smoke() {
   if ! skip_section "$ans" "cm-ansible"; then
     info "SMOKE — cm-ansible ($ans)"
     smoke_grep "$ans" "ansible-core == $ANSIBLE_CORE_VERSION" "core $ANSIBLE_CORE_VERSION" ansible --version
+    smoke_grep "$ans" "ansible-lint == $ANSIBLE_LINT_VERSION" "$ANSIBLE_LINT_VERSION" ansible-lint --version
     smoke_grep "$ans" "collection amazon.aws installed"       "amazon\.aws" ansible-galaxy collection list
     smoke_grep "$ans" "collection community.general installed" "community\.general" ansible-galaxy collection list
     smoke_grep "$ans" "collection ansible.posix installed"     "ansible\.posix" ansible-galaxy collection list
@@ -439,12 +457,14 @@ run_smoke() {
     smoke_label "$base" "io.iacgenie.tool.openbao.version"    "$OPENBAO_VERSION"
     smoke_label "$base" "io.iacgenie.tool.conftest.version"   "$CONFTEST_VERSION"
     smoke_label "$base" "io.iacgenie.tool.trivy.version"      "$TRIVY_VERSION"
+    smoke_label "$base" "io.iacgenie.tool.checkov.version"    "$CHECKOV_VERSION"
     smoke_label "$base" "io.iacgenie.runner.lineage"           "F1.1"
   fi
 
   if ! skip_section "$ans" "labels"; then
     smoke_label "$ans"  "io.iacgenie.runner.role"             "cm-ansible"
     smoke_label "$ans"  "io.iacgenie.tool.ansible-core.version" "$ANSIBLE_CORE_VERSION"
+    smoke_label "$ans"  "io.iacgenie.tool.ansible-lint.version" "$ANSIBLE_LINT_VERSION"
     smoke_label "$ans"  "io.iacgenie.collection.amazon.aws.version"        "$AMAZON_AWS_COLLECTION_VERSION"
     smoke_label "$ans"  "io.iacgenie.collection.community.general.version" "$COMMUNITY_GENERAL_COLLECTION_VERSION"
     smoke_label "$ans"  "io.iacgenie.collection.ansible.posix.version"     "$ANSIBLE_POSIX_COLLECTION_VERSION"

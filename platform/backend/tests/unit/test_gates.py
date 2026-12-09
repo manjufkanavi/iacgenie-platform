@@ -594,3 +594,17 @@ class TestRouter:
 @pytest.fixture()
 def client_factory_tmp(monkeypatch, tmp_path):
     return _client(monkeypatch, tmp_path), monkeypatch, tmp_path
+
+
+def test_runner_images_tags_every_leg():
+    """Hermetic guard (F7.4-followup): every leg of runner_images() must carry
+    the pinned generation tag. IMAGE_BY_TYPE stores NAMES without tags — an
+    untagged entry makes docker inspect probe the implicit :latest, miss the
+    built image, and the affected check honestly SKIPs forever."""
+    images = gr.runner_images()
+    for leg, image in images.items():
+        assert ":" in image, f"runner_images()['{leg}'] lost its tag: {image!r}"
+        assert not image.endswith(":latest")
+    # all legs share one generation (the base's)
+    generations = {image.rsplit(":", 1)[1] for image in images.values()}
+    assert len(generations) == 1, f"mixed runner generations: {images}"

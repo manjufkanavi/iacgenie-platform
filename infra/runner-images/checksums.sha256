@@ -9,9 +9,11 @@
 # Regenerate after touching infra/runner-images/versions.env:
 #   scripts/build-runner-images.sh --refresh-checksums
 # Review the diff, commit the file, then re-run --smoke.
+c1d2c1cec0448ffae4df0d8960114936c403343fe988dccd9e609726fe851ffa  ansible_lint-26.11.1-py3-none-any.whl
 b55694a3baa60bb071f2840123b47ef8409fc13880db6fc1467766d37490b48c  aws2tf-6.53.2.tar.gz
 2e962fb09daa93fc89497c5bced4aa8259b007720390335c4583ebc13458ac55  awscli-exe-linux-aarch64-2.43.5.zip
 79708dd15abac523dbc878ee4354169651b35c3b7590794402ce9bfe01117606  awscli-exe-linux-x86_64-2.43.5.zip
+8d3f647d24efd27552aed22084067afef080e767be91dc7c4c24d5f77fb021cc  checkov-3.4.14-py3-none-any.whl
 218c682e110ae7e826dc14a746a6f9b43eb782643dbe730b771fd305634e3f47  conftest_0.71.1_Linux_arm64.tar.gz
 c3f6b2a753bd56e377a1e51a95ae3e057f926f2e9139f7d5b5dfbbaf810f7985  conftest_0.71.1_Linux_x86_64.tar.gz
 e1ce94941e27f99e4cdbabdfe5e82d05a35b76afbae977b8531d4afcd35b2566  cpython-3.12.16+20261201-aarch64-unknown-linux-gnu-install_only.tar.gz
