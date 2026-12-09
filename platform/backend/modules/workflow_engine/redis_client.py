@@ -13,7 +13,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, AsyncIterator, Callable, Dict, List, Optional
 
 from .config import WorkflowConfig
 from .exceptions import RedisError
@@ -98,6 +98,16 @@ class RedisClient:
     config: WorkflowConfig
     _client: Any = None  # Redis client
     _connected: bool = False
+
+    #: Must match ``EventBroadcastService.CHANNEL_PREFIX``. Re-declared rather
+    #: than imported: ``event_broadcast`` imports THIS module, so importing it
+    #: back would close the cycle.
+    CHANNEL_PREFIX = "workflow:"
+
+    #: Pub/sub poll slice for :meth:`subscribe_to_job`. Short enough that a
+    #: cancelled WebSocket task stops relaying promptly, long enough that an idle
+    #: session is not a busy loop.
+    SUBSCRIBE_POLL_SECONDS = 1.0
 
     def __post_init__(self) -> None:
         """Initialize after dataclass fields are set."""
@@ -209,6 +219,103 @@ class RedisClient:
             pubsub = self._client.pubsub()
             pubsub.subscribe(**{channel: lambda msg: callback()})
             pubsub.run_in_thread(daemon=True)
+
+    async def subscribe_to_job(self, session_id: str) -> AsyncIterator[Dict[str, Any]]:
+        """Relay every workflow event published for ``session_id``.
+
+        Consumes ``workflow:{session_id}`` - the channel
+        :class:`~modules.workflow_engine.event_broadcast.EventBroadcastService`
+        publishes to - and yields each payload as a dict ready for
+        ``WebSocket.send_json``.
+
+        WHY THIS METHOD EXISTS
+            :func:`routers.ws_pipeline.pipeline_websocket` has always called it,
+            but it did not exist: the resulting ``AttributeError`` was swallowed
+            by the listener task, so a connected client received ``session_info``
+            and then silence. Live stage logs (including the configuration-
+            management stages of EVOLUTION-PLAN F1.3) depend on this relay.
+
+        INTERNAL CONNECT GUARANTEE
+            Callers never call :meth:`connect` themselves (the WebSocket handler
+            builds a bare ``RedisClient``), so this connects lazily. A Redis that
+            cannot be reached ENDS the iteration instead of raising: a dropped
+            relay is a degraded experience, not a crashed connection task.
+
+        CLEANUP
+            The subscription and its dedicated connection are owned here and
+            released in ``finally``, so cancelling the consuming task (which is
+            what happens on WebSocket disconnect) leaks nothing.
+        """
+        import asyncio
+
+        channel = f"{self.CHANNEL_PREFIX}{session_id}"
+        try:
+            import redis.asyncio as aioredis
+        except Exception as exc:  # noqa: BLE001 - ancient redis-py degrades honestly
+            logger.warning(
+                "redis.asyncio unavailable - cannot relay session %s: %s", session_id, exc
+            )
+            return
+
+        if not self._connected:
+            try:
+                # Off the event loop: connect() opens a pooled client and pings.
+                await asyncio.to_thread(self.connect)
+            except Exception as exc:  # noqa: BLE001 - Redis down is survivable
+                logger.warning(
+                    "Redis unavailable - relay for session %s ended: %s", session_id, exc
+                )
+                return
+
+        client: Any = None
+        pubsub: Any = None
+        try:
+            client = aioredis.from_url(
+                self.config.redis_url,
+                decode_responses=True,
+                socket_connect_timeout=self.SUBSCRIBE_POLL_SECONDS * 5,
+            )
+            pubsub = client.pubsub()
+            await pubsub.subscribe(channel)
+            logger.debug("Subscribed to workflow channel %s", channel)
+
+            while True:
+                message = await pubsub.get_message(
+                    ignore_subscribe_messages=True,
+                    timeout=self.SUBSCRIBE_POLL_SECONDS,
+                )
+                if not message:
+                    continue
+                data = message.get("data")
+                if isinstance(data, bytes):
+                    data = data.decode("utf-8", "replace")
+                if not isinstance(data, str) or not data.strip():
+                    continue
+                try:
+                    payload = json.loads(data)
+                except ValueError:
+                    # Somebody else owns that channel; guessing at their format
+                    # would put fiction on the wire.
+                    logger.debug("Ignoring non-JSON payload on %s", channel)
+                    continue
+                if not isinstance(payload, dict):
+                    payload = {"type": "message", "data": payload}
+                yield payload
+        except asyncio.CancelledError:
+            # Normal shutdown path: the WebSocket handler cancels this task.
+            raise
+        except Exception as exc:  # noqa: BLE001 - a dead relay must not kill the socket
+            logger.warning("Redis relay for session %s stopped: %s", session_id, exc)
+        finally:
+            for closer, label in ((pubsub, "pubsub"), (client, "client")):
+                if closer is None:
+                    continue
+                try:
+                    result = closer.close()
+                    if hasattr(result, "__await__"):
+                        await result
+                except Exception as exc:  # noqa: BLE001 - cleanup is best effort
+                    logger.debug("Could not close %s for %s: %s", label, session_id, exc)
 
     def set(
         self,

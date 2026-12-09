@@ -154,6 +154,14 @@ _FALLBACK_RUNNER_VERSION = "1.0.0"
 #: the secret never becomes part of the argv vector visible in ``ps``.
 FORWARDED_ENV_KEYS = ("CM_SECRET",)
 
+#: Upper bound on INLINE playbook content (``config["playbook_content"]``).
+#: Generated playbooks are small; accepting megabytes would let one binding fill
+#: a workspace, so oversized content is refused loudly instead of written.
+MAX_INLINE_PLAYBOOK_BYTES = 1024 * 1024
+
+#: File name the inline/generated playbook is materialised as.
+SITE_PLAYBOOK_FILENAME = "site.yml"
+
 #: Grace period after SIGKILL while we drain whatever the dying process wrote.
 _KILL_GRACE_SECONDS = 2.0
 
@@ -467,7 +475,14 @@ def prepare_workspace(project_id: str, binding: Mapping[str, Any]) -> Path:
     * ``inventory.json``  - puppet/bolt (same hosts, Bolt dialect),
     * ``site.yml``        - copied from ``binding['config']['playbook']`` WHEN
       that points INSIDE the rendered directory (absolute paths and ``../``
-      traversals are rejected with :class:`CmBindingRejected`).
+      traversals are rejected with :class:`CmBindingRejected`), OR written from
+      ``binding['config']['playbook_content']`` when the binding carries inline
+      content (F1.3: the pipeline stages fetch generated playbook bodies from
+      Gitea and hand them over as text, so a converge no longer needs a file to
+      already exist in the workspace). Inline content WINS when both are set -
+      it is the newer truth - and is capped at
+      :data:`MAX_INLINE_PLAYBOOK_BYTES`. The traversal guard above is untouched:
+      inline content never names a path, it IS the file.
 
     Idempotent by design: rerunning overwrites, so a repaired binding converges
     on the next attempt instead of wedging on a stale file.
@@ -503,10 +518,26 @@ def prepare_workspace(project_id: str, binding: Mapping[str, Any]) -> Path:
             f"{', '.join(SUPPORTED_CM_TYPES)}"
         )
 
+    destination = workspace / SITE_PLAYBOOK_FILENAME
+    inline_playbook = config.get("playbook_content")
+    wrote_inline = False
+    if isinstance(inline_playbook, str) and inline_playbook.strip():
+        encoded = inline_playbook.encode("utf-8")
+        if len(encoded) > MAX_INLINE_PLAYBOOK_BYTES:
+            # Refuse rather than truncate: a half-written playbook that exits 0
+            # is worse than an honest failure.
+            logger.warning(
+                "binding inline playbook is %s bytes (> %s) - ignoring it",
+                len(encoded),
+                MAX_INLINE_PLAYBOOK_BYTES,
+            )
+        else:
+            destination.write_bytes(encoded)
+            wrote_inline = True
+
     playbook = str(config.get("playbook") or "").strip()
-    if playbook:
+    if playbook and not wrote_inline:
         source = _resolve_inside(workspace, playbook)
-        destination = workspace / "site.yml"
         if source.is_file():
             if source != destination:
                 destination.write_bytes(source.read_bytes())
@@ -519,6 +550,12 @@ def prepare_workspace(project_id: str, binding: Mapping[str, Any]) -> Path:
                 playbook,
                 workspace,
             )
+    elif playbook and wrote_inline:
+        logger.debug(
+            "binding carries both inline playbook content and pointer %r - "
+            "using the inline content",
+            playbook,
+        )
 
     return workspace
 

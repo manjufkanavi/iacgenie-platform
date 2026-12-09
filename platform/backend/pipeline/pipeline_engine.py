@@ -22,6 +22,11 @@ from agents.command_agents import CommandType, CommandAgentFactory
 
 from agents.apply_agent import ApplyAgent
 
+# Configuration-management stages (EVOLUTION-PLAN F1.3). Registered below: once
+# the CONFIGURE/VERIFY enum members exist, a MISSING handler is a FATAL
+# escalation, so these two lambdas are mandatory, not decorative.
+from agents.cm_stage_agent import CmStageAgent
+
 import logging
 
 logger = logging.getLogger(__name__)
@@ -61,19 +66,40 @@ class AgenticPipeline:
             ),
             PipelinePhase.APPLY_REVIEW: ApplyAgent,
             PipelinePhase.APPLY: ApplyAgent,
+            # Optional configuration-management legs (F1.3). They run only when
+            # the project elected a cm_tool; ApplyAgent routes past them
+            # otherwise, and each agent declines defensively in initialize().
+            PipelinePhase.CONFIGURE: lambda: CmStageAgent("converge"),
+            PipelinePhase.VERIFY: lambda: CmStageAgent("verify"),
             PipelinePhase.ESCALATE: None,
             PipelinePhase.COMPLETE: None,
         }
 
     async def start_pipeline(
-        self, user_request: str, session_id: Optional[str] = None
+        self,
+        user_request: str,
+        session_id: Optional[str] = None,
+        *,
+        project_id: Optional[str] = None,
+        cm_tool: str = "none",
+        cm_binding_id: Optional[str] = None,
     ) -> Dict[str, Any]:
-        """Start a new pipeline with the given user request."""
+        """Start a new pipeline with the given user request.
+
+        Keyword arguments carry the CONFIGURATION-MANAGEMENT election for this
+        run (EVOLUTION-PLAN F1.3). They travel as explicit parameters rather
+        than through the ``config`` dict: ``PipelineConfiguration`` is
+        ``extra="forbid"``, so an unknown key there is dropped (or rejected)
+        silently, whereas these land directly on :class:`IaCState`.
+        """
         try:
             # Create initial state
             state_data: Dict[str, Any] = {
                 "user_request": user_request,
                 "current_phase": PipelinePhase.CLARIFY,
+                "project_id": project_id,
+                "cm_tool": cm_tool or "none",
+                "cm_binding_id": cm_binding_id,
             }
             if session_id:
                 state_data["session_id"] = session_id

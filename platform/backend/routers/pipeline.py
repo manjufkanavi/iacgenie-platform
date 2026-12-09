@@ -76,6 +76,14 @@ class StartPipelineRequest(BaseModel):
     name: Optional[str] = Field(None, description="Optional pipeline name")
     workspace_id: Optional[str] = Field(None, description="Optional workspace ID")
     session_id: Optional[str] = Field(None, description="Optional session ID")
+    project_id: Optional[str] = Field(
+        None,
+        description=(
+            "Project this pipeline deploys for. When supplied, the project's "
+            "cm_tool election decides whether CONFIGURE/VERIFY stages run "
+            "(EVOLUTION-PLAN F1.3)."
+        ),
+    )
     deploymentMode: Optional[str] = Field(None, description="Optional deployment mode")
     config: Optional[Dict[str, Any]] = Field(
         None, description="Optional pipeline configuration"
@@ -321,6 +329,119 @@ async def delete_pipeline(
         raise HTTPException(status_code=500, detail={"error": str(e), "code": 500})
 
 
+#: Configuration-management opt-out sentinel (migration 019 default).
+CM_TOOL_NONE = "none"
+
+#: Columns read when resolving a project's configuration-management election.
+_PROJECT_CM_TOOL_SQL = "SELECT cm_tool FROM projects WHERE id = %(project_id)s"
+
+
+def _current_adapter() -> Optional[Any]:
+    """Live DB adapter, or ``None`` when this process has no database.
+
+    Lazy and duck-typed exactly like :func:`routers.cm._current_adapter`, so
+    importing this router never drags a database driver into the process.
+    """
+    try:
+        from db.db_provider import db_provider  # imported lazily on purpose
+    except Exception:  # noqa: BLE001 - any import fault degrades to "no db"
+        logger.debug("db_provider unavailable - pipeline start cannot read projects")
+        return None
+    adapter = getattr(db_provider, "adapter", None)
+    if adapter is None:
+        return None
+    if not any(hasattr(adapter, verb) for verb in ("execute_query", "execute_command")):
+        return None
+    return adapter
+
+
+async def _resolve_project_cm_tool(project_id: str) -> str:
+    """Read a project's ``cm_tool`` election (EVOLUTION-PLAN F1.3).
+
+    Args:
+        project_id: Project the caller attached to this pipeline.
+
+    Returns:
+        The elected tool, lowercased; ``'none'`` when the project opted out, or
+        when the election cannot be determined (no adapter, unknown project, or
+        a database that has not applied migration 019 yet). Every one of those
+        degradations SKIPS the configuration-management stages rather than
+        failing a deploy that was never asking for them - and each is logged.
+
+    Raises:
+        HTTPException: 422 ``UNSUPPORTED_CM_TOOL`` when the stored value is not
+            one the runner can execute. Refusing here is kinder than letting the
+            CONFIGURE stage discover it forty minutes into a converge.
+    """
+    from services import cm_runner  # imported lazily: keeps this router import-light
+
+    adapter = _current_adapter()
+    if adapter is None:
+        logger.warning(
+            "project %s attached to a pipeline but no database is reachable - "
+            "assuming cm_tool='%s'",
+            project_id,
+            CM_TOOL_NONE,
+        )
+        return CM_TOOL_NONE
+
+    try:
+        result = adapter.execute_query(_PROJECT_CM_TOOL_SQL, {"project_id": project_id})
+        if hasattr(result, "__await__"):
+            result = await result
+    except Exception as exc:  # noqa: BLE001 - e.g. column missing pre-migration
+        logger.warning(
+            "could not read cm_tool for project %s (%s) - assuming '%s'",
+            project_id,
+            exc,
+            CM_TOOL_NONE,
+        )
+        return CM_TOOL_NONE
+
+    rows: List[Any] = []
+    if result is None:
+        pass
+    elif isinstance(result, (list, tuple)):
+        rows = list(result)
+    else:
+        fetch_all = getattr(result, "fetchall", None)
+        if callable(fetch_all):
+            try:
+                rows = list(fetch_all())
+            except TypeError:
+                rows = []
+        else:
+            rows = [result]
+
+    if not rows:
+        logger.warning(
+            "project %s not found - assuming cm_tool='%s'", project_id, CM_TOOL_NONE
+        )
+        return CM_TOOL_NONE
+
+    # One mapper for every driver shape this platform meets (mapping rows,
+    # SQLAlchemy Rows, positional tuples, ORM objects) - reused rather than
+    # reinvented, and it degrades to None instead of raising on a short row.
+    value = cm_runner.row_to_dict(rows[0], ("cm_tool",)).get("cm_tool")
+    cm_tool = str(value or "").strip().lower() or CM_TOOL_NONE
+    if cm_tool == CM_TOOL_NONE:
+        return CM_TOOL_NONE
+    if cm_tool not in cm_runner.SUPPORTED_CM_TYPES:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error": "VALIDATION_ERROR",
+                "message": (
+                    f"Project '{project_id}' elects unsupported cm_tool "
+                    f"'{value}'. Supported tools: {', '.join(cm_runner.SUPPORTED_CM_TYPES)}."
+                ),
+                "code": "UNSUPPORTED_CM_TOOL",
+                "supported_cm_tools": list(cm_runner.SUPPORTED_CM_TYPES),
+            },
+        )
+    return cm_tool
+
+
 @router.post("/start", response_model=PipelineResponse)
 async def start_pipeline(
     user: Any = Depends(verify_access_token),
@@ -352,11 +473,23 @@ async def start_pipeline(
         if pipeline_request.workspace_id:
             config["workspace_id"] = pipeline_request.workspace_id
 
+        # Configuration management (F1.3): the project's election decides whether
+        # this pipeline grows CONFIGURE/VERIFY stages. Resolved HERE, not smuggled
+        # through `config` - PipelineConfiguration is extra="forbid" and would
+        # silently drop the key.
+        project_id = pipeline_request.project_id
+        cm_tool = CM_TOOL_NONE
+        if project_id:
+            cm_tool = await _resolve_project_cm_tool(project_id)
+
         # Create pipeline
         pipeline = pipeline_factory.create_pipeline(config)
         # Start pipeline
         result = await pipeline.start_pipeline(
-            pipeline_request.user_request, pipeline_request.session_id
+            pipeline_request.user_request,
+            pipeline_request.session_id,
+            project_id=project_id,
+            cm_tool=cm_tool,
         )
         if not result["success"]:
             raise HTTPException(

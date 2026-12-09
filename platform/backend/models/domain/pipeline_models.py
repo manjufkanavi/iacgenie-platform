@@ -34,6 +34,8 @@ class PipelinePhase(str, Enum):
     PLAN = "plan"
     APPLY_REVIEW = "apply_review"
     APPLY = "apply"
+    CONFIGURE = "configure"
+    VERIFY = "verify"
     ESCALATE = "escalate"
     COMPLETE = "complete"
 

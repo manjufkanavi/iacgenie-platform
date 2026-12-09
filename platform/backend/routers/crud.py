@@ -8,7 +8,7 @@ Works with any database adapter through the database provider
 
 from fastapi import APIRouter, HTTPException, Depends, Query
 
-from typing import Optional, Dict, Any
+from typing import Optional, Dict, Any, List
 
 import logging
 
@@ -29,6 +29,11 @@ from db.adapters.base import IDatabaseAdapter
 from middleware.auth_middleware import get_user_id, require_admin
 
 from services.cloud_adapters.registry import DEFAULT_CLOUD, SUPPORTED_CLOUDS
+
+# Configuration-management vocabulary (EVOLUTION-PLAN F1.3): the tool slugs a
+# project may elect. Imported from the runner itself so the API boundary and the
+# executor can never disagree about what is executable.
+from services import cm_runner
 
 from schemas.crud_schemas import (
     ModelConfigCreate,
@@ -875,6 +880,67 @@ def _with_cloud(project: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     return enriched
 
 
+#: Configuration-manager opt-out sentinel (migration 019 default).
+DEFAULT_CM_TOOL = "none"
+
+
+def _supported_cm_tools() -> List[str]:
+    """Every accepted ``cm_tool`` value, ordered with the opt-out first."""
+    return [DEFAULT_CM_TOOL, *[str(tool) for tool in cm_runner.SUPPORTED_CM_TYPES]]
+
+
+def _resolve_project_cm_tool(value: Any) -> str:
+    """Validate a caller-supplied configuration manager (F1.3).
+
+    Args:
+        value: Raw ``cm_tool`` field from the request body, or None when omitted.
+
+    Returns:
+        A slug satisfying the ``projects_cmToolAllowed`` CHECK constraint added
+        by migration 019; ``'none'`` when the caller did not specify one.
+
+    Raises:
+        HTTPException: 422 listing the supported tools. Raised OUTSIDE the
+            endpoint try/except blocks below, which would otherwise flatten an
+            HTTPException into a generic 500 - exactly the hazard
+            :func:`_resolve_project_cloud` documents.
+    """
+    if value is None or str(value).strip() == "":
+        return DEFAULT_CM_TOOL
+
+    slug = str(value).strip().lower()
+    supported = _supported_cm_tools()
+    if slug not in supported:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error": "VALIDATION_ERROR",
+                "message": (
+                    f"Unsupported cm_tool '{value}'. Supported tools: "
+                    f"{', '.join(supported)}."
+                ),
+                "code": "UNSUPPORTED_CM_TOOL",
+                "supported_cm_tools": supported,
+            },
+        )
+    return slug
+
+
+def _with_cm_tool(project: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """Make sure a project payload always advertises its cm_tool dimension.
+
+    Rows written before migration 019 came back without the column at all (a
+    replica lagged the DDL, or a non-postgres adapter backs this deployment),
+    so a missing value is normalised to the opt-out rather than surfaced as
+    ``undefined`` to a frontend that branches on it.
+    """
+    if not project:
+        return project
+    enriched = dict(project)
+    enriched["cm_tool"] = str(enriched.get("cm_tool") or DEFAULT_CM_TOOL)
+    return enriched
+
+
 @projects_router.get("/")
 async def list_projects(
     current_user_id: str = Depends(get_current_user_id),
@@ -883,7 +949,9 @@ async def list_projects(
     """List all projects for the current user"""
     try:
         projects = await db.list_projects(current_user_id)
-        return {"projects": [_with_cloud(project) for project in projects]}
+        return {
+            "projects": [_with_cm_tool(_with_cloud(project)) for project in projects]
+        }
     except Exception as e:
         logger.error(f"Failed to list projects: {str(e)}")
         raise HTTPException(status_code=500, detail=str(e))
@@ -900,9 +968,12 @@ async def create_project(
     # precise 422 instead of a flattened 500. Defaults to AWS.
     payload = dict(project)
     payload["cloud"] = _resolve_project_cloud(payload.pop("cloud", None))
+    # Configuration management (F1.3): same treatment - a bogus tool is a precise
+    # 422 UNSUPPORTED_CM_TOOL, never a flattened 500 or a poisoned row.
+    payload["cm_tool"] = _resolve_project_cm_tool(payload.pop("cm_tool", None))
     try:
         result = await db.create_project(current_user_id, payload)
-        return _with_cloud(result)
+        return _with_cm_tool(_with_cloud(result))
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
@@ -921,7 +992,7 @@ async def get_project(
         project = await db.get_project(current_user_id, project_id)
         if not project:
             raise HTTPException(status_code=404, detail="Project not found")
-        return _with_cloud(project)
+        return _with_cm_tool(_with_cloud(project))
     except HTTPException:
         raise
     except Exception as e:
@@ -941,10 +1012,14 @@ async def update_project(
     payload = dict(project)
     if "cloud" in payload:
         payload["cloud"] = _resolve_project_cloud(payload.pop("cloud"))
+    # Partial updates: only validate cm_tool when it is supplied, so a settings
+    # PATCH that renames a project cannot reset its configuration manager.
+    if "cm_tool" in payload:
+        payload["cm_tool"] = _resolve_project_cm_tool(payload.pop("cm_tool"))
     try:
         await check_admin_or_owner(project_id, current_user_id, db)
         result = await db.update_project(current_user_id, project_id, payload)
-        return _with_cloud(result)
+        return _with_cm_tool(_with_cloud(result))
     except HTTPException:
         raise
     except ValueError as e:

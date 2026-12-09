@@ -26,6 +26,19 @@ class IaCState(BaseModel):
     work_dir: Optional[str] = Field(
         None, description="Temporary workspace directory path"
     )
+    # Configuration management (EVOLUTION-PLAN F1.3). All three carry defaults so
+    # checkpoints written before these fields existed still deserialize:
+    # ``restore_from_checkpoint`` feeds the stored dict straight back in.
+    project_id: Optional[str] = Field(
+        None, description="Project this pipeline deploys for (CM binding lookup)"
+    )
+    cm_tool: str = Field(
+        default="none",
+        description="Configuration manager elected for the project ('none' = opt out)",
+    )
+    cm_binding_id: Optional[str] = Field(
+        None, description="cm_bindings row driving the CONFIGURE/VERIFY stages"
+    )
     # State tracking
     current_phase: PipelinePhase = Field(
         default=PipelinePhase.CLARIFY, description="Current pipeline phase"

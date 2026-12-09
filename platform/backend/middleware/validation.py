@@ -6,7 +6,7 @@ Input validation middleware and Pydantic models
 
 from pydantic import BaseModel, Field, EmailStr
 
-from typing import List, Optional, Dict, Any
+from typing import List, Literal, Optional, Dict, Any
 
 from datetime import datetime
 
@@ -32,6 +32,15 @@ class BaseResponse(BaseModel):
 # Project Models
 
 
+#: Configuration-management tools a project may elect (EVOLUTION-PLAN F1.3).
+#: Spelled out here because this module is the REQUEST CONTRACT: a value outside
+#: this literal is a 422 at deserialization, before any handler runs. The
+#: authoritative list lives in services/cm_runner.SUPPORTED_CM_TYPES and is
+#: enforced again in routers/crud._resolve_project_cm_tool (which also answers
+#: the structured UNSUPPORTED_CM_TOOL code).
+CmToolValue = Literal["none", "ansible", "chef", "puppet"]
+
+
 class ProjectCreate(BaseRequest):
     name: str = Field(..., min_length=1, max_length=100, description="Project name")
     description: Optional[str] = Field(
@@ -39,6 +48,13 @@ class ProjectCreate(BaseRequest):
     )
     tags: Optional[List[str]] = Field(
         default=[], max_length=10, description="Project tags"
+    )
+    cm_tool: Optional[CmToolValue] = Field(
+        None,
+        description=(
+            "Configuration manager for this project's servers; 'none' opts out "
+            "(the default)."
+        ),
     )
 
     def validate_tags(cls, v):
@@ -59,6 +75,13 @@ class ProjectUpdate(BaseRequest):
         None, max_length=500, description="Project description"
     )
     tags: Optional[List[str]] = Field(None, max_length=10, description="Project tags")
+    cm_tool: Optional[CmToolValue] = Field(
+        None,
+        description=(
+            "Switch the configuration manager for this project; omitting the "
+            "field leaves the current choice untouched."
+        ),
+    )
 
     def validate_tags(cls, v):
         if v is not None:

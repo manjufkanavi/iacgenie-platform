@@ -14,6 +14,8 @@ class PipelinePhase(str, Enum):
     PLAN = "plan"  # Terraform planning phase (tofu plan)
     APPLY_REVIEW = "apply_review"  # Final approval before apply
     APPLY = "apply"  # Terraform apply phase (tofu apply)
+    CONFIGURE = "configure"  # Configuration-management convergence (F1.3)
+    VERIFY = "verify"  # Configuration-management verification (F1.3)
     GIT_PUSH = "git_push"  # Git push phase
     CI_TRIGGER = "ci_trigger"  # CI pipeline trigger phase
     CI_MONITOR = "ci_monitor"  # CI pipeline monitoring phase

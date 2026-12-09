@@ -112,9 +112,18 @@ class ApplyAgent(BaseAgent):
             self.log_message("Apply completed successfully")
             # Update state
             self.state.completed_at = __import__("datetime").datetime.utcnow()  # type: ignore[union-attr]
+            # EVOLUTION-PLAN F1.3: a project that elected a configuration manager
+            # continues into CONFIGURE -> VERIFY; everybody else finishes here,
+            # exactly as before this feature existed.
+            next_phase = (
+                PipelinePhase.CONFIGURE
+                if getattr(self.state, "cm_tool", "none") != "none"
+                else PipelinePhase.COMPLETE
+            )
+            self.log_message(f"Routing to phase: {next_phase.value}")
             return {
                 "success": True,
-                "next_phase": PipelinePhase.COMPLETE,
+                "next_phase": next_phase,
                 "result": {
                     "output": result["output"],
                     "message": "Apply completed successfully",

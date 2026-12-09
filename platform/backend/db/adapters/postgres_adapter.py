@@ -57,6 +57,12 @@ from services.cloud_adapters.registry import (
     DEFAULT_CREDENTIAL_KIND,
 )
 
+#: Configuration-management opt-out sentinel (migration 019). Kept as a plain
+#: literal so the DB layer does not import the runner: the authoritative
+#: vocabulary lives in services/cm_runner.SUPPORTED_CM_TYPES (+ "none"), and
+#: routers/crud.py refuses anything outside it.
+DEFAULT_CM_TOOL = "none"
+
 logger = get_logger("db.postgres")
 
 
@@ -123,6 +129,10 @@ class PostgreSQLAdapter:
             Column("status", String, default="active"),
             # Cloud dimension (migration 013): which cloud this project targets.
             Column("cloud", String, default=DEFAULT_CLOUD.value),
+            # Configuration management (migration 019): which tool keeps this
+            # project's servers in the desired state. 'none' = opt-out, and the
+            # value every project carried before F1.3 arrived.
+            Column("cm_tool", String, default=DEFAULT_CM_TOOL),
             Column("created_at", DateTime, default=datetime.utcnow),
             Column(
                 "updated_at",
