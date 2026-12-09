@@ -1,8 +1,8 @@
 """Monitoring schedules + the drift scan ledger (EVOLUTION-PLAN F7.1 / F2.4).
 
-Revision ID: 020
+Revision ID: 021
 
-Revises: 019
+Revises: 020
 
 WHY REVISION 018 IS MISSING FROM THIS CHAIN
 -------------------------------------------
@@ -62,8 +62,8 @@ downgrade, upgrade.
 from alembic import op
 
 # revision identifiers
-revision = "020"
-down_revision = "019"  # 018 stayed unwritten (drift deferred to F2.4); links, not gaps
+revision = "021"
+down_revision = "020"  # 018 stayed unwritten (drift deferred to F2.4); links, not gaps
 branch_labels = None
 depends_on = None
 
