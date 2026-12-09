@@ -1472,6 +1472,80 @@ def push_to_github(
         raise
 
 
+# ── Offline-first price sync (EVOLUTION-PLAN F3.1a) ─────────────────────────
+
+#: Offers refreshed by the daily beat: the three services the generator emits by
+#: default, in the platform's home region. Kept deliberately SHORT - each bulk
+#: offer is hundreds of megabytes, and a beat that times out is worse than a beat
+#: that covers less. Widening this list is a data change, not a code change.
+PRICE_SYNC_SERVICE_REGIONS: List[Tuple[str, str]] = [
+    ("AmazonEC2", "us-east-1"),
+    ("AmazonS3", "us-east-1"),
+    ("AWSLambda", "us-east-1"),
+]
+
+
+@celery_app.task(name="celery_worker.price_sync_daily")
+def price_sync_daily() -> Dict[str, Any]:
+    """Refresh the versioned AWS price snapshots backing every cost estimate.
+
+    Runs on the daily beat and writes ONE immutable snapshot per service+region;
+    older snapshots stay put so past estimates remain reproducible.
+
+    Failure policy: LOG AND SWALLOW, PER SERVICE. A DNS blip, a rate limit or an
+    AWS outage must never propagate into the beat scheduler - the previous
+    snapshot stays authoritative and the resolver keeps failing closed on
+    anything it cannot price. The per-service result map shows exactly which
+    slices went stale.
+    """
+    # Lazy imports: importing celery_worker must never require a database.
+    from services.pricing.sync import PricingSyncError, fetch_and_ingest
+
+    adapter: Any = None
+    try:
+        from app_factory import db_provider
+
+        if not getattr(db_provider, "_is_initialized", False):
+            asyncio.run(db_provider.initialize())
+        adapter = getattr(db_provider, "adapter", None)
+    except Exception as exc:  # pragma: no cover - environment dependent
+        # Dry-run mode: parse + fingerprint, persist nothing. Crucially this does
+        # not stop the remaining services from being attempted.
+        logger.warning("price sync running WITHOUT persistence: %s", exc)
+        adapter = None
+
+    results: Dict[str, Any] = {}
+    for service_code, region in PRICE_SYNC_SERVICE_REGIONS:
+        key = f"{service_code}:{region}"
+        try:
+            # fetch_and_ingest is sync-callable by design (see
+            # services.pricing.sync.allow_sync_or_async): no event-loop wrangling
+            # needed inside a Celery worker.
+            summary = fetch_and_ingest(adapter, service_code, region)
+            results[key] = {
+                "status": "ok",
+                "items": summary.get("items"),
+                "checksum": summary.get("checksum"),
+                "effective_date": summary.get("effective_date"),
+            }
+            logger.info(
+                "price sync ok for %s: %s term(s) as of %s",
+                key,
+                summary.get("items"),
+                summary.get("effective_date"),
+            )
+        except PricingSyncError as exc:
+            # Expected operational failure (network / unexpected shape): the
+            # previous snapshot simply remains the source of truth.
+            logger.warning("price sync FAILED for %s: %s", key, exc)
+            results[key] = {"status": "error", "error": str(exc)}
+        except Exception as exc:  # pragma: no cover - belt and braces
+            logger.exception("price sync crashed for %s", key)
+            results[key] = {"status": "error", "error": repr(exc)}
+
+    return results
+
+
 # ── Celery signal handlers for crash recovery ───────────────────────
 
 try:
