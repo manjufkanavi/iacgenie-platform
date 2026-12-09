@@ -15,6 +15,11 @@ from middleware.auth_middleware import verify_access_token
 # the module itself only imports the standard library at import time.
 from services import state_backend
 
+# F2.2: OpenBao KEK provisioning + OpenTofu state/plan encryption. Same module
+# import discipline (and the same reason): tests swap the singleton, never the
+# module, and the module stays stdlib-only at import time.
+from services import state_encryption
+
 # F2.1: the same project-level RBAC helper routers/code.py uses for mutations -
 # flipping a project's state backend is a mutation with operational blast radius.
 from utils.workspace_security import check_edit_permissions
@@ -73,6 +78,23 @@ class BackendSettingRequest(BaseModel):
     )
     key_prefix: Optional[str] = Field(
         default=None, description="Object-prefix namespace inside the bucket"
+    )
+
+
+class EncryptionProvisionRequest(BaseModel):
+    project_ids: Optional[List[str]] = Field(
+        default=None,
+        description="Projects to provision; omit/empty = every project",
+    )
+
+
+class EncryptionSettingRequest(BaseModel):
+    enabled: Optional[bool] = Field(
+        default=None, description="Encrypt this project's OpenTofu state or not"
+    )
+    enforced: Optional[bool] = Field(
+        default=None,
+        description="Refuse to run unencrypted (recommended; defaults to true)",
     )
 
 
@@ -347,6 +369,257 @@ async def update_project_backend(
         raise HTTPException(
             status_code=500,
             detail={"error": str(e), "error_class": "state_backend_update_failed"},
+        )
+
+
+# -----------------------------------------------------------------------
+# F2.2 - OpenBao KEK provisioning + OpenTofu state/plan encryption
+# -----------------------------------------------------------------------
+# Same declaration-order discipline as the block above: the STATIC
+# ``/backends/encryption/provision`` route is declared before any
+# parameterised route that could plausibly claim it, so a future refactor
+# cannot silently turn "provision every project" into "describe project
+# named 'encryption'".
+
+@router.post("/backends/encryption/provision")
+async def provision_state_encryption(
+    payload: Optional[EncryptionProvisionRequest] = Body(default=None),
+    user: Any = Depends(verify_access_token),
+) -> Dict[str, Any]:
+    """
+    Mount OpenBao's transit engine (when missing) and create one KEK per project.
+    Args:
+        payload: {"project_ids": [...]} - omit or send [] for every project
+                 (admin-only flavour: it mutates projects the caller may not own).
+    Returns:
+        {"success": true, "mount": ..., "projects": [...], "count": n}
+
+    AUTHORIZATION: per-project edits ride ``_require_can_edit`` (the same
+    helper the F2.1 PATCH uses); omitting the list means EVERY project, which is
+    gated on the admin role instead - touching projects the caller may not own
+    is a fleet-wide act, not an edit.
+    """
+    try:
+        requested = list((payload.project_ids if payload else None) or [])
+        if requested:
+            for project_id in requested:
+                await _require_can_edit(str(project_id), user)
+        else:
+            _require_admin_principal(user)
+
+        ok = await state_encryption.state_encryption_service.provision(
+            requested or None
+        )
+        if not ok:
+            # Rule 1 of the newer routers: never fake success. An OpenBao outage
+            # (sealed vault, revoked token, unreachable pod) is REPORTED. Claiming
+            # 200 here would tell an operator their state is encrypted when the
+            # keys were never created - and with STATE_ENCRYPTION_ENABLED on, every
+            # following stage would then die at `tofu init`.
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    "error": "State encryption provisioning did not complete",
+                    "error_class": "state_encryption_provision_failed",
+                },
+            )
+        rows = await state_encryption.state_encryption_service.list_encryption()
+        selected = requested or [row.get("project_id") for row in rows]
+        views = [row for row in rows if row.get("project_id") in set(selected)]
+        audit_logger.log_event(
+            "state_encryption_provisioned",
+            {
+                "project_ids": [str(pid) for pid in selected],
+                "transit_mount": state_encryption.transit_mount(),
+                "actor": _backend_user_id(user),
+            },
+        )
+        return {
+            "success": True,
+            "mount": state_encryption.transit_mount(),
+            "projects": views,
+            "count": len(views),
+        }
+    except HTTPException:
+        # Already shaped for the client (403/503) - never re-wrap it as a 500.
+        raise
+    except Exception as e:
+        logger.error(f"Failed to provision state encryption: {str(e)}")
+        raise HTTPException(
+            status_code=500,
+            detail={
+                "error": str(e),
+                "error_class": "state_encryption_provision_failed",
+            },
+        )
+
+
+@router.get("/backends/{project_id}/encryption")
+async def get_project_encryption(
+    user: Any = Depends(verify_access_token),
+    project_id: str = Path(..., description="Project ID"),
+) -> Dict[str, Any]:
+    """
+    Describe one project's encryption: row + a LIVE OpenBao probe.
+    Read-only, so any authenticated principal may look (matching the F2.1 GET).
+    The answer never carries key MATERIAL - transit hands out ciphertext work,
+    never plaintext keys - so pasting it into a ticket is safe.
+    Returns:
+        {project_id, enabled, enforced, algorithm, key_name, transit_mount,
+         transit_path, key_length, latest_key_version, rotated_at,
+         openbao_reachable, key_exists}
+    """
+    try:
+        description = await state_encryption.state_encryption_service.describe_encryption(
+            project_id
+        )
+        if not description:
+            raise HTTPException(
+                status_code=404,
+                detail={
+                    "error": f"No state encryption provisioned for project: {project_id}",
+                    "error_class": "state_encryption_not_found",
+                },
+            )
+        audit_logger.log_event(
+            "state_encryption_described",
+            {"project_id": project_id, "actor": _backend_user_id(user)},
+        )
+        return description
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Failed to get project encryption: {str(e)}")
+        raise HTTPException(
+            status_code=500,
+            detail={"error": str(e), "error_class": "state_encryption_retrieval_failed"},
+        )
+
+
+@router.patch("/backends/{project_id}/encryption")
+async def update_project_encryption(
+    payload: EncryptionSettingRequest = Body(...),
+    user: Any = Depends(verify_access_token),
+    project_id: str = Path(..., description="Project ID"),
+) -> Dict[str, Any]:
+    """
+    Toggle encryption and/or enforcement for one project.
+    Args:
+        project_id: Project whose encryption setting changes
+        payload: {"enabled"?: bool, "enforced"?: bool}
+    Returns:
+        The refreshed encryption description (same shape as GET).
+
+    Turning ``enabled`` OFF does not delete anything: the KEK stays in OpenBao
+    and already-written ciphertext stays readable. It only stops the runner hook
+    from rendering the encryption block for NEW stages.
+    """
+    try:
+        if payload.enabled is None and payload.enforced is None:
+            raise _backend_http_error(
+                "Provide at least one of 'enabled' or 'enforced'",
+                "state_encryption_update_empty",
+            )
+
+        await _require_can_edit(project_id, user)
+
+        existing = await state_encryption.state_encryption_service.get_project_setting(
+            project_id
+        )
+        if not existing:
+            raise HTTPException(
+                status_code=404,
+                detail={
+                    "error": f"No state encryption provisioned for project: {project_id}",
+                    "error_class": "state_encryption_not_found",
+                },
+            )
+
+        enabled_now = (
+            bool(payload.enabled)
+            if payload.enabled is not None
+            else bool(existing.get("enabled"))
+        )
+        updated = await state_encryption.state_encryption_service.set_project_setting(
+            project_id, enabled=enabled_now, enforced=payload.enforced
+        )
+        if not updated:
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    "error": "State encryption setting could not be persisted",
+                    "error_class": "state_encryption_persistence_failed",
+                },
+            )
+        audit_logger.log_event(
+            "state_encryption_updated",
+            {
+                "project_id": project_id,
+                "enabled": enabled_now,
+                "enforced": payload.enforced,
+                "actor": _backend_user_id(user),
+            },
+        )
+        description = await state_encryption.state_encryption_service.describe_encryption(
+            project_id
+        )
+        if description:
+            return description
+        return {"success": True, **updated}
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Failed to update project encryption: {str(e)}")
+        raise HTTPException(
+            status_code=500,
+            detail={"error": str(e), "error_class": "state_encryption_update_failed"},
+        )
+
+
+@router.post("/backends/{project_id}/encryption/rotate")
+async def rotate_project_encryption(
+    user: Any = Depends(verify_access_token),
+    project_id: str = Path(..., description="Project ID"),
+) -> Dict[str, Any]:
+    """
+    Rotate one project's KEK in OpenBao's transit engine.
+    Transit RETAINS every previous version, so this is backward compatible:
+    state written under the old version stays readable and the next plan/apply
+    re-encrypts it under the new one. Nothing is deleted, ever - destroying a
+    key version with ciphertext underneath it is unrecoverable.
+    Returns:
+        The refreshed description, including the new ``latest_key_version`` and
+        ``rotated_at``.
+    """
+    try:
+        await _require_can_edit(project_id, user)
+
+        ok = await state_encryption.state_encryption_service.rotate_key(project_id)
+        if not ok:
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    "error": f"Key rotation did not complete for project: {project_id}",
+                    "error_class": "state_encryption_rotation_failed",
+                },
+            )
+        audit_logger.log_event(
+            "state_encryption_rotated",
+            {"project_id": project_id, "actor": _backend_user_id(user)},
+        )
+        description = await state_encryption.state_encryption_service.describe_encryption(
+            project_id
+        )
+        if description:
+            return description
+        return {"success": True, "project_id": project_id}
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Failed to rotate project encryption key: {str(e)}")
+        raise HTTPException(
+            status_code=500,
+            detail={"error": str(e), "error_class": "state_encryption_rotation_failed"},
         )
 
 

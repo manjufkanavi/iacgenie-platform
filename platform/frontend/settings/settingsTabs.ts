@@ -15,6 +15,9 @@ export const SETTINGS_TAB_IDS = [
   'tuning',
   'cloud-credentials',
   'integrations',
+  // F2.2 - remote state + OpenBao KEKs. Immediately above 'cm' (the two are
+  // neighbours by subject matter: where state lives, then how it is sealed).
+  'state',
   // F1.5 - configuration management. Contract: 'advanced' stays LAST (it is the
   // home of the destructive project actions), so every new tab goes ABOVE it.
   'cm',

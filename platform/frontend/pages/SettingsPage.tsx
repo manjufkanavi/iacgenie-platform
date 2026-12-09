@@ -9,7 +9,7 @@ import EditableProjectInfo from './EditableProjectInfo'
 import TeamMemberForm from '../forms/TeamMemberForm';
 import { projectService } from '../services/projectService';
 import { toast } from 'react-hot-toast';
-import { ShieldAlert, Sliders, Cloud, Puzzle, Settings, Brain, GitCommit, Users, FolderPlus, ServerCog } from 'lucide-react';
+import { ShieldAlert, Sliders, Cloud, Puzzle, Settings, Brain, GitCommit, Users, FolderPlus, ServerCog, DatabaseBackup } from 'lucide-react';
 import RepoConfigPanel from '../settings/RepoConfigPanel';
 import PageHeader from '../layout/PageHeader';
 import ModelConfigPanel from './ModelConfigPanel';
@@ -19,6 +19,7 @@ import IntegrationForm from '../forms/IntegrationForm';
 import IntegrationItem from '../list-items/IntegrationItem';
 import DangerZonePanel from '../settings/DangerZonePanel';
 import CmSettingsPanel from '../settings/CmSettingsPanel';
+import StateSettingsPanel from '../settings/StateSettingsPanel';
 import { DEFAULT_SETTINGS_TAB, isKnownSettingsTab, settingsTabPath } from '../settings/settingsTabs';
 
 const SettingsPage: React.FC = () => {
@@ -123,6 +124,8 @@ const SettingsPage: React.FC = () => {
         { id: 'tuning', label: 'Agent Tuning', icon: <Sliders className="w-5 h-5" /> },
         { id: 'cloud-credentials', label: 'Cloud Credentials', icon: <Cloud className="w-5 h-5" /> },
         { id: 'integrations', label: 'Integrations', icon: <Puzzle className="w-5 h-5" /> },
+        // F2.2 — remote state + OpenBao KEKs (where state lives, how it is sealed).
+        { id: 'state', label: 'State & Encryption', icon: <DatabaseBackup className="w-5 h-5" /> },
         // F1.5 — configuration management (tool choice + repository binding).
         { id: 'cm', label: 'Configuration Management', icon: <ServerCog className="w-5 h-5" /> },
         // U1.5/U1.6 — destructive project actions live HERE and nowhere else.
@@ -277,6 +280,9 @@ const SettingsPage: React.FC = () => {
             case 'cloud-credentials':
                 return <CloudCredentialsSettings />;
 
+            case 'state':
+                return <StateSettingsPanel projectId={projectId} />;
+
             case 'cm':
                 return <CmSettingsPanel projectId={projectId} />;
 
@@ -327,6 +333,7 @@ const SettingsPage: React.FC = () => {
         'tuning': 'Agent Tuning parameters',
         'cloud-credentials': 'Cloud Credentials',
         'integrations': 'Integrations',
+        'state': 'State & Encryption',
         'cm': 'Configuration Management',
         'advanced': 'Advanced'
     };
@@ -339,6 +346,7 @@ const SettingsPage: React.FC = () => {
         'tuning': 'Tune retry policy rates, LLM preferences, and model settings.',
         'cloud-credentials': currentProject ? 'Manage cloud provider credentials.' : 'Create a project first to manage cloud credentials.',
         'integrations': currentProject ? 'Connect external services and tools.' : 'Create a project first to manage integrations.',
+        'state': currentProject ? 'Inspect where this project\'s state lives and whether it is encrypted.' : 'Create a project first to inspect its state.',
         'cm': currentProject ? 'Choose a configuration tool and bind its repository.' : 'Create a project first to configure management.',
         'advanced': 'Rarely-used and irreversible project actions.'
     };

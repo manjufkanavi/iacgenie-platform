@@ -51,9 +51,13 @@ inline transport (backend/Celery process) and the sidecar transport
 (:mod:`services.tofu_runner_sidecar`) behave identically - both call
 :func:`install_runner_hook` at startup.
 
-OUT OF SCOPE (deliberately): F2.2 state encryption (OpenBao KEK), F2.3
-versions/restore/force-unlock, F2.4 drift scheduling. The drift scheduler and
-the orchestrator inherit remote state FOR FREE through the runner hook.
+F2.2 rides the SAME seam: :mod:`services.state_encryption` registers a
+SECOND body behind this hook (an OpenBao transit KEK per project plus the
+``BAO_TOKEN``/``BAO_ADDR`` overlay), and :func:`install_runner_hook` merges
+the two overlays so one callback serves both features. Out of scope here:
+F2.3 versions/restore/force-unlock and F2.4 drift scheduling. The drift
+scheduler and the orchestrator inherit remote state FOR FREE through the
+runner hook.
 """
 
 from __future__ import annotations
@@ -854,13 +858,38 @@ def install_runner_hook() -> bool:
     service = state_backend_service
 
     def _hook(session_id: str) -> Optional[Dict[str, str]]:
+        overlay: Optional[Dict[str, str]] = None
         try:
-            return service.ensure_workspace_backend(session_id)
+            overlay = service.ensure_workspace_backend(session_id)
         except Exception:  # noqa: BLE001 - a stage outranks the state wiring
             logger.warning(
                 "state backend hook failed for session=%s", session_id, exc_info=True
             )
-            return None
+            overlay = None
+
+        # F2.2: encryption wiring is a SEPARATE, ADDITIVE overlay. Its own
+        # try/except guarantees a broken KEK path can never cost the F2.1
+        # remote-state wiring (and vice versa); the import is lazy so this
+        # module stays import-cheap and the sidecar pays only for what it
+        # actually loads. Disabled encryption returns None and leaves the
+        # MinIO overlay byte-for-byte untouched.
+        try:
+            from services import state_encryption
+
+            encrypted = (
+                state_encryption.state_encryption_service.ensure_workspace_encryption(
+                    session_id
+                )
+            )
+            if encrypted:
+                overlay = {**(overlay or {}), **encrypted}
+        except Exception:  # noqa: BLE001 - encryption is additive, never fatal
+            logger.warning(
+                "state encryption hook failed for session=%s",
+                session_id,
+                exc_info=True,
+            )
+        return overlay
 
     setattr(_hook, _INSTALLED_FLAG, True)
     tofu_runner.CHILD_ENV_HOOK = _hook

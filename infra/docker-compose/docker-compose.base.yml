@@ -261,6 +261,12 @@ services:
       - "127.0.0.1:${OPENBAO_PORT:-8200}:8200"
     networks:
       - iacgenie-backend
+      # F2.2: KMS-only segment shared with iacgenie-tofu-runner, whose tofu
+      # children wrap/unwrap state keys through it. Joining openbao to a narrow
+      # segment is CHEAPER (and safer) than pulling the sidecar onto the flat
+      # backend bridge: the runner still cannot see postgres, redis, keycloak
+      # or gitea.
+      - iacgenie-kms-net
     healthcheck:
       test:
         - CMD
@@ -483,6 +489,14 @@ services:
       STATE_BACKEND_ENABLED: ${STATE_BACKEND_ENABLED:-true}
       STATE_BACKEND_KEY_PREFIX: ${STATE_BACKEND_KEY_PREFIX:-iacgenie/states}
       STORAGE_MINIO_STATE_BUCKET: ${STORAGE_MINIO_STATE_BUCKET:-state}
+      # F2.2: OpenBao KEKs for OpenTofu state/plan encryption. The backend
+      # already reaches openbao on iacgenie-backend, so only the switch, the
+      # address and the least-privilege token are needed here. OPS ORDER:
+      # POST /api/state/backends/encryption/provision BEFORE flipping
+      # STATE_ENCRYPTION_ENABLED on (a missing key fails `tofu init` loudly).
+      STATE_ENCRYPTION_ENABLED: ${STATE_ENCRYPTION_ENABLED:-false}
+      STATE_ENCRYPTION_OPENBAO_ADDR: ${STATE_ENCRYPTION_OPENBAO_ADDR:-http://openbao:8200}
+      STATE_ENCRYPTION_OPENBAO_TOKEN: ${IACGENIE_STATE_ENCRYPTION_TOKEN:-}
     ports:
       - "127.0.0.1:${IACGENIE_BACKEND_PORT:-3003}:8010"
     networks:
@@ -633,6 +647,14 @@ services:
       STATE_BACKEND_ENABLED: ${STATE_BACKEND_ENABLED:-true}
       STATE_BACKEND_KEY_PREFIX: ${STATE_BACKEND_KEY_PREFIX:-iacgenie/states}
       STORAGE_MINIO_STATE_BUCKET: ${STORAGE_MINIO_STATE_BUCKET:-state}
+      # F2.2: OpenBao KEKs for OpenTofu state/plan encryption. The backend
+      # already reaches openbao on iacgenie-backend, so only the switch, the
+      # address and the least-privilege token are needed here. OPS ORDER:
+      # POST /api/state/backends/encryption/provision BEFORE flipping
+      # STATE_ENCRYPTION_ENABLED on (a missing key fails `tofu init` loudly).
+      STATE_ENCRYPTION_ENABLED: ${STATE_ENCRYPTION_ENABLED:-false}
+      STATE_ENCRYPTION_OPENBAO_ADDR: ${STATE_ENCRYPTION_OPENBAO_ADDR:-http://openbao:8200}
+      STATE_ENCRYPTION_OPENBAO_TOKEN: ${IACGENIE_STATE_ENCRYPTION_TOKEN:-}
       # F1.2: configuration management — identical contract to iacgenie-backend
       # (see the comment there). The worker is where cm_converge / cm_verify
       # actually docker-run the pinned runner images.
@@ -732,6 +754,14 @@ services:
       # resolvable only because of iacgenie-state-net below.
       STATE_BACKEND_ENABLED: ${STATE_BACKEND_ENABLED:-true}
       STATE_BACKEND_ENDPOINT: http://minio:9000
+      # F2.2: state encryption. The tofu child runs IN THIS CONTAINER, so this
+      # is the process that must render the encryption block and hand it
+      # BAO_TOKEN/BAO_ADDR - otherwise the sidecar transport would silently
+      # diverge from the inline one. Reachability comes from iacgenie-kms-net
+      # below (the sidecar still never joins the flat backend bridge).
+      STATE_ENCRYPTION_ENABLED: ${STATE_ENCRYPTION_ENABLED:-false}
+      STATE_ENCRYPTION_OPENBAO_ADDR: ${STATE_ENCRYPTION_OPENBAO_ADDR:-http://openbao:8200}
+      STATE_ENCRYPTION_OPENBAO_TOKEN: ${IACGENIE_STATE_ENCRYPTION_TOKEN:-}
       STORAGE_MINIO_ENDPOINT: ${STORAGE_MINIO_ENDPOINT:-http://minio:9000}
       STORAGE_MINIO_ACCESS_KEY: ${STORAGE_MINIO_ACCESS_KEY:-minioadmin}
       STORAGE_MINIO_SECRET_KEY: ${STORAGE_MINIO_SECRET_KEY:-minioadmin}
@@ -750,6 +780,12 @@ services:
       # preserved rather than weakened: a tofu workload still sees the state
       # store and nothing else - no postgres, redis, keycloak, gitea or openbao.
       - iacgenie-state-net
+      # F2.2: PLUS the KMS-only segment (openbao only). Segmentation is
+      # preserved rather than dissolved: instead of handing the tofu workload
+      # the flat iacgenie-backend bridge (postgres/redis/keycloak/gitea), it
+      # gets a dedicated segment whose sole peer is the secrets engine it must
+      # talk to for state encryption.
+      - iacgenie-kms-net
     depends_on:
       iacgenie-workspace-init:
         condition: service_completed_successfully
@@ -949,5 +985,13 @@ networks:
   # the state path as egress. Registry egress still flows through the regular
   # bridges, which is unaffected.
   iacgenie-state-net:
+    driver: bridge
+    internal: true  # F2.2: KMS-only segment. Joins exactly two peers - openbao (the transit
+  # engine holding every project's KEK) and iacgenie-tofu-runner (whose tofu
+  # children seal/unseal state through it). Exists so encryption can reach the
+  # KMS WITHOUT re-admitting the hardened sidecar to the flat backend bridge;
+  # `internal: true` mirrors the state segment so the crypto hop never becomes
+  # an egress path.
+  iacgenie-kms-net:
     driver: bridge
     internal: true

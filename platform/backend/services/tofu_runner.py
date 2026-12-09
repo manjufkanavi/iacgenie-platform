@@ -78,6 +78,10 @@ SIDECAR_DEFAULT_URL = "http://iacgenie-tofu-runner:8080"
 #: F2.1: optional hook ``session_id -> extra child env`` carrying the
 #: state-bucket-scoped MinIO credentials; registering it ALSO makes
 #: services.state_backend materialise the workspace's generated backend block.
+#: F2.2 EXTENDS the same callback: the registered wrapper merges the OpenBao
+#: pair (``BAO_TOKEN`` / ``BAO_ADDR``) on top of the MinIO trio so one hook
+#: feeds both the S3 backend and the state-encryption block (see
+#: :mod:`services.state_encryption`).
 #: Installed by :func:`services.state_backend.install_runner_hook`, which wraps
 #: the callback defensively THERE - this stdlib-only module neither imports nor
 #: trusts the registrant. ``None`` (the default) means "no remote state", i.e.

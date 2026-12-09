@@ -166,6 +166,39 @@ class PostgreSQLAdapter:
                 onupdate=datetime.utcnow,
             ),
         )
+        # Per-project OpenBao KEK bookkeeping (migration 026, EVOLUTION-PLAN
+        # F2.2): one row per project recording WHICH transit key encrypts that
+        # project's OpenTofu state and how. Kept SEPARATE from
+        # project_state_backends on purpose - encryption is orthogonal to where
+        # the state lives and has its own lifecycle (provision/rotate/toggle).
+        # Plaintext key material never lands here: OpenBao transit encrypts and
+        # decrypts on demand, so this table stores COORDINATES only. Mirrored
+        # here (rather than queried through raw SQL alone) so the adapter owns
+        # the schema shape like every other core table; PostgresAdapter only -
+        # SupabaseAdapter parity is not required, matching the F2.1 precedent.
+        self.project_state_encryption_table = Table(
+            "project_state_encryption",
+            self.metadata,
+            Column("project_id", String, primary_key=True),
+            Column("encryption_enabled", Boolean, nullable=False, default=True),
+            # Coordinates frozen at provisioning time so a row stays truthful
+            # even after the service defaults move.
+            Column("transit_mount", String, nullable=False, default="transit"),
+            Column("key_name", String, nullable=False),
+            Column("key_length", Integer, nullable=False, default=32),
+            Column("algorithm", String, nullable=False, default="aes_gcm"),
+            Column("enforced", Boolean, nullable=False, default=True),
+            # Cache of OpenBao's key counter - OpenBao stays authoritative.
+            Column("latest_key_version", Integer, nullable=False, default=1),
+            Column("rotated_at", DateTime),
+            Column("created_at", DateTime, default=datetime.utcnow),
+            Column(
+                "updated_at",
+                DateTime,
+                default=datetime.utcnow,
+                onupdate=datetime.utcnow,
+            ),
+        )
         # AI Generations table
         self.generations_table = Table(
             "ai_generations",
