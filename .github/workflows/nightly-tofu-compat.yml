@@ -1,0 +1,96 @@
+name: Nightly Tofu/Floci Compatibility Smoke
+
+# VFY-4.2: nightly guard for the simulated-apply toolchain — the exact
+# OpenTofu <-> AWS-provider <-> Floci combination the dev stack runs
+# (tofu v1.12.5 pinned in platform/backend/Dockerfile, floci/floci:2.6.0
+# pinned in infra/docker-compose/docker-compose.base.yml). Version drift in
+# any of the three fails HERE, not inside a user session.
+#
+# Scope rationale: the full compose dev subset drags in postgres/redis/minio/
+# keycloak/openbao plus seeded auth — that is E2E territory
+# (platform/backend/tests/e2e/vfy_acceptance.py, run against a live stack).
+# This job isolates the COMPATIBILITY surface (binary versions, provider
+# schema, emulator wire protocols) with a small footprint on a fresh runner.
+# No .gitea/workflows mirror: no act_runner is deployed on this instance, so
+# a Gitea copy would never execute (GitHub Actions is the live runner here).
+
+on:
+  schedule:
+    - cron: "30 3 * * *" # nightly 03:30 UTC (clear of the 02:00 backup window)
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-compat-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  compat-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      TOFU_VERSION: "1.12.5" # keep in sync with platform/backend/Dockerfile
+      FLOCI_IMAGE: "floci/floci:2.6.0" # keep in sync with docker-compose.base.yml
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Start Floci (pinned image, same as dev stack)
+        run: |
+          docker run -d --name floci -p 127.0.0.1:4566:4566 "$FLOCI_IMAGE"
+          for i in $(seq 1 60); do
+            if curl -sf http://127.0.0.1:4566/_localstack/health >/dev/null 2>&1; then
+              echo "floci ready after $i polls"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "::error::floci did not become ready in 120s"
+          docker logs floci
+          exit 1
+
+      - name: Install OpenTofu (pinned, matches backend image)
+        run: |
+          curl -fsSL -o /tmp/tofu.zip \
+            "https://github.com/opentofu/opentofu/releases/download/v${TOFU_VERSION}/tofu_${TOFU_VERSION}_linux_amd64.zip"
+          mkdir -p "$RUNNER_TEMP/bin"
+          unzip -o /tmp/tofu.zip -d "$RUNNER_TEMP/bin" tofu
+          chmod +x "$RUNNER_TEMP/bin/tofu"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          tofu version
+
+      - name: Smoke fmt -> init -> validate -> plan -> apply -> destroy
+        working-directory: platform/backend/tests/fixtures/compat_smoke
+        run: |
+          set -euo pipefail
+          tofu fmt -recursive
+          tofu init -input=false -no-color
+          tofu validate -no-color
+          tofu plan -input=false -no-color -out=tfplan
+          CHANGES=$(tofu show -json tfplan | jq '[.resource_changes[]?.change.actions[]] | map(select(. != "no-op")) | length')
+          echo "planned non-no-op change actions: $CHANGES"
+          if [ "$CHANGES" -lt 1 ]; then
+            echo "::error::plan produced no resource changes"
+            exit 1
+          fi
+          tofu apply -input=false -no-color -auto-approve tfplan | tee apply.out
+          grep -q "Apply complete" apply.out
+          tofu destroy -input=false -no-color -auto-approve | tee destroy.out
+          grep -q "Destroy complete" destroy.out
+          echo "COMPAT SMOKE PASSED"
+
+      - name: Dump Floci logs
+        if: always()
+        run: docker logs floci 2>&1 | tail -n 100 || true
+
+      - name: Upload smoke artifacts
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: compat-smoke-logs
+          path: |
+            platform/backend/tests/fixtures/compat_smoke/apply.out
+            platform/backend/tests/fixtures/compat_smoke/destroy.out
+          if-no-files-found: ignore

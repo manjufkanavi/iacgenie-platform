@@ -495,6 +495,49 @@ class TofuRunner:
         timeout: Optional[float] = None,
         extra_env: Optional[Dict[str, str]] = None,
     ) -> StageResult:
+        """VFY-4.2 metrics wrapper around :meth:`_run_impl`.
+
+        Records ``tofu_stage_duration_seconds{stage,outcome}`` for every stage
+        execution that produced a :class:`StageResult` (inline or sidecar
+        transport alike). Hostile-input ``ValueError``s raised before any
+        execution are deliberately NOT counted. Recording is best-effort: a
+        metrics failure must never break a stage run.
+        """
+        started = time.monotonic()
+        result = await self._run_impl(
+            session_id, command, attempt=attempt, timeout=timeout, extra_env=extra_env
+        )
+        duration = time.monotonic() - started
+        try:
+            from utils.metrics import record_tofu_stage
+
+            record_tofu_stage(
+                result.stage or command, self._metric_outcome(result), duration
+            )
+        except Exception:  # pragma: no cover - metrics must never bite
+            logger.debug("tofu stage metric recording failed", exc_info=True)
+        return result
+
+    @staticmethod
+    def _metric_outcome(result: "StageResult") -> str:
+        """Classify a stage result into the ``outcome`` metric label."""
+        if result.ok:
+            return "success"
+        blob = " ".join(
+            str(d.get("message", "")) for d in (result.diagnostics or [])
+        ).lower()
+        if "timed out" in blob:
+            return "timeout"
+        return "error"
+
+    async def _run_impl(
+        self,
+        session_id: str,
+        command: str,
+        attempt: int = 1,
+        timeout: Optional[float] = None,
+        extra_env: Optional[Dict[str, str]] = None,
+    ) -> StageResult:
         """Run one OpenTofu stage inside ``session_id``'s workspace directory.
 
         Dispatches to either inline subprocess execution or sidecar HTTP depending

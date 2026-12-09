@@ -2,14 +2,36 @@
 
 from typing import Dict, Any
 
+import os
 import uuid
+
+from config.logging import get_logger
+
+logger = get_logger("tracing")
 
 _tracer: Any = None
 
 
 def init_tracing(service_name: str = "iacgenie-backend") -> None:
-    """Initialize OpenTelemetry tracer provider with console exporter."""
+    """Initialize OpenTelemetry tracing with an OPTIONAL OTLP exporter.
+
+    VFY-4.2: the exporter target is configurable and OPT-IN. Spans are only
+    exported when ``OTEL_EXPORTER_OTLP_ENDPOINT`` is set (e.g.
+    ``http://otel-collector:4317``). Previously the collector address was
+    hardcoded; with no collector deployed, every batch export retried against
+    the dead hostname and flooded logs with ``UNAVAILABLE`` errors (see
+    docs/QA-VFY-ACCEPTANCE-REPORT.md). With the variable unset the tracer
+    degrades to the zero-overhead no-op — silent by design.
+    """
     global _tracer
+    endpoint = (os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT") or "").strip()
+    if not endpoint:
+        _tracer = _NoOpTracer()
+        logger.info(
+            "OTel tracing disabled (OTEL_EXPORTER_OTLP_ENDPOINT not set); "
+            "spans are not exported"
+        )
+        return
     try:
         from opentelemetry import trace
         from opentelemetry.sdk.trace import TracerProvider
@@ -22,12 +44,12 @@ def init_tracing(service_name: str = "iacgenie-backend") -> None:
         )
         from opentelemetry.sdk.trace.export import BatchSpanProcessor
 
-        otlp_exporter = OTLPSpanExporter(
-            endpoint="http://otel-collector:4317", insecure=True
-        )
+        insecure = not endpoint.startswith("https://")
+        otlp_exporter = OTLPSpanExporter(endpoint=endpoint, insecure=insecure)
         provider.add_span_processor(BatchSpanProcessor(otlp_exporter))
         trace.set_tracer_provider(provider)
         _tracer = trace.get_tracer(service_name)
+        logger.info("OTel tracing enabled, exporting to %s", endpoint)
     except ImportError:
         # Fallback: no-op tracer when OpenTelemetry is not installed
         _tracer = _NoOpTracer()

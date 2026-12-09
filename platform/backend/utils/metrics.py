@@ -116,3 +116,61 @@ CONNECTION_COUNT = Gauge(
     "iacgenie_websocket_connections",
     "Connected WebSocket clients",
 )
+
+
+# ---------------------------------------------------------------------------
+# VFY-4.2: OpenTofu verify-loop observability
+#
+# Served through the existing public /api/metrics endpoint: services.
+# metrics_service.generate_latest() renders the process-wide default
+# prometheus REGISTRY, so registering here is sufficient. Every recorder is
+# called from best-effort try/except at its call site — instrumentation must
+# never break a pipeline or stage run.
+# ---------------------------------------------------------------------------
+
+TOFU_STAGE_DURATION = Histogram(
+    "tofu_stage_duration_seconds",
+    "Duration of OpenTofu stage executions (fmt/init/validate/plan/apply/destroy)",
+    ["stage", "outcome"],  # outcome: success | error | timeout
+    buckets=(0.1, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0, 60.0, 120.0, 300.0, 600.0),
+)
+
+REPAIR_LOOPS_TOTAL = Counter(
+    "repair_loops_total",
+    "LLM self-repair loops concluded, keyed by stage and resolution",
+    ["stage", "resolved"],  # resolved: "true" | "false"
+)
+
+SIM_APPLY_TOTAL = Counter(
+    "sim_apply_total",
+    "Simulated (Floci) apply attempts by outcome",
+    ["outcome"],  # success | failure | refused
+)
+
+SIM_DESTROY_TOTAL = Counter(
+    "sim_destroy_total",
+    "Simulated (Floci) destroy lifecycles by outcome",
+    ["outcome"],  # success | failure | skipped | in_progress
+)
+
+
+def record_tofu_stage(stage: str, outcome: str, duration_seconds: float) -> None:
+    """Observe one OpenTofu stage execution duration."""
+    TOFU_STAGE_DURATION.labels(stage=stage, outcome=outcome).observe(
+        max(float(duration_seconds), 0.0)
+    )
+
+
+def record_repair_loop(stage: str, resolved: bool) -> None:
+    """Count one concluded repair loop for ``stage``."""
+    REPAIR_LOOPS_TOTAL.labels(stage=stage, resolved="true" if resolved else "false").inc()
+
+
+def record_sim_apply(outcome: str) -> None:
+    """Count one simulated-apply attempt outcome."""
+    SIM_APPLY_TOTAL.labels(outcome=outcome).inc()
+
+
+def record_sim_destroy(outcome: str) -> None:
+    """Count one simulated-destroy lifecycle outcome."""
+    SIM_DESTROY_TOTAL.labels(outcome=outcome).inc()

@@ -818,7 +818,57 @@ class SimpleNamespaceLike:  # pragma: no cover - trivial carrier for exceptional
             setattr(self, key, value)
 
 
+def _destroy_metric_outcome(descriptor: Any) -> str:
+    """Map a destroy descriptor onto the ``sim_destroy_total`` outcome label."""
+    if not isinstance(descriptor, dict):
+        return "failure"
+    if descriptor.get("already_destroyed") is True:
+        return "skipped"
+    status = str(descriptor.get("status") or "")
+    if status == "destroy_in_progress":
+        return "in_progress"
+    if status == "destroyed" or descriptor.get("ok") is True:
+        return "success"
+    return "failure"
+
+
 async def run_destroy_lifecycle(
+    session_id: str,
+    runner: Any,
+    ws_dir: str,
+    *,
+    endpoint: Optional[str] = None,
+    broadcaster: Any = None,
+    reason: str = "manual",
+    persister: Any = _AUTO,
+    repo: Any = _AUTO,
+) -> Dict[str, Any]:
+    """VFY-4.2 metrics wrapper around :func:`_run_destroy_lifecycle_impl`.
+
+    Every teardown funnel (manual ``/sim-destroy`` API, the auto-destroy
+    scheduler and GC scans) passes through here, so one counter covers them
+    all: ``sim_destroy_total{outcome}``.
+    """
+    descriptor = await _run_destroy_lifecycle_impl(
+        session_id,
+        runner,
+        ws_dir,
+        endpoint=endpoint,
+        broadcaster=broadcaster,
+        reason=reason,
+        persister=persister,
+        repo=repo,
+    )
+    try:
+        from utils.metrics import record_sim_destroy
+
+        record_sim_destroy(_destroy_metric_outcome(descriptor))
+    except Exception:  # pragma: no cover - metrics must never bite
+        logger.debug("sim destroy metric recording failed", exc_info=True)
+    return descriptor
+
+
+async def _run_destroy_lifecycle_impl(
     session_id: str,
     runner: Any,
     ws_dir: str,

@@ -25,10 +25,12 @@ from middleware.logging_middleware import logging_middleware
 from middleware.rate_limiting import rate_limit_middleware
 from middleware.tenant_middleware import tenant_middleware
 
-# Import tracing
+# Import tracing — initialised in the lifespan startup below. VFY-4.2: a
+# module-level init_tracing() ran before logging was configured (swallowing
+# the exporter-decision log line) and before load_dotenv() could surface
+# OTEL_EXPORTER_OTLP_ENDPOINT from an environment file. get_tracer()
+# lazily initialises for any pre-startup caller, so nothing races this.
 from utils.tracing import init_tracing
-
-init_tracing()
 
 # Load environment variables
 load_dotenv()
@@ -60,7 +62,11 @@ global_broadcast: Any = None
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> Any:
     """Application lifespan: startup and graceful shutdown."""
-    # Startup: nothing to do here (broadcast is created in main.py)
+    # VFY-4.2: initialise tracing once logging and dotenv are live, so the
+    # opt-in OTel exporter decision (enabled/disabled + target endpoint) is
+    # visible in the startup logs instead of being swallowed pre-config.
+    init_tracing()
+    # Startup: broadcast is created in main.py
     logger.info("Iacgenie API starting up")
     yield
     # Shutdown: broadcast session_failed for any active sessions

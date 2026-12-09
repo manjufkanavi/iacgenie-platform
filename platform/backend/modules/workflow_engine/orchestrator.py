@@ -211,6 +211,28 @@ def _diagnostics_hash(diagnostics: List[Dict[str, Any]], err_text: str) -> str:
     return "sha256:" + hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
+def _close_repair_metric(meta: Dict[str, Any], stage: str, *, resolved: bool) -> None:
+    """VFY-4.2: conclude an open repair loop for ``stage``.
+
+    A stage joins the repaired set when a repair is requested for it, and is
+    concluded — counted ``resolved=True`` — when the stage later succeeds, or
+    ``resolved=False`` when the node escalates while the stage is still open.
+    The stage is dropped from the open set either way (no double counting).
+    Bookkeeping only: never raises into the graph.
+    """
+    repaired = meta.get("repaired_stages") or []
+    if stage not in repaired:
+        return
+    repaired.remove(stage)
+    meta["repaired_stages"] = repaired
+    try:
+        from utils.metrics import record_repair_loop
+
+        record_repair_loop(stage, resolved)
+    except Exception:  # pragma: no cover - metrics must never bite
+        logger.debug("repair-loop metric recording failed", exc_info=True)
+
+
 def _session_workspace_dir(session_id: str) -> str:
     """Mirror modules.agent_executor.utils.create_session_workspace (env read at call time)."""
     root = os.environ.get("WORKSPACE_ROOT", "/workspace/sandboxes")
@@ -955,6 +977,9 @@ class WorkflowOrchestrator:
 
                 ok = bool(sr is not None and sr.ok)
                 if ok:
+                    # VFY-4.2: a previously-repaired stage that now passes
+                    # concludes its repair loop as resolved.
+                    _close_repair_metric(meta, stage, resolved=True)
                     continue
 
                 # ---------------- failure path ----------------
@@ -963,10 +988,12 @@ class WorkflowOrchestrator:
                 klass = _classify_stage_failure(err_text, diagnostics)
 
                 if attempts[stage] > MAX_STAGE_ATTEMPTS:
+                    _close_repair_metric(meta, stage, resolved=False)
                     return _escalate(
                         f"stage '{stage}' failed {attempts[stage]} times (budget {MAX_STAGE_ATTEMPTS})"
                     )
                 if klass == ErrorClass.HUMAN_REQUIRED:
+                    _close_repair_metric(meta, stage, resolved=False)
                     return _escalate(f"stage '{stage}' failure requires human intervention: {err_text[:300]}")
                 if klass == ErrorClass.RETRYABLE:
                     # Transient infra issue: re-run the SAME stage without LLM.
@@ -981,13 +1008,16 @@ class WorkflowOrchestrator:
                         "error_message": None,
                     }
                 if not allow_repair:
+                    _close_repair_metric(meta, stage, resolved=False)
                     return _escalate(f"stage '{stage}' failed and automated repair is disabled for this node")
                 if state.get("repair_count", 0) >= MAX_SESSION_REPAIRS:
+                    _close_repair_metric(meta, stage, resolved=False)
                     return _escalate(f"session repair budget exhausted ({MAX_SESSION_REPAIRS})")
 
                 diag_hash = _diagnostics_hash(diagnostics, err_text)
                 hist = hashes.setdefault(stage, [])
                 if hist and hist[-1] == diag_hash:
+                    _close_repair_metric(meta, stage, resolved=False)
                     return _escalate(
                         f"no progress: identical diagnostics detected twice for stage '{stage}'"
                     )
@@ -1001,6 +1031,13 @@ class WorkflowOrchestrator:
                     "diagnostics": diagnostics,
                     "stderr_tail": (err_text or "")[-STDERR_FALLBACK_BYTES:],
                 }
+                # VFY-4.2: mark the stage as having an OPEN repair loop; it is
+                # concluded (resolved=true/false) when the stage later succeeds
+                # or this node escalates.
+                repaired = meta.get("repaired_stages") or []
+                if stage not in repaired:
+                    repaired.append(stage)
+                meta["repaired_stages"] = repaired
                 return {
                     "status": ok_status,
                     "route_hint": "repair",

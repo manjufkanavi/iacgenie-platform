@@ -202,6 +202,22 @@ def _enforce_rate_limit(request: Request, limiter: RateLimiter, endpoint: str) -
         )
 
 
+def _record_sim_apply_metric(outcome: str) -> None:
+    """VFY-4.2: best-effort ``sim_apply_total`` counter (never breaks the request).
+
+    NOTE: only router-driven (interactive/UI) applies flow through here;
+    orchestrator-autonomous applies are a known recording gap
+    (docs/QA-VFY-ACCEPTANCE-REPORT.md) and remain visible via
+    ``tofu_stage_duration_seconds{stage="apply"}``.
+    """
+    try:
+        from utils.metrics import record_sim_apply
+
+        record_sim_apply(outcome)
+    except Exception:  # pragma: no cover - metrics must never bite
+        pass
+
+
 async def _authorize_session(session_id: str, user: Dict[str, Any]) -> None:
     """Raise HTTPException(403) unless the user may operate this session.
 
@@ -1204,6 +1220,7 @@ async def run_tofu_stage(
             session_id, latest_sha
         )
         if not gate_ok:
+            _record_sim_apply_metric("refused")
             raise HTTPException(status_code=409, detail=gate_reason)
     # The attempt counter is taken from the body BEFORE the flush so the
     # snapshot dir name can carry it; the snapshot itself must hold the
@@ -1229,6 +1246,7 @@ async def run_tofu_stage(
         profile = sim_profiles.decide_profile(policy, analysis)
         refusal = sim_profiles.apply_guard(policy, profile)
         if refusal:
+            _record_sim_apply_metric("refused")
             raise HTTPException(status_code=409, detail=refusal)
         sim_extra = {"profile": profile.id, "sim_target": policy.sim_target}
         # VFY-3.3: the lifecycle verifier must probe the SAME endpoint the apply targeted.
@@ -1242,6 +1260,7 @@ async def run_tofu_stage(
                 session_id, "validate", attempt=attempt_from_payload
             )
             if not vres.ok:
+                _record_sim_apply_metric("refused")
                 raise HTTPException(
                     status_code=409,
                     detail="transformed config failed tofu validate; apply refused: "
@@ -1273,6 +1292,9 @@ async def run_tofu_stage(
     if stage == "apply":
         # Non-apply stages keep their historical schema untouched.
         body["sim"] = sim_extra
+        # VFY-4.2: simulated-apply outcome counter (execution happened; the
+        # lifecycle bookkeeping below stays best-effort as before).
+        _record_sim_apply_metric("success" if body.get("ok") else "failure")
     await asyncio.to_thread(_persist_run_finish, run_id, body)
     if stage == "apply" and body.get("ok") and sim_extra:
         try:

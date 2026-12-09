@@ -31,6 +31,12 @@ from contextlib import asynccontextmanager
 @asynccontextmanager
 async def app_lifespan(fastapi_app: FastAPI) -> Any:
     # --- STARTUP ---
+    # VFY-4.2: initialise tracing HERE (not at app_factory import time) so the
+    # opt-in OTel exporter decision is logged after logging configuration and
+    # after load_dotenv() has run. See utils/tracing.init_tracing.
+    from utils.tracing import init_tracing
+
+    init_tracing()
     await initialize_database_on_startup()
     await _init_broadcast()
     try:

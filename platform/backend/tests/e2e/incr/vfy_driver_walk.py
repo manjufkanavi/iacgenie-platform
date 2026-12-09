@@ -256,6 +256,34 @@ def main():
     print(BEGIN)
     print(json.dumps(result, default=str))
     print(END)
+
+    # VFY-4.2: dump the observability families this walk instrumented. The
+    # walker runs the REAL orchestrator nodes in this short-lived process, so
+    # its prometheus registry dies with the process — dumping here leaves
+    # citable evidence (repair_loops_total, tofu_stage_duration_seconds, …)
+    # in the acceptance log. Bucket lines are skipped to keep it terse; a
+    # failed dump must never affect the walk verdict.
+    try:
+        from prometheus_client import REGISTRY, generate_latest
+
+        body = generate_latest(REGISTRY).decode("utf-8")
+        families = (
+            "tofu_stage_duration_seconds",
+            "repair_loops_total",
+            "sim_apply_total",
+            "sim_destroy_total",
+        )
+        print("<<<VFY42_METRICS_BEGIN>>>")
+        for line in body.splitlines():
+            if line.startswith("#"):
+                print(line)
+                continue
+            if any(line.startswith(f) for f in families) and "_bucket" not in line:
+                print(line)
+        print("<<<VFY42_METRICS_END>>>")
+    except Exception as exc:  # pragma: no cover - dump is best effort
+        print(f"!!! VFY42 metrics dump failed: {exc!r}")
+
     return 0 if not result.get("fatal") else 2
 
 

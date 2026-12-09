@@ -1,5 +1,6 @@
 """Observability for Agent Executor."""
 
+import os
 import time
 
 from typing import Any, Callable, Dict, Optional
@@ -21,25 +22,31 @@ from opentelemetry import baggage
 
 from opentelemetry.context import get_current
 
-from .config import config
-
 from .logging import logger
 
 # Initialize the OpenTelemetry tracer
 
+# VFY-4.2: OTLP export is opt-in and its target is configurable through
+# OTEL_EXPORTER_OTLP_ENDPOINT (previously traces were pointed at the LLM
+# proxy URL unconditionally, producing connection-error spam whenever no
+# collector accepted them). Without the variable the provider stays
+# exporter-less and the global provider is left untouched.
+
+_otel_endpoint = (os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT") or "").strip()
+
 tracer_provider = TracerProvider()
 
-span_exporter = OTLPSpanExporter(
-    endpoint=config.LLM_PROXY_URL.replace("http://", "http://"), insecure=True
-)
+span_exporter = None
+span_processor = None
 
-span_processor = BatchSpanProcessor(span_exporter)
-
-tracer_provider.add_span_processor(span_processor)
-
-# Set the global tracer provider
-
-otel_trace.set_tracer_provider(tracer_provider)
+if _otel_endpoint:
+    span_exporter = OTLPSpanExporter(
+        endpoint=_otel_endpoint, insecure=not _otel_endpoint.startswith("https://")
+    )
+    span_processor = BatchSpanProcessor(span_exporter)
+    tracer_provider.add_span_processor(span_processor)
+    # Set the global tracer provider (only when we actually export).
+    otel_trace.set_tracer_provider(tracer_provider)
 
 # Create a tracer instance
 
