@@ -136,6 +136,64 @@ docker exec iacgenie_keycloak /opt/keycloak/bin/kc.sh \
 curl -s http://127.0.0.1:9003/health/ready
 ```
 
+### Celery Beat Publisher (continuous drift detection, F2.4)
+
+The backend image ships TWO Celery processes: the **worker**, which executes
+tasks, and the **beat**, which publishes scheduled ones. Historically only the
+worker was deployed, which made `celery_app.conf.beat_schedule` inert — the
+periodic `tofu plan -refresh-only -detailed-exitcode` sweep never fired in any
+environment. F2.4 adds the missing publisher.
+
+```bash
+# Bring the publisher up beside the worker
+docker compose -f infra/docker-compose/docker-compose.base.yml \
+  up -d iacgenie-celery-beat iacgenie-celery-worker
+
+# Exactly ONE beat container must exist (two beats double-publish every tick)
+docker ps --filter name=iacgenie_celery_beat --format '{{.Names}}\t{{.Status}}'
+
+# It holds the schedule and can reach the broker
+docker exec iacgenie_celery_beat \
+  celery -A celery_worker:celery_app inspect registered | tr ',' '\n' | grep drift
+
+# The worker actually drains the queue the drift tasks are routed to
+docker exec iacgenie_celery_worker \
+  celery -A celery_worker:celery_app inspect queued -Q drift
+
+# Force one sweep instead of waiting up to five minutes for the crontab
+docker exec iacgenie_celery_worker \
+  celery -A celery_worker:celery_app call celery_worker.drift_scan_all
+```
+
+Invariants that must not be relaxed:
+
+- **Exactly one beat.** Compose declares no `scale:` for the service;
+  Kubernetes pins `replicas: 1` with `strategy: Recreate`
+  (`platform/base/beat-deployment.yaml`), because a rolling update would briefly
+  run two publishers side by side.
+- **The worker must subscribe to `drift`.** `platform/backend/celery_worker.py`
+  routes both drift tasks to that queue; removing it from the worker's `-Q` list
+  silently strands every scan.
+- **Scans never mutate state.** Probes are refresh-only. A drifted workspace is
+  recorded in the `drift_scans` ledger and repaired by a human or a proposal —
+  never rewritten by the scanner.
+
+KNOWN GAP (discovered while landing F2.4, deliberately left unfixed): the
+Ansible role `docker-compose-generator` renders its OWN stack from
+`templates/docker-compose.yml.j2` into `/home/mkanavi/docker/iacgenie/`, and
+that template still starts only `iacgenie-celery-worker` with
+`-Q generations,pipeline_phases`. Hosts deployed through Ansible therefore need
+the same two changes (a beat service, and `drift` added to the worker's `-Q`
+list) before the sweep will fire there.
+
+On Kubernetes the same publisher is `platform/base/beat-deployment.yaml`. NOTE:
+this repository has **no `kustomization.yaml`**; the manifests under
+`platform/base/` are applied individually, so apply it explicitly:
+
+```bash
+kubectl apply -f platform/base/beat-deployment.yaml
+```
+
 ---
 
 ## Rollback

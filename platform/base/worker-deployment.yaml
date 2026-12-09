@@ -29,7 +29,10 @@ spec:
             - worker
             - --loglevel=info
             - --concurrency=4
-            - --queues=pipeline_phases
+            # F2.4: 'drift' must appear here - celery_worker.py routes both drift
+            # tasks to it, and a queue nobody subscribes to swallows them.
+            # ('generations'/'cm' remain missing: pre-existing, other card.)
+            - --queues=pipeline_phases,drift
           envFrom:
             - configMapRef:
                 name: iacgenie-config

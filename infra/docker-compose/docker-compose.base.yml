@@ -592,11 +592,11 @@ services:
 
   iacgenie-celery-worker:
     # VFY-0.2: async worker for the SAME backend image — consumes the Celery
-    # queues 'generations' + 'pipeline_phases' + 'cm' (platform/backend/
+    # queues 'generations' + 'pipeline_phases' + 'cm' + 'drift' (platform/backend/
     # celery_worker.py). Runs code-generation / pipeline-phase / configuration-
-    # management tasks outside the API process so long runs survive API container
-    # recreation, and shares the persistent workspace + plugin-cache volumes with
-    # iacgenie-backend. No published ports.
+    # management / continuous-drift tasks outside the API process so long runs
+    # survive API container recreation, and shares the persistent workspace +
+    # plugin-cache volumes with iacgenie-backend. No published ports.
     image: ${IACGENIE_BACKEND_IMAGE:-iacgenie-backend:latest}
     container_name: iacgenie_celery_worker
     restart: unless-stopped
@@ -699,12 +699,15 @@ services:
       - iacgenie-backend
       - --
     command:
+      # F2.4: 'drift' JOINED this list because celery_worker.py now ROUTES both
+      # drift tasks there (conf.task_routes). A queue nobody subscribes to is a
+      # silent black hole: the sweep would enqueue forever and never run.
       - celery
       - -A
       - celery_worker:celery_app
       - worker
       - -Q
-      - generations,pipeline_phases,cm
+      - generations,pipeline_phases,cm,drift
       - -c
       - "2"
       - -l
@@ -725,6 +728,140 @@ services:
           cpus: '1.0'
           memory: 1g
           pids: 200
+    <<: *service-defaults
+
+  iacgenie-celery-beat:
+    # F2.4: SOLE publisher of the periodic schedule (drift sweep, state
+    # retention). Beat reads celery_app.conf.beat_schedule and ENQUEUES - it
+    # executes no task, subscribes to no queue and serves no port. Until this
+    # service existed the schedule was INERT: every deployment surface started
+    # workers only, so `drift-scan-all` never fired anywhere.
+    # EXACTLY ONE REPLICA MAY RUN - two beats double-publish every tick - hence
+    # no `scale:` key here (and `strategy: Recreate` in the k8s twin).
+    # Limits are tiny because beat wakes five times a minute and holds nothing.
+    image: ${IACGENIE_BACKEND_IMAGE:-iacgenie-backend:latest}
+    container_name: iacgenie_celery_beat
+    restart: unless-stopped
+    # COPIED BYTE-FOR-BYTE from iacgenie-celery-worker on purpose: beat must
+    # talk to the SAME broker, database, bucket and IdP as the process that
+    # eventually consumes what it publishes, or the two disagree about names and
+    # namespaces. Entries that describe worker-only machinery (tofu sidecar
+    # token, CM timeouts, DOCKER_BIN) are inert here - beat runs nothing.
+    environment:
+      APP_ENV: ${APP_ENV:-production}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      # Same connectivity env as iacgenie-backend (minus PORT — the worker
+      # serves no HTTP). Broker/result backend, DB, MinIO, OpenBao and
+      # Keycloak wiring stay identical between API and worker.
+      DATABASE_PROVIDER: postgres
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: "5432"
+      POSTGRES_DATABASE: ${POSTGRES_DB:-iacgenie}
+      POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER in environments/<env>/.env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in environments/<env>/.env}
+      POSTGRES_SSL_MODE: prefer
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD in environments/<env>/.env}
+      REDIS_URL: redis://:${REDIS_PASSWORD:?set REDIS_PASSWORD in environments/<env>/.env}@redis:6379/0
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:?set POSTGRES_USER in environments/<env>/.env}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in environments/<env>/.env}@postgres:5432/${POSTGRES_DB:-iacgenie}
+      MINIO_ENDPOINT: minio:9000
+      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:?set MINIO_ROOT_USER in environments/<env>/.env}
+      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:?set MINIO_ROOT_PASSWORD in environments/<env>/.env}
+      OPENBAO_ADDR: http://openbao:8200
+      KEYCLOAK_URL: http://keycloak:8080
+      KEYCLOAK_REALM: ${KEYCLOAK_REALM:-iacgenie}
+      KEYCLOAK_CLIENT_ID: ${KEYCLOAK_CLIENT_ID:-iacgenie-platform}
+      JWT_SECRET: ${IACGENIE_JWT_SECRET:?set IACGENIE_JWT_SECRET in environments/<env>/.env}
+      # VFY-0.2: persistent sandbox workspace + tofu plugin cache (named volumes)
+      WORKSPACE_ROOT: /workspace/sandboxes
+      TF_PLUGIN_CACHE_DIR: /tf-plugin-cache
+      # VFY-2.2: disk-backed staging dir for tofu provider installs (see backend).
+      TMPDIR: /workspace/sandboxes/_tmp
+      # VFY-3.1: sim flag + floci endpoint (autonomous pipeline phases may run
+      # simulated applies; same contract as iacgenie-backend).
+      IACGENIE_SIM_ENABLED: ${IACGENIE_SIM_ENABLED:-false}
+      FLOCI_ENDPOINT: ${FLOCI_ENDPOINT:-http://iacgenie-floci:4566}
+      # VFY-3.3: simulated lifecycle — retention window + GC sweep cadence.
+      SIM_RETENTION_HOURS: ${SIM_RETENTION_HOURS:-4}
+      SIM_GC_INTERVAL_SECONDS: ${SIM_GC_INTERVAL_SECONDS:-60}
+      # VFY-4.1: sidecar RPC secret (worker may run tofu in sidecar mode).
+      TOFU_SIDECAR_TOKEN: ${TOFU_SIDECAR_TOKEN:-}
+      # F2.1: remote OpenTofu state. Drift scans and orchestrated stages run
+      # tofu INSIDE this worker (celery_worker.py installs the same runner
+      # hook), and it already reaches minio on iacgenie-backend, so only the
+      # switch and the namespace are needed here.
+      STATE_BACKEND_ENABLED: ${STATE_BACKEND_ENABLED:-true}
+      STATE_BACKEND_KEY_PREFIX: ${STATE_BACKEND_KEY_PREFIX:-iacgenie/states}
+      STORAGE_MINIO_STATE_BUCKET: ${STORAGE_MINIO_STATE_BUCKET:-state}
+      # F2.2: OpenBao KEKs for OpenTofu state/plan encryption. The backend
+      # already reaches openbao on iacgenie-backend, so only the switch, the
+      # address and the least-privilege token are needed here. OPS ORDER:
+      # POST /api/state/backends/encryption/provision BEFORE flipping
+      # STATE_ENCRYPTION_ENABLED on (a missing key fails `tofu init` loudly).
+      STATE_ENCRYPTION_ENABLED: ${STATE_ENCRYPTION_ENABLED:-false}
+      STATE_ENCRYPTION_OPENBAO_ADDR: ${STATE_ENCRYPTION_OPENBAO_ADDR:-http://openbao:8200}
+      STATE_ENCRYPTION_OPENBAO_TOKEN: ${IACGENIE_STATE_ENCRYPTION_TOKEN:-}
+      # F1.2: configuration management — identical contract to iacgenie-backend
+      # (see the comment there). The worker is where cm_converge / cm_verify
+      # actually docker-run the pinned runner images.
+      IACGENIE_RUNNER_VERSION: ${IACGENIE_RUNNER_VERSION:-1.0.0}
+      CM_WORKSPACE_ROOT: ${CM_WORKSPACE_ROOT:-/workspace/sandboxes/cm}
+      CM_CONVERGE_TIMEOUT_SECONDS: ${CM_CONVERGE_TIMEOUT_SECONDS:-1800}
+      CM_VERIFY_TIMEOUT_SECONDS: ${CM_VERIFY_TIMEOUT_SECONDS:-900}
+      CM_DRY_RUN_TIMEOUT_SECONDS: ${CM_DRY_RUN_TIMEOUT_SECONDS:-300}
+      DOCKER_BIN: ${DOCKER_BIN:-docker}
+    networks:
+      # Backend segment only (broker/DB/MinIO/OpenBao/Keycloak). NOT on
+      # iacgenie-runner-net: beat never invokes tofu.
+      - iacgenie-backend
+    depends_on:
+      redis:
+        condition: service_healthy
+    volumes:
+      # Read-only OpenBao wiring solely so the SHARED entrypoint below behaves
+      # exactly as it does for the worker. Deliberately absent: the workspace
+      # volume, the plugin cache and the Docker socket - beat executes nothing,
+      # so granting it any of those would widen its blast radius for no gain.
+      - ${IACGENIE_CONFIG_DIR:-/home/mkanavi/docker/iacgenie/config}/openbao:/etc/openbao-config:ro
+      - ../../infra/ansible/roles/openbao/files/inject-secrets.sh:/usr/local/bin/inject-secrets.sh:ro
+      - ../../infra/ansible/roles/openbao/files/openbao_injector.py:/usr/local/bin/openbao_injector.py:ro
+    entrypoint:
+      - /usr/local/bin/inject-secrets.sh
+      - iacgenie-backend
+      - --
+    command:
+      - celery
+      - -A
+      - celery_worker:celery_app
+      - beat
+      - -l
+      - INFO
+      # `-s` is REQUIRED, not cosmetic: beat's default scheduler file is
+      # ./celerybeat-schedule inside the workdir, which may be read-only here.
+      - -s
+      - /tmp/celerybeat-schedule
+      # The pidfile doubles as the liveness signal below. NOTE: no `--detach` -
+      # inject-secrets.sh `exec`s its payload, so a daemonised beat would exit
+      # immediately and the container would flap.
+      - --pidfile=/tmp/celerybeat.pid
+    tmpfs:
+      - /tmp:noexec,nosuid,size=50m
+    healthcheck:
+      # Beat has no RPC `ping` (that needs a worker), so liveness is the pidfile.
+      test:
+        - CMD-SHELL
+        - "kill -0 $(cat /tmp/celerybeat.pid) 2>/dev/null || exit 1"
+      interval: 30s
+      timeout: 15s
+      retries: 3
+      start_period: 20s
+    deploy:
+      resources:
+        limits:
+          cpus: '0.25'
+          memory: 256m
+          pids: 64
     <<: *service-defaults
 
   iacgenie-tofu-runner:

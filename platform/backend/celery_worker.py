@@ -1854,6 +1854,30 @@ STATE_BEAT_SCHEDULE: Dict[str, Dict[str, Any]] = {
 celery_app.conf.beat_schedule = {**DRIFT_BEAT_SCHEDULE, **STATE_BEAT_SCHEDULE}
 
 
+#: Dedicated queue for drift probing. Kept separate from the generative queues
+#: so a slow provider call cannot starve pipeline work, and so `inspect queued`
+#: answers "is drift backing up?" on its own. Mirrors the repo habit of one
+#: named queue per concern (``generations`` / ``pipeline_phases`` / ``cm``).
+DRIFT_TASK_QUEUE = "drift"
+
+# MERGED onto the task_routes already declared in celery_app.conf.update() above,
+# for the same reason beat_schedule is merged: a plain assignment would silently
+# unregister the pipeline, generation and CM routes.
+#
+# Routing BOTH drift tasks HERE rather than passing ``queue=`` at the dispatch
+# sites is deliberate. ``drift_scan_all`` is published by BEAT, not by our code,
+# so a call-site keyword argument could never cover it; declaring it once makes
+# ``task_routes`` the single source of truth for the sweep AND for the per-
+# workspace fan-out it spawns. Consumers opt in with ``-Q ...,drift`` (compose
+# worker, k8s worker-deployment) - an unrouted drift task accumulates in
+# ``default`` forever, which is precisely the defect this closes.
+celery_app.conf.task_routes = {
+    **(celery_app.conf.task_routes or {}),
+    "celery_worker.drift_scan_all": {"queue": DRIFT_TASK_QUEUE},
+    "celery_worker.drift_scan_workspace": {"queue": DRIFT_TASK_QUEUE},
+}
+
+
 @celery_app.task(name="celery_worker.state_retention_cleanup")
 def state_retention_cleanup() -> Dict[str, Any]:
     """Prune state snapshots past their retention horizon (F2.3, nightly).
@@ -1866,10 +1890,14 @@ def state_retention_cleanup() -> Dict[str, Any]:
     one bad night of pruning must not show up as a red beat, and the next tick
     simply reconsiders everything that is still overdue.
 
-    Queuing note: this repo defines NO named task queues (every task, including
-    the drift sweep and the CM convergence work, runs on the default queue), so
-    no ``queue=`` argument is set here either - inventing a ``maintenance``
-    queue would strand the task on workers that never subscribe to it.
+    Queuing note: this task is deliberately left UNROUTED, so it rides the
+    default queue. Named queues (``generations``, ``pipeline_phases``, ``cm``,
+    ``drift``) exist for the latency-sensitive concerns; inventing a
+    ``maintenance`` queue here would strand the task on workers that never
+    subscribe to it. Caveat carried forward from F2.4: deployments that launch
+    the worker with an explicit ``-Q`` list will not drain ``default``, so
+    widening that list is a prerequisite for this task, not something added
+    here.
     """
     try:
         from services.state_versions import state_versions_service

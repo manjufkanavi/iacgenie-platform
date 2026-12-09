@@ -112,6 +112,64 @@ redis_hits_total / (redis_hits_total + redis_misses_total)
 - WAF blocks (CrowdSec)
 - Falco alerts
 
+### 6. Drift Detection (F2.4)
+
+**Purpose**: is drift actually being looked for, and what did it find?  
+There is no metrics exporter for the sweeper yet; its two signals are the
+**queue backlog** and the **scan ledger**.
+
+**Publisher liveness** — a single Celery beat publishes `drift-scan-all` every
+five minutes (`iacgenie_celery_beat` in compose, `iacgenie-celery-beat` in
+Kubernetes). If it dies, nothing fails loudly: scans simply stop and the ledger
+goes quiet.
+
+```bash
+docker ps --filter name=iacgenie_celery_beat --format '{{.Names}}\t{{.Status}}'
+docker logs --tail 50 iacgenie_celery_beat
+```
+
+**Backlog signal — the `drift` queue.** Drift tasks are routed to a dedicated
+queue so a slow provider call cannot starve pipeline work, and so its depth
+answers "is drift backing up?" on its own:
+
+```bash
+docker exec iacgenie_celery_worker \
+  celery -A celery_worker:celery_app inspect queued -Q drift
+```
+
+- Depth climbing steadily ⇒ probes are slower than the sweep interval (provider
+  timeouts, or a fleet larger than the worker's `-c 2`).
+- Depth permanently EMPTY while projects are active ⇒ the beat is not
+  publishing, or the worker stopped subscribing to `drift`.
+
+**Ledger of record — `drift_scans`.** Every probe appends one row. Freshness of
+the newest row per workspace is ALSO what decides when the next scan is due
+(`last started_at + cadence ± jitter` — timing is derived, never stored as a
+deadline that could go stale):
+
+```sql
+-- Most recent verdicts
+SELECT workspace_id, layer, tool, status, classification, exit_code, started_at
+FROM drift_scans ORDER BY started_at DESC LIMIT 20;
+
+-- Workspaces furthest past their cadence
+SELECT workspace_id, MAX(started_at) AS last_seen
+FROM drift_scans GROUP BY workspace_id ORDER BY last_seen ASC;
+```
+
+How to read it:
+
+| Observation | Meaning |
+|-------------|---------|
+| `classification='drift_detected'`, `exit_code=2`, `status='completed'` | A FINDING, not a failure — exit code 2 is what `-detailed-exitcode` returns when the refresh saw differences |
+| `status='failed'` | The probe itself could not run (missing binary, vanished sandbox). One bad sandbox never reddens the sweep |
+| No row newer than the project's cadence | Sweep is not reaching that workspace — check the beat, then the `drift` queue subscription |
+
+Per-project overrides live in `monitoring_schedules` (`cadence_hours` 1–168,
+default 24; `jitter_minutes` 0–120, default 30; `enabled`). Normalized drift
+EVENTS — deduplicated, actionable rows feeding the drift inbox — belong to F2.5;
+until then this ledger is the only record.
+
 ---
 
 ## Alert Rules

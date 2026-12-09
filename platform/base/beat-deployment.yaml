@@ -1,0 +1,77 @@
+# F2.4: the CELERY BEAT PUBLISHER. Modelled on worker-deployment.yaml, minus
+# everything a beat does not need (no ports, no volumes, no workspace mount).
+# It reads celery_worker.celery_app.conf.beat_schedule and ENQUEUES only - it
+# executes no task and subscribes to no queue. Before this manifest existed the
+# schedule was inert in Kubernetes: only workers were deployed, so no drift scan
+# ever fired.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: iacgenie-celery-beat
+  namespace: iacgenie
+  labels:
+    app: iacgenie-celery-beat
+spec:
+  # EXACTLY ONE beat. Two publishers double-fire every tick of the schedule.
+  replicas: 1
+  # Recreate, NEVER RollingUpdate: maxSurge would briefly run two beats side by
+  # side. A few seconds of missed ticks cost nothing; duplicate sweeps do.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: iacgenie-celery-beat
+  template:
+    metadata:
+      labels:
+        app: iacgenie-celery-beat
+        version: v1
+    spec:
+      terminationGracePeriodSeconds: 10
+      containers:
+        - name: celery-beat
+          image: ${REGISTRY:-ghcr.io/iacgenie}/backend:${IMAGE_TAG:-latest}
+          command:
+            - celery
+            - -A
+            - celery_worker
+            - beat
+            - --loglevel=INFO
+            # Explicit scheduler path: the default ./celerybeat-schedule lives in
+            # a possibly read-only workdir. The pidfile feeds both probes below.
+            - -s
+            - /tmp/celerybeat-schedule
+            - --pidfile=/tmp/celerybeat.pid
+          envFrom:
+            - configMapRef:
+                name: iacgenie-config
+            - secretRef:
+                name: iacgenie-secrets
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              cpu: 250m
+              memory: 256Mi
+          # Beat is not RPC-reachable, so `inspect ping` would never answer:
+          # liveness/readiness is "the beat process is alive".
+          readinessProbe:
+            exec:
+              command:
+                - sh
+                - -c
+                - kill -0 "$(cat /tmp/celerybeat.pid)"
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          livenessProbe:
+            exec:
+              command:
+                - sh
+                - -c
+                - kill -0 "$(cat /tmp/celerybeat.pid)"
+            initialDelaySeconds: 30
+            periodSeconds: 30
+          securityContext:
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
