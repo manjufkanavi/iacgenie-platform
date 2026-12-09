@@ -430,6 +430,41 @@ def test_spec_matrix_falls_back_to_the_project_cm_tool():
     assert all(entry["binding_ids"] == [] for entry in matrix if entry["mechanism_id"] != "tofu_plan")
 
 
+def test_spec_matrix_flags_the_inspec_gap():
+    """A badge promises TRUST; ``cli_available`` promises RUNNABILITY - both needed.
+
+    The chef image is library-only (card t_60410efb), so the inspec-backed
+    verification mechanism is advertised honestly as unavailable instead of
+    inviting an operator to press a button that can only fail inside a container.
+    """
+    matrix = preview.spec_matrix("chef", [{"id": "b1", "cm_type": "chef", "enabled": True}])
+    by_id = {entry["mechanism_id"]: entry for entry in matrix}
+
+    # Delegated: nothing is spawned here, so there is no CLI verdict to give.
+    assert by_id["tofu_plan"]["cli_available"] is None
+    assert by_id["tofu_plan"]["cli_gap"] is None
+    # chef-client IS bundled - the advisory why-run preview stays runnable.
+    assert by_id["chef_why_run"]["cli_available"] is True
+    assert by_id["chef_why_run"]["cli_gap"] is None
+    # inspec is NOT: the gap must name the program and say what to do about it.
+    assert by_id["chef_inspec_verify"]["cli_available"] is False
+    assert "inspec" in by_id["chef_inspec_verify"]["cli_gap"]
+
+
+def test_spec_matrix_ansible_and_puppet_have_no_gaps():
+    """Counter-case: the other two pinned images ship every program they advertise."""
+    ansible_binding = [{"id": "b1", "cm_type": "ansible", "enabled": True}]
+    puppet_binding = [{"id": "b1", "cm_type": "puppet", "enabled": True}]
+    ansible = {e["mechanism_id"]: e for e in preview.spec_matrix("ansible", ansible_binding)}
+    puppet = {e["mechanism_id"]: e for e in preview.spec_matrix("puppet", puppet_binding)}
+
+    assert ansible["ansible_check_diff"]["cli_available"] is True
+    assert ansible["ansible_check_diff"]["cli_gap"] is None
+    assert puppet["puppet_bolt_noop"]["cli_available"] is True
+    assert puppet["puppet_facts"]["cli_available"] is True
+    assert all(entry["cli_gap"] is None for entry in [*ansible.values(), *puppet.values()])
+
+
 def test_build_preview_argv_returns_the_documented_default_vectors():
     assert preview.build_preview_argv("ansible", "ansible_check_diff", None) == [
         "ansible-playbook", "site.yml", "-i", "inventory.ini", "--check", "--diff",

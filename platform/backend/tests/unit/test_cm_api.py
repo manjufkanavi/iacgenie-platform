@@ -740,6 +740,64 @@ def test_dry_run_never_resolves_secrets_in_the_api_process(
 
 
 # ---------------------------------------------------------------------------
+# Missing CLIs: 409 CLI_UNAVAILABLE on every synchronous door
+# ---------------------------------------------------------------------------
+
+
+def test_preview_endpoint_answers_409_when_the_cli_is_absent(
+    client: TestClient, adapter: FakeCmAdapter, workspace: Path, monkeypatch
+):
+    """An unbundled CLI is a CONFLICT WITH REALITY, not a bad request.
+
+    The chef image is library-only (card t_60410efb), so ``chef_inspec_verify``
+    can never execute on the current pin. The answer must arrive BEFORE the
+    container - and it must be 409, never a 422 that implies the operator wrote
+    something illegal.
+    """
+    adapter.seed_binding(id="b1", cm_type="chef")
+
+    def never_spawn(*args: Any, **kwargs: Any):  # pragma: no cover - must not run
+        raise AssertionError("a missing CLI must never reach the container runtime")
+
+    monkeypatch.setattr(cm_runner, "run_stream", never_spawn)
+
+    response = client.post(
+        f"/api/cm/{PROJECT}/preview",
+        json={"binding_id": "b1", "mechanism": "chef_inspec_verify"},
+    )
+
+    assert response.status_code == 409, response.text
+    detail = response.json()["detail"]
+    assert detail["code"] == "CLI_UNAVAILABLE"
+    # Actionable: the message names the program that is missing.
+    assert "inspec" in detail["message"]
+    # And the attempt is still AUDITED - a silent refusal hides operational pain.
+    run = next(iter(adapter.runs.values()))
+    assert run["status"] == "failed"
+    assert str(run["error"]).startswith("cli_unavailable:")
+
+
+def test_dry_run_chef_hits_the_same_wall(
+    client: TestClient, adapter: FakeCmAdapter, workspace: Path, monkeypatch
+):
+    """Chef's dry-run vector IS ``inspec exec profiles`` - same gap, same door."""
+    adapter.seed_binding(id="b1", cm_type="chef")
+
+    def never_spawn(*args: Any, **kwargs: Any):  # pragma: no cover - must not run
+        raise AssertionError("a missing CLI must never reach the container runtime")
+
+    monkeypatch.setattr(cm_runner, "run_stream", never_spawn)
+
+    response = client.post(f"/api/cm/{PROJECT}/dry-run", json={"binding_id": "b1"})
+
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"]["code"] == "CLI_UNAVAILABLE"
+    run = next(iter(adapter.runs.values()))
+    assert run["status"] == "failed"
+    assert str(run["error"]).startswith("cli_unavailable:")
+
+
+# ---------------------------------------------------------------------------
 # GET /api/cm/{project_id}/runs
 # ---------------------------------------------------------------------------
 
@@ -1008,6 +1066,29 @@ def test_execute_cm_run_refuses_a_disabled_binding(
 
     assert result["status"] == "failed"
     assert adapter.runs["run-1"]["error"] == "binding_disabled"
+
+
+def test_execute_cm_run_classifies_a_missing_cli(
+    monkeypatch: pytest.MonkeyPatch, workspace: Path
+):
+    """Celery-side twin of the 409: the ROW carries the precise diagnosis.
+
+    ``cli_unavailable:inspec`` is machine-readable, so dashboards can count this
+    gap instead of lumping it into the undifferentiated ``runtime_unavailable``.
+    """
+    adapter = FakeCmAdapter()
+    _seed_run(adapter, kind="verify", cm_type="chef")
+    monkeypatch.setattr(cm_runner, "_adapter", lambda: adapter)
+
+    def never_spawn(*args: Any, **kwargs: Any):  # pragma: no cover - must not run
+        raise AssertionError("a missing CLI must never reach the container runtime")
+
+    monkeypatch.setattr(cm_runner, "run_stream", never_spawn)
+
+    result = asyncio.run(cm_runner.execute_cm_run("run-1"))
+
+    assert result["status"] == "failed"
+    assert adapter.runs["run-1"]["error"] == "cli_unavailable:inspec"
 
 
 def test_execute_cm_run_reports_a_missing_runtime(

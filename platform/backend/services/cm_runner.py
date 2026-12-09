@@ -36,7 +36,12 @@ FOUR RULES THIS MODULE REFUSES TO BREAK
 2. NEVER FAKE SUCCESS. A missing docker binary, a missing image or an
    unresolvable secret raises :class:`CmRuntimeError`; the caller records a
    FAILED run with a machine-readable error. There is no code path that returns
-   ``exit_code == 0`` without having observed one.
+   ``exit_code == 0`` without having observed one. The same discipline extends
+   to the tools INSIDE the image: a CLI the pinned runner image does not bundle
+   raises :class:`CmCliUnavailable` BEFORE anything spawns, so the run is
+   classified ``cli_unavailable:<program>`` instead of surfacing as an obscure
+   ``exec: "...": executable file not found in $PATH`` from inside a throwaway
+   container that dies seconds later.
 3. SECRETS PASS THROUGH ENVIRONMENT, NEVER ARGV NOR LOGS. ``secret_ref`` is an
    OpenBao KV path; its VALUE reaches the container as a single ``CM_SECRET``
    environment variable (forwarded with a bare ``-e CM_SECRET`` so the plaintext
@@ -85,13 +90,38 @@ IMAGE_BY_TYPE: Dict[str, str] = {
 #: argv BASENAME allowlists. A binding may replace the command vector, but the
 #: program it starts must be one the corresponding runner image actually ships -
 #: otherwise the failure mode is an exotic exec error inside a throwaway
-#: container instead of a legible 422 at the API boundary.
+#: container instead of a legible 422 at the API boundary. NOTE THAT THIS TABLE
+#: IS POLICY, NOT INVENTORY: it says what a binding MAY REQUEST (an operator may
+#: legitimately BYO-mount a licensed CLI), whereas :data:`IMAGE_BUNDLED_PROGRAMS`
+#: below states what the pinned image DOES ship - the two are bridged by
+#: :func:`ensure_cli_available`, never conflated.
 ARGV_ALLOWLIST: Dict[str, frozenset] = {
     "ansible": frozenset({"ansible-playbook", "ansible", "ansible-lint", "ansible-galaxy"}),
     "chef": frozenset({"chef-client", "inspec", "cookstyle", "ohai", "chef-apply"}),
     # "facter" ships inside puppet-agent (infra/runner-images/cm-puppet/
     # Dockerfile) - the F1.4 puppet_facts preview mechanism invokes it.
     "puppet": frozenset({"bolt", "puppet", "librarian-puppet", "facter"}),
+}
+
+#: DEPLOYMENT REALITY, not policy: the executables each PINNED runner image
+#: actually bundles today. Verified with ``command -v`` inside every
+#: ``iacgenie-runner-cm-*:1.0.0`` image (December 2026) - the only method that
+#: counts, because a gem being INSTALLED says nothing about an executable being
+#: ON PATH. Contrast with :data:`ARGV_ALLOWLIST` above, which is what a binding
+#: is PERMITTED to ask for: the delta between the two tables is a real,
+#: disclosed capability gap (chef's inspec/knife, puppet's librarian-puppet),
+#: and :func:`ensure_cli_available` polices it so a missing CLI can never
+#: surface as an obscure ``exec: "...": executable file not found in $PATH``
+#: emitted by a container that is torn down milliseconds later. Refresh this
+#: table whenever a runner-image pin moves - it is an observation, so it ages.
+IMAGE_BUNDLED_PROGRAMS: Dict[str, frozenset] = {
+    "ansible": frozenset({"ansible-playbook", "ansible", "ansible-lint", "ansible-galaxy"}),
+    # chef: inspec/knife ABSENT BY DESIGN - library-only image (card t_7b5f8634):
+    # chef 19.x removed knife (chef/chef#15847); inspec 7.x gems ship no executable.
+    # See infra/runner-images/cm-chef/LICENSE-README.md «The CLI gap».
+    "chef": frozenset({"chef-client", "chef-apply", "cookstyle", "ohai"}),
+    # puppet: librarian-puppet is NOT bundled in the pinned puppet-agent image.
+    "puppet": frozenset({"bolt", "puppet", "facter"}),
 }
 
 #: Default argv vectors, split by whether the mode MUTATES (converge) or only
@@ -205,6 +235,41 @@ class CmRuntimeError(RuntimeError):
     Raised BEFORE anything is claimed to have run. Callers translate this into a
     failed run row plus a 503 ``RUNTIME_UNAVAILABLE`` - never a synthetic success.
     """
+
+
+class CmCliUnavailable(CmRuntimeError):
+    """The pinned runner image does not bundle the CLI this argv would start.
+
+    Subclasses :class:`CmRuntimeError` on purpose: the substrate is missing, so
+    the run is FAILED (never faked) and the API answers 409 rather than a
+    validation 422 - the argv WAS legal, the image simply cannot honour it.
+    """
+
+    def __init__(self, cm_type: str, program: str) -> None:
+        self.cm_type = str(cm_type or "").strip().lower()
+        self.program = str(program or "").strip()
+        if self.cm_type == "chef":
+            # Honest explanation, because "not found" alone invites the wrong
+            # conclusion ("fix the PATH") when the truth is licensing/upstream.
+            message = (
+                "The pinned chef runner image bundles the chef/inspec gem "
+                f"LIBRARIES only - '{self.program}' has no executable in it. Upstream "
+                "chef 19.x removed knife (chef/chef#15847) and inspec 7.x gems "
+                "ship no CLI, so this is neither a broken PATH nor a bad binding. "
+                "Supply a licensed CLI through the operator-managed BYO channel "
+                "(mounted artefact / Chef Workstation) or change this binding's "
+                "argv to a program the image really ships; details: "
+                "infra/runner-images/cm-chef/LICENSE-README.md («The CLI gap»). "
+                "The platform will not fake a preview from a CLI that cannot run."
+            )
+        else:
+            message = (
+                f"'{self.program}' is not bundled in the pinned {self.cm_type} "
+                "runner image, so this argv could never execute. Adjust the "
+                "binding's argv to a program the image ships, or refresh the "
+                "runner image pin if the CLI is expected to be there."
+            )
+        super().__init__(message)
 
 
 class CmArgvRejected(ValueError):
@@ -856,6 +921,54 @@ def build_argv(
     return validate_argv(key, override_argv)
 
 
+def missing_cli_program(cm_type: str, argv: Sequence[Any]) -> Optional[str]:
+    """Basename of argv[0] when the pinned image does NOT bundle it, else None.
+
+    Deliberately QUIET about everything it cannot judge: an unsupported
+    ``cm_type`` or an empty/non-list argv yields ``None`` because callers
+    reject those earlier (``build_argv`` / ``validate_argv``) and this helper
+    must never invent a rejection of its own. Only a KNOWN tool with a KNOWN
+    bundled-program manifest gets an opinion.
+    """
+    key = str(cm_type or "").strip().lower()
+    bundled = IMAGE_BUNDLED_PROGRAMS.get(key)
+    if bundled is None:
+        return None
+    if not isinstance(argv, (list, tuple)) or not argv:
+        return None
+    program = _basename(str(argv[0]))
+    return None if program in bundled else program
+
+
+def ensure_cli_available(cm_type: str, argv: Sequence[Any]) -> None:
+    """Raise :class:`CmCliUnavailable` when argv[0]'s program is not bundled.
+
+    Called BEFORE any container is spawned (both in :func:`run_stream` and in
+    :func:`execute_cm_run`): discovering the gap here costs microseconds,
+    discovering it inside the container costs a misleading exec error and a
+    wasted lifecycle. Silent - like :func:`missing_cli_program` - when the tool
+    or the manifest is unknown.
+    """
+    program = missing_cli_program(cm_type, argv)
+    if program is not None:
+        raise CmCliUnavailable(cm_type, program)
+
+
+def _tool_for_image(image: str) -> Optional[str]:
+    """Reverse-map an image ref onto a tool via IMAGE_BY_TYPE family prefixes.
+
+    Exact-family matches and ``family:tag`` refs resolve; ANYTHING ELSE
+    (third-party images, registries, digests of unrelated software) returns
+    ``None`` and is therefore NOT policed here - refusing somebody else's image
+    on the strength of OUR manifest would be presumption, not protection.
+    """
+    candidate = str(image or "")
+    for tool, family in IMAGE_BY_TYPE.items():
+        if candidate == family or candidate.startswith(family + ":"):
+            return tool
+    return None
+
+
 # ---------------------------------------------------------------------------
 # Streaming execution
 # ---------------------------------------------------------------------------
@@ -960,7 +1073,10 @@ def run_stream(
 
     Returns ``{'exit_code': int|None, 'timed_out': bool, 'output_tail': str}``.
     Raises :class:`CmRuntimeError` when the docker CLI or the pinned image is
-    missing - i.e. before anything claims to have run.
+    missing - i.e. before anything claims to have run - and
+    :class:`CmCliUnavailable` (also a :class:`CmRuntimeError`) when the pinned
+    runner image does not bundle argv[0]'s program. Both happen BEFORE the
+    container exists, so a missing tool is never reported as a run outcome.
     """
     binary = docker_binary()
     if binary is None:
@@ -969,6 +1085,13 @@ def run_stream(
             "management runner cannot start"
         )
     _preflight_image(binary, image)
+
+    # Policy vs reality, in that order: the allowlist said the binding MAY ask
+    # for this program; only the image knows whether it is THERE. Unknown image
+    # families fall through unpolicied (see _tool_for_image).
+    tool = _tool_for_image(image)
+    if tool is not None:
+        ensure_cli_available(tool, argv)
 
     command = [
         binary,
@@ -1428,7 +1551,20 @@ async def execute_cm_run(
             Path("."),
             override_argv=(record.get("config") or {}).get("argv"),
         )
+        # Cheapest possible gate: the image cannot run this program, so do not
+        # bother rendering a workspace nobody will consume.
+        ensure_cli_available(cm_type, argv)
         workspace = prepare_workspace(str(record.get("project_id")), binding)
+    except CmCliUnavailable as exc:
+        # Must precede the CmRuntimeError clause below - this IS a
+        # CmRuntimeError, and a coarser handler would flatten the diagnosis.
+        logger.warning(
+            "cm run %s cannot start: '%s' is not bundled in the %s runner image",
+            rid,
+            exc.program,
+            exc.cm_type,
+        )
+        return await _fail(f"cli_unavailable:{exc.program}"[:512], started=started)
     except (CmArgvRejected, CmBindingRejected, ValueError) as exc:
         logger.warning("cm run %s rejected before execution: %s", rid, exc)
         return await _fail(f"argv_rejected:{exc}"[:512], started=started)
@@ -1468,6 +1604,16 @@ async def execute_cm_run(
             timeout_for_kind(kind),
             _observe,
         )
+    except CmCliUnavailable as exc:
+        # Defence in depth: run_stream polices the same gap, but the row must
+        # classify it precisely even if that guard is ever reordered.
+        logger.error(
+            "cm run %s refused: '%s' is absent from the pinned %s runner image",
+            rid,
+            exc.program,
+            exc.cm_type,
+        )
+        return await _fail(f"cli_unavailable:{exc.program}"[:512], started=started)
     except CmRuntimeError as exc:
         logger.error("cm run %s runtime unavailable: %s", rid, exc)
         return await _fail("runtime_unavailable", started=started)

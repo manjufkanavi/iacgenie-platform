@@ -32,6 +32,7 @@ from services import cm_runner  # noqa: E402
 from services.cm_runner import (  # noqa: E402
     CmArgvRejected,
     CmBindingRejected,
+    CmCliUnavailable,
     CmRuntimeError,
 )
 
@@ -796,3 +797,103 @@ def test_manual_inventory_mode_renders_the_stored_inventory_verbatim(
         manual / "inventory.ini"
     ).read_text(encoding="utf-8")
     assert "web1 ansible_host=10.0.0.5" in (manual / "inventory.ini").read_text(encoding="utf-8")
+
+
+# ---------------------------------------------------------------------------
+# CLI gap: allowlist POLICY vs image REALITY
+# ---------------------------------------------------------------------------
+
+
+def test_bundled_program_manifest_documents_known_gaps():
+    """The two tables must agree on WHAT THEY CLAIM, and disagree where disclosed.
+
+    ``ARGV_ALLOWLIST`` is policy (what a binding may REQUEST); ``IMAGE_BUNDLED_PROGRAMS``
+    is deployment reality (what the pinned :1.0.0 images actually ship, verified
+    with ``command -v``). Their difference IS the publicly disclosed CLI gap
+    (card t_60410efb): if this assertion fires, somebody changed policy or
+    reality without reconciling the other table - which is exactly the drift
+    that turns a missing tool into an inscrutable exec error downstream.
+    """
+    assert set(cm_runner.IMAGE_BUNDLED_PROGRAMS) == set(cm_runner.SUPPORTED_CM_TYPES)
+    # chef: the library-only image ships no inspec executable (chef 19.x also
+    # dropped knife, chef/chef#15847) - hence the permanent allowlist surplus.
+    assert set(cm_runner.ARGV_ALLOWLIST["chef"]) - cm_runner.IMAGE_BUNDLED_PROGRAMS["chef"] == {
+        "inspec"
+    }
+    # puppet: librarian-puppet is asked-for-able but not in puppet-agent.
+    assert set(cm_runner.ARGV_ALLOWLIST["puppet"]) - cm_runner.IMAGE_BUNDLED_PROGRAMS["puppet"] == {
+        "librarian-puppet"
+    }
+    # ansible is the fully-equipped image: policy and reality coincide.
+    assert set(cm_runner.ARGV_ALLOWLIST["ansible"]) - cm_runner.IMAGE_BUNDLED_PROGRAMS["ansible"] == set()
+
+
+def test_ensure_cli_available_accepts_bundled_vectors():
+    """Silence is the success case: these vectors can really run on the pins."""
+    cm_runner.ensure_cli_available(
+        "chef", ["chef-client", "--once", "--json-attributes", "attributes.json"]
+    )
+    cm_runner.ensure_cli_available(
+        "ansible", ["ansible-playbook", "site.yml", "-i", "inventory.ini", "--check"]
+    )
+    cm_runner.ensure_cli_available("puppet", ["bolt", "plan", "show", "--noop"])
+
+
+def test_ensure_cli_available_raises_actionable_gap_for_inspec():
+    """The chef dry-run/verify vector hits the wall - with an ANSWER, not a shrug."""
+    with pytest.raises(CmCliUnavailable) as excinfo:
+        cm_runner.ensure_cli_available("chef", ["inspec", "exec", "profiles"])
+
+    exc = excinfo.value
+    assert exc.program == "inspec"
+    assert exc.cm_type == "chef"
+    # Actionability, verifiably: name the program AND point at the licence doc.
+    assert "inspec" in str(exc)
+    assert "LICENSE-README" in str(exc)
+    # Still a substrate failure, so coarse handlers keep working.
+    assert isinstance(exc, CmRuntimeError)
+
+
+def test_ensure_cli_available_raises_for_librarian_puppet():
+    """Same discipline for the second disclosed gap (puppet's dependency resolver)."""
+    with pytest.raises(CmCliUnavailable) as excinfo:
+        cm_runner.ensure_cli_available("puppet", ["librarian-puppet", "install"])
+
+    assert excinfo.value.program == "librarian-puppet"
+    assert excinfo.value.cm_type == "puppet"
+
+
+def test_missing_cli_program_is_none_for_unknown_types_and_empty_argv():
+    """The helper never invents rejections - unknown inputs mean "no opinion"."""
+    assert cm_runner.missing_cli_program("nosuchtool", ["x"]) is None
+    assert cm_runner.missing_cli_program("chef", []) is None
+    # Absolute/path-ish spellings resolve to a basename like every other door.
+    assert cm_runner.missing_cli_program("chef", ["/opt/chef/bin/inspec"]) == "inspec"
+
+
+def test_run_stream_refuses_a_cli_the_image_does_not_bundle(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """No container may be born just to fail inside it."""
+    _install_fake_runtime(monkeypatch)  # fake docker binary + no-op image preflight
+
+    with pytest.raises(CmCliUnavailable) as excinfo:
+        cm_runner.run_stream(
+            "iacgenie-runner-cm-chef:1.0.0", ["inspec", "exec", "profiles"], tmp_path, {}, 5, None
+        )
+
+    assert excinfo.value.program == "inspec"
+    # The proof: the spawn never happened, so there is no misleading exec error.
+    assert FakePopen.instances == []
+
+
+def test_run_stream_polices_only_known_runner_families(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """Our manifest describes OUR images; third-party images are not ours to veto."""
+    _install_fake_runtime(monkeypatch)
+
+    result = cm_runner.run_stream("someoneelse/custom:1", ["inspec"], tmp_path, {}, 5, None)
+
+    assert result["exit_code"] == 0
+    assert len(FakePopen.instances) == 1

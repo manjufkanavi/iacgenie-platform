@@ -337,11 +337,17 @@ def spec_matrix(cm_tool: Optional[str], bindings: Optional[Sequence[Mapping[str,
     Each entry::
 
         {"mechanism_id", "tool", "fidelity": {...BADGE_META + tier}, "caveat",
-         "role", "executable": bool, "binding_ids": [...]}
+         "role", "executable": bool, "binding_ids": [...],
+         "cli_available": bool | None, "cli_gap": str | None}
 
     ``executable`` is False ONLY for delegated mechanisms (``tofu_plan``),
     whose entry additionally carries the ``delegate`` pointer. Disabled
     bindings contribute nothing - a paused binding previews nothing.
+
+    ``cli_available`` reports whether the PINNED RUNNER IMAGE actually bundles
+    the mechanism's program (``None`` for delegated mechanisms, which spawn
+    nothing here); ``cli_gap`` is the actionable note explaining an absent CLI,
+    ``None`` whenever the program is available or the mechanism is delegated.
     """
     enabled_types: Dict[str, List[str]] = {}
     for binding in bindings or ():
@@ -373,7 +379,45 @@ def spec_matrix(cm_tool: Optional[str], bindings: Optional[Sequence[Mapping[str,
     return entries
 
 
+def _cli_gap_message(tool: str, program: str) -> str:
+    """Operator-grade wording for one missing CLI (shared by both doors).
+
+    Names the program AND the tool, states plainly that the pinned image does
+    not carry it, and offers the two things an operator can actually do. Chef
+    additionally gets the licence pointer, because there the absence is a
+    deliberate licensing/upstream decision rather than a packaging oversight.
+    """
+    advice = (
+        "supply a licensed CLI through the operator-managed BYO channel "
+        "(mounted artefact / Chef Workstation - see "
+        "infra/runner-images/cm-chef/LICENSE-README.md «The CLI gap»)"
+        if str(tool).strip().lower() == "chef"
+        else "adjust the binding's argv to a program the image ships, or refresh "
+        "the runner image pin"
+    )
+    return (
+        f"'{program}' is not bundled in the pinned {tool} runner image, so this "
+        f"preview cannot be executed here. Either {advice}, or accept that this "
+        f"mechanism is unavailable on the current pin."
+    )
+
+
+def cli_gap_note(mechanism: PreviewMechanism) -> Optional[str]:
+    """Actionable note when the mechanism's program is not bundled; else None.
+
+    Answers the question a badge alone cannot: "may I even RUN this preview on
+    the pinned image?" Delegated mechanisms (empty argv) and tools outside
+    :data:`services.cm_runner.IMAGE_BUNDLED_PROGRAMS` yield ``None`` - silence
+    is correct wherever we hold no empirical knowledge.
+    """
+    missing = cm_runner.missing_cli_program(mechanism.tool, list(mechanism.argv))
+    return None if missing is None else _cli_gap_message(mechanism.tool, missing)
+
+
 def _matrix_entry(mechanism: PreviewMechanism, binding_ids: Sequence[str]) -> Dict[str, Any]:
+    # ONE lookup feeds BOTH new keys: asking twice risks answering differently
+    # if the manifest ever mutates underneath us mid-request.
+    missing_program = cm_runner.missing_cli_program(mechanism.tool, list(mechanism.argv))
     entry: Dict[str, Any] = {
         "mechanism_id": mechanism.id,
         "tool": mechanism.tool,
@@ -382,6 +426,11 @@ def _matrix_entry(mechanism: PreviewMechanism, binding_ids: Sequence[str]) -> Di
         "role": mechanism.role,
         "executable": bool(mechanism.argv),
         "binding_ids": list(binding_ids),
+        # None = "we spawn nothing here" (delegated); otherwise a real verdict.
+        "cli_available": None if not mechanism.argv else missing_program is None,
+        "cli_gap": (
+            None if missing_program is None else _cli_gap_message(mechanism.tool, missing_program)
+        ),
     }
     if not mechanism.argv:
         # Pointer-shaped: the API delegates rather than executing.

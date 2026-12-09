@@ -74,6 +74,7 @@ from services import preview as preview_service
 from services.cm_runner import (
     CmArgvRejected,
     CmBindingRejected,
+    CmCliUnavailable,
     CmRuntimeError,
     FINISH_RUN_SQL,
     RECORD_RUN_PLAN_SQL,
@@ -1297,7 +1298,20 @@ async def _execute_sync_preview(
     # keeps a crashed runner attributable (same ordering as the Celery executor).
     try:
         image, argv = build_plan()
+        # Before the workspace exists, before the container exists: a CLI the
+        # pinned image does not bundle is answered here, cheaply and honestly.
+        cm_runner.ensure_cli_available(cm_type, argv)
         workspace = await asyncio.to_thread(cm_runner.prepare_workspace, pid, binding)
+    except CmCliUnavailable as exc:
+        # 409, NOT 422: the argv passed policy validation perfectly well - the
+        # deployment simply cannot honour it. A conflict with reality, not with
+        # the input contract, so the codes must not blur.
+        duration_ms = int((time.monotonic() - started) * 1000)
+        logger.warning("%s for %s has no CLI: %s", kind, pid, exc.program)
+        await _finish(
+            cm_runner.STATUS_FAILED, None, "", f"cli_unavailable:{exc.program}"[:512], duration_ms
+        )
+        raise _http(409, "CLI_UNAVAILABLE", str(exc)) from exc
     except (CmArgvRejected, CmBindingRejected, ValueError) as exc:
         duration_ms = int((time.monotonic() - started) * 1000)
         await _finish(cm_runner.STATUS_FAILED, None, "", "argv_rejected", duration_ms)
@@ -1320,6 +1334,15 @@ async def _execute_sync_preview(
             cm_runner.timeout_for_kind(kind),
             None,
         )
+    except CmCliUnavailable as exc:
+        # Defence in depth: cm_runner.run_stream refuses the same gap itself,
+        # but the row classification must survive even if that ordering moves.
+        duration_ms = int((time.monotonic() - started) * 1000)
+        logger.warning("%s for %s has no CLI: %s", kind, pid, exc.program)
+        await _finish(
+            cm_runner.STATUS_FAILED, None, "", f"cli_unavailable:{exc.program}"[:512], duration_ms
+        )
+        raise _http(409, "CLI_UNAVAILABLE", str(exc)) from exc
     except CmRuntimeError as exc:
         duration_ms = int((time.monotonic() - started) * 1000)
         logger.error("%s for %s has no runtime: %s", kind, pid, exc)
