@@ -60,6 +60,10 @@ STAGE_TIMEOUTS: Dict[str, float] = {
     "plan": 300,
     "apply": 600,
     "destroy": 600,
+    # F2.4/F7.1 Layer-A drift probe. Refresh-only still contacts EVERY remote
+    # object it manages, so it inherits apply-sized patience rather than plan's:
+    # a provider that is merely slow must not be scored as drifted.
+    "drift_plan": 600,
 }
 
 #: Closed set of commands this runner is willing to execute.
@@ -370,6 +374,10 @@ class TofuRunner:
             if (cwd / "tfplan").exists():
                 argv.append("tfplan")
             return argv
+        if command == "drift_plan":
+            # F2.4/F7.1 Layer-A drift probe: refresh-only, never mutates state;
+            # exit code 2 means "changes present" (-detailed-exitcode).
+            return [bin_arg, "plan", "-refresh-only", "-detailed-exitcode", "-input=false", "-no-color"]
         # destroy (validated upstream, so this is the only remaining option)
         return [bin_arg, "destroy", "-auto-approve", "-input=false", "-no-color"]
 

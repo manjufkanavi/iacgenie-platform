@@ -315,6 +315,7 @@ For detailed webhook documentation, see the Webhooks section.
     from routers.architect import router as architect_router
     from routers.budget import router as budget_router
     from routers.cm import router as cm_router
+    from routers.monitoring import router as monitoring_router
 
     app.include_router(auth_router)
     app.include_router(team_members_router)
@@ -355,6 +356,9 @@ For detailed webhook documentation, see the Webhooks section.
     # F1.2: configuration-management bindings, converge/verify runs, dry-run and
     # inventory aggregation over the pinned runner images (infra/runner-images/).
     app.include_router(cm_router)
+    # F7.1: per-project monitoring schedules consumed by the drift sweep beat
+    # (services/drift/scheduler.py); the defaults live in migration 020.
+    app.include_router(monitoring_router)
 
     # Prometheus metrics endpoint
     @app.get("/api/metrics", tags=["metrics"])
