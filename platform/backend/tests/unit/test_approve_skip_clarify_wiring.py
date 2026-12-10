@@ -198,7 +198,17 @@ class AdapterStub:
         return list(self.rows)
 
     async def get_model_config(self, user_id: str, project_id: str, config_id: str):
-        return None
+        # Return a minimal valid config to satisfy WS1 fail-loud contract
+        return {
+            "id": config_id,
+            "provider": "anthropic",
+            "model_name": "claude-sonnet-4",
+            "base_url": "https://api.anthropic.com/v1",
+            "api_key": "test-key",
+            "max_tokens": 8192,
+            "temperature": 0.7,
+            "timeout": 120,
+        }
 
 
 @contextlib.contextmanager
@@ -273,6 +283,8 @@ def run_generation(**overrides: Any) -> Dict[str, Any]:
         "provider": "anthropic",
         "project_id": "proj-vfy-1.7e",
         "user_id": USER_ID,
+        # WS1: Provide model_config_id to avoid synthesis branch that requires env vars
+        "model_config_id": "test-config-id",
     }
     kwargs.update(overrides)
     return celery_worker.generate_code_as_celery_task.run(**kwargs)

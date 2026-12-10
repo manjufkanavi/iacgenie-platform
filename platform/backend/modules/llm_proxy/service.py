@@ -33,6 +33,9 @@ from .models import Choice, LLMRequest, LLMResponse, Usage
 
 logger = logging.getLogger(__name__)
 
+# Default timeout for LLM calls (seconds)
+DEFAULT_TIMEOUT = 120.0
+
 
 @dataclass
 class CompletionResult:
@@ -213,6 +216,9 @@ class LLMService:
                 request.temperature if request.temperature is not None else 0.1
             ),
             "max_tokens": request.max_tokens or 4096,
+            # WS4: Always pass timeout (default from DEFAULT_TIMEOUT) and num_retries=0
+            "timeout": float(mcfg.get("timeout", DEFAULT_TIMEOUT)),
+            "num_retries": 0,
         }
         api_key = mcfg.get("api_key") or os.getenv("OPENAI_API_KEY") or "local-no-key"
         kwargs["api_key"] = api_key
@@ -225,8 +231,6 @@ class LLMService:
             shim = gateway_host_override(eff_url, mine)
             if shim:
                 kwargs["extra_headers"] = {**shim, **mine}
-        if mcfg.get("timeout"):
-            kwargs["timeout"] = float(mcfg["timeout"])
 
         response = await litellm.acompletion(**kwargs)
         if not response.choices:

@@ -8,11 +8,11 @@
   ``cfg["metadata"]["config"]``;
 * ``supabase_adapter`` returns a flat ``base_url``.
 
-Historically ``routers/workflow.py`` lifted the nested ``base_url`` while
-``celery_worker.py`` only inspected the top level, so the worker silently fell
-back to ``http://127.0.0.1:1234/v1`` and litellm answered
-``OpenAIException - Connection error`` (QA VFY-1.7 FINDING B).  Both call sites
-now share this single normaliser.
+**Fail-loud contract (WS1):** When no base_url is found in the config row,
+``normalize_db_model_config()`` returns ``base_url=None`` instead of injecting
+a silent fallback. Callers MUST handle None by failing with an actionable error
+message. The only sanctioned default source is the ``{PROVIDER}_API_BASE`` env
+var (explicit operator config).
 
 Deliberately dependency-light: stdlib only, importable from the API, the Celery
 worker and unit tests alike.
@@ -31,8 +31,6 @@ DEFAULT_MAX_TOKENS = 8192
 DEFAULT_TIMEOUT = 120
 # Stored as a percentage (70 => 0.7); mirrors the /start handler historically.
 DEFAULT_TEMPERATURE_PERCENT = 70
-FALLBACK_BASE_URL = "http://127.0.0.1:1234/v1"
-OLLAMA_FALLBACK_BASE_URL = "http://localhost:1234"
 
 
 def _lookup_container(raw: Dict[str, Any], key: str, default: Any) -> Any:
@@ -68,19 +66,15 @@ def provider_upper_safe(provider: str) -> str:
     return "".join(ch if ch.isalnum() else "_" for ch in provider).upper()
 
 
-def resolve_fallback_base_url(provider: Any) -> str:
-    """Provider-scoped default, honouring ``<PROVIDER>_API_BASE`` overrides.
+def resolve_fallback_base_url(provider: Any) -> Optional[str]:
+    """Resolve base_url from environment override only.
 
-    Order: ``{PROVIDER}_API_BASE`` env var, then the historical per-provider
-    localhost defaults, then the generic LM Studio style endpoint.
+    Returns ``{PROVIDER}_API_BASE`` env var value if set, otherwise None.
+    No hardcoded fallbacks — callers must fail loudly when base_url is missing.
     """
     provider_lower = (provider or DEFAULT_PROVIDER).lower()
     env_value = os.getenv(f"{provider_upper_safe(provider_lower)}_API_BASE", "")
-    if env_value:
-        return env_value
-    if provider_lower == "ollama":
-        return OLLAMA_FALLBACK_BASE_URL
-    return FALLBACK_BASE_URL
+    return env_value if env_value else None
 
 
 def scale_temperature(value: Any) -> float:
@@ -114,13 +108,14 @@ def normalize_db_model_config(raw: Optional[Dict[str, Any]]) -> Dict[str, Any]:
 
     provider = _lookup_container(cfg, "provider", DEFAULT_PROVIDER)
     base_url = extract_base_url(cfg)
+    # No silent fallback — if base_url is missing, return None and let callers fail loudly
     if not base_url:
         base_url = resolve_fallback_base_url(provider)
-        logger.debug(
-            "No base_url in model config (flat/nested/metadata.config); "
-            "using provider fallback %s",
-            base_url,
-        )
+        if not base_url:
+            logger.warning(
+                "No base_url in model config (flat/nested/metadata.config) and no env override; "
+                "callers must handle None base_url"
+            )
 
     return {
         "provider": provider,
@@ -131,4 +126,6 @@ def normalize_db_model_config(raw: Optional[Dict[str, Any]]) -> Dict[str, Any]:
         "max_tokens": _lookup_container(cfg, "max_tokens", DEFAULT_MAX_TOKENS),
         "temperature": scale_temperature(cfg.get("temperature")),
         "timeout": _lookup_container(cfg, "timeout", DEFAULT_TIMEOUT),
+        "retry_attempts": _lookup_container(cfg, "retry_attempts", 3),
+        "retry_delay": _lookup_container(cfg, "retry_delay", 1.0),
     }

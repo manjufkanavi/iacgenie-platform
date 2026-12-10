@@ -327,10 +327,10 @@ class AIService:
                 if prov == "lmstudio":
                     prov = "custom"
                 if not base_url:
-                    if prov == "ollama":
-                        base_url = "http://localhost:1234"
-                    else:
-                        base_url = "http://localhost:1234"
+                    raise ValueError(
+                        f"No base_url in model config for project — "
+                        f"configure the model endpoint in AI Models → Base URL"
+                    )
 
                 actual_model_name = (
                     model_config_dict.get("model_name") or model_name or ""

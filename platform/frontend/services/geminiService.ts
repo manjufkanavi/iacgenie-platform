@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: MPL-2.0
 import { CloudProvider, ClarifyAnswerResponse, GenerationStartResponse, GenerationStatusResponse } from './types';
+import { localAuthService } from './localAuthService';
 
-const getToken = () => localStorage.getItem('iacgenie_token');
+// Read the token through localAuthService, NOT raw localStorage: the live token
+// is held in the service's in-memory authToken (and the persisted iacgenie-auth
+// store); the bare 'iacgenie_token' key is frequently absent, so reading it
+// directly yielded an empty Authorization header -> 401 on /api/clarify/answer.
+const getToken = () => localAuthService.getAuthToken();
 
 /**
  * Sends a request to start the code generation process on the backend.

@@ -213,17 +213,17 @@ def test_strip_transport_sentinels_leaves_real_hcl_untouched():
 # ---------------------------------------------------------------------------
 
 
-def test_coder_max_tokens_has_a_16384_effective_floor():
+def test_coder_max_tokens_has_a_32768_effective_floor():
     from celery_worker import CODER_MAX_TOKENS_FLOOR, _coder_max_tokens
 
-    assert CODER_MAX_TOKENS_FLOOR == 16384
-    assert _coder_max_tokens(None) == 16384
-    assert _coder_max_tokens({}) == 16384
+    assert CODER_MAX_TOKENS_FLOOR == 32768
+    assert _coder_max_tokens(None) == 32768
+    assert _coder_max_tokens({}) == 32768
     # The legacy 4k default (and anything smaller) is RAISED, never honoured.
-    assert _coder_max_tokens({"max_tokens": 4000}) == 16384
-    assert _coder_max_tokens({"max_tokens": 512}) == 16384
+    assert _coder_max_tokens({"max_tokens": 4000}) == 32768
+    assert _coder_max_tokens({"max_tokens": 512}) == 32768
     # A deliberately large configured budget still wins.
-    assert _coder_max_tokens({"max_tokens": 32000}) == 32000
+    assert _coder_max_tokens({"max_tokens": 40000}) == 40000
 
 
 def test_coder_finish_reason_detects_length_cap():

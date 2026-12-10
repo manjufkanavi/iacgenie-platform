@@ -3,9 +3,12 @@ import json
 import logging
 from typing import Any
 
+from llm.error_classification import classify_llm_error
+from llm.model_config import extract_base_url
 from models.error_classes import ErrorClass
 from models.iac_state import IaCState
 from models.pipeline_phases import PipelinePhase
+from services.model_residency import check_model_residency
 from utils.gateway_host import effective_base_url, gateway_host_override
 
 from .base_agent import BaseAgent
@@ -244,6 +247,15 @@ class ClarifyAgent(BaseAgent):
         if not config:
             raise ValueError("No LLM configuration available for clarification")
 
+        # Residency preflight — verify model is already served before firing completions
+        residency = await check_model_residency(config)
+        if not residency["ok"]:
+            raise RuntimeError(
+                f"Residency preflight failed: {residency['message']}"
+            )
+        if residency.get("warning"):
+            self.log_message(residency["warning"], "warning")
+
         # Run the LLM query & validation loop
         max_attempts = 3
         last_error = None
@@ -275,13 +287,24 @@ class ClarifyAgent(BaseAgent):
                 self.add_conversation_turn("assistant", response_text)
 
                 # Process the valid clarification result and return
-                return await self._process_clarification_result(result)
+                return await self._process_clarification_result(
+                    result, messages=messages, config=config
+                )
 
-            except Exception as e:  # noqa: BLE001 - retries feed on any failure
+            except Exception as e:  # noqa: BLE001 - classify and decide retry
                 last_error = e
                 self.log_message(f"Attempt {attempt} failed: {e!s}", "warning")
 
-                # Append failed assistant response and corrective instruction to messages history
+                # Classify error — fatal errors bypass retries
+                error_class = classify_llm_error(e)
+                if error_class == "fatal":
+                    self.log_message(
+                        f"Fatal error detected ({type(e).__name__}), not retrying",
+                        "error",
+                    )
+                    break
+
+                # Retryable error — append corrective instruction and continue
                 if "response_text" in locals():
                     messages.append({"role": "assistant", "content": response_text})
                 else:
@@ -332,11 +355,16 @@ class ClarifyAgent(BaseAgent):
                 else {}
             )
 
-            # Resolve base_url
-            base_url = raw_config.get("base_url") or config_dict.get("base_url")
+            # Use extract_base_url to find base_url in any location
+            base_url = extract_base_url(raw_config)
             provider = raw_config.get("provider", "custom")
-            if not base_url and provider == "lmstudio":
-                base_url = "http://127.0.0.1:1234/v1"
+
+            # Fail loudly if no base_url found
+            if not base_url:
+                raise ValueError(
+                    f"No LLM configuration available for clarification: "
+                    f"model config has no base_url — fix it in AI Models → Base URL"
+                )
 
             # Resolve api_key
             api_key = raw_config.get("api_key")
@@ -355,11 +383,16 @@ class ClarifyAgent(BaseAgent):
                 except (ValueError, TypeError):
                     temp = 0.1
 
+            model_name = raw_config.get("model_name") or raw_config.get("model")
+            if not model_name:
+                raise ValueError(
+                    f"No LLM configuration available for clarification: "
+                    f"model config has no model_name — fix it in AI Models → Model"
+                )
+
             return {
                 "provider": provider,
-                "model_name": raw_config.get("model_name")
-                or raw_config.get("model")
-                or "Qwen3.6-27B-UD-MLX-4bit",
+                "model_name": model_name,
                 "api_key": api_key,
                 "base_url": base_url,
                 "max_tokens": raw_config.get("max_tokens")
@@ -400,16 +433,12 @@ class ClarifyAgent(BaseAgent):
                 f"Failed to load LLM config from ai_service: {e}", "warning"
             )
 
-        # Local fallback: openai-compatible model at 127.0.0.1:1234
-        return {
-            "provider": "openai",
-            "model_name": "Qwen3.6-27B-UD-MLX-4bit",
-            "api_key": "dummy",
-            "base_url": "http://127.0.0.1:1234/v1",
-            "max_tokens": 8192,
-            "temperature": 0.1,
-            "timeout": 120,
-        }
+        # Fail loudly — no silent fallbacks
+        raise ValueError(
+            "No LLM configuration available for clarification: "
+            "no model_config provided, none found in DB, and ai_service registry empty. "
+            "Configure the model endpoint in AI Models → Base URL/Model"
+        )
 
     async def _llm_chat(
         self, messages: list[dict[str, str]], config: dict[str, Any]
@@ -421,7 +450,7 @@ class ClarifyAgent(BaseAgent):
             from modules.llm_proxy.service import get_llm_service
 
             llm_req = LLMRequest(  # type: ignore[call-arg]
-                model=config.get("model_name", "Qwen3.6-27B-UD-MLX-4bit"),
+                model=config["model_name"],
                 messages=[
                     LLMMessage(role=m["role"], content=m["content"])  # type: ignore[arg-type]
                     for m in messages
@@ -452,7 +481,7 @@ class ClarifyAgent(BaseAgent):
         import litellm
 
         provider = config.get("provider", "openai")
-        model = config.get("model_name", "Qwen3.6-27B-UD-MLX-4bit")
+        model = config["model_name"]
         api_key = config.get("api_key")
         base_url = config.get("base_url")
 
@@ -472,6 +501,9 @@ class ClarifyAgent(BaseAgent):
             "messages": messages,
             "temperature": config.get("temperature", 0.1),
             "max_tokens": config.get("max_tokens", 8192),
+            # WS4: Pass timeout and num_retries=0 — retries handled by our own classifier
+            "timeout": float(config.get("timeout", 120)),
+            "num_retries": 0,
             # CLARIFY is a deterministic, JSON-only extraction call: the
             # model's server-side thinking phase must not eat the max_tokens
             # budget (same rationale as the coder call in celery_worker.py).
@@ -576,8 +608,75 @@ class ClarifyAgent(BaseAgent):
 
         return None
 
+    async def _force_final_spec(
+        self, messages: list[dict[str, str]], config: dict[str, Any]
+    ) -> dict[str, Any] | None:
+        """Ask the model for a FINAL refined_spec built from the whole conversation.
+
+        Used when the question budget is exhausted: a question-turn response
+        carries no 'refined_spec' key, so we must extract one explicitly
+        instead of defaulting to an empty resources list. Returns None when
+        the model cannot produce a usable spec (caller then degrades).
+        """
+        self.log_message("Requesting final consolidated spec from LLM")
+        finalize_messages = list(messages) + [
+            {
+                "role": "user",
+                "content": (
+                    "QUESTION BUDGET EXHAUSTED — STOP ASKING QUESTIONS. "
+                    "Based on the ENTIRE conversation above, produce the FINAL "
+                    "consolidated infrastructure specification now. Respond with "
+                    "ONLY a single JSON object (no markdown, no prose): "
+                    '{"is_complete": true, "refined_spec": {"provider": "<aws|gcp|azure>", '
+                    '"resources": [ ... ], "tags": {"ManagedBy": "agentic-loop"}}}. '
+                    "Each resource entry is an object: {\"type\": <terraform resource type>, "
+                    "\"name\": <logical name>, \"count\": <n or 1>, \"settings\": {...}}. "
+                    "List EVERY resource the user described or accepted (VPC, subnets, NAT, "
+                    "ECS, ALB, RDS, ElastiCache, S3, CloudFront, WAF, IAM, Secrets Manager, "
+                    "SNS/Lambda, CloudWatch alarms, autoscaling, ECR, VPC endpoints, etc.). "
+                    "Keep each settings object CONCISE (only the concrete agreed values) so "
+                    "the whole JSON stays compact — do NOT paste long policy documents or "
+                    "prose. The resources array MUST be non-empty."
+                ),
+            }
+        ]
+        # The consolidated spec for a complex multi-resource architecture can be
+        # large; the normal clarify max_tokens (often 8192) truncated it
+        # mid-JSON and the parse fell back to an empty stub. Give THIS call a
+        # generous ceiling so the whole spec lands in one completion.
+        finalize_config = dict(config)
+        finalize_config["max_tokens"] = max(
+            int(finalize_config.get("max_tokens") or 8192), 16000
+        )
+        try:
+            response_text = await self._llm_chat(finalize_messages, finalize_config)
+            parsed = self._parse_llm_response(response_text)
+            if not isinstance(parsed, dict):
+                return None
+            spec = parsed.get("refined_spec")
+            if isinstance(spec, dict) and spec.get("resources"):
+                self.log_message(
+                    f"Final spec extracted: {len(spec['resources'])} resource(s)"
+                )
+                return spec
+            # Model returned a spec object but with no resources — still better
+            # than the hardcoded stub if it at least names a provider.
+            if isinstance(spec, dict) and spec.get("provider"):
+                self.log_message(
+                    "Final spec has no resources; using model output as-is",
+                    "warning",
+                )
+                return spec
+            return None
+        except Exception as e:  # noqa: BLE001 - degrade to caller's stub
+            self.log_message(f"Final spec extraction failed: {e}", "warning")
+            return None
+
     async def _process_clarification_result(
-        self, result: dict[str, Any]
+        self,
+        result: dict[str, Any],
+        messages: list[dict[str, str]] | None = None,
+        config: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Process the LLM's clarification result and update state accordingly."""
         if not result.get("is_complete", False):
@@ -694,15 +793,22 @@ class ClarifyAgent(BaseAgent):
                     f"Reached estimated limit of {dynamic_limit} questions, forcing completion",
                     "warning",
                 )
-                # Force completion with whatever details we have
-                refined_spec = result.get(
-                    "refined_spec",
-                    {
+                # Force completion: ask the model for a FINAL spec built from
+                # the whole conversation. A question-turn response carries no
+                # 'refined_spec' key, so falling back to an empty stub here
+                # would silently hand the generator nothing to build (the
+                # empty-resources defect). Only if that last call also fails
+                # (or we lack the conversation context) do we degrade to the
+                # minimal spec.
+                refined_spec = None
+                if messages is not None and config is not None:
+                    refined_spec = await self._force_final_spec(messages, config)
+                if refined_spec is None:
+                    refined_spec = {
                         "provider": "aws",
                         "resources": [],
                         "tags": {"ManagedBy": "agentic-loop"},
-                    },
-                )
+                    }
                 if self.state is not None:
                     self.state.refined_spec = json.dumps(refined_spec)
                 return {
@@ -801,7 +907,9 @@ class ClarifyAgent(BaseAgent):
                 f"Failed to parse LLM response for retry: {response_text[:200]}"
             )
 
-        return await self._process_clarification_result(result)
+        return await self._process_clarification_result(
+            result, messages=llm_messages, config=config
+        )
 
     async def handle_error(self, error: Exception) -> dict[str, Any]:
         """Handle errors specific to the clarify agent."""

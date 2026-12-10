@@ -407,12 +407,22 @@ async def _node_coding(
                     state, {"success": False, "error": "Agent returned no files"}
                 )
 
-    # Coding successful — the graph continues into the verifying phases
+    # Coding successful — the graph continues into the verifying phases.
+    # Reset ALL validation-cursor state: fresh code means the previous round's
+    # stage_cursor/stage_attempts/diagnostic_hashes/repair_count are stale.
+    # Without this, a re-approved session resumes the validating node at the
+    # OLD failed stage (e.g. 'validate'), skipping fmt+init — and validate
+    # then fails with "Missing required provider" because init never ran.
     return {
         "generated_code": generated_code,
         "status": SessionState.CODING.value,
         "retry_count": state.get("retry_count", 0),
         "error_message": None,  # clear any prior error from a previous attempt
+        "stage_cursor": {},
+        "stage_attempts": {},
+        "diagnostic_hashes": {},
+        "repair_count": 0,
+        "repair_request": {},
     }
 
 
@@ -517,7 +527,6 @@ async def _node_clarify(
             if isinstance(metadata, dict):
                 project_id = metadata.get("project_id")
                 provider = metadata.get("provider", "openai")
-                fallback_model = metadata.get("model", "Qwen3.6-27B-UD-MLX-4bit")
 
                 if user_id and project_id is not None:
                     configs = await db_provider.list_model_configs(user_id, project_id)
@@ -527,11 +536,9 @@ async def _node_clarify(
                             temp = float(cfg.get("temperature", 70)) / 100.0
                             model_config = {
                                 "provider": cfg.get("provider", "custom"),
-                                "model_name": cfg.get("model_name", fallback_model),
+                                "model_name": cfg.get("model_name"),
                                 "api_key": cfg.get("api_key", "dummy"),
-                                "base_url": config_dict.get(
-                                    "base_url", "http://127.0.0.1:1234/v1"
-                                ),
+                                "base_url": config_dict.get("base_url"),
                                 "max_tokens": cfg.get("max_tokens", 8192),
                                 "temperature": temp,
                                 "timeout": cfg.get("timeout", 120),
@@ -890,6 +897,42 @@ class WorkflowOrchestrator:
                     "metadata": meta,
                 }
 
+            if node_name in ("planning", "validating"):
+                # VFY-3.2 parity with the applying node: when simulation is
+                # enabled and the operator intent targets Floci, the tofu
+                # stages MUST run against the same transformed stack apply
+                # will use. Without this, validate/plan dial real AWS with
+                # dummy credentials (STS 403) AND reject resources Floci does
+                # not emulate at all (the transform comments those out plus
+                # prunes their dangling references). transform_stack is
+                # documented idempotent, so re-running it in later nodes is
+                # safe.
+                try:
+                    import asyncio
+
+                    from services import sim_profiles
+
+                    if sim_profiles.sim_enabled():
+                        ws_dir = _session_workspace_dir(session_id)
+                        policy = await sim_profiles.resolve_policy(session_id)
+                        if policy.sim_target == "floci":
+                            report = await asyncio.to_thread(
+                                sim_profiles.transform_stack,
+                                ws_dir,
+                                policy.floci_endpoint,
+                            )
+                            logger.info(
+                                "%s node: floci transform applied for session %s "
+                                "(kept=%d skipped=%d)",
+                                node_name,
+                                session_id,
+                                len(report.get("resources_kept", [])),
+                                len(report.get("resources_skipped", [])),
+                            )
+                except Exception as e:  # noqa: BLE001 - fail closed, diagnosable
+                    logger.warning("%s sim-guard failed for %s: %s", node_name, session_id, e)
+                    return _escalate(f"{node_name} sim-guard failed: {e}")
+
             if node_name == "applying":
                 # VFY-2.2 human gate: refuse to apply without an approved plan record.
                 try:
@@ -984,7 +1027,16 @@ class WorkflowOrchestrator:
                     continue
 
                 # ---------------- failure path ----------------
-                err_text = (sr.stderr_tail if sr is not None else "") or infra_error
+                # Under `-json` stages, tofu reports errors on STDOUT and
+                # leaves stderr empty — fall back to the parsed diagnostic
+                # messages so the repair prompt (and escalation reasons) are
+                # never blind.
+                diag_blob = "; ".join(
+                    str(d.get("message", "")) for d in ((sr.diagnostics if sr is not None else []) or []) if d.get("message")
+                )
+                err_text = (
+                    (sr.stderr_tail if sr is not None else "") or diag_blob or infra_error
+                )
                 diagnostics = (sr.diagnostics if sr is not None else []) or []
                 klass = _classify_stage_failure(err_text, diagnostics)
 
@@ -1245,15 +1297,26 @@ class WorkflowOrchestrator:
         )
         graph.add_node("repair", self._wrap_node(self._make_repair_node(), "repair"))
 
-        # START -> conditionally route to clarify or coding
+        # START -> conditionally route to clarify or coding. A THIRD target
+        # exists for post-plan-gate resumes: when the previous run already
+        # produced validated code AND an approved plan, re-running CODING
+        # would mint a NEW plan sha and the apply gate would reject it forever
+        # (approved-sha vs fresh-sha mismatch loop). Such sessions route
+        # straight to PLANNING: same sandbox code -> identical plan -> gate
+        # passes -> apply proceeds.
         def _route_start(state: WorkflowState) -> str:
             metadata = state.get("metadata", {})
-            if isinstance(metadata, dict) and metadata.get("skip_clarify"):
-                return "coding"
+            if isinstance(metadata, dict):
+                if metadata.get("skip_coding"):
+                    return "planning"
+                if metadata.get("skip_clarify"):
+                    return "coding"
             return "clarify"
 
         graph.add_conditional_edges(
-            START, _route_start, {"clarify": "clarify", "coding": "coding"}
+            START,
+            _route_start,
+            {"clarify": "clarify", "coding": "coding", "planning": "planning"},
         )
 
         # Conditional edges for all non-terminal states

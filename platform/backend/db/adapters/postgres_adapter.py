@@ -820,7 +820,12 @@ class PostgreSQLAdapter:
         from sqlalchemy import insert
 
         config_id = str(uuid.uuid4())
+        # WS5: Read flat keys first with nested fallback
         config_dict = config.get("config", {})
+
+        # Extract base_url from flat or nested location
+        base_url = config.get("base_url") or config_dict.get("base_url")
+
         api_key = config.get("api_key")
         if api_key:
             from utils.crypto import encrypt_key
@@ -829,6 +834,12 @@ class PostgreSQLAdapter:
                 api_key = encrypt_key(api_key)
             except Exception:
                 pass
+
+        # Build metadata.config with base_url included
+        metadata_config = dict(config_dict)
+        if base_url:
+            metadata_config["base_url"] = base_url
+
         db_data = {
             "id": config_id,
             "user_id": user_id,
@@ -836,27 +847,27 @@ class PostgreSQLAdapter:
             "provider": config.get("provider", ""),
             "model_name": config.get("model") or config.get("model_name") or "",
             "api_key": api_key,
-            "max_tokens": config_dict.get("max_tokens", config.get("max_tokens", 8192)),
+            "max_tokens": config.get("max_tokens", config_dict.get("max_tokens", 8192)),
             "temperature": (
                 int(
-                    config_dict.get("temperature", config.get("temperature", 0.7)) * 100
+                    config.get("temperature", config_dict.get("temperature", 0.7)) * 100
                 )
                 if isinstance(
-                    config_dict.get("temperature", config.get("temperature")), float
+                    config.get("temperature", config_dict.get("temperature")), float
                 )
-                else config_dict.get("temperature", config.get("temperature", 70))
+                else config.get("temperature", config_dict.get("temperature", 70))
             ),
-            "timeout": config_dict.get("timeout", config.get("timeout", 120)),
-            "retry_attempts": config_dict.get(
-                "retry_attempts", config.get("retry_attempts", 3)
+            "timeout": config.get("timeout", config_dict.get("timeout", 120)),
+            "retry_attempts": config.get(
+                "retry_attempts", config_dict.get("retry_attempts", 3)
             ),
-            "retry_delay": config_dict.get(
-                "retry_delay", config.get("retry_delay", 100)
+            "retry_delay": config.get(
+                "retry_delay", config_dict.get("retry_delay", 100)
             ),
-            "headers": config_dict.get("headers", config.get("headers")),
+            "headers": config.get("headers") or config_dict.get("headers"),
             "metadata": {
                 "name": config.get("name"),
-                "config": config_dict,
+                "config": metadata_config,
                 **config.get("metadata", {}),
             },
         }
@@ -996,27 +1007,55 @@ class PostgreSQLAdapter:
             updates["model_name"] = config["model"]
         if "model_name" in config:
             updates["model_name"] = config["model_name"]
+
+        # WS5: Read flat keys first with nested fallback
         config_dict = config.get("config", {})
-        if "max_tokens" in config_dict:
+
+        # Extract base_url from flat or nested location
+        base_url = config.get("base_url") or config_dict.get("base_url")
+
+        if "max_tokens" in config:
+            updates["max_tokens"] = config["max_tokens"]
+        elif "max_tokens" in config_dict:
             updates["max_tokens"] = config_dict["max_tokens"]
-        if "temperature" in config_dict:
+
+        if "temperature" in config:
+            updates["temperature"] = (
+                int(config["temperature"] * 100)
+                if isinstance(config["temperature"], float)
+                else config["temperature"]
+            )
+        elif "temperature" in config_dict:
             updates["temperature"] = (
                 int(config_dict["temperature"] * 100)
                 if isinstance(config_dict["temperature"], float)
                 else config_dict["temperature"]
             )
-        if "timeout" in config_dict:
+
+        if "timeout" in config:
+            updates["timeout"] = config["timeout"]
+        elif "timeout" in config_dict:
             updates["timeout"] = config_dict["timeout"]
-        if "retry_attempts" in config_dict:
+
+        if "retry_attempts" in config:
+            updates["retry_attempts"] = config["retry_attempts"]
+        elif "retry_attempts" in config_dict:
             updates["retry_attempts"] = config_dict["retry_attempts"]
-        if "retry_delay" in config_dict:
+
+        if "retry_delay" in config:
+            updates["retry_delay"] = config["retry_delay"]
+        elif "retry_delay" in config_dict:
             updates["retry_delay"] = config_dict["retry_delay"]
-        if "headers" in config_dict:
+
+        if "headers" in config:
+            updates["headers"] = config["headers"]
+        elif "headers" in config_dict:
             updates["headers"] = config_dict["headers"]
 
+        # WS5: Encrypt api_key whenever present (not just when secure=True)
         if "api_key" in config:
             api_key = config["api_key"]
-            if config.get("secure", False) and api_key:
+            if api_key:
                 from utils.crypto import encrypt_key
 
                 try:
@@ -1028,17 +1067,28 @@ class PostgreSQLAdapter:
 
         if "expires_at" in config:
             updates["expires_at"] = config["expires_at"]
+
         existing = await self.get_model_config(user_id, project_id, config_id)
         if not existing:
             return False
+
         existing_meta = existing.get("metadata") or {}
+        existing_config = existing.get("config", {})
+
+        # WS5: Merge into existing metadata.config, never lose base_url
+        merged_config = dict(existing_config)
+        merged_config.update(config_dict)
+        if base_url:
+            merged_config["base_url"] = base_url
+
         new_meta = {
             **existing_meta,
             "name": config.get("name", existing.get("name")),
-            "config": {**existing.get("config", {}), **config_dict},
+            "config": merged_config,
             **config.get("metadata", {}),
         }
         updates["metadata"] = new_meta
+
         async with AsyncSession(self.async_engine) as session:
             stmt = (
                 update(self.model_configs_table)
@@ -3808,9 +3858,16 @@ class PostgreSQLAdapter:
         import uuid
         from sqlalchemy import insert, select
 
-        # Only allow actual table columns
+        # Only allow actual table columns. Drop None values so column defaults
+        # apply: the projects table has NOT NULL columns (cloud='aws',
+        # cm_tool='none') and an explicit None from the request body would
+        # override the DB default and violate the constraint (500 on create).
         allowed_cols = {c.name for c in self.projects_table.columns}
-        filtered_data = {k: v for k, v in project_data.items() if k in allowed_cols}
+        filtered_data = {
+            k: v
+            for k, v in project_data.items()
+            if k in allowed_cols and v is not None
+        }
         project_id = str(uuid.uuid4())
         project_data_with_defaults = {
             "id": project_id,

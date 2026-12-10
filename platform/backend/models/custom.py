@@ -118,7 +118,6 @@ class CustomProvider(BaseModelProvider):
         if self.config.headers:
             headers.update(self.config.headers)
         response_data = await self._make_request(eff_url, payload, headers)
-        print("LM STUDIO RESPONSE:", response_data)
         # Extract content based on response format
         response_format = metadata.get("response_format", "openai")
         if response_format == "openai":
@@ -185,45 +184,45 @@ class CustomProvider(BaseModelProvider):
             return None
 
     async def health_check(self) -> ModelStatus:
-        """Check if custom model is available"""
+        """Check if custom model is available via residency preflight.
+
+        WS2: Uses GET /models instead of firing a completion that could trigger
+        lazy-load on inference servers (oMLX, vLLM). Verifies the configured
+        model is already served before reporting AVAILABLE.
+        """
         try:
-            metadata = self.config.metadata or {}
-            # Use a simple health check endpoint or make a minimal request
-            health_endpoint = metadata.get("health_endpoint")
-            if health_endpoint:
-                # Use dedicated health check endpoint
-                response = await self.client.get(health_endpoint)
-                if response.status_code == 200:
+            from services.model_residency import check_model_residency
+
+            # Build config dict for residency check
+            cfg = {
+                "base_url": self.config.base_url,
+                "model_name": self.config.model_name,
+                "api_key": self.config.api_key,
+                "headers": self.config.headers,
+                "timeout": 10.0,
+            }
+
+            residency = await check_model_residency(cfg)
+
+            if residency["ok"]:
+                if residency.get("reason") == "served":
+                    return ModelStatus.AVAILABLE
+                elif residency.get("reason") == "unsupported":
+                    # Can't verify, but don't block — log warning
+                    import logging
+
+                    logger = logging.getLogger(__name__)
+                    logger.warning(
+                        f"Health check for {self.config.name}: {residency.get('warning', 'unknown')}"
+                    )
                     return ModelStatus.AVAILABLE
                 else:
-                    return ModelStatus.ERROR
+                    # not_served, unreachable, auth, etc.
+                    return ModelStatus.UNAVAILABLE
             else:
-                # Make a minimal generation request
-                test_prompt = "Hello"
-                payload_format = metadata.get("payload_format", "openai")
-                if payload_format == "openai":
-                    payload = {
-                        "model": self.config.model_name,
-                        "messages": [{"role": "user", "content": test_prompt}],
-                        "max_tokens": 10,
-                    }
-                else:
-                    # Use minimal custom payload
-                    payload = metadata.get(
-                        "health_payload", {"prompt": test_prompt, "max_tokens": 10}
-                    )
-                headers = {"Content-Type": "application/json"}
-                auth_type = metadata.get("auth_type", "bearer")
-                if auth_type == "bearer" and self.config.api_key:
-                    headers["Authorization"] = f"Bearer {self.config.api_key}"
-                elif auth_type == "api_key" and self.config.api_key:
-                    headers["X-API-Key"] = self.config.api_key
-                # loopback→gateway + Host shim (user types host-side URL)
-                eff_url = effective_base_url(self.config.base_url)
-                shim = gateway_host_override(eff_url, headers)
-                headers = {**shim, **headers}
-                await self._make_request(eff_url, payload, headers)
-                return ModelStatus.AVAILABLE
+                # Residency check failed — model not available
+                return ModelStatus.UNAVAILABLE
+
         except Exception as e:
             import logging
 

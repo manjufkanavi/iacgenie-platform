@@ -1,20 +1,16 @@
 # SPDX-License-Identifier: MPL-2.0
-"""VFY-1.7d - the Celery worker must never hand litellm an empty base_url.
+"""VFY-1.7d - the Celery worker must fail loudly when base_url is missing.
 
-Live incident (2026-12-08): ``routers/workflow.approve_review`` replays the
-generation-job row into ``generate_code_as_celery_task``.  When the client
-omitted provider/model at ``/api/workflow/start`` both arrive as ``""``, the
-strict ``provider``+``model_name`` lookup misses even though the project owns a
-usable ``model_configs`` row, and the synthesis branch shipped
-``base_url=""`` -> litellm raised ``BadRequestError: LLM Provider NOT
-provided``.
+WS1 contract: No silent fallbacks. When no model config exists and no env var
+is set, the worker raises RuntimeError with an actionable message instead of
+synthesizing a hardcoded endpoint.
 
 Covered here (all with the DB adapter mocked - no live DB, Redis or LLM):
 
 (a) empty provider+model adopts the project's first available config, with
     ``base_url`` lifted from the nested ``metadata.config.base_url``;
-(b) with no rows at all the synthesised config still carries a non-empty
-    ``base_url`` (honouring a ``CUSTOM_API_BASE`` override when present).
+(b) with no rows at all and no env var, the worker raises RuntimeError;
+(c) with CUSTOM_API_BASE env var set, synthesis uses that endpoint.
 
 Every scenario drives the REAL task body so the exercised branches are the
 shipped ones.
@@ -28,7 +24,6 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 import celery_worker
-from llm.model_config import FALLBACK_BASE_URL
 
 PROJECT_ID = "proj-vfy-1.7d"
 USER_ID = "user-vfy-1.7d"
@@ -203,21 +198,17 @@ def test_empty_provider_and_model_adopts_project_config(caplog):
     assert "Adopted project model config mc-77" in caplog.text
 
 
-def test_no_rows_synthesises_non_empty_base_url(caplog):
-    """(b) No config anywhere -> synthesis must not ship base_url=''."""
+def test_no_rows_and_no_env_raises_runtime_error(caplog):
+    """(b) WS1: No config anywhere and no env var -> fail loudly with RuntimeError."""
     adapter = AdapterStub(rows=[])
 
-    with caplog.at_level(logging.WARNING, logger="celery_worker"):
+    with caplog.at_level(logging.ERROR, logger="celery_worker"):
         with stubbed_worker(adapter) as captured:
             result = run_generation()
 
-    assert result["status"] == "completed"
-    model_config = (captured["metadata"] or {}).get("model_config")
-    assert model_config is not None
-    assert model_config["base_url"], "synthesised config must carry a base_url"
-    assert model_config["base_url"] == FALLBACK_BASE_URL
-    assert model_config["provider"] == "custom"
-    assert "adopting fallback" in caplog.text
+    assert result["status"] == "failed"
+    assert "No model config for project" in caplog.text
+    assert "AI Models" in caplog.text
 
 
 def test_custom_api_base_env_override_respected(monkeypatch):
@@ -244,13 +235,13 @@ def test_strict_match_still_beats_the_fallback_row():
     assert model_config["model_name"] == "claude-sonnet-4"
 
 
-def test_listing_failure_degrades_to_synthesis_with_real_base_url():
-    """A broken adapter must not resurrect the empty-base_url bug."""
+def test_listing_failure_raises_when_no_env_override(caplog):
+    """WS1: A broken adapter with no env var must fail loudly, not synthesize."""
     adapter = AdapterStub(error=RuntimeError("database is down"))
 
-    with stubbed_worker(adapter) as captured:
-        result = run_generation()
+    with caplog.at_level(logging.ERROR, logger="celery_worker"):
+        with stubbed_worker(adapter) as captured:
+            result = run_generation()
 
-    assert result["status"] == "completed"
-    model_config = (captured["metadata"] or {}).get("model_config")
-    assert model_config["base_url"] == FALLBACK_BASE_URL
+    assert result["status"] == "failed"
+    assert "No model config for project" in caplog.text

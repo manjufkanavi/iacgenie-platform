@@ -13,8 +13,6 @@ from llm.model_config import (
     DEFAULT_API_KEY,
     DEFAULT_MAX_TOKENS,
     DEFAULT_TIMEOUT,
-    FALLBACK_BASE_URL,
-    OLLAMA_FALLBACK_BASE_URL,
     extract_base_url,
     normalize_db_model_config,
 )
@@ -28,6 +26,8 @@ EXPECTED_KEYS = {
     "max_tokens",
     "temperature",
     "timeout",
+    "retry_attempts",
+    "retry_delay",
 }
 
 
@@ -111,19 +111,20 @@ def test_extract_base_url_helper_reports_absence():
 # --------------------------------------------------------------------------
 
 
-def test_missing_base_url_falls_back_to_generic_endpoint():
-    assert normalize_db_model_config({"provider": "lmstudio"})["base_url"] == (
-        FALLBACK_BASE_URL
-    )
+def test_missing_base_url_returns_none_fail_loud_contract():
+    """WS1: No silent fallback — missing base_url returns None, callers must fail loudly."""
+    assert normalize_db_model_config({"provider": "lmstudio"})["base_url"] is None
 
 
-def test_missing_base_url_uses_ollama_endpoint_for_ollama():
+def test_missing_base_url_returns_none_for_ollama():
+    """WS1: No silent fallback for ollama either."""
     cfg = normalize_db_model_config({"provider": "ollama"})
 
-    assert cfg["base_url"] == OLLAMA_FALLBACK_BASE_URL
+    assert cfg["base_url"] is None
 
 
-def test_env_override_beats_the_localhost_defaults(monkeypatch):
+def test_env_override_provides_base_url(monkeypatch):
+    """WS1: Env var is the only sanctioned default source."""
     monkeypatch.setenv("LMSTUDIO_API_BASE", "http://env-provided:4242/v1")
 
     assert normalize_db_model_config({"provider": "lmstudio"})["base_url"] == (

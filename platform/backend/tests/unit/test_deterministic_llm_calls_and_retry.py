@@ -190,10 +190,31 @@ async def test_clarify_request_body_disables_server_side_thinking(
 
 
 class _AdapterStub:
-    """Minimal stand-in for db_provider_singleton.adapter (zero config rows)."""
+    """Minimal stand-in for db_provider_singleton.adapter.
+
+    Returns ONE usable config row so the task reaches the orchestrator under
+    the fail-loud base_url contract (a project with no configured model is a
+    hard configuration error, not a transient failure). The row mirrors the
+    shape postgres_adapter.list_model_configs() emits.
+    """
 
     async def list_model_configs(self, user_id: str, project_id: str):
-        return []
+        return [
+            {
+                "id": "cfg-stub-1",
+                "provider": "custom",
+                "model_name": "stub-model",
+                "model": "stub-model",
+                "api_key": "***",
+                "max_tokens": 8192,
+                "temperature": 0.1,
+                "timeout": 120,
+                "retry_attempts": 3,
+                "retry_delay": 1,
+                "config": {"base_url": "http://host.docker.internal:8000/v1"},
+                "metadata": {"config": {"base_url": "http://host.docker.internal:8000/v1"}},
+            }
+        ]
 
     async def get_model_config(self, user_id: str, project_id: str, config_id: str):
         return None

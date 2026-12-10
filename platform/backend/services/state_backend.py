@@ -239,11 +239,20 @@ def child_endpoint() -> str:
     ``STATE_BACKEND_ENDPOINT`` wins (compose points it at ``http://minio:9000``
     on the state-only network); otherwise fall back to whatever the backend
     itself uses for MinIO.
+
+    The returned value ALWAYS carries an explicit ``http://`` scheme. OpenTofu's
+    S3 backend defaults to HTTPS when no scheme is given, and MinIO in the dev
+    stack serves plain HTTP only — a scheme-less ``minio:9000`` therefore fails
+    init with "server gave HTTP response to HTTPS client". Normalise here so a
+    scheme-less MINIO_ENDPOINT fallback cannot reintroduce that failure.
     """
     raw = str(os.environ.get(ENDPOINT_ENV, "") or "").strip()
     if not raw:
         raw = str(getattr(_storage(), "MINIO_ENDPOINT", "") or "")
-    return raw.rstrip("/")
+    raw = raw.rstrip("/")
+    if raw and not raw.startswith(("http://", "https://")):
+        raw = f"http://{raw}"
+    return raw
 
 
 def state_region() -> str:

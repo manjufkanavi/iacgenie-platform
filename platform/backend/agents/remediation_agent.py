@@ -47,8 +47,7 @@ from services.remediation.context_assembler import render_context_for_prompt
 
 logger = logging.getLogger(__name__)
 
-#: Ultimate fallback endpoint, derived from the house ``FALLBACK_BASE_URL`` so a
-#: developer with LM Studio on the usual port needs no configuration at all.
+#: Path appended to base_url to form the chat completions endpoint.
 CHAT_COMPLETIONS_PATH = "/chat/completions"
 
 #: Spellings that already denote a completions endpoint (vendors differ).
@@ -173,6 +172,11 @@ def resolve_endpoint(explicit: Optional[str] = None) -> str:
             return cleaned
         return cleaned + CHAT_COMPLETIONS_PATH
     base = _first_env(BASE_URL_ENVS) or resolve_fallback_base_url(DEFAULT_PROVIDER)
+    if not base:
+        raise ValueError(
+            "No endpoint or base_url configured for remediation agent — "
+            "set REMEDIATION_ENDPOINT, REMEDIATION_BASE_URL, or CUSTOM_API_BASE env var"
+        )
     return f"{base.rstrip('/')}{CHAT_COMPLETIONS_PATH}"
 
 

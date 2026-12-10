@@ -766,25 +766,54 @@ class TofuRunner:
     def _validate_diagnostics(
         stdout_text: str, stderr_text: str, exit_code: int
     ) -> List[Dict[str, Any]]:
-        """Parse ``tofu validate -json`` output, falling back to stderr."""
-        parsed: Any = None
-        try:
-            parsed = json.loads(stdout_text)
-        except (ValueError, TypeError):
-            parsed = None
+        """Parse ``tofu validate -json`` output, falling back to stderr.
 
-        if isinstance(parsed, dict) and "diagnostics" in parsed:
-            raw_items = parsed.get("diagnostics")
-            if not isinstance(raw_items, list):
-                raw_items = []
-            return [
-                diag
-                for diag in (_map_json_diagnostic(item) for item in raw_items)
-                if diag is not None
-            ]
+        ``tofu validate -json`` emits NDJSON: one JSON object per line, with
+        diagnostics attached to the FINAL line (``{"valid": ..., ...}``). A
+        single ``json.loads`` over the whole stream therefore fails on any
+        real run, and the stderr fallback is EMPTY under ``-json`` (errors go
+        to stdout) — which left the repair loop with zero diagnostics and an
+        immediate 'identical diagnostics' escalation. Parse every line and
+        keep the diagnostics of the last object that carries them.
+        """
+        collected: List[Dict[str, Any]] = []
+        parsed_any = False
+        for line in (stdout_text or "").splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                obj = json.loads(line)
+            except (ValueError, TypeError):
+                continue
+            if not isinstance(obj, dict):
+                continue
+            parsed_any = True
+            raw_items = obj.get("diagnostics")
+            if isinstance(raw_items, list):
+                collected = [
+                    diag
+                    for diag in (_map_json_diagnostic(item) for item in raw_items)
+                    if diag is not None
+                ]
+        if parsed_any:
+            return collected
 
         if exit_code != 0:
-            return _stderr_diagnostics(stderr_text)
+            diags = _stderr_diagnostics(stderr_text)
+            if not diags:
+                # Plugin crashes / fatal tofu errors sometimes land on STDOUT
+                # as plain text (not JSON) while stderr stays empty — treat
+                # non-empty stdout lines as the diagnostic source so the
+                # repair loop is never blind.
+                stdout_lines = [
+                    ln.strip()
+                    for ln in (stdout_text or "").splitlines()
+                    if ln.strip() and not ln.lstrip().startswith("{")
+                ]
+                if stdout_lines:
+                    diags = _stderr_diagnostics("\n".join(stdout_lines))
+            return diags
         return []
 
     async def _plan_artifacts(

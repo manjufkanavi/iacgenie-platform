@@ -595,6 +595,11 @@ provider "aws" {{
     sns            = "{{ep}}"
     sqs            = "{{ep}}"
     ssm            = "{{ep}}"
+    ec2            = "{{ep}}"
+    iam            = "{{ep}}"
+    sts            = "{{ep}}"
+    logs           = "{{ep}}"
+    cloudwatch     = "{{ep}}"
   }}
 }}
 '''
@@ -638,6 +643,112 @@ def _comment_out(lines: List[str], start: int, end: int, marker: str) -> None:
     """Replace ``lines[start:end + 1]`` in place with a marker + ``'# '``-prefixed body."""
     extent = lines[start : end + 1]
     lines[start : end + 1] = [marker] + [f"# {ln}" for ln in extent]
+
+
+#: Top-level HCL block headers for the dangling-reference pruning pass.
+_PRUNE_HDR_RE = None  # lazily compiled (stdlib-only module policy)
+
+
+def _prune_dangling_references(root: Path, skipped_addrs: Set[str]) -> int:
+    """Comment out every REMAINING block that references a skipped address.
+
+    ``transform_stack`` comments out unsupported resource blocks, but outputs,
+    subscriptions, locals and other kept blocks may still reference them —
+    ``tofu validate`` then fails with 'Reference to undeclared resource'. This
+    pass iterates until stable: any active (uncommented) top-level block whose
+    body mentions a pruned address gets commented out too. When a ``locals``
+    block is pruned, the local names it defined join the prune set so blocks
+    consuming ``local.<name>`` are pruned in the next pass.
+    """
+    global _PRUNE_HDR_RE
+    import re as _re
+
+    if _PRUNE_HDR_RE is None:
+        _PRUNE_HDR_RE = _re.compile(
+            r"(?m)^(resource|data|output|locals|variable|provider|module|terraform)"
+            r'\s*(?:"[^"]*"\s*)*\{'
+        )
+
+    pruned = 0
+    addrs = set(skipped_addrs)
+    for _ in range(6):  # bounded fixpoint iterations
+        changed = False
+        for path in _iter_tf_files(root):
+            try:
+                text = path.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            lines = text.splitlines()
+            # Locate top-level blocks with depth-aware brace matching.
+            blocks: List[tuple] = []
+            pos = 0
+            while True:
+                m = _PRUNE_HDR_RE.search(text, pos)
+                if not m:
+                    break
+                i = text.find("{", m.start())
+                depth = 0
+                j = i
+                n = len(text)
+                while j < n:
+                    ch = text[j]
+                    if ch == "{":
+                        depth += 1
+                    elif ch == "}":
+                        depth -= 1
+                        if depth == 0:
+                            break
+                    j += 1
+                # Quoted labels in the header (resource/data: type+name).
+                import re as _re2
+
+                label_parts = _re2.findall(r'"([^"]*)"', m.group(0))
+                blocks.append(
+                    (
+                        m.group(1),
+                        label_parts,
+                        text.count("\n", 0, m.start()),
+                        text.count("\n", 0, min(j, n - 1)),
+                    )
+                )
+                pos = j + 1
+            # Bottom-up splicing keeps earlier line indices valid.
+            for kind, label_parts, s, e in sorted(blocks, key=lambda b: b[2], reverse=True):
+                body = "\n".join(lines[s : e + 1])
+                if body.lstrip().startswith("#"):
+                    continue  # already commented out
+                hit = None
+                for addr in addrs:
+                    if _re.search(r"\b" + _re.escape(addr) + r"\b", body):
+                        hit = addr
+                        break
+                if hit is None:
+                    continue
+                if kind == "locals":
+                    for lm in _re.finditer(r"(?m)^\s+([A-Za-z_][A-Za-z0-9_]*)\s*=", body):
+                        addrs.add(f"local.{lm.group(1)}")
+                # Register the pruned block's OWN address so its consumers get
+                # pruned in a later pass (cascade). Data sources are referenced
+                # as `data.<type>.<name>`; resources as bare `<type>.<name>`.
+                if kind in ("resource", "data") and label_parts:
+                    if kind == "data" and len(label_parts) >= 2:
+                        addrs.add(f"data.{label_parts[0]}.{label_parts[1]}")
+                    if kind == "resource" and len(label_parts) >= 2:
+                        addrs.add(f"{label_parts[0]}.{label_parts[1]}")
+                _comment_out(lines, s, e, f"# SIM PRUNED: referenced unavailable resource ({hit})")
+                changed = True
+                pruned += 1
+            if changed:
+                rendered = "\n".join(lines)
+                if text.endswith("\n"):
+                    rendered += "\n"
+                try:
+                    path.write_text(rendered, encoding="utf-8")
+                except OSError:
+                    pass
+        if not changed:
+            break
+    return pruned
 
 
 def transform_stack(workspace_dir: str, endpoint: Optional[str] = None) -> Dict[str, Any]:
@@ -695,6 +806,12 @@ def transform_stack(workspace_dir: str, endpoint: Optional[str] = None) -> Dict[
     overrides = (
         _PROVIDER_OVERRIDES_TEMPLATE.replace("{ep}", ep).replace("{region}", region)
     )
+
+    # Prune dangling references: kept blocks (outputs, subscriptions, locals
+    # consumers) that point at now-commented-out resources would fail
+    # 'tofu validate' with "Reference to undeclared resource".
+    skipped_addrs = {f"{r.type}.{r.name}" for r in analysis.skipped if r.name}
+    pruned_refs = _prune_dangling_references(root, skipped_addrs)
     try:
         (root / PROVIDER_OVERRIDES_FILENAME).write_text(overrides, encoding="utf-8")
     except OSError as e:
@@ -714,7 +831,9 @@ def transform_stack(workspace_dir: str, endpoint: Optional[str] = None) -> Dict[
             for r in analysis.skipped
         ],
         "provider_blocks_rewritten": providers_rewritten,
-        "warnings": [],
+        "warnings": (
+            [f"dangling_references_pruned: {pruned_refs}"] if pruned_refs else []
+        ),
     }
     try:
         (root / SIM_REPORT_FILENAME).write_text(

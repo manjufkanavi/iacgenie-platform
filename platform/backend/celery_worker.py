@@ -22,7 +22,9 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
+from llm.error_classification import classify_llm_error
 from llm.model_config import normalize_db_model_config, resolve_fallback_base_url
+from services.model_residency import check_model_residency
 
 # Container-loopback translation + Host-header shim for host-run inference
 # servers (Splash/Ollama/vLLM). See utils/gateway_host.py for the full story.
@@ -53,8 +55,12 @@ except Exception:  # noqa: BLE001 - state wiring must never block a worker boot
 
 # Effective minimum output budget for the inline CODER call. Configured
 # values below this are raised (never lowered) so a stale model-config row
-# cannot silently truncate multi-file generations.
-CODER_MAX_TOKENS_FLOOR = 16384
+# cannot silently truncate multi-file generations. A full production
+# e-commerce stack (VPC/subnets/NAT/ECS/ALB/RDS/Redis/S3/CloudFront/WAF/IAM/
+# Secrets/SNS/Lambda/alarms/autoscaling across ~20 files) overruns 16k tokens
+# and gets cut mid-block (finish_reason=length -> malformed HCL), so the floor
+# is generous; the serving model has a large context window to absorb it.
+CODER_MAX_TOKENS_FLOOR = 32768
 _CODER_DEFAULT_MAX_TOKENS = 4000
 
 
@@ -66,6 +72,280 @@ _CODER_DEFAULT_MAX_TOKENS = 4000
 CODER_TIMEOUT_FLOOR = 600.0
 CODER_TIMEOUT_CEILING = 900.0
 _CODER_DEFAULT_TIMEOUT = 300.0
+
+
+def _remove_nested_default_tags(block_text: str) -> str:
+    """Strip ``default_tags { ... }`` sub-blocks from a ``terraform {}`` body.
+
+    ``default_tags`` is only valid inside ``provider "aws"``; the model keeps
+    emitting it inside ``terraform { }`` and OpenTofu rejects the whole config
+    ('Unsupported block type'). Removing it here salvages the stack (tags are
+    cosmetic for the simulated apply); provider-level default_tags elsewhere
+    are untouched.
+    """
+    import re as _re
+
+    out = block_text
+    for _ in range(5):
+        m = _re.search(r"(?m)^(\s*)default_tags\s*\{", out)
+        if not m:
+            break
+        i = out.find("{", m.start())
+        depth = 0
+        j = i
+        n = len(out)
+        while j < n:
+            ch = out[j]
+            if ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    break
+            j += 1
+        # Extend to the end of the line containing the closing brace.
+        eol = out.find("\n", j)
+        end = n if eol == -1 else eol + 1
+        out = out[: m.start()] + out[end:]
+    return out
+
+
+def _complete_unbalanced_hcl(files: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Salvage files whose HCL ended mid-block (model stopped early).
+
+    A generated file can end with an unclosed ``resource``/``locals`` block
+    when the model stops before finishing (NOT a token-cap truncation — the
+    coder budget check stays silent in that case). ``tofu fmt`` then rejects
+    the whole stack with 'Unclosed configuration block' and every repair round
+    burns LLM calls on it. This pass counts brace depth per file (skipping
+    strings, # and // comments, /* */ spans and heredocs) and appends exactly
+    the missing closing braces. Files already balanced are returned untouched.
+    """
+    completed: List[Dict[str, Any]] = []
+    for finfo in files:
+        content = finfo.get("content") or ""
+        depth = 0
+        i = 0
+        n = len(content)
+        while i < n:
+            ch = content[i]
+            two = content[i : i + 2]
+            if two == "//" or ch == "#":
+                j = content.find("\n", i)
+                i = n if j == -1 else j
+                continue
+            if two == "/*":
+                j = content.find("*/", i + 2)
+                i = n if j == -1 else j + 2
+                continue
+            if ch == '"':
+                i += 1
+                while i < n:
+                    c2 = content[i]
+                    if c2 == "\\":
+                        i += 2
+                        continue
+                    if c2 == '"':
+                        i += 1
+                        break
+                    i += 1
+                continue
+            if two == "<<":
+                # Heredoc: skip to the terminator line (conservative).
+                nl = content.find("\n", i)
+                if nl == -1:
+                    break
+                marker = content[i + 2 : nl].strip().lstrip("-")
+                j = content.find("\n" + marker, nl)
+                i = n if j == -1 else j + len(marker) + 1
+                continue
+            if ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+            i += 1
+        if depth > 0:
+            content = content.rstrip() + "\n" + ("}" * depth) + "\n"
+            completed.append({**finfo, "content": content})
+        else:
+            completed.append(finfo)
+    return completed
+
+
+def _strip_llm_backend_block(finfo: Dict[str, Any]) -> Dict[str, Any]:
+    """Remove any LLM-authored ``backend`` block from a generated file.
+
+    The platform injects the canonical state backend itself
+    (services/state_backend.py -> iacgenie_backend.gen.tf). A backend block the
+    model emits in its own output collides with it and OpenTofu fails init with
+    "Duplicate backend configuration". This strips backend blocks while
+    preserving sibling terraform settings (required_version, required_providers).
+    Brace matching is depth-aware so nested blocks inside the backend body are
+    handled.
+    """
+    import re as _re
+
+    content = finfo.get("content") or ""
+    if 'backend "' not in content:
+        return finfo
+
+    def _match_block(text: str, start: int):
+        """Return (block_start, block_end_exclusive) for the brace block at/after start."""
+        open_idx = text.find("{", start)
+        if open_idx == -1:
+            return None
+        depth = 0
+        i = open_idx
+        n = len(text)
+        while i < n:
+            ch = text[i]
+            if ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    return (start, i + 1)
+            i += 1
+        return None
+
+    out = content
+    for _ in range(10):
+        m = _re.search(r'backend\s+"', out)
+        if not m:
+            break
+        matched = _match_block(out, m.start())
+        if not matched:
+            break
+        b_start, b_end = matched
+        prefix = out[:b_start]
+        tf_open = prefix.rfind("terraform {")
+        if tf_open != -1 and prefix[tf_open:].count("{") == 1:
+            tf_close = out.find("}", b_end)
+            inner = out[b_end:tf_close] if tf_close != -1 else ""
+            residue = _re.sub(r"#.*", "", inner).strip()
+            if not residue:
+                out = out[:tf_open] + out[tf_close + 1:]
+                continue
+        out = out[:b_start] + out[b_end:]
+
+    out = _re.sub(r"terraform\s*\{\s*\}", "", out)
+    out = _re.sub(r"\n{3,}", "\n\n", out).strip()
+    out = out + "\n" if out else ""
+    return {**finfo, "content": out}
+
+
+def _consolidate_hcl_files(files: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Deduplicate top-level HCL blocks across the generated file set.
+
+    LLM multi-file output frequently re-declares the same block in two files —
+    most often ``locals { common_tags = ... }`` split between locals.tf and
+    main.tf — which OpenTofu rejects with "Duplicate local value definition" /
+    "Duplicate ... block". This pass walks every file, extracts top-level
+    blocks with depth-aware brace scanning, and keeps the FIRST occurrence of
+    each dedup identity:
+
+      * ``locals``            -> first block wins wholesale (nested bodies are
+                                 kept intact; merging line-by-line would shred
+                                 multi-line maps)
+      * ``terraform``         -> first block wins wholesale
+      * ``variable/output/resource/data/provider/module "name"`` -> first wins
+
+    Files that end up empty are dropped. A duplicate RESOURCE name is treated
+    as a real authoring bug and surfaced (only the first is kept, matching
+    OpenTofu's own first-wins-on-duplicate-name behaviour for identical names).
+    """
+    import re as _re
+
+    # Top-level block headers. resource/data/provider/module carry TWO quoted
+    # labels (type + name); variable/output carry one; locals/terraform NONE.
+    # The label run must be OPTIONAL (*), not required (+): making it required
+    # silently excluded every unlabelled block (locals, terraform) from the
+    # dedup pass — duplicate `terraform { required_providers }` blocks then
+    # survived into the sandbox and init failed on "Duplicate required
+    # providers configuration".
+    _BLOCK_RE = _re.compile(
+        r"(?m)^(locals|variable|output|terraform|provider|resource|data|module)"
+        r'((?:\s*"[^"]*")*)\s*\{'
+    )
+
+    def _scan_blocks(text: str):
+        pos = 0
+        while pos < len(text):
+            m = _BLOCK_RE.search(text, pos)
+            if not m:
+                break
+            kind = m.group(1)
+            # Full label run (e.g. `"aws_iam_role" "ecs_execution"`) is the
+            # dedup identity suffix — keeps type+name distinct for resources.
+            label = (m.group(2) or "").strip()
+            i = text.find("{", m.start())
+            depth = 0
+            j = i
+            n = len(text)
+            while j < n:
+                ch = text[j]
+                if ch == "{":
+                    depth += 1
+                elif ch == "}":
+                    depth -= 1
+                    if depth == 0:
+                        break
+                j += 1
+            yield (kind, label, m.start(), j + 1)
+            pos = j + 1
+
+    seen: set = set()
+    file_bodies: Dict[str, List[str]] = {}
+    file_order: List[str] = []
+
+    for finfo in files:
+        name = finfo.get("name") or "generated.tf"
+        if name not in file_bodies:
+            file_bodies[name] = []
+            file_order.append(name)
+        text = finfo.get("content") or ""
+        consumed_until = 0
+        for kind, label, start, end in _scan_blocks(text):
+            prefix = text[consumed_until:start]
+            if prefix.strip():
+                file_bodies[name].append(prefix)
+            consumed_until = end
+            ident = (kind, label)
+            if ident in seen:
+                # Exception: aliased provider configs are LEGITIMATE siblings
+                # (e.g. `provider "aws" { alias = "west" }`), not duplicates —
+                # keep them instead of dropping a valid configuration.
+                if kind == "provider" and "alias" in text[start:end]:
+                    file_bodies[name].append("\n\n")
+                    file_bodies[name].append(text[start:end])
+                    continue
+                # drop duplicate top-level block (first wins)
+                continue
+            seen.add(ident)
+            # Separate from any preceding chunk with a blank line so HCL never
+            # sees two top-level blocks jammed together ("Missing newline after
+            # block definition" from tofu fmt).
+            if file_bodies[name]:
+                file_bodies[name].append("\n\n")
+            chunk = text[start:end]
+            if kind == "terraform":
+                # Salvage: default_tags inside terraform {} is invalid HCL —
+                # strip it rather than failing init on 'Unsupported block type'.
+                chunk = _remove_nested_default_tags(chunk)
+            file_bodies[name].append(chunk)
+        # Trailing free text after the last block.
+        tail = text[consumed_until:]
+        if tail.strip():
+            if file_bodies[name]:
+                file_bodies[name].append("\n\n")
+            file_bodies[name].append(tail)
+
+    result: List[Dict[str, Any]] = []
+    for name in file_order:
+        final = "".join(file_bodies[name]).strip()
+        if final:
+            result.append({"name": name, "content": final + "\n"})
+    return result
 
 
 def _coder_max_tokens(model_config: Optional[Dict[str, Any]]) -> int:
@@ -150,6 +430,56 @@ def _make_direct_executor():
         else:
             _os_pre.environ.pop("WORKSPACE_ROOT", None)
         fs_root = _os_pre.path.join(workspace_base, str(session_id))
+        # Clear stale files from PRIOR generations before this run writes its
+        # consolidated set — otherwise leftovers (e.g. an alb.tf from attempt
+        # N) coexist with new files and tofu init fails on "Duplicate
+        # resource". TWO exceptions:
+        #   * REPAIR rounds must NOT clear: the repair coder fixes only the
+        #     diagnosed files and writes them incrementally; wiping the rest
+        #     would destroy the codebase being repaired.
+        #   * The tofu provider/module cache (.terraform + lockfile) is always
+        #     preserved: init is not re-run after repair, so deleting the
+        #     providers makes 'tofu validate' fail with "Missing required
+        #     provider".
+        _is_repair = bool(context.get("repair"))
+        if _os_pre.path.isdir(fs_root) and not _is_repair:
+            import shutil as _shutil
+
+            # Preserve the tofu provider cache + lockfile across attempts so
+            # repair rounds don't re-download providers; but DROP the recorded
+            # local backend state (.terraform/terraform.tfstate*): a previous
+            # run's S3 backend recorded there collides with the CURRENT
+            # configuration on the next init ("Backend configuration changed"
+            # — fatal even with -reconfigure when the wiring changes, e.g. a
+            # simulated workspace honestly stays on local state). Remote state
+            # lives in MinIO/floci; the local file is only a bootstrap artifact.
+            # Platform-owned metadata files are NOT generated code — keep them
+            # across clears (.iacgenie-tofu.json carries the session's owner
+            # identity used by /api/tofu/* authorization; dropping it 403s
+            # plan/apply for everyone).
+            _PRESERVE_FILES = {".terraform.lock.hcl", ".iacgenie-tofu.json", ".iacgenie-state.json"}
+            for _entry in _os_pre.listdir(fs_root):
+                if _entry in _PRESERVE_FILES:
+                    continue
+                _p = _os_pre.path.join(fs_root, _entry)
+                try:
+                    if _entry == ".terraform" and _os_pre.path.isdir(_p):
+                        # Keep providers/ inside, drop recorded backend state.
+                        for _sub in _os_pre.listdir(_p):
+                            if _sub == "providers":
+                                continue
+                            _sp = _os_pre.path.join(_p, _sub)
+                            if _os_pre.path.isdir(_sp) and not _os_pre.path.islink(_sp):
+                                _shutil.rmtree(_sp, ignore_errors=True)
+                            else:
+                                _os_pre.remove(_sp)
+                        continue
+                    if _os_pre.path.isdir(_p) and not _os_pre.path.islink(_p):
+                        _shutil.rmtree(_p, ignore_errors=True)
+                    else:
+                        _os_pre.remove(_p)
+                except OSError:
+                    pass
         _os_pre.makedirs(fs_root, exist_ok=True)
         llm = tools.get("llm_tool") or {}
         # GEN-BUG fix: honour the task-carried model_config instead of the
@@ -157,6 +487,30 @@ def _make_direct_executor():
         endpoint, model_name, api_key = _resolve_coder_llm_target(
             context.get("model_config"), llm
         )
+
+        # Residency preflight — verify model is already served before firing completions
+        # Skip in test environments or when base_url is missing (will fail loudly later)
+        mcfg_for_residency = context.get("model_config") or {}
+        base_url = mcfg_for_residency.get("base_url")
+        if base_url:
+            try:
+                residency_cfg = {
+                    "base_url": base_url,
+                    "model_name": model_name,
+                    "api_key": api_key,
+                    "timeout": 10.0,
+                }
+                residency = await check_model_residency(residency_cfg)
+                if not residency["ok"]:
+                    raise RuntimeError(
+                        f"Residency preflight failed for CODER: {residency['message']}"
+                    )
+                if residency.get("warning"):
+                    logger.warning(f"CODER residency warning: {residency['warning']}")
+            except Exception as e:
+                # Log but don't block — the actual completion call will fail loudly if needed
+                logger.warning(f"Residency preflight skipped for CODER: {e}")
+
         system_prompt = (
             "You are an expert Infrastructure as Code (IaC) engineer. "
             "Generate fully functional code based on the provided specification. "
@@ -168,7 +522,40 @@ def _make_direct_executor():
             "ABSOLUTE RULE: output ONLY the FILE: blocks and their exact contents. "
             "NO commentary, NO explanations, NO usage instructions, NO markdown "
             "headings or bullet lists outside the file contents — any trailing "
-            "prose after the last file breaks 'tofu fmt' and the whole pipeline."
+            "prose after the last file breaks 'tofu fmt' and the whole pipeline.\n\n"
+            "OPENTOFU CORRECTNESS RULES (violations fail 'tofu validate'):\n"
+            "1. NEVER put inline `ingress { ... }` or `egress { ... }` blocks inside "
+            "`aws_security_group` resources. Mutual inline references between two "
+            "security groups create a dependency CYCLE that tofu rejects. Instead, "
+            "declare each rule as a SEPARATE `aws_vpc_security_group_ingress_rule` / "
+            "`aws_vpc_security_group_egress_rule` resource referencing the group by id. "
+            "Define every security group ONCE — never re-declare the same group in two files.\n"
+            "2. Every resource/data/variable/output/local name must be GLOBALLY UNIQUE "
+            "across all files — never define the same block twice under different files.\n"
+            "3. Do NOT emit a `backend \"...\" { }` block or a second `terraform { }` "
+            "block with backend config — the platform injects state-backend wiring itself.\n"
+            "4. Reference other resources only via their full address "
+            "(e.g. `aws_vpc.main.id`); avoid forward references that form cycles.\n"
+            "5. EVERY `variable` block MUST declare a sensible `default` value — "
+            "the pipeline runs `tofu plan -input=false`, so a required variable "
+            "without a default fails the plan stage ('No value for required "
+            "variable'). Use realistic defaults (e.g. domain = \"shop.example.com\", "
+            "environment = \"production\"); keep truly secret values as variables "
+            "with `sensitive = true` and a placeholder default.\n"
+            "6. CloudFront Origin Access Control (`aws_cloudfront_origin_access_control`) "
+            "supports ONLY origin_type in [\"s3\", \"mediastore\", \"mediapackagev2\", "
+            "\"lambda\"] — NEVER \"custom\", and never use OAC with an ALB origin "
+            "(ALB origins use plain `origin_config` with a custom header instead).\n"
+            "7. Never invent WAF arguments: `aws_wafv2_web_acl` rule statements have "
+            "NO `evaluate_firewall_rule` argument; use only documented arguments for "
+            "the AWS provider version you target.\n"
+            "8. `default_tags { ... }` belongs INSIDE the `provider \"aws\" { ... }` "
+            "block — NEVER inside `terraform { ... }` (OpenTofu rejects it there with "
+            "'Unsupported block type').\n"
+            "9. Only use arguments that exist in the AWS provider schema. Known "
+            "hallucinations to AVOID: `aws_sqs_queue` has NO "
+            "`receive_message_wait_time_seconds` argument; do not invent other "
+            "arguments — if unsure, omit them."
         )
         user_prompt = (
             f"Original Request: {context.get('prompt', '')}\n\n"
@@ -245,6 +632,67 @@ def _make_direct_executor():
         files = _parse_generated_code(code)
         if not files:
             raise ValueError("LLM output contained no parsable FILE: blocks")
+        # Salvage mid-block endings BEFORE any brace-matching pass runs: the
+        # model sometimes stops with an unclosed resource block (not a token
+        # cap), which makes 'tofu fmt' reject the entire stack.
+        files = _complete_unbalanced_hcl(files)
+        # The PLATFORM owns state-backend wiring: services/state_backend.py
+        # injects iacgenie_backend.gen.tf with the canonical S3/MinIO backend.
+        # A backend block the LLM emits in its own file (backend.tf, or a
+        # `terraform { backend "s3" {...} }` inside main.tf) collides with it
+        # and OpenTofu fails init with "Duplicate backend configuration".
+        # Strip any LLM-authored backend block before writing; keep everything
+        # else (required_version / required_providers still pass through).
+        files = [_strip_llm_backend_block(f) for f in files]
+        files = [f for f in files if f["content"].strip()]
+        # REPAIR rounds write only the files the model was asked to fix. If we
+        # consolidated JUST that batch, duplicates against the untouched
+        # sandbox files would survive (e.g. a repaired monolithic main.tf over
+        # modular compute.tf/iam.tf -> dozens of "Duplicate resource" errors).
+        # Merge the batch WITH the existing .tf set (new content first so it
+        # wins first-wins dedup) and consolidate across both.
+        if _is_repair:
+            try:
+                existing: List[Dict[str, Any]] = []
+                for _p in list(_os_pre.scandir(fs_root)):
+                    if (
+                        _p.is_file()
+                        and _p.name.endswith(".tf")
+                        and _p.name != "iacgenie_backend.gen.tf"
+                    ):
+                        try:
+                            with open(_p.path, encoding="utf-8", errors="replace") as _fh:
+                                existing.append({"name": _p.name, "content": _fh.read()})
+                        except OSError:
+                            continue
+                _new_names = {f["name"] for f in files}
+                files = list(files) + [e for e in existing if e["name"] not in _new_names]
+            except OSError:
+                pass
+        # Consolidate: dedupe top-level blocks (locals/variable/output/terraform
+        # and any repeated resource/data/provider) across the file set so LLM
+        # fragmentation cannot produce "Duplicate local value definition" etc.
+        files = _consolidate_hcl_files(files)
+        if not files:
+            raise ValueError("All generated files were empty after consolidation")
+        # On repair, remove the pre-merge .tf files first: consolidation may
+        # have dropped whole files (pure duplicates), and stale copies left on
+        # disk would re-introduce the duplicates we just removed.
+        if _is_repair:
+            try:
+                _keep = {f["name"] for f in files} | {"iacgenie_backend.gen.tf"}
+                for _p in _os_pre.scandir(fs_root):
+                    if (
+                        _p.is_file()
+                        and _p.name.endswith(".tf")
+                        and _p.name not in _keep
+                    ):
+                        try:
+                            _os_pre.remove(_p.path)
+                        except OSError:
+                            pass
+            except OSError:
+                pass
         for finfo in files:
             fp = _os.path.join(fs_root, finfo["name"])
             d = _os.path.dirname(fp)
@@ -301,24 +749,15 @@ GENERATION_TIMEOUT_SECONDS = int(os.getenv("GENERATION_TIMEOUT_SECONDS", "120"))
 
 
 def _is_transient_error(error_msg: str) -> bool:
-    """Classify errors as transient (retryable) or permanent."""
-    error_lower = error_msg.lower()
-    transient_patterns = [
-        "rate limit",
-        "429",
-        "timeout",
-        "oom",
-        "memory",
-        "connection refused",
-        "econnrefused",
-        "etimedout",
-        "503",
-        "service unavailable",
-        "too many requests",
-        "quota",
-        "api limit",
-    ]
-    return any(pat in error_lower for pat in transient_patterns)
+    """Classify errors as transient (retryable) or permanent.
+
+    Uses the shared classifier from llm.error_classification for consistent
+    retry decisions across the codebase. Falls back to substring matching for
+    non-litellm errors that don't have structured exception objects.
+    """
+    # Create a synthetic exception for classification
+    synthetic_exc = Exception(error_msg)
+    return classify_llm_error(synthetic_exc) == "retryable"
 
 
 def _resolve_coder_llm_target(
@@ -585,6 +1024,7 @@ def generate_code_as_celery_task(
         nonlocal prompt
         import time as _time
 
+        generated_files: List[Any] = []
         last_heartbeat = _time.time()
         HEARTBEAT_INTERVAL = 60  # seconds
 
@@ -717,23 +1157,12 @@ def generate_code_as_celery_task(
                     if llm_provider == "custom":
                         llm_provider = "ollama"
 
-                # Determine base_url
+                # Determine base_url — fail loudly if no env override
                 base_url = os.getenv(f"{llm_provider.upper()}_API_BASE", "")
-                if not base_url and llm_provider == "lmstudio":
-                    base_url = "http://localhost:1234/v1/chat/completions"
-                elif not base_url and llm_provider == "ollama":
-                    base_url = "http://localhost:1234"
-
                 if not base_url:
-                    # Nothing in the environment pins this provider (typical for
-                    # "custom"): shipping "" made litellm reject the call with
-                    # BadRequestError "LLM Provider NOT provided".  Reuse the
-                    # shared resolver, which honours CUSTOM_API_BASE first.
-                    base_url = resolve_fallback_base_url(llm_provider)
-                    logger.warning(
-                        "No base_url known for provider '%s'; adopting fallback %s",
-                        llm_provider,
-                        base_url,
+                    raise RuntimeError(
+                        f"No model config for project and no {llm_provider.upper()}_API_BASE env var — "
+                        f"configure the model endpoint in AI Models → Base URL/Model"
                     )
 
                 model_config = {
@@ -745,6 +1174,8 @@ def generate_code_as_celery_task(
                     "max_tokens": 8192,
                     "temperature": 0.1,
                     "timeout": 120,
+                    "retry_attempts": 3,
+                    "retry_delay": 1.0,
                 }
 
             # Handle iterative prompting
@@ -855,6 +1286,41 @@ def generate_code_as_celery_task(
             job_record = await db_provider_singleton.get_generation_job(job_id)
             skip_clarify, refined_spec = normalize_skip_clarify(job_record)
 
+            # Post-plan-gate resume: if the previous run persisted a plan AND
+            # that plan is human-approved AND validated code still sits in the
+            # sandbox, SKIP coding (a fresh generation would mint a new plan
+            # sha and the apply gate would reject it forever). Routing goes
+            # START -> planning so the SAME code re-plans to the SAME sha.
+            skip_coding = False
+            try:
+                from services import plan_pipeline
+                from human_loop.approval_service import ApprovalService
+
+                _entry = plan_pipeline.get_cached_plan(job_id)
+                _sha = _entry.get("sha256") if isinstance(_entry, dict) else None
+                if _sha:
+                    _gate_ok, _ = await ApprovalService().check_apply_gate(
+                        job_id, _sha
+                    )
+                    if _gate_ok:
+                        _ws_root = os.environ.get(
+                            "WORKSPACE_ROOT", "/workspace/sandboxes"
+                        )
+                        _ws = os.path.join(_ws_root, str(job_id))
+                        if os.path.isdir(_ws) and any(
+                            f.endswith(".tf") for f in os.listdir(_ws)
+                        ):
+                            skip_coding = True
+                            logger.info(
+                                "Post-plan-gate resume for %s: approved plan "
+                                "%s… present with validated code — skipping "
+                                "CODING, routing straight to PLANNING",
+                                job_id,
+                                str(_sha)[:8],
+                            )
+            except Exception as _skip_err:  # noqa: BLE001 - conservative default
+                logger.debug("skip_coding detection failed: %s", _skip_err)
+
             hb_task = asyncio.create_task(_heartbeat_loop())
             try:
                 result = await orchestrator.run(
@@ -869,6 +1335,7 @@ def generate_code_as_celery_task(
                         "model_config": model_config,
                         "skip_clarify": skip_clarify,
                         "refined_spec": refined_spec,
+                        "skip_coding": skip_coding,
                     },
                 )
             finally:

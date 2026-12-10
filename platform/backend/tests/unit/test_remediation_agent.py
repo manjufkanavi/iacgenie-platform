@@ -19,6 +19,7 @@ Run with::
 
 import asyncio
 import json as json_lib
+import os
 import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -27,6 +28,9 @@ import pytest
 
 BACKEND_ROOT = Path(__file__).resolve().parents[2]  # platform/backend
 sys.path.insert(0, str(BACKEND_ROOT))
+
+# Set required env var for remediation agent tests
+os.environ.setdefault("CUSTOM_API_BASE", "http://test-local:1234/v1")
 
 from agents.remediation_agent import (  # noqa: E402
     RemediationDraftError,
@@ -330,7 +334,10 @@ def test_endpoint_resolution_follows_house_precedence(monkeypatch: pytest.Monkey
     monkeypatch.delenv("LLM_BASE_URL", raising=False)
     monkeypatch.delenv("CUSTOM_API_BASE", raising=False)
 
-    assert resolve_endpoint().endswith("/v1/chat/completions")
+    # WS1: No silent fallback — should raise when no env vars are set
+    with pytest.raises(ValueError, match="No endpoint or base_url configured"):
+        resolve_endpoint()
+
     assert resolve_endpoint("http://box:9999/v1/chat/completions") == (
         "http://box:9999/v1/chat/completions"
     )
