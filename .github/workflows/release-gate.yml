@@ -1,0 +1,887 @@
+name: Release Gate (F9.10)
+
+# =============================================================================
+# THE ARTIFACT THAT IS TESTED IS THE ARTIFACT THAT SHIPS.
+# =============================================================================
+# Last card of Phase 4. Everything it proves is already merged: the bundle
+# builder (F9.1), the one-script installer (F9.2), instance-bound licensing
+# (F9.4) and the open-core split (F9.5). This workflow closes the loop by
+# rebuilding that artifact in CI and driving it along the OPERATOR'S OWN PATH on
+# a network-isolated runner:
+#
+#   build-bundle.sh -> bundle.sh verify -> load -> up -> smoke
+#                     ^^^^^^^^^^^^^^^^ all inside a containment window ^^^^^^
+#
+# Four jobs:
+#
+#   build-bundle           signs the bundle (release key on tags/releases,
+#                          throwaway test key on dispatch/schedule) and
+#                          publishes the fingerprint pack.
+#   tamper-negative-test   RED-BY-DESIGN: mutate the payload and demand that
+#                          `bundle.sh verify` REFUSES it. A negative test that
+#                          unexpectedly PASSES is a failure - the guard it
+#                          covers has disappeared.
+#   isolated-release-gate  ubuntu-latest behind an iptables egress block; proves
+#                          the block took effect, then runs verify/load/up/smoke
+#                          with the network down.
+#   publish-fingerprints   folds every fingerprint (SHA256SUMS, .sig, manifest
+#                          image digests) plus the three verdicts into one
+#                          summary and one artifact.
+#
+# -----------------------------------------------------------------------------
+# THREAT MODEL - READ THIS BEFORE BELIEVING THE WORD "ISOLATED"
+# -----------------------------------------------------------------------------
+# Full write-up: platform/docs/RELEASE-GATE.md. Short version:
+#
+# TRUE network isolation is NOT achievable on a shared GitHub-hosted runner. The
+# runner keeps its own management channel to the Actions service, the host owns
+# the kernel, and anything executing as root inside the VM can undo a firewall
+# rule. So the gate does not CLAIM isolation - it MEASURES it, in depth:
+#
+#   L1 host firewall   iptables/ip6tables INPUT+FORWARD+OUTPUT policy DROP,
+#                      re-allowing loopback and PRIVATE space (RFC1918 / IPv6
+#                      ULA) only - the whole range, not merely the bridges the
+#                      daemon knows at block time, because compose invents its
+#                      networks during `up`. OUTPUT covers host processes;
+#                      FORWARD is the chain people forget and the one that
+#                      actually carries container egress.
+#   L2 measurement     live probes from the host (IPv4/IPv6 TCP) MUST fail, and
+#                      later a probe from inside a running container. If one
+#                      succeeds the job fails at once: a false containment claim
+#                      is worse than no claim at all.
+#   L3 compose         ci/docker-compose.zz-release-gate-isolation.yml overlay:
+#                      pull_policy: missing on every service + internal: true on
+#                      the tofu runner plane (that file explains why the
+#                      published-port networks are deliberately NOT flipped).
+#   L4 pre-load        `bundle.sh load` imports every image BEFORE `up`, so
+#                      nothing has a reason to reach a registry; `bundle.sh up`
+#                      additionally passes `docker compose --pull never`.
+#   L5 accounting      the image inventory is snapshotted after load and
+#                      compared after smoke: a NEW image id means something
+#                      pulled, and the gate fails.
+#
+# The ONE exemption, stated plainly: INPUT/OUTPUT admit flows that were ALREADY
+# established when the window opened, so the runner keeps its Actions channel
+# and can report a verdict instead of dying mid-ladder. No new destination is
+# admitted (every probe opens a fresh connection) and FORWARD gets no such rule,
+# so containers gain nothing from it. Anything stricter - dropping those flows
+# too - is a one-line deletion in the containment step.
+#
+# Residual risk that REMAINS: the kernel is trusted, the window is finite, and a
+# hostile dependency inside an image could attack the runner itself instead of
+# the network. FALLBACK for a genuine air-gap: a self-hosted runner on a VLAN
+# with no default route (precedent for self-hosted labels:
+# infra/runner-images/ + runner-images.yml); swapping `runs-on` changes nothing
+# else - the probes still assert that egress is dead, so a mis-labelled runner
+# fails loudly instead of quietly passing.
+#
+# RUNTIME BUDGET: image loads and stack boot dominate. timeout-minutes: 45 on
+# the two heavy jobs, tighter per-step ceilings so a hung step cannot eat the
+# whole budget, and the egress block is ALWAYS lifted (`if: always()`) so a
+# failed ladder still hands the runner back to Actions intact.
+#
+# SIZE NOTE: a full-scope payload is multi-gigabyte and crosses job boundaries as
+# an artifact (build -> tamper / isolated). That transfer is the price of
+# PROVING THE SAME BYTES THAT SHIP - the consumers never rebuild. Iterate with
+# `image_scope: core` on a dispatch; it drops gitea/floci/pgbouncer and boots
+# only what the smoke probe needs, and every summary labels it as a partial
+# proof so a green core run is never misread as a release proof.
+#
+# No .gitea/workflows mirror: no act_runner is deployed on this instance, so a
+# Gitea copy would never execute (same rationale as nightly-tofu-compat.yml).
+
+on:
+  release:
+    types: [published]
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Bundle version label (blank = gate-<utc-date>-<sha>)"
+        required: false
+        type: string
+      image_scope:
+        description: "full = every compose image | core = drop gitea/floci/pgbouncer (fits a small runner)"
+        required: false
+        default: full
+        type: choice
+        options: [full, core]
+      run_selftest:
+        description: "Run scripts/bundle/selftest.sh (SELFTEST_FAST=1) before building"
+        required: false
+        default: "false"
+        type: boolean
+  schedule:
+    # Weekly soak: Mondays 05:40 UTC, clear of the nightly tofu/floci smoke
+    # (03:30) and the backup window. Signed with a TEST key - a scheduled run
+    # proves reproducibility, it does not mint a release.
+    - cron: "40 5 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  # Never cancel a gate halfway: an interrupted containment window leaves the
+  # runner firewalled and the artifact half-signed. Cutting a release from a tag
+  # fires BOTH `push: tags` and `release: published` for the same ref - this group
+  # serialises them instead of racing two firewalls over one runner.
+  group: release-gate-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  RG_WORK: ${{ github.workspace }}/.release-gate
+  RG_DIST: ${{ github.workspace }}/.release-gate/dist
+  RG_FP: ${{ github.workspace }}/.release-gate/fingerprints
+  RG_OVERLAY: infra/docker-compose/ci/docker-compose.zz-release-gate-isolation.yml
+  # `core` scope drops heavy, smoke-irrelevant planes so the run fits a smaller
+  # runner. It is recorded in the summary: a core run is NOT a full release
+  # proof and must never be read as one.
+  RG_CORE_EXCLUDE: "(^|/)(gitea/gitea|floci/floci|edoburu/pgbouncer)(:|@|$)"
+  RG_CORE_SERVICES: "postgres redis minio openbao keycloak iacgenie-workspace-init iacgenie-backend iacgenie-frontend"
+
+jobs:
+  # ===========================================================================
+  # 1) BUILD - reconstruct the release artifact the way the release host would
+  # ===========================================================================
+  build-bundle:
+    name: Build signed bundle
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      signing: ${{ steps.meta.outputs.signing }}
+      scope: ${{ steps.meta.outputs.scope }}
+      tarball_sha256: ${{ steps.fingerprints.outputs.tarball_sha256 }}
+      signer_fingerprint: ${{ steps.fingerprints.outputs.signer_fingerprint }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          # build-bundle.sh stamps `git describe --tags --always --dirty` and the
+          # HEAD sha into manifest.json; a shallow clone flattens both.
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Resolve trigger metadata
+        id: meta
+        run: |
+          set -euo pipefail
+          event="${{ github.event_name }}"
+          tag=""
+          case "$event" in
+            release) tag="${{ github.event.release.tag_name }}" ;;
+            push)    tag="${GITHUB_REF_NAME:-}" ;;
+          esac
+
+          scope="${{ inputs.image_scope }}"
+          [[ -n "$scope" ]] || scope="full"
+          case "$scope" in
+            full|core) ;;
+            *) echo "::error::image_scope must be full|core (got '$scope')"; exit 1 ;;
+          esac
+
+          version="$tag"
+          [[ -n "$version" ]] || version="${{ inputs.version }}"
+          [[ -n "$version" ]] || version="gate-$(date -u +%Y.%m.%d)-$(git rev-parse --short HEAD)"
+
+          # A tag/release is the only shape allowed to carry the RELEASE key.
+          # Dispatch and the weekly soak always get an obvious test key, so a
+          # throwaway signature can never masquerade as a signed release.
+          if [[ -n "$tag" ]]; then signing="release"; else signing="test-key"; fi
+
+          {
+            echo "version=$version"
+            echo "scope=$scope"
+            echo "signing=$signing"
+            echo "commit=$(git rev-parse HEAD)"
+          } >> "$GITHUB_OUTPUT"
+
+          echo "event=$event version=$version scope=$scope signing=$signing"
+
+      - name: Materialise the release signing key (tag/release only)
+        if: steps.meta.outputs.signing == 'release'
+        env:
+          SIGNING_KEY_PEM: ${{ secrets.IACGENIE_BUNDLE_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${SIGNING_KEY_PEM//[[:space:]]/}" ]]; then
+            echo "::error::IACGENIE_BUNDLE_SIGNING_KEY is not set. A tag/release MUST be signed with the release ed25519 key held in the org secret store (OpenBao) - falling back to a throwaway test key would mint a bundle nobody could tell apart from a demo. Add it with: gh secret set IACGENIE_BUNDLE_SIGNING_KEY < release-ed25519.pem"
+            exit 1
+          fi
+          umask 077
+          printf '%s\n' "$SIGNING_KEY_PEM" > "$RUNNER_TEMP/release-ed25519.pem"
+          openssl pkey -in "$RUNNER_TEMP/release-ed25519.pem" -noout >/dev/null \
+            || { echo "::error::IACGENIE_BUNDLE_SIGNING_KEY is not a readable PEM private key"; exit 1; }
+          openssl pkey -in "$RUNNER_TEMP/release-ed25519.pem" -pubout \
+                   -out "$RUNNER_TEMP/release-pub.pem" >/dev/null
+          fp="$(openssl pkey -pubin -in "$RUNNER_TEMP/release-pub.pem" -outform DER \
+                | openssl dgst -sha256 -binary | od -An -tx1 | tr -d ' \n' | tr 'a-f' 'A-F' \
+                | sed 's/../&:/g; s/:$//')"
+          rm -f "$RUNNER_TEMP/release-pub.pem"
+          echo "release signing key loaded (fingerprint $fp)"
+
+      - name: Builder self-test (dispatch opt-in, or every weekly run)
+        if: github.event_name == 'schedule' || inputs.run_selftest
+        env:
+          SELFTEST_FAST: "1"
+        run: bash scripts/bundle/selftest.sh
+
+      - name: Build the bundle
+        run: |
+          set -euo pipefail
+          mkdir -p "$RG_DIST"
+          args=(
+            --version "${{ steps.meta.outputs.version }}"
+            --commit  "${{ steps.meta.outputs.commit }}"
+            --outdir  "$RG_DIST"
+          )
+          if [[ "${{ steps.meta.outputs.signing }}" == "release" ]]; then
+            args+=(--key "$RUNNER_TEMP/release-ed25519.pem")
+          else
+            # Obviously-labelled throwaway keypair shipped INSIDE the bundle.
+            args+=(--generate-test-key)
+          fi
+          if [[ "${{ steps.meta.outputs.scope }}" == "core" ]]; then
+            args+=(--exclude "$RG_CORE_EXCLUDE")
+          fi
+          # SBOMs stay a release-host duty: syft is not pinned here and a
+          # silently-skipped SBOM is worse than an explicit absence. This gate
+          # proves integrity + bootability, not SBOM currency.
+          args+=(--skip-sbom)
+          scripts/bundle/build-bundle.sh "${args[@]}"
+
+      - name: Extract the fingerprint pack
+        id: fingerprints
+        run: |
+          set -euo pipefail
+          mkdir -p "$RG_FP"
+          tb="$(find "$RG_DIST" -maxdepth 1 -name '*.tar.gz' ! -name '*.sha256' -print -quit)"
+          [[ -n "$tb" ]] || { echo "::error::builder produced no tarball"; exit 1; }
+          # Stream-select the few files a verifier needs - no full extraction
+          # (the image tars are gigabytes). The builder packs with
+          # `tar -C "$STAGE" .`, so member names carry a leading "./"; resolve
+          # each request against the archive listing so this behaves identically
+          # on GNU tar and bsdtar instead of betting on either one's quirks.
+          listing="$(tar -tzf "$tb")"
+          picked=()
+          for want in SHA256SUMS SHA256SUMS.sig manifest.json images.list keys/signer-public.pem; do
+            hit=""
+            for cand in "$want" "./$want"; do
+              hit="$(grep -m1 -Fx -- "$cand" <<<"$listing" || true)"
+              [[ -n "$hit" ]] && break
+            done
+            [[ -n "$hit" ]] || { echo "::error::bundle tarball carries no $want"; exit 1; }
+            picked+=("$hit")
+          done
+          tar -xzf "$tb" -C "$RG_FP" "${picked[@]}"
+          if command -v sha256sum >/dev/null 2>&1; then SUM=(sha256sum); else SUM=(shasum -a 256); fi
+          tarball_sha="$("${SUM[@]}" "$tb" | cut -d' ' -f1)"
+          sums_sha="$("${SUM[@]}" "$RG_FP/SHA256SUMS" | cut -d' ' -f1)"
+          sig_sha="$("${SUM[@]}" "$RG_FP/SHA256SUMS.sig" | cut -d' ' -f1)"
+          signer_fp="$(jq -r '.signature.signer_fingerprint // "?"' "$RG_FP/manifest.json")"
+          {
+            echo "tarball_sha256=$tarball_sha"
+            echo "sums_sha256=$sums_sha"
+            echo "sig_sha256=$sig_sha"
+            echo "signer_fingerprint=$signer_fp"
+          } >> "$GITHUB_OUTPUT"
+          {
+            echo "### Bundle fingerprint"
+            echo ""
+            echo "| Field | Value |"
+            echo "|---|---|"
+            echo "| bundle tarball SHA256 | \`$tarball_sha\` |"
+            echo "| SHA256SUMS SHA256 | \`$sums_sha\` |"
+            echo "| SHA256SUMS.sig SHA256 | \`$sig_sha\` |"
+            echo "| signer fingerprint (ed25519) | \`$signer_fp\` |"
+            echo "| signing mode | ${{ steps.meta.outputs.signing }} |"
+            echo "| images | $(jq -r '.images | length' "$RG_FP/manifest.json") |"
+            echo ""
+            echo "Publish the tarball SHA256 AND the signer fingerprint through an"
+            echo "out-of-band channel (release announcement) - see QUICKSTART.md."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the bundle artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: bundle-dist
+          path: |
+            ${{ env.RG_DIST }}/*.tar.gz
+            ${{ env.RG_DIST }}/*.sha256
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Upload the fingerprint artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: fingerprints
+          path: ${{ env.RG_FP }}
+          retention-days: 90
+          if-no-files-found: error
+
+  # ===========================================================================
+  # 2) NEGATIVE TEST - tamper the payload, verify MUST refuse it
+  # ===========================================================================
+  # Expected-red by construction. Each mutation is reverted and verify is re-run
+  # afterwards, so a rejection can only ever come from the tamper and never from
+  # a broken harness. Symmetrically, a mutation that is ACCEPTED fails the job:
+  # the integrity guard it covers has been weakened and nobody noticed.
+  tamper-negative-test:
+    name: Negative test - tampered payload must fail verify
+    needs: build-bundle
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Download the built bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: bundle-dist
+          path: ${{ env.RG_DIST }}
+
+      - name: Extract the bundle (sidecar-checked)
+        run: |
+          set -euo pipefail
+          mkdir -p "$RG_WORK/bundle"
+          tb="$(find "$RG_DIST" -maxdepth 1 -name '*.tar.gz' ! -name '*.sha256' -print -quit)"
+          [[ -n "$tb" ]] || { echo "::error::no bundle tarball in the artifact"; exit 1; }
+          echo "$tb" > "$RG_WORK/tarball.path"
+          # Transit integrity first (did the artifact survive the upload?),
+          # payload authenticity second (`bundle.sh verify`, asserted below).
+          ( cd "$RG_DIST" && sha256sum -c "$(basename "$tb").sha256" )
+          tar -xzf "$tb" -C "$RG_WORK/bundle"
+          du -sh "$RG_WORK/bundle"
+
+      - name: Tamper scenarios (each MUST turn verify red)
+        run: |
+          set -uo pipefail
+          TB="$(cat "$RG_WORK/tarball.path")"
+          X="$RG_WORK/bundle"
+          B="$X/bundle.sh"
+          LOG="$RG_WORK/negative.log"
+          violations=0
+
+          expect_green() { # <desc> <cmd...> - verify MUST accept
+            local desc="$1"; shift
+            local rc=0
+            "$@" >"$LOG" 2>&1 || rc=$?
+            if (( rc == 0 )); then
+              echo "  [ OK ] $desc (accepted, as it should be)"
+            else
+              echo "::error::$desc was REJECTED on a pristine payload - the guard misfires"
+              tail -5 "$LOG" | sed 's/^/    | /'
+              violations=$((violations + 1))
+            fi
+          }
+          expect_red() { # <desc> <cmd...> - verify MUST refuse
+            local desc="$1"; shift
+            local rc=0
+            "$@" >"$LOG" 2>&1 || rc=$?
+            if (( rc == 0 )); then
+              echo "::error::$desc WAS ACCEPTED - the integrity guard is gone"
+              violations=$((violations + 1))
+            else
+              echo "  [ OK ] $desc (rejected, rc=$rc)"
+            fi
+          }
+          restore_member() { # <member-inside-the-tarball> - name-prefix agnostic
+            local want="$1" cand hit="" listing
+            listing="$(tar -tzf "$TB")"
+            for cand in "$want" "./$want"; do
+              hit="$(grep -m1 -Fx -- "$cand" <<<"$listing" || true)"
+              [[ -n "$hit" ]] && break
+            done
+            [[ -n "$hit" ]] || { echo "::error::$want is not in the tarball - cannot revert the tamper"; exit 1; }
+            tar -xzf "$TB" -C "$X" "$hit"
+          }
+
+          expect_green "baseline: verify accepts the untouched bundle" "$B" verify
+
+          # (a) flip bytes inside the SMALLEST image tar - the cheapest realistic
+          #     payload substitution an attacker could attempt.
+          tgt_abs="$(du -a "$X"/images/* 2>/dev/null | sort -n | head -1 | cut -f2-)"
+          [[ -n "$tgt_abs" && -f "$tgt_abs" ]] || { echo "::error::no image tar to tamper with"; exit 1; }
+          tgt_rel="${tgt_abs#"$X"/}"
+          size="$(wc -c < "$tgt_abs" | tr -d ' ')"
+          dd if=/dev/urandom of="$tgt_abs" bs=1 seek=$((size / 2)) conv=notrunc count=64 2>/dev/null
+          echo "  .. rewound 64 random bytes into the middle of $tgt_rel ($size bytes)"
+          expect_red "verify rejects a tampered image tar" "$B" verify
+          if grep -q "MISMATCH" "$LOG"; then
+            echo "  [ OK ] the rejection names the checksum mismatch"
+          else
+            echo "::error::verify failed but never said MISMATCH - wrong reason, right colour"
+            violations=$((violations + 1))
+          fi
+          restore_member "$tgt_rel"
+
+          # (b) a forged signature over an otherwise-clean payload.
+          head -c 64 /dev/urandom > "$X/SHA256SUMS.sig"
+          expect_red "verify rejects a forged SHA256SUMS.sig" "$B" verify
+          restore_member "SHA256SUMS.sig"
+
+          # (c) anti-repack: substitute the signer PUBLIC key while the
+          #     signature and manifest still speak of the real one.
+          openssl genpkey -algorithm ED25519 -out "$RG_WORK/attacker.pem" >/dev/null 2>&1
+          openssl pkey -in "$RG_WORK/attacker.pem" -pubout \
+                   -out "$X/keys/signer-public.pem" >/dev/null 2>&1
+          expect_red "verify rejects a substituted signer public key" "$B" verify
+          restore_member "keys/signer-public.pem"
+
+          expect_green "verify accepts again once every tamper is reverted" "$B" verify
+
+          if (( violations > 0 )); then
+            echo "::error::$violations negative-test expectation(s) violated"
+            exit 1
+          fi
+          {
+            echo "### Negative test - tamper => verify MUST fail"
+            echo ""
+            echo "Every mutation above was REJECTED, and verify accepted the bundle"
+            echo "again after each revert. A guard that stops rejecting is a release"
+            echo "blocker, not a flake."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # ===========================================================================
+  # 3) ISOLATED RUN - verify -> load -> up -> smoke with the network DOWN
+  # ===========================================================================
+  isolated-release-gate:
+    name: Network-isolated verify -> load -> up -> smoke
+    needs: build-bundle
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout (harness fixtures only - the bundle is self-contained)
+        uses: actions/checkout@v4
+
+      - name: Download the built bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: bundle-dist
+          path: ${{ env.RG_DIST }}
+
+      - name: Extract the bundle (sidecar-checked)
+        run: |
+          set -euo pipefail
+          mkdir -p "$RG_WORK/bundle"
+          tb="$(find "$RG_DIST" -maxdepth 1 -name '*.tar.gz' ! -name '*.sha256' -print -quit)"
+          [[ -n "$tb" ]] || { echo "::error::no bundle tarball in the artifact"; exit 1; }
+          ( cd "$RG_DIST" && sha256sum -c "$(basename "$tb").sha256" )
+          tar -xzf "$tb" -C "$RG_WORK/bundle"
+          du -sh "$RG_WORK/bundle"
+
+      - name: Stage the repo-side host fixtures the base compose bind-mounts
+        run: |
+          set -euo pipefail
+          # docker-compose.base.yml reaches OUTSIDE the bundle for two repo-owned
+          # files, resolved relative to the compose directory:
+          #   ../../infra/ansible/roles/openbao/files/{inject-secrets.sh,openbao_injector.py}
+          #   ../../platform/frontend/nginx.conf
+          # From <bundle>/compose/ that lands one level ABOVE the bundle. Left
+          # unstaged, compose silently creates EMPTY DIRECTORIES at those paths
+          # and the backend entrypoint (/usr/local/bin/inject-secrets.sh) turns
+          # into a directory. Staged from the checkout at exactly that offset;
+          # nothing inside the signed payload is touched.
+          mkdir -p "$RG_WORK/infra/ansible/roles/openbao/files" "$RG_WORK/platform/frontend"
+          cp infra/ansible/roles/openbao/files/inject-secrets.sh \
+             infra/ansible/roles/openbao/files/openbao_injector.py \
+             "$RG_WORK/infra/ansible/roles/openbao/files/"
+          cp platform/frontend/nginx.conf "$RG_WORK/platform/frontend/nginx.conf"
+          ls -l "$RG_WORK/infra/ansible/roles/openbao/files/" "$RG_WORK/platform/frontend/"
+
+      - name: Configure throwaway CI credentials and host directories
+        run: |
+          set -euo pipefail
+          B="$RG_WORK/bundle"
+          rt="$B/.runtime"
+          mkdir -p "$rt/data" "$rt/config" "$rt/secrets"
+          gen() { openssl rand -hex 24; }
+          umask 077
+          cat > "$RG_WORK/ci.env" <<ENVEOF
+          # Throwaway credentials for a disposable CI stack. Never a real secret
+          # and never reused anywhere else (same posture as isolation-gate.yml).
+          POSTGRES_USER=iacgenie_ci
+          POSTGRES_PASSWORD=$(gen)
+          POSTGRES_DB=iacgenie
+          POSTGRES_PORT=5432
+          REDIS_PASSWORD=$(gen)
+          MINIO_ROOT_USER=iacgenie_ci
+          MINIO_ROOT_PASSWORD=$(gen)
+          KEYCLOAK_ADMIN_USER=admin
+          KEYCLOAK_ADMIN_PASSWORD=$(gen)
+          KEYCLOAK_DB_PASSWORD=$(gen)
+          GITEA_DB_PASSWORD=$(gen)
+          GITEA_ADMIN_PASSWORD=$(gen)
+          IACGENIE_JWT_SECRET=$(gen)$(gen)
+          IACGENIE_DATA_DIR=$rt/data
+          IACGENIE_CONFIG_DIR=$rt/config
+          IACGENIE_SECRETS_DIR=$rt/secrets
+          IACGENIE_BACKEND_PORT=3003
+          IACGENIE_FRONTEND_PORT=3002
+          # F9.8: the gate runs in AIR-GAP MODE ON PURPOSE - no external price
+          # fetch may be attempted, the bundled snapshot document is the truth.
+          AIRGAP_MODE=true
+          ENVEOF
+          # compose `secrets:` entries are FILES, not variables.
+          while IFS='=' read -r k v; do
+            case "$k" in
+              KEYCLOAK_ADMIN_PASSWORD) f=keycloak_admin_password.txt ;;
+              KEYCLOAK_DB_PASSWORD)    f=keycloak_db_password.txt ;;
+              IACGENIE_JWT_SECRET)     f=iacgenie_jwt_secret.txt ;;
+              *) continue ;;
+            esac
+            printf '%s' "$v" > "$rt/secrets/$f"
+          done < <(grep -E '^(KEYCLOAK_ADMIN_PASSWORD|KEYCLOAK_DB_PASSWORD|IACGENIE_JWT_SECRET)=' "$RG_WORK/ci.env")
+          chmod 600 "$RG_WORK/ci.env" "$rt"/secrets/*.txt
+          # bundle.sh looks for ./.env next to itself, but docker compose resolves
+          # the PROJECT directory to <bundle>/compose/ - so the EXPORTED variables
+          # (sourced in every step below), not this file, are what actually
+          # interpolate. Both are written so a human reproducing the run sees the
+          # same shape install.sh would have produced.
+          cp "$RG_WORK/ci.env" "$B/.env"
+          chmod 600 "$B/.env"
+          ls -l "$rt/secrets/"
+
+      - name: OPEN CONTAINMENT WINDOW - block all egress
+        run: |
+          set -euo pipefail
+          sudo iptables-save  | sudo tee "$RG_WORK/iptables.before"  >/dev/null
+          sudo ip6tables-save | sudo tee "$RG_WORK/ip6tables.before" >/dev/null
+
+          # WHAT COUNTS AS "OFF THIS MACHINE". Everything that is NOT loopback,
+          # link-local or private (RFC1918 / IPv6 ULA) space. The allow-list is
+          # deliberately the WHOLE private range instead of the bridge subnets
+          # the daemon happens to know right now: compose CREATES its networks
+          # during `up`, i.e. after this step has run, so a ruleset frozen from
+          # today's `docker network ls` would black-hole the very container mesh
+          # that `bundle.sh smoke` needs. Private space routes nowhere public,
+          # so the property under test - nothing leaves this host - is unchanged.
+          IPV4_PRIVATE="10.0.0.0/8 172.16.0.0/12 192.168.0.0/16"
+          IPV6_PRIVATE="fc00::/7 fe80::/10"
+
+          deny_everything() { # <iptables|ip6tables> <private cidrs>
+            local t="$1" private="$2" cidr
+            sudo "$t" -P INPUT   DROP
+            sudo "$t" -P FORWARD DROP   # container egress travels HERE, not OUTPUT
+            sudo "$t" -P OUTPUT  DROP
+            sudo "$t" -A INPUT   -i lo -j ACCEPT
+            sudo "$t" -A OUTPUT  -o lo -j ACCEPT
+            # The ONE carve-out, kept as narrow as honesty allows: flows that
+            # were ALREADY established when the window opened keep running, so
+            # the runner can still stream logs and hand back a verdict instead of
+            # dying half-way up the ladder. It admits no NEW destination - every
+            # probe below opens a fresh connection and must fail. FORWARD gets no
+            # such rule: containers inherit nothing and meet only the rules
+            # underneath, which are private-space-only.
+            sudo "$t" -A INPUT  -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT \
+              || echo "::warning::$t cannot match conntrack - staying STRICT (the runner may lose its Actions channel mid-window)"
+            sudo "$t" -A OUTPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT \
+              || echo "::warning::$t cannot match conntrack - staying STRICT (the runner may lose its Actions channel mid-window)"
+            for cidr in $private; do
+              # Independent insertions: a rule one family/table refuses must not
+              # silently drop the other two directions for the same CIDR.
+              sudo "$t" -A INPUT   -s "$cidr" -j ACCEPT 2>/dev/null || true
+              sudo "$t" -A OUTPUT  -d "$cidr" -j ACCEPT 2>/dev/null || true
+              sudo "$t" -A FORWARD -s "$cidr" -d "$cidr" -j ACCEPT 2>/dev/null || true
+            done
+          }
+          deny_everything iptables  "$IPV4_PRIVATE"
+          deny_everything ip6tables "$IPV6_PRIVATE"
+
+          # Forensics only - the rules above do not depend on this. Compose adds
+          # its own bridges later; this dumps whatever exists at block time.
+          docker network ls --format '{{.Name}}' | while read -r n; do
+            printf '  network %-28s %s\n' "$n" \
+              "$(docker network inspect --format '{{range .IPAM.Config}}{{.Subnet}} {{end}}' "$n" 2>/dev/null)"
+          done || true
+
+          # L2 - MEASURE, do not assume. Every probe below MUST fail.
+          rc=0
+          probe_blocked() { # <label> <cmd...>
+            local label="$1"; shift
+            if "$@" >/dev/null 2>&1; then
+              echo "::error::EGRESS PROBE SUCCEEDED ($label) - the containment claim is FALSE"
+              rc=1
+            else
+              echo "  [ OK ] blocked: $label"
+            fi
+          }
+          probe_blocked "ipv4 tcp/443 to api.github.com" curl -4 -fsS --max-time 8 https://api.github.com
+          probe_blocked "ipv4 tcp/80  to 1.1.1.1"        curl -4 -fsS --max-time 8 http://1.1.1.1
+          probe_blocked "ipv6 tcp/443 to api.github.com" curl -6 -fsS --max-time 8 https://api.github.com
+          if (( rc != 0 )); then
+            echo "::error::egress block ineffective - aborting before any test can claim isolation"
+            exit 1
+          fi
+          echo "Containment window OPEN: host egress measurably down (container probe follows once the stack is up)."
+
+      - name: bundle.sh verify (signed payload, before any harness mutation)
+        run: |
+          set -euo pipefail
+          cd "$RG_WORK/bundle"
+          ./bundle.sh verify | tee "$RG_WORK/verify.log"
+
+      - name: install.sh preflight (READ-ONLY - proves the installer's host checks)
+        run: |
+          set -uo pipefail
+          cd "$RG_WORK/bundle" || exit 1
+          ./install.sh --preflight-only > "$RG_WORK/preflight.log" 2>&1 || true
+          grep -q 'PREFLIGHT' "$RG_WORK/preflight.log" || { echo "::error::preflight rendered no report"; exit 1; }
+          grep -qE '^PREFLIGHT (PASSED|FAILED)' "$RG_WORK/preflight.log" \
+            || { echo "::error::preflight printed no verdict"; exit 1; }
+          tail -20 "$RG_WORK/preflight.log"
+          # A non-zero exit is tolerated here for the same reason selftest.sh
+          # tolerates it: the contract under test is the REPORT. Any blocker it
+          # found is printed above and travels in the evidence artifact.
+
+      - name: bundle.sh load (pre-load every image - L4)
+        timeout-minutes: 20
+        run: |
+          set -euo pipefail
+          cd "$RG_WORK/bundle"
+          set -a; . "$RG_WORK/ci.env"; set +a
+          ./bundle.sh load | tee "$RG_WORK/load.log"
+          # Transparency: which price document rode along (F9.8). The import
+          # itself needs an admin token and therefore waits for a booted stack.
+          jq -r '"price snapshots shipped: " + ((.prices.mode // "none") | tostring)' manifest.json
+          # L5 accounting baseline: any image id that appears AFTER this point and
+          # before smoke was PULLED, which the containment window forbids.
+          docker image ls --format '{{.ID}}' | sort -u > "$RG_WORK/images.before"
+          echo "image ids after load: $(wc -l < "$RG_WORK/images.before" | tr -d ' ')"
+
+      - name: Inject the isolation overlay (post-verify, disclosed)
+        run: |
+          set -euo pipefail
+          B="$RG_WORK/bundle"
+          overlay="compose/$(basename "$RG_OVERLAY")"
+          cp "$RG_OVERLAY" "$B/$overlay"
+          cd "$B"
+          set -a; . "$RG_WORK/ci.env"; set +a
+          # Coverage report: the overlay enumerates services explicitly, so a new
+          # base service nobody extended it for is LOUD, never silent.
+          base_services="$(awk '/^services:/{f=1;next} /^(networks|volumes|secrets):/{f=0} f&&/^  [A-Za-z0-9_-]+:/{gsub(":","",$1);print $1}' \
+                          compose/docker-compose.base.yml | sort -u)"
+          overlay_services="$(awk '/^services:/{f=1;next} /^networks:/{f=0} f&&/^  [A-Za-z0-9_-]+:/{gsub(":","",$1);print $1}' \
+                          "$overlay" | sort -u)"
+          uncovered="$(comm -23 <(printf '%s\n' "$base_services") <(printf '%s\n' "$overlay_services"))"
+          if [[ -n "$uncovered" ]]; then
+            echo "::warning::isolation overlay does not cover: $(echo $uncovered) (bundle.sh still runs --pull never)"
+          else
+            echo "  [ OK ] overlay covers all $(printf '%s\n' "$base_services" | wc -l | tr -d ' ') compose services"
+          fi
+          # Render check. A fragment compose cannot parse is removed and the run
+          # continues DEGRADED (layer 1 still stands) rather than dying on CI
+          # scaffolding - the degradation is announced, never swallowed.
+          files=()
+          for f in compose/*.yml compose/*.yaml; do [[ -e "$f" ]] && files+=(-f "$f"); done
+          if docker compose "${files[@]}" config -q; then
+            echo "  [ OK ] merged compose config renders with the overlay"
+          else
+            echo "::warning::overlay rejected by 'docker compose config' - removing it and continuing DEGRADED (host firewall only)"
+            rm -f "$overlay"
+          fi
+
+      - name: bundle.sh up (docker compose --pull never)
+        timeout-minutes: 12
+        run: |
+          set -euo pipefail
+          cd "$RG_WORK/bundle"
+          set -a; . "$RG_WORK/ci.env"; set +a
+          if [[ "${{ needs.build-bundle.outputs.scope }}" == "core" ]]; then
+            # shellcheck disable=SC2086
+            ./bundle.sh up $RG_CORE_SERVICES | tee "$RG_WORK/up.log"
+          else
+            ./bundle.sh up | tee "$RG_WORK/up.log"
+          fi
+
+      - name: Prove egress is dead from INSIDE a container (L2, second angle)
+        run: |
+          set -uo pipefail
+          running_containers="$(docker ps --format '{{.Names}}')"
+          if ! grep -qx iacgenie_backend <<< "$running_containers"; then
+            echo "::warning::iacgenie_backend is not running - container-side probe skipped; the smoke step judges it"
+            exit 0
+          fi
+          if docker exec -i iacgenie_backend python3 - <<'PYEOF'
+          import socket, sys
+          try:
+              socket.create_connection(("1.1.1.1", 443), timeout=6)
+          except OSError:
+              sys.exit(1)
+          sys.exit(0)
+          PYEOF
+          then
+            echo "::error::a CONTAINER reached the internet inside the containment window"
+            exit 1
+          fi
+          echo "  [ OK ] container egress blocked (1.1.1.1:443 unreachable from iacgenie_backend)"
+
+      - name: bundle.sh smoke (backend health + frontend)
+        timeout-minutes: 10
+        env:
+          SMOKE_TIMEOUT: "300"
+        run: |
+          set -euo pipefail
+          cd "$RG_WORK/bundle"
+          set -a; . "$RG_WORK/ci.env"; set +a
+          ./bundle.sh smoke | tee "$RG_WORK/smoke.log"
+
+      - name: Assert nothing pulled during the window (L5)
+        run: |
+          set -euo pipefail
+          docker image ls --format '{{.ID}}' | sort -u > "$RG_WORK/images.after"
+          new_ids="$(comm -13 "$RG_WORK/images.before" "$RG_WORK/images.after")"
+          if [[ -n "$new_ids" ]]; then
+            echo "::error::new image ids appeared inside the containment window - something pulled:"
+            while read -r id; do
+              [[ -n "$id" ]] && docker image inspect --format '  {{.RepoTags}} {{.Id}}' "$id" 2>/dev/null
+            done <<< "$new_ids"
+            exit 1
+          fi
+          echo "  [ OK ] zero new images between load and smoke - every container came from the bundle"
+
+      - name: Collect diagnostics (failure only)
+        if: failure()
+        run: |
+          set -uo pipefail
+          ev="$RG_WORK/evidence"
+          mkdir -p "$ev"
+          cd "$RG_WORK/bundle" || exit 0
+          set -a; . "$RG_WORK/ci.env" 2>/dev/null; set +a
+          files=()
+          for f in compose/*.yml compose/*.yaml; do [[ -e "$f" ]] && files+=(-f "$f"); done
+          docker compose "${files[@]}" ps -a > "$ev/compose-ps.txt" 2>&1 || true
+          for c in $(docker ps -a --format '{{.Names}}'); do
+            docker logs --tail 200 "$c" > "$ev/log-$c.txt" 2>&1 || true
+          done
+          df -h           > "$ev/disk.txt"     2>&1 || true
+          docker system df > "$ev/docker-df.txt" 2>&1 || true
+          sudo iptables -S  | tee "$ev/iptables.txt"  >/dev/null 2>&1 || true
+          sudo ip6tables -S | tee "$ev/ip6tables.txt" >/dev/null 2>&1 || true
+          ls -l "$ev"
+
+      - name: CLOSE CONTAINMENT WINDOW - restore the previous rulesets
+        if: always()
+        run: |
+          set -uo pipefail
+          # Always, even after a failed ladder: handing Actions back a firewalled
+          # runner would take down whatever job runs next on this VM.
+          if [[ -s "$RG_WORK/iptables.before" ]]; then
+            sudo bash -c "iptables-restore  < '$RG_WORK/iptables.before'" \
+              || echo "::warning::could not restore the IPv4 ruleset (the VM is ephemeral - teardown clears it)"
+          fi
+          if [[ -s "$RG_WORK/ip6tables.before" ]]; then
+            sudo bash -c "ip6tables-restore < '$RG_WORK/ip6tables.before'" \
+              || echo "::warning::could not restore the IPv6 ruleset"
+          fi
+          echo "OUTPUT policy now: $(sudo iptables -S OUTPUT | head -1)"
+
+      - name: Assemble the evidence pack
+        if: always()
+        run: |
+          set -uo pipefail
+          ev="$RG_WORK/evidence"
+          mkdir -p "$ev"
+          for f in verify preflight load up smoke negative; do
+            [[ -f "$RG_WORK/$f.log" ]] && cp "$RG_WORK/$f.log" "$ev/"
+          done
+          {
+            echo "# Isolated release-gate evidence"
+            echo ""
+            echo "- bundle version : ${{ needs.build-bundle.outputs.version }}"
+            echo "- signing mode   : ${{ needs.build-bundle.outputs.signing }}"
+            echo "- image scope    : ${{ needs.build-bundle.outputs.scope }}"
+            echo "- containment    : iptables/ip6tables INPUT+FORWARD+OUTPUT DROP,"
+            echo "                   loopback + private space only, plus already-"
+            echo "                   established flows on the host chains. Probe"
+            echo "                   outcomes live in the logs packed here - a"
+            echo "                   SUCCESSFUL probe fails the job outright."
+            echo ""
+          } > "$ev/README.md"
+          tar -czf "$RG_WORK/evidence.tar.gz" -C "$RG_WORK" evidence
+
+      - name: Upload the evidence artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-gate-evidence
+          path: ${{ env.RG_WORK }}/evidence.tar.gz
+          retention-days: 30
+          if-no-files-found: warn
+
+  # ===========================================================================
+  # 4) PUBLISH - one place stating what was tested and what the fingerprints are
+  # ===========================================================================
+  publish-fingerprints:
+    name: Publish bundle fingerprints
+    needs: [build-bundle, tamper-negative-test, isolated-release-gate]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Download the fingerprint pack
+        uses: actions/download-artifact@v4
+        with:
+          name: fingerprints
+          path: ${{ env.RG_FP }}
+        # A failed upstream build leaves no artifact; the verdict table below is
+        # exactly what a reader needs MOST in that case, so it still publishes.
+        continue-on-error: true
+
+      - name: Fold verdicts + fingerprints into the job summary
+        run: |
+          set -euo pipefail
+          verdict() { case "$1" in success) echo "PASSED" ;; *) echo "**$1**" ;; esac; }
+          MAN="$RG_FP/manifest.json"
+          mfield() { [[ -f "$MAN" ]] && jq -r "$1 // \"?\"" "$MAN" || echo "?"; }
+          {
+            echo "## Release gate verdict"
+            echo ""
+            echo "| Job | Result |"
+            echo "|---|---|"
+            echo "| build-bundle | $(verdict '${{ needs.build-bundle.result }}') |"
+            echo "| tamper-negative-test (red by design) | $(verdict '${{ needs.tamper-negative-test.result }}') |"
+            echo "| isolated verify/load/up/smoke | $(verdict '${{ needs.isolated-release-gate.result }}') |"
+            echo ""
+            echo "## Bundle fingerprint"
+            echo ""
+            echo "| Field | Value |"
+            echo "|---|---|"
+            echo "| version | \`$(mfield '.version')\` |"
+            echo "| commit | \`$(mfield '.commit')\` |"
+            echo "| target | \`$(mfield '.os')/$(mfield '.arch')\` |"
+            echo "| prices | \`$(mfield '.prices.mode')\` |"
+            echo "| signer fingerprint | \`${{ needs.build-bundle.outputs.signer_fingerprint }}\` |"
+            echo ""
+            if [[ -f "$RG_FP/SHA256SUMS" ]]; then
+              echo '```'
+              head -40 "$RG_FP/SHA256SUMS"
+              echo '```'
+              echo ""
+            fi
+            echo "### Image digests"
+            echo ""
+            echo "| Image | Digest / id | Bytes |"
+            echo "|---|---|---|"
+            if [[ -f "$MAN" ]]; then
+              # repo_digest is EMPTY for images the builder only built/loaded
+              # locally - `//` would happily print that empty string, so fall
+              # back to the image id explicitly instead of shipping a blank cell.
+              jq -r '.images[]? | "| \(.ref) | \(if (.repo_digest // "") == "" then .image_id else .repo_digest end) | \(.size_bytes) |"' "$MAN"
+            fi
+            echo ""
+            echo "> Verify a download with \`./bundle.sh verify\` (SHA256SUMS coverage +"
+            echo "> ed25519 signature + signer-fingerprint agreement). Publish the"
+            echo "> tarball SHA256 and the signer fingerprint out-of-band."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the fingerprint bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-fingerprints
+          path: ${{ env.RG_FP }}
+          retention-days: 90
+          if-no-files-found: warn

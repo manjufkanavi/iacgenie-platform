@@ -35,6 +35,16 @@ base + overrides above, with the following fixes:
 - **No inline credentials** — `.env.monitoring` (which contained a committed
   Grafana password) was deleted; the secret must be rotated on the VM.
 
+### One exception: CI harness fragments
+
+`ci/` holds fragments that are **never** part of a deployment or of a shipped
+bundle. Today it contains exactly one file,
+`ci/docker-compose.zz-release-gate-isolation.yml`, which the release gate
+(card F9.10) copies into an extracted bundle at run time to pin
+`pull_policy: missing` on every service and mark the tofu runner plane
+`internal: true`. It changes how far the stack may reach and nothing else; the
+threat model behind it is `platform/docs/RELEASE-GATE.md`.
+
 ## Usage
 
 ```bash

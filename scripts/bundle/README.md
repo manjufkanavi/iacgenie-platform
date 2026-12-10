@@ -168,4 +168,26 @@ unknown-flag rejection, and proof that neither mode mutates the bundle).
 ```sh
 bash scripts/bundle/selftest.sh          # needs a reachable docker daemon
 SELFTEST_KEEP=1 bash scripts/bundle/selftest.sh   # retain artifacts on failure
+SELFTEST_FAST=1 bash scripts/bundle/selftest.sh   # CI-fast subset: skip the
+                                                  # docker-load round trip
 ```
+
+Knobs: `SELFTEST_FAST=1` drops only the load round trip (everything else,
+tamper checks included, still runs); `SELFTEST_ONLY='<regex>'` +
+`SELFTEST_MIN_IMAGES=N` narrow the image subset for a quicker build.
+
+## Release gate (F9.10)
+
+[`.github/workflows/release-gate.yml`](../../.github/workflows/release-gate.yml)
+rebuilds this artifact in CI and drives it along the operator's own path —
+`bundle.sh verify` → `load` → `up` → `smoke` — on a runner whose egress is
+blocked and **measured** (host probes plus a probe from inside a running
+container). Tags and published releases are signed with the release ed25519 key;
+dispatch and the weekly soak always use an obvious test key. A sibling job tampers
+the payload and demands that `verify` refuse it.
+
+Threat model, defence-in-depth layers, the measured Docker facts behind them
+(`internal: true` kills published ports; container egress rides `FORWARD`),
+residual risk and the self-hosted fallback are written down in
+[`platform/docs/RELEASE-GATE.md`](../../platform/docs/RELEASE-GATE.md). Read it
+before treating the word "isolated" as a guarantee.

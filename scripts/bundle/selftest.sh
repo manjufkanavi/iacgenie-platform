@@ -27,6 +27,17 @@
 # Usage : bash scripts/bundle/selftest.sh   (works from any cwd)
 # Env   : SELFTEST_BUILD_TIMEOUT=900  cap for the build step (needs timeout/gtimeout)
 #         SELFTEST_KEEP=1             keep $WORK even on success
+#         SELFTEST_FAST=1             CI-FAST SUBSET (card F9.10): skip the
+#                                     docker-load round trip - by far the slowest
+#                                     section - and keep everything else. Chosen
+#                                     by .github/workflows/release-gate.yml for
+#                                     its pre-build sanity pass; the gate itself
+#                                     loads images for real, so nothing about the
+#                                     shipped path goes unchecked.
+#         SELFTEST_ONLY=REGEX         override the image subset handed to
+#                                     build-bundle.sh --only
+#         SELFTEST_MIN_IMAGES=N       minimum manifest image count that pairs
+#                                     with a narrowed SELFTEST_ONLY
 # Exit  : 0 => SELFTEST PASSED, 1 => failures listed on stderr
 # =============================================================================
 set -euo pipefail
@@ -37,8 +48,10 @@ BUILD_SH="$REPO/scripts/bundle/build-bundle.sh"
 
 VERSION="0.0.0-selftest"
 COMMIT_ID="selftest123"
-ONLY_REGEX='^((alpine|redis|postgres)[/:])'
-MIN_IMAGES=3
+# Subset + fast-mode knobs. Unset == the historical behaviour, byte for byte.
+ONLY_REGEX="${SELFTEST_ONLY:-^((alpine|redis|postgres)[/:])}"
+MIN_IMAGES="${SELFTEST_MIN_IMAGES:-3}"
+FAST="${SELFTEST_FAST:-0}"
 BUILD_TIMEOUT="${SELFTEST_BUILD_TIMEOUT:-900}"
 
 REQUIRED_ENTRIES=(
@@ -311,7 +324,9 @@ CASES
 check "all 4 reg_retag cases evaluated" test "$_reg_checks_done" -eq 4
 
 # (h) load (daemon permitting) -------------------------------------------------
-if docker info >/dev/null 2>&1; then
+if [[ "$FAST" == "1" ]]; then
+  printf 'SKIP load round-trip: SELFTEST_FAST=1 (CI-fast subset)\n'
+elif docker info >/dev/null 2>&1; then
   LOAD_LOG="$WORK/load.log"
   lrc=0
   ( cd "$X" && ./bundle.sh load ) >"$LOAD_LOG" 2>&1 || lrc=$?

@@ -1,0 +1,80 @@
+# =============================================================================
+# IaCGenie release-gate NETWORK-ISOLATION overlay (card F9.10)
+# =============================================================================
+# RUNNER-SIDE HARNESS INPUT — never part of a shipped bundle. The release gate
+# (.github/workflows/release-gate.yml) copies this fragment INTO the extracted
+# bundle's compose/ directory AFTER `bundle.sh verify` has passed, so the signed
+# payload is untouched byte-for-byte and the artifact that was tested is still
+# the artifact that ships. What changes here is only how far the stack may reach.
+#
+# Two levers, in decreasing strength:
+#
+#   1. pull_policy: missing on EVERY service — compose refuses to consult a
+#      registry for an image that is already present locally, and errors out
+#      instead of downloading one that is not. `bundle.sh load` pre-loads every
+#      image in the bundle, so "already present" is the normal case. This is the
+#      belt to `bundle.sh up`'s suspenders (`docker compose … up --pull never`).
+#
+#   2. internal: true on iacgenie-runner-net — the tofu execution plane gets no
+#      route off the box at the DOCKER level, on top of the runner's iptables
+#      egress block. Verified safe: iacgenie-tofu-runner publishes no host port
+#      and iacgenie-backend keeps its published port through its OTHER
+#      (non-internal) attachment.
+#
+# WHY iacgenie-frontend / iacgenie-backend ARE DELIBERATELY LEFT ROUTABLE:
+# Docker suppresses PORT PUBLISHING ENTIRELY for a container whose every
+# network attachment is internal — measured, not assumed:
+#
+#   docker network create --internal n && \
+#   docker run -d -p 127.0.0.1:18080:8080 --network n …   -> `docker port` EMPTY
+#   (attach a SECOND, non-internal network                -> mapping returns)
+#
+# Flipping those two networks would therefore delete the 127.0.0.1:3002/3003
+# mappings that `bundle.sh smoke` probes, i.e. it would break the gate rather
+# than tighten it. Their egress is cut by the host firewall instead (layer 1 of
+# the threat model in platform/docs/RELEASE-GATE.md), and the gate PROVES that
+# with live probes from both the host and inside a container.
+#
+# MAINTENANCE: the service list below must grow with docker-compose.base.yml.
+# The gate compares the two at run time and reports every service the overlay
+# does not cover (a WARN, not a failure — `--pull never` still governs).
+# =============================================================================
+
+services:
+  postgres:
+    pull_policy: missing
+  redis:
+    pull_policy: missing
+  pgbouncer:
+    pull_policy: missing
+  minio:
+    pull_policy: missing
+  minio-client:
+    pull_policy: missing
+  openbao:
+    pull_policy: missing
+  keycloak:
+    pull_policy: missing
+  gitea:
+    pull_policy: missing
+  iacgenie-backend:
+    pull_policy: missing
+  iacgenie-workspace-init:
+    pull_policy: missing
+  iacgenie-celery-worker:
+    pull_policy: missing
+  iacgenie-celery-beat:
+    pull_policy: missing
+  iacgenie-tofu-runner:
+    pull_policy: missing
+  iacgenie-floci:
+    pull_policy: missing
+  iacgenie-frontend:
+    pull_policy: missing
+
+networks:
+  # iacgenie-state-net / iacgenie-kms-net are already `internal: true` in the
+  # base compose; only the runner plane is tightened here. See the header note
+  # before flipping anything else.
+  iacgenie-runner-net:
+    internal: true
