@@ -269,6 +269,22 @@ For detailed webhook documentation, see the Webhooks section.
     # GZip compression
     app.add_middleware(GZipMiddleware, minimum_size=1000)
 
+    # F9.4: read-only-until-activated guard (Callman pattern). Mounted ONLY when
+    # the operator explicitly opted in via LICENSE_READ_ONLY_UNTIL_ACTIVATED;
+    # the default posture is warn-only, so a community install is never bricked
+    # by a stray export. Registered after CORS/GZip and ahead of the ASGI-level
+    # middlewares below, which therefore still wrap it (their error handling and
+    # rate limiting apply to licensing refusals alike). Its own EXEMPT_PREFIXES
+    # keep /api/license, /api/auth, health and docs reachable so an admin can
+    # always upload a replacement grant. Flipping the flag needs a restart: the
+    # mount decision is made once, here, at app construction.
+    from services.license_service import enforcement_enabled as _licensing_enforced
+
+    if _licensing_enforced():
+        from middleware.license_guard import ReadOnlyUntilActivatedMiddleware
+
+        app.add_middleware(ReadOnlyUntilActivatedMiddleware)
+
     # HTTP-level middleware (order: logging, tenant, error, rate limit)
     app.middleware("http")(logging_middleware)
     app.middleware("http")(tenant_middleware)
@@ -295,6 +311,7 @@ For detailed webhook documentation, see the Webhooks section.
         cloud_credentials_router,
     )
     from routers.clouds import router as clouds_router
+    from routers.license import router as license_router
     from routers.cost import router as cost_router
     from routers.artifacts import router as artifacts_router
     from routers.webhooks import webhooks_router
@@ -409,6 +426,11 @@ For detailed webhook documentation, see the Webhooks section.
     # import-block offer). Third router on the /api/import prefix, distinct paths
     # (/api/import/adopt-repo*), so F6.1/F6.3/F6.4 surfaces are untouched.
     app.include_router(repo_adopt_router)
+    # F9.4: offline licensing - status (any authenticated user, drives the UI
+    # expiry banner), binding-request + activate + deactivate (admins only).
+    # Entirely local: the grant is verified against LICENSE_PUBLIC_KEY, never
+    # fetched from a vendor server (no phone-home).
+    app.include_router(license_router)
 
     # Prometheus metrics endpoint
     @app.get("/api/metrics", tags=["metrics"])
