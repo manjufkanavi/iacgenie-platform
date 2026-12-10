@@ -47,7 +47,8 @@ a route that needs a tenant must ask for it explicitly.
 from __future__ import annotations
 
 import logging
-from typing import Any, Awaitable, Callable, Dict, Optional
+from collections.abc import Awaitable, Callable
+from typing import Any
 
 from fastapi import Request, Response
 
@@ -102,7 +103,7 @@ def is_exempt(path: str) -> bool:
 
 
 
-def org_from_claims(user_info: Dict[str, Any]) -> Optional[str]:
+def org_from_claims(user_info: dict[str, Any]) -> str | None:
     """Extract the org id from VERIFIED claims, or None when the token has none."""
     for key in ORG_CLAIM_KEYS:
         value = user_info.get(key)
@@ -112,8 +113,8 @@ def org_from_claims(user_info: Dict[str, Any]) -> Optional[str]:
 
 
 async def resolve_org_for_request(
-    user_info: Dict[str, Any],
-) -> Optional[str]:
+    user_info: dict[str, Any],
+) -> str | None:
     """Claim first, membership second - both are trusted sources.
 
     The membership lookup is SYNCHRONOUS (the repositories speak SQL directly),
@@ -138,7 +139,7 @@ async def resolve_org_for_request(
         return None
 
 
-def bootstrap_engine_target(org_id: Optional[str] = None) -> Any:
+def bootstrap_engine_target(org_id: str | None = None) -> Any:
     """Shared target for BOOTSTRAP surfaces, built without consulting anything.
 
     Health probes, docs and the licence upload screen run before (or without) a
@@ -150,7 +151,7 @@ def bootstrap_engine_target(org_id: Optional[str] = None) -> Any:
     return engine_router.shared_target(org_id, "exempt-path")
 
 
-async def engine_target_for(org_id: Optional[str]) -> Any:
+async def engine_target_for(org_id: str | None) -> Any:
     """Which database engine serves this request's org (P5.8, THIN hook).
 
     One delegation to :mod:`db.engine_router`, off the event loop like the
@@ -172,12 +173,23 @@ async def engine_target_for(org_id: Optional[str]) -> Any:
         return engine_router.shared_target(org_id, "router-error")
 
 
-async def _verified_claims(request: Request) -> Optional[Dict[str, Any]]:
+async def _verified_claims(request: Request) -> dict[str, Any] | None:
     """Claims from an already-resolved state, else a FULL token verification.
 
-    Re-using ``middleware.jwt_validator.get_current_user_info`` means this
-    middleware cannot disagree with the routers about who the caller is - one
-    verifier, one set of semantics, one JWKS cache.
+    TWO ISSUERS, ONE CALLER IDENTITY
+    --------------------------------
+    The local HS256 session token minted by ``utils.jwt_utils.generate_token``
+    is tried FIRST; ``middleware.jwt_validator.get_current_user_info`` stays the
+    FALLBACK for Keycloak/SSO tokens verified against the realm JWKS. Keeping
+    that second half means this middleware still cannot disagree with the
+    routers about who the caller is - one verifier, one set of semantics, one
+    JWKS cache.
+
+    Dropping the local half is what broke app log-ins: the JWKS verifier speaks
+    RS256 only and answers an HS256 token with "Incorrect key type. Expected:
+    'oct', Received: RSA", so a perfectly authenticated local user arrived HERE
+    anonymous, resolved no org, and the fail-closed RLS then hid every tenant
+    row (403s and empty lists sitting behind a completely valid session).
     """
     existing = getattr(request.state, "user_info", None)
     if isinstance(existing, dict) and existing:
@@ -188,10 +200,38 @@ async def _verified_claims(request: Request) -> Optional[Dict[str, Any]]:
         return None
 
     try:
+        # Local HS256 app tokens FIRST, Keycloak/JWKS as the FALLBACK:
+        # one caller identity, two issuers - never a valid session discarded.
+        from utils.jwt_utils import verify_token as verify_local_token
+
+        payload: dict[str, Any] | None = None
+        try:
+            payload = verify_local_token(auth_header.split(" ", 1)[1])
+        except Exception as exc:  # noqa: BLE001 - ANY rejection means "not our issuer"
+            # Malformed, expired, wrong secret, wrong audience: none of them is
+            # an incident worth shouting about, and none may abort the request -
+            # the JWKS verifier below still gets its chance with the SSO token.
+            logger.debug(
+                "org context: local HS256 token rejected (%s) - trying the JWKS leg", exc
+            )
+            payload = None
+
+        if payload:
+            # NORMALISED to the exact shape the routers publish downstream
+            # (cf. jwt_validator.validate_keycloak_token: uid/email/role beside
+            # the raw subject), so resolve_org_for_request and every reader
+            # keyed on ``uid`` treat both issuers identically.
+            return {
+                "uid": payload.get("sub"),
+                "user_id": payload.get("sub"),
+                "email": payload.get("email"),
+                "role": payload.get("role"),
+            }
+
         from middleware.jwt_validator import get_current_user_info
 
         return await get_current_user_info(request)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - an identity crisis is never a 500
         # Never fabricated, never raised: an unverifiable caller simply has no
         # tenant, and the data layer answers that with zero rows.
         logger.warning("org context: token verification failed: %s", exc)
@@ -209,7 +249,7 @@ async def org_context_middleware(
         setattr(request.state, ENGINE_TARGET_ATTRIBUTE, bootstrap_engine_target())
         return await call_next(request)
 
-    org_id: Optional[str] = None
+    org_id: str | None = None
     user_info = await _verified_claims(request)
     if user_info:
         org_id = await resolve_org_for_request(user_info)
@@ -224,7 +264,7 @@ async def org_context_middleware(
     return await call_next(request)
 
 
-def current_org_id(request: Request) -> Optional[str]:
+def current_org_id(request: Request) -> str | None:
     """Reader used by routers/services; ``None`` means "no tenant, zero rows"."""
     value = getattr(request.state, STATE_ATTRIBUTE, None)
     return str(value) if value else None

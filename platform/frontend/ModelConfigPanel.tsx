@@ -52,6 +52,26 @@ export function mapTestOutcome(verdict: ModelConnectivityResult): {
   };
 }
 
+/**
+ * Why the wizard refuses to act without a project.
+ *
+ * A model configuration belongs to a PROJECT: the backend scopes creation and
+ * connectivity probes by it and answers anything addressed to a project the
+ * caller does not belong to with 403 "Only project owners and admins...".
+ * Filling the form with a hard-coded stand-in project id converted the honest
+ * complaint "pick a project first" into that permission error, which reads
+ * like a lie - so the wizard states the real cause and points at the control
+ * that fixes it.
+ */
+const projectRequiredResult = (): TestResult => ({
+  success: false,
+  message: 'Select a project in the top bar before configuring models.',
+  suggestions: [
+    'Use the project dropdown in the top bar',
+    'Projects scope every model configuration'
+  ]
+});
+
 const STEPS: Step[] = [
   { id: 1, label: 'Provider', status: 'upcoming' },
   { id: 2, label: 'Model & Key', status: 'upcoming' },
@@ -88,7 +108,8 @@ const ModelConfigPanel: React.FC = () => {
   const [currentTestResult, setCurrentTestResult] = useState<TestResult | null>(null);
 
   const initialFormData: ModelConfigFormData = {
-    projectId: projectId || 'default-project',
+    // Empty until a project is known - the guards below say so plainly.
+    projectId: projectId || '',
     provider: '',
     model_name: '',
     base_url: '',
@@ -109,6 +130,16 @@ const ModelConfigPanel: React.FC = () => {
   useEffect(() => {
     fetchModelConfigs();
   }, [fetchModelConfigs]);
+
+  // SYNC WHILE OPEN: picking a project AFTER the wizard is up must repair the
+  // form, not leave it pointed at a stale/absent project (closing and reopening
+  // the dialog should never be the only workaround).
+  useEffect(() => {
+    if (!showModal) return;
+    setFormData(prev =>
+      prev.projectId === (projectId || '') ? prev : { ...prev, projectId: projectId || '' }
+    );
+  }, [projectId, showModal]);
 
   useEffect(() => {
     if (currentStep === 1 && formData.provider === 'lmstudio') {
@@ -184,6 +215,12 @@ const ModelConfigPanel: React.FC = () => {
   };
 
   const handleTestConnection = async () => {
+    if (!formData.projectId) {
+      setTestStatus('failure');
+      setCurrentTestResult(projectRequiredResult());
+      return;
+    }
+
     setTestStatus('testing');
     try {
       // REAL probe: the SERVER contacts the gateway with exactly what is on the
@@ -218,6 +255,12 @@ const ModelConfigPanel: React.FC = () => {
   };
 
   const handleSaveConfig = async () => {
+    if (!formData.projectId) {
+      setTestStatus('failure');
+      setCurrentTestResult(projectRequiredResult());
+      return;
+    }
+
     try {
       await createModelConfig({
         projectId: formData.projectId,
