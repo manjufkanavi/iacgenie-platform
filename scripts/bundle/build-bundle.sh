@@ -14,6 +14,9 @@
 #   keys/signer-public.pem  verification key (private key NEVER shipped
 #                           unless --generate-test-key, which is DEMO ONLY)
 #   bundle.sh           verify → load [--registry retag/push] → up → smoke
+#   install.sh          one-script installer: preflight → secrets → OpenBao
+#                       init/unseal → migrator gate → bootstrap admin → smoke
+#                       → license/wizard handoff (idempotent, re-runnable)
 #   QUICKSTART.md       operator quick-start
 #
 # Usage:
@@ -37,7 +40,8 @@
 #   --no-pull             never docker pull; fail if an image is missing
 #   --outdir DIR          output dir (default: <repo>/dist)
 #   --keep-stage          keep the staging directory (prints its path)
-#   --dry-run             print the plan (images, files, signing key) and exit
+#   --dry-run             print the plan (images, drivers, signing mode) and exit;
+#                         needs no signing key (writes nothing)
 #
 # Requirements (builder host): docker, openssl >= 3.0 (ed25519), jq. Optional: syft.
 # NOTE: docker save captures images for the BUILDER's architecture. For a
@@ -49,6 +53,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 TEMPLATE="$SCRIPT_DIR/assets/bundle.sh.in"
+INSTALL_TEMPLATE="$SCRIPT_DIR/assets/install.sh.in"
 QUICKSTART="$SCRIPT_DIR/assets/QUICKSTART.md"
 DEFAULT_COMPOSE="$REPO_ROOT/infra/docker-compose/docker-compose.base.yml"
 
@@ -80,7 +85,7 @@ while [[ $# -gt 0 ]]; do
     --outdir)           OUTDIR="$2"; shift 2 ;;
     --keep-stage)       KEEP_STAGE=1; shift ;;
     --dry-run)          DRY_RUN=1; shift ;;
-    -h|--help)          sed -n '2,45p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help)          sed -n '2,49p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *)                  err "unknown argument: $1 (see --help)" ;;
   esac
 done
@@ -90,6 +95,7 @@ command -v docker  >/dev/null || err "docker is required on the builder host"
 command -v openssl >/dev/null || err "openssl is required on the builder host"
 command -v jq      >/dev/null || err "jq is required on the builder host"
 [[ -f "$TEMPLATE" ]] || err "missing template: $TEMPLATE"
+[[ -f "$INSTALL_TEMPLATE" ]] || err "missing template: $INSTALL_TEMPLATE"
 
 if [[ ${#COMPOSE_FILES[@]} -eq 0 ]]; then
   [[ -f "$DEFAULT_COMPOSE" ]] || err "no --compose given and default missing: $DEFAULT_COMPOSE"
@@ -121,12 +127,18 @@ if [[ $SKIP_SBOM -eq 0 && $HAVE_SYFT -eq 0 ]]; then
 fi
 
 # ------------------------------------------------------- signing key setup --
+# Signing is a HARD requirement for a real build (an unsigned bundle is useless
+# to operators and unverifiable downstream). It is deliberately NOT required for
+# --dry-run: a dry run writes nothing, signs nothing, so demanding a key there
+# only blocks planning on machines that legitimately hold no release key.
 SIGMODE="" ; PRIV_KEY=""
 if [[ -n "$KEY_PATH" ]]; then
   [[ -f "$KEY_PATH" ]] || err "signing key not found: $KEY_PATH"
   SIGMODE="external"; PRIV_KEY="$KEY_PATH"
 elif [[ $GEN_TEST_KEY -eq 1 ]]; then
   SIGMODE="test-generated"; PRIV_KEY=""   # generated later into stage
+elif [[ $DRY_RUN -eq 1 ]]; then
+  SIGMODE="deferred"; PRIV_KEY=""         # plan only; resolved at real build time
 else
   err "refusing to build unsigned-for-real bundle: pass --key <ed25519 private PEM> or --generate-test-key (DEMO ONLY)"
 fi
@@ -178,8 +190,14 @@ if [[ $DRY_RUN -eq 1 ]]; then
   info "DRY RUN — plan only, nothing written"
   printf 'version:  %s\ncommit:   %s\narch/os:  %s/%s\n' "$VERSION" "$COMMIT" "$OSTARGET" "$ARCH"
   printf 'compose:  %s\n' "${COMPOSE_FILES[*]}"
-  printf 'signing:  %s\n' "$([[ "$SIGMODE" == "external" ]] && echo "external key $PRIV_KEY" || echo "GENERATED TEST KEY (do not ship)")"
+  case "$SIGMODE" in
+    external)     SIGN_PLAN="external key $PRIV_KEY" ;;
+    test-generated) SIGN_PLAN="GENERATED TEST KEY (do not ship)" ;;
+    *)            SIGN_PLAN="not required for a dry run (real build needs --key or --generate-test-key)" ;;
+  esac
+  printf 'signing:  %s\n' "$SIGN_PLAN"
   printf 'syft:     %s\n' "$([[ $HAVE_SYFT -eq 1 ]] && echo yes || echo "no (SBOMs skipped)")"
+  printf 'drivers:  bundle.sh + install.sh (rendered from assets/*.sh.in)\n'
   printf 'outdir:   %s\n\nimages (%d):\n' "$OUTDIR" "${#IMAGES[@]}"
   for ref in "${IMAGES[@]}"; do printf '  - %s\n' "$ref"; done
   exit 0
@@ -288,6 +306,7 @@ COMPOSE_LIST="$(printf '%s\n' "${COMPOSE_FILES[@]}" | while read -r f; do printf
 jq -n \
   --arg schema "1" \
   --arg name "iacgenie-offline-bundle" \
+  --arg installer "install.sh" \
   --arg version "$VERSION" \
   --arg commit "$COMMIT" \
   --arg built_at "$BUILT_AT" \
@@ -300,6 +319,7 @@ jq -n \
   '{
     schema: ($schema|tonumber),
     name: $name,
+    installer: $installer,
     version: $version,
     commit: $commit,
     built_at: $built_at,
@@ -318,15 +338,20 @@ jq -n \
     }
   }' > "$STAGE/manifest.json"
 
-# 8) bundle.sh from template ----------------------------------------------------
-sed -e "s|@@VERSION@@|$VERSION|g" \
-    -e "s|@@COMMIT@@|$COMMIT|g" \
-    -e "s|@@OS@@|$OSTARGET|g" \
-    -e "s|@@ARCH@@|$ARCH|g" \
-    -e "s|@@BUILT_AT@@|$BUILT_AT|g" \
-    -e "s|@@SIGNER_FINGERPRINT@@|$FP_COLON|g" \
-    "$TEMPLATE" > "$STAGE/bundle.sh"
-chmod +x "$STAGE/bundle.sh"
+# 8) bundle.sh + install.sh from templates ---------------------------------------
+render_template() { # render_template <template> <destination>
+  sed -e "s|@@VERSION@@|$VERSION|g" \
+      -e "s|@@COMMIT@@|$COMMIT|g" \
+      -e "s|@@OS@@|$OSTARGET|g" \
+      -e "s|@@ARCH@@|$ARCH|g" \
+      -e "s|@@BUILT_AT@@|$BUILT_AT|g" \
+      -e "s|@@SIGNER_FINGERPRINT@@|$FP_COLON|g" \
+      "$1" > "$2"
+  chmod +x "$2"
+}
+
+render_template "$TEMPLATE"         "$STAGE/bundle.sh"
+render_template "$INSTALL_TEMPLATE" "$STAGE/install.sh"
 
 # 9) SHA256SUMS + signature (sums cover EVERYTHING except themselves/the sig) ---
 (

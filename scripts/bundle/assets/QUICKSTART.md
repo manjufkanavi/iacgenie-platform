@@ -9,6 +9,7 @@ host with **no internet access**.
 | Path | Purpose |
 |---|---|
 | `bundle.sh` | Runtime driver: `verify` → `load` → `up` → `smoke` |
+| `install.sh` | One-script installer: preflight → secrets → OpenBao → migrations → admin → smoke |
 | `compose/` | Docker Compose definition(s) for the stack |
 | `images/*.tar.gz` | All stack images (`docker save`; load with `docker load`) |
 | `sbom/*.spdx.json` | SPDX SBOM per image (generated with syft) |
@@ -18,7 +19,56 @@ host with **no internet access**.
 | `SHA256SUMS` / `SHA256SUMS.sig` | Checksums + ed25519 detached signature |
 | `keys/signer-public.pem` | Public key used to verify the signature |
 
-## 1. Verify authenticity (ALWAYS first)
+## 0. Preferred path: `./install.sh`
+
+On a **fresh** host, let the installer drive everything:
+
+```sh
+./install.sh --preflight-only     # 1. look first: docker/compose/ports/RAM/disk
+./install.sh                      # 2. do it (asks before changing anything)
+./install.sh --dry-run            # (alternative) print the plan, change nothing
+```
+
+Ordered steps — every one of them idempotent:
+
+| Step | What happens |
+|---|---|
+| 0 `verify` | `bundle.sh verify`: checksums + ed25519 signature + signer fingerprint |
+| 1 `preflight` | docker + compose v2, host-port availability (parsed from `compose/`), RAM ≥ ~4 GiB and disk ≥ bundle×2 + growth guidance |
+| 2 `configure` | `.env` from `env.example`, `openssl rand` secrets for every required credential, `IACGENIE_{DATA,CONFIG,SECRETS}_DIR` scaffolding, compose `secrets:` files (0600) |
+| 3 `load` | `bundle.sh load` — every bundled image into the local daemon |
+| 4 data layer | `postgres`, `redis`, `minio`, `openbao` start first |
+| 5 `openbao` | init + unseal; unseal key and root token persisted under `<data-dir>/openbao-init/` (**back these up**) |
+| 6 `migrate` | one-off `iacgenie-migrator` service runs `alembic upgrade head` and **gates the backend** (a half-migrated schema can never be served) |
+| 7 `admin` | bootstrap admin created **only while the `users` table is empty**, with `forced_password_change` recorded in `users.metadata` |
+| 8 `up` + `smoke` | full stack, then `bundle.sh smoke` |
+| 9 handoff | license activation URLs + the first-run wizard pointer (printed at the end) |
+
+Useful flags: `--data-dir/--config-dir/--secrets-dir`, `--env-file`,
+`--admin-email`, `--license-file <issuer.pem>`, `--skip-load`, `--skip-migrate`,
+`--skip-smoke`, `--no-bootstrap-admin`, `--allow-port-conflicts`,
+`--strict-resources`, `-y`.
+
+**Re-running is safe and is the upgrade path.** The installer never rotates a
+secret it did not create, skips the admin when users already exist, and replays
+migrations idempotently. Take a database dump before upgrading (see
+`docs/RUNBOOK-upgrades.md` in the release docs).
+
+Scope guard: **fresh installs only.** Hosts already managed by Ansible stay on
+Ansible — never point this script at a live estate host.
+
+After the run:
+
+- bootstrap credentials: printed once and stored in `<data-dir>/bootstrap-admin.txt` (delete after first login)
+- OpenBao root token / unseal key: `<data-dir>/openbao-init/`
+- licence state (instance id + grant): named volume `iacgenie_license_state`
+
+## Manual path (equivalent, step by step)
+
+Use these when you want control over each stage — `install.sh` automates exactly
+this sequence.
+
+### 1. Verify authenticity (ALWAYS first)
 
 Compare the tarball's own checksum against the value published on the release
 page, then unpack and verify contents:
@@ -35,7 +85,7 @@ those checksums, and that the public key's fingerprint matches both
 step fails.** Cross-check the signer fingerprint against the official release
 announcement before trusting a brand-new bundle.
 
-## 2. Load images
+### 2. Load images
 
 ```sh
 ./bundle.sh load                      # docker load into the local daemon
@@ -48,14 +98,14 @@ With `--registry`, each image is retagged as `<registry>/<repo-path>:<tag>`
 and pushed. Point your compose env at the mirrored refs afterwards if you do
 not want to load locally.
 
-## 3. Configure and start
+### 3. Configure and start
 
 ```sh
 cp env.example .env    # EDIT ME: passwords, JWT secret, URLs, Keycloak/OpenBao settings
 ./bundle.sh up         # docker compose up -d --pull never
 ```
 
-## 4. Smoke test
+### 4. Smoke test
 
 ```sh
 ./bundle.sh smoke
@@ -72,7 +122,17 @@ Overrides: `SMOKE_BACKEND_URL`, `SMOKE_FRONTEND_URL`, `SMOKE_TIMEOUT` (seconds).
   release publisher if the checksum matches theirs but verify still fails.
 - **`load` fails on an archive** → the tar may be truncated; re-copy the
   tarball and re-verify.
-- **Ports already in use** → adjust the `*_PORT` variables in `.env`.
-- **First-run provisioning** (database migrations, Keycloak realm import,
-  OpenBao init/unseal, bootstrap admin) is driven by `install.sh` in the full
-  release; `bundle.sh up` starts the containers mechanically.
+- **Ports already in use** → `./install.sh --preflight-only` lists every
+  collision together with the owning process/container; then adjust the
+  matching `*_PORT` variable in `.env` (or pass `--allow-port-conflicts` if the
+  listener is benign).
+- **Migration gate failed** → the stack intentionally stays down. Read
+  `docker compose logs iacgenie-migrator`; migrations are forward-only, so
+  restore your pre-upgrade dump rather than editing schemas by hand.
+- **First-run provisioning** (OpenBao init/unseal, `alembic upgrade head` behind
+  the migrator gate, bootstrap admin) is performed by `install.sh`;
+  `bundle.sh up` starts the containers mechanically and assumes `.env` is final.
+- **Licence activation** → sign in as the bootstrap admin, then
+  `GET /api/license/binding-request` → send the `instance_id` to your vendor →
+  `POST /api/license/activate`. Community installs stay functional (warn-only)
+  without a grant. Complete the first-run wizard on the dashboard afterwards.

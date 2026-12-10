@@ -14,6 +14,7 @@ public verification key, and a `bundle.sh` runtime driver
 | `build-bundle.sh`   | Builder — runs on the release host (macOS/Linux)            |
 | `selftest.sh`       | End-to-end self-test using a tiny image subset              |
 | `assets/bundle.sh.in` | Template for the in-bundle `bundle.sh` (placeholders filled at build time) |
+| `assets/install.sh.in` | Template for the in-bundle `install.sh` (F9.2 one-script installer) |
 | `assets/QUICKSTART.md` | Operator quick-start shipped inside the bundle           |
 
 ## Building a release bundle
@@ -60,11 +61,42 @@ produces arm64 tars; for linux/amd64 targets pull first
   signature validity, and signer-fingerprint agreement between
   `manifest.json` and the value embedded in `bundle.sh` (anti repack).
 
+## Installer (`install.sh`, F9.2)
+
+`build-bundle.sh` renders `assets/install.sh.in` into the bundle next to
+`bundle.sh`. The installer is the operator-facing entry point for a **fresh**
+host and is safe to re-run (it doubles as the upgrade path F9.6 documents):
+
+```
+0 verify      bundle.sh verify (checksums + ed25519 + signer fingerprint)
+1 preflight   docker/compose v2, host ports parsed from compose/, RAM + disk guidance
+2 configure   .env from env.example, openssl-generated secrets, secrets/ + config dirs
+3 load        bundle.sh load
+4 data layer  postgres, redis, minio, openbao
+5 openbao     init + unseal (keys persisted under <data-dir>/openbao-init/)
+6 migrate     one-off iacgenie-migrator service: alembic upgrade head, gating backend
+7 admin       bootstrap admin only while `users` is empty (forced_password_change flag)
+8 up + smoke  full stack, then bundle.sh smoke
+9 handoff     licence activation URLs + first-run wizard pointer
+```
+
+Repo-side wrapper for dev trials (no release cut needed):
+
+```sh
+scripts/install.sh --preflight-only          # synthesises a throwaway trial bundle
+scripts/install.sh --bundle dist/<bundle>/   # or point at a real bundle/tarball
+```
+
+Never target hosts that are already under Ansible management — that estate
+keeps Ansible as its source of truth.
+
 ## Self-test
 
 Exercises the whole pipeline on a small image subset (alpine/redis/postgres):
 build → extract → manifest/list consistency → verify accepts → tamper/corrupt-
-sig/embedded-FP rewrite all rejected → `docker load` round-trip → `info`.
+sig/embedded-FP rewrite all rejected → `docker load` round-trip → `info` →
+`install.sh` read-only modes (`--help`, `--preflight-only`, `--dry-run`,
+unknown-flag rejection, and proof that neither mode mutates the bundle).
 
 ```sh
 bash scripts/bundle/selftest.sh          # needs a reachable docker daemon

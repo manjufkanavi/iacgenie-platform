@@ -20,6 +20,9 @@
 #   * reg_retag() maps refs onto a mirror registry as documented
 #   * bundle.sh load really loads every archived image (daemon permitting)
 #   * bundle.sh info reports the bundle version
+#   * install.sh (F9.2) ships in the bundle, is covered by SHA256SUMS, and its
+#     read-only modes behave: --help, --preflight-only (report + verdict),
+#     --dry-run (plan, ZERO mutations), unknown flag rejected
 #
 # Usage : bash scripts/bundle/selftest.sh   (works from any cwd)
 # Env   : SELFTEST_BUILD_TIMEOUT=900  cap for the build step (needs timeout/gtimeout)
@@ -40,6 +43,7 @@ BUILD_TIMEOUT="${SELFTEST_BUILD_TIMEOUT:-900}"
 
 REQUIRED_ENTRIES=(
   bundle.sh
+  install.sh
   manifest.json
   SHA256SUMS
   SHA256SUMS.sig
@@ -109,6 +113,7 @@ for bin in docker openssl jq tar; do
 done
 [[ -x "$BUILD_SH" || -f "$BUILD_SH" ]] || die "bundle builder not found: $BUILD_SH"
 [[ -f "$REPO/scripts/bundle/assets/bundle.sh.in" ]] || die "bundle.sh template missing"
+[[ -f "$REPO/scripts/bundle/assets/install.sh.in" ]] || die "install.sh template missing"
 docker info >/dev/null 2>&1 || die "docker daemon is not reachable (start Docker/colima and retry)"
 printf 'PASS prerequisites: docker, openssl, jq, tar, bash %s, builder present\n' "$BASH_VERSION"
 CHECKS=$((CHECKS + 1))
@@ -186,8 +191,12 @@ done
 cp "$X/images.list"     "$PRISTINE/images.list"
 cp "$X/SHA256SUMS.sig"  "$PRISTINE/SHA256SUMS.sig"
 cp "$X/bundle.sh"       "$PRISTINE/bundle.sh"
-_pristine_ok() { [[ -f "$PRISTINE/images.list" && -f "$PRISTINE/SHA256SUMS.sig" && -f "$PRISTINE/bundle.sh" ]]; }
-check "pristine snapshots taken (images.list, SHA256SUMS.sig, bundle.sh)" _pristine_ok
+cp "$X/install.sh"      "$PRISTINE/install.sh"
+_pristine_ok() {
+  [[ -f "$PRISTINE/images.list" && -f "$PRISTINE/SHA256SUMS.sig" \
+     && -f "$PRISTINE/bundle.sh" && -f "$PRISTINE/install.sh" ]]
+}
+check "pristine snapshots taken (images.list, SHA256SUMS.sig, bundle.sh, install.sh)" _pristine_ok
 
 MANIFEST="$X/manifest.json"
 IMAGELIST="$X/images.list"
@@ -339,6 +348,76 @@ irc=0
 ( cd "$X" && ./bundle.sh info ) >"$INFO_LOG" 2>&1 || irc=$?
 check "./bundle.sh info exits 0" test "$irc" -eq 0
 check "./bundle.sh info prints version $VERSION" grep -q "$VERSION" "$INFO_LOG"
+
+# (j) install.sh — the F9.2 one-script installer -----------------------------
+INSTALLRUN="$X/install.sh"
+check "install.sh is executable" test -x "$INSTALLRUN"
+check "SHA256SUMS covers install.sh" grep -qx '[0-9a-f]\{64\}  install.sh' "$X/SHA256SUMS"
+check "manifest.advertises install.sh" \
+  jq -e --arg i "install.sh" '.installer == $i' "$MANIFEST"
+
+HELP_LOG="$WORK/install-help.log"
+ihrc=0
+( cd "$X" && ./install.sh --help ) >"$HELP_LOG" 2>&1 || ihrc=$?
+check "./install.sh --help exits 0" test "$ihrc" -eq 0
+check "./install.sh --help documents --preflight-only" grep -q -- '--preflight-only' "$HELP_LOG"
+check "./install.sh --help documents --dry-run"        grep -q -- '--dry-run' "$HELP_LOG"
+check "./install.sh --help documents the migrator gate" grep -qi 'migrator' "$HELP_LOG"
+
+# Tree fingerprint = every path + checksums of everything OUTSIDE images/
+# (cheap, and exactly the area an installer run would dirty).
+_tree_fp() {
+  ( cd "$1" || exit 1
+    find . -mindepth 1 | LC_ALL=C sort
+    while IFS= read -r -d '' f; do "${SUMCMD[@]}" "$f"; done \
+      < <(find . -mindepth 1 -type f ! -path './images/*' -print0 | LC_ALL=C sort -z)
+  ) | "${SUMCMD[@]}" | awk '{ print $1 }'
+}
+
+FP_BEFORE="$(_tree_fp "$X")"
+
+PF_LOG="$WORK/install-preflight.log"
+pfrc=0
+( cd "$X" && ./install.sh --preflight-only ) >"$PF_LOG" 2>&1 || pfrc=$?
+check "./install.sh --preflight-only renders the report" grep -q 'PREFLIGHT' "$PF_LOG"
+check "./install.sh --preflight-only prints a verdict" \
+  grep -qE '^PREFLIGHT (PASSED|FAILED)' "$PF_LOG"
+check "./install.sh --preflight-only probes docker + compose" \
+  grep -qE 'docker (present|is not installed)' "$PF_LOG"
+check "./install.sh --preflight-only probes host ports" \
+  grep -qE 'port|collision' "$PF_LOG"
+if (( pfrc == 0 )); then
+  pass "./install.sh --preflight-only exits 0 on this host"
+else
+  # A dev workstation routinely has the stack (or friends) on those ports; the
+  # contract under test is the REPORT, not this host's occupancy.
+  printf 'NOTE preflight exited %d — host port/resource blockers (report asserted above)\n' "$pfrc"
+  pass "./install.sh --preflight-only reports blockers with a non-zero exit (rc=$pfrc)"
+fi
+
+DRY_LOG="$WORK/install-dryrun.log"
+drc=0
+( cd "$X" && ./install.sh --dry-run ) >"$DRY_LOG" 2>&1 || drc=$?
+check "./install.sh --dry-run exits 0" test "$drc" -eq 0
+check "./install.sh --dry-run announces DRY RUN" grep -q 'DRY RUN' "$DRY_LOG"
+# Every phase (0/9 .. 9/9) must be enumerated; anchor on the line-initial index
+# so prose mentioning "/9" elsewhere cannot inflate the count.
+_phases_planned() { (( $(grep -cE '^[[:space:]]*[0-9]/9 ' "$DRY_LOG") >= 10 )); }
+check "./install.sh --dry-run lays out every phase (0/9 .. 9/9)" _phases_planned
+check "./install.sh --dry-run mentions the license handoff" \
+  grep -qi 'license' "$DRY_LOG"
+
+FP_AFTER="$(_tree_fp "$X")"
+if [[ "$FP_BEFORE" == "$FP_AFTER" ]]; then
+  pass "install.sh --preflight-only/--dry-run mutated NOTHING in the bundle"
+else
+  fail "install.sh read-only modes modified the bundle tree"
+  diff <(printf '%s\n' "$FP_BEFORE") <(printf '%s\n' "$FP_AFTER") | head -5 | sed 's/^/      | /'
+fi
+CHECKS=$((CHECKS + 1))
+
+_bad_flag() { ( cd "$X" && ./install.sh --definitely-not-a-flag ); }
+expect_fail "./install.sh REJECTS an unknown flag" _bad_flag
 
 # ============================================================== 4) SUMMARY ====
 step "SUMMARY"

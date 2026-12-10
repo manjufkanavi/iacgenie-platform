@@ -9,6 +9,7 @@ PostgreSQL-only database configuration with connection pooling
 import os
 
 from typing import Dict, Any, Optional
+from urllib.parse import quote_plus
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -74,10 +75,19 @@ class DatabaseSettings(BaseSettings):
 
     @property
     def postgres_url(self) -> str:
-        """Get PostgreSQL connection URL"""
+        """Get PostgreSQL connection URL
+
+        The password is interpolated (percent-encoded so DSN metacharacters
+        such as ``@ : / #`` survive) — emitting a placeholder here made every
+        consumer of this property fail authentication, notably
+        ``migrations/env.py::get_url()``, i.e. ``alembic upgrade head`` behind
+        the F9.2 installer's migrator gate. Kept in sync with
+        ``postgres_async_url`` below.
+        """
         if self.POSTGRES_PASSWORD:
+            password = quote_plus(self.POSTGRES_PASSWORD)
             return (
-                f"postgresql://{self.POSTGRES_USER}:***@{self.POSTGRES_HOST}:{self.POSTGRES_PORT}"
+                f"postgresql://{self.POSTGRES_USER}:{password}@{self.POSTGRES_HOST}:{self.POSTGRES_PORT}"
                 f"/{self.POSTGRES_DATABASE}?sslmode={self.POSTGRES_SSL_MODE}"
             )
         else:
