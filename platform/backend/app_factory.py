@@ -319,6 +319,7 @@ For detailed webhook documentation, see the Webhooks section.
     from routers.monitoring_webhooks import router as monitoring_webhooks_router
     from routers.remediation import router as remediation_router
     from routers.gates import router as gates_router
+    from routers.import_ import router as import_router
 
     app.include_router(auth_router)
     app.include_router(team_members_router)
@@ -374,6 +375,8 @@ For detailed webhook documentation, see the Webhooks section.
     # iacgenie-policies bundle) gates with explainable denials; stateless so
     # the F7.3 proposal flow, Celery and ad-hoc API calls share one engine.
     app.include_router(gates_router)
+    # F6.1 brownfield import: sessions + discovery scanner (EVOLUTION-PLAN F6).
+    app.include_router(import_router)
 
     # Prometheus metrics endpoint
     @app.get("/api/metrics", tags=["metrics"])

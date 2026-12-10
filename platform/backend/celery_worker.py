@@ -2405,6 +2405,32 @@ def remediation_critique(proposal_id: str) -> Dict[str, Any]:
 
 # ── Celery signal handlers for crash recovery ───────────────────────
 
+# ── Brownfield import discovery (EVOLUTION-PLAN F6.1) ───────────────────────
+
+@celery_app.task(name="celery_worker.import_discover")
+def import_discover(session_id: str) -> Dict[str, Any]:
+    """F6.1 brownfield discovery: scan one import session's AWS account+region.
+
+    Contained body (drift_scan_workspace posture): every failure persists
+    status='failed' on the session and returns a summary — never propagates.
+    A task that explodes leaves the operator watching a queue acknowledgement
+    while the session rots in 'scanning'; a task that REPORTS leaves a row
+    that explains itself.
+    """
+    import asyncio
+
+    from services import import_discovery as svc
+
+    adapter = _get_optional_adapter()
+    if adapter is None:
+        return {"session_id": session_id, "status": "failed", "error": "database unavailable"}
+    try:
+        result = asyncio.run(svc.run_discovery(adapter=adapter, session_id=session_id))
+        return {"session_id": session_id, "status": result.get("status")}
+    except Exception as exc:
+        logger.warning("import discovery crashed for %s: %s", session_id, exc)
+        return {"session_id": session_id, "status": "failed", "error": str(exc)}
+
 try:
     from celery.signals import worker_shutdown, task_failure
 
