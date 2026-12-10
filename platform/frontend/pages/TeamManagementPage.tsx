@@ -21,6 +21,8 @@ import { useAbilities } from '../hooks/useAbilities';
 import { useAppStore } from '../store/useAppStore';
 import { toast } from 'react-hot-toast';
 import { teamMemberService } from '../services/teamMemberService';
+import { invitationService, type Invitation } from '../services/invitationService';
+import { orgService, type RoleOverride } from '../services/orgService';
 
 interface TeamMember {
   id: string;
@@ -39,7 +41,7 @@ interface AvailableUser {
 }
 
 const TeamManagementPage: React.FC = () => {
-    const { currentProject, user } = useAppStore();
+    const { currentProject, user, currentOrg } = useAppStore();
 
     // U1.11 — who am I in THIS project? Anything the backend sends arrives via
     // normalizeRole, so a legacy "Administrator" still unlocks the right gates.
@@ -67,6 +69,18 @@ const TeamManagementPage: React.FC = () => {
     const manageTeamHint = canManagePeople ? null : PERMISSION_HINTS.manageTeam;
     // Role said yes, server said no => explain instead of greying out silently.
     const abilityOverrodeRole = roleAllowsManaging && !abilityAllowsManaging;
+
+    // F8.6 — the SAME two layers, asked per action instead of once for the page.
+    // `can()` is the abilities endpoint's verdict (org membership + per-project
+    // overrides baked in); folding it into `canManagePeople` keeps the profile
+    // role as the outer gate rather than inventing a parallel permission model.
+    const abilityAllowsInviting = abilities.can('member:invite');
+    const abilityAllowsRemoving = abilities.can('member:remove');
+    const abilityAllowsRevoking = abilities.can('org:invite-revoke');
+    const canInvite = canManagePeople && abilityAllowsInviting;
+    const canRemoveMember = canManagePeople && abilityAllowsRemoving;
+    const canRevokeInvite = canManagePeople && abilityAllowsRevoking;
+    const inviteDeniedByAbility = roleAllowsManaging && !abilityAllowsInviting;
     const [teamMembers, setTeamMembers] = useState<TeamMember[]>([]);
     const [availableUsers, _setAvailableUsers] = useState<AvailableUser[]>([]);
     void _setAvailableUsers;
@@ -76,10 +90,58 @@ const TeamManagementPage: React.FC = () => {
     const [inviteEmail, setInviteEmail] = useState('');
     const [inviteRole, setInviteRole] = useState<Role>('viewer');
     const [searchQuery, setSearchQuery] = useState('');
+    // F8.6 - org-scoped surfaces. Invitations and role overrides belong to the
+    // ORGANISATION (F8.5), so they follow the switcher's selection, not the
+    // project dropdown.
+    const [invitations, setInvitations] = useState<Invitation[]>([]);
+    const [invitesLoading, setInvitesLoading] = useState(false);
+    const [invitesError, setInvitesError] = useState<string | null>(null);
+    const [overrides, setOverrides] = useState<RoleOverride[]>([]);
+    const [overridesError, setOverridesError] = useState<string | null>(null);
+    const [busyInvitationId, setBusyInvitationId] = useState<string | null>(null);
 
     useEffect(() => {
         fetchTeamMembers();
     }, [currentProject]);
+
+    // Reload the org surfaces when the tenant changes or the permission picture
+    // settles. Deliberately SKIPPED for callers who may not manage people: both
+    // endpoints answer admin+, and firing a request we know will 403 teaches the
+    // user that the page is broken rather than that they are not allowed.
+    useEffect(() => {
+        fetchOrgSurfaces();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [currentOrg?.id, canManagePeople]);
+
+    const fetchOrgSurfaces = async () => {
+        if (!currentOrg?.id || !canManagePeople) {
+            setInvitations([]);
+            setInvitesError(null);
+            setOverrides([]);
+            setOverridesError(null);
+            return;
+        }
+
+        setInvitesLoading(true);
+        try {
+            setInvitations(await invitationService.listPendingInvitations(currentOrg.id));
+            setInvitesError(null);
+        } catch (error: any) {
+            setInvitations([]);
+            setInvitesError(error?.message || 'Failed to load invitations');
+        } finally {
+            setInvitesLoading(false);
+        }
+
+        try {
+            const page = await orgService.listOverrides(currentOrg.id, currentProject?.id ?? null);
+            setOverrides(page.items ?? []);
+            setOverridesError(null);
+        } catch (error: any) {
+            setOverrides([]);
+            setOverridesError(error?.message || 'Failed to load role overrides');
+        }
+    };
 
     const fetchTeamMembers = async () => {
         if (!currentProject?.id) return;
@@ -128,6 +190,29 @@ const TeamManagementPage: React.FC = () => {
         }
 
         try {
+            // F8.6 - with a tenant selected the invite travels the F8.5 org road:
+            // 7-day SINGLE-USE token, recorded expiry, audited issuance. With no
+            // org selected the legacy project route is the only door and stays.
+            if (currentOrg?.id) {
+                const invitation = await invitationService.createInvitation(currentOrg.id, {
+                    email: inviteEmail,
+                    role: normalizeRole(inviteRole),
+                    projectId: currentProject.id,
+                });
+                setIsInviteModalOpen(false);
+                setInviteEmail('');
+                // Delivery is a SEPARATE fact from issuance: a dev stack without a
+                // mail provider still creates the invite, and pretending otherwise
+                // would leave the recipient waiting for an email that never came.
+                if (invitation.email_sent === false) {
+                    toast.success('Invitation created - no mail provider delivered it.');
+                } else {
+                    toast.success('Invitation sent successfully!');
+                }
+                fetchOrgSurfaces();
+                return;
+            }
+
             await teamMemberService.inviteTeamMember(currentProject.id, { email: inviteEmail, role: inviteRole });
             toast.success('Invitation sent successfully!');
             setIsInviteModalOpen(false);
@@ -175,6 +260,58 @@ const TeamManagementPage: React.FC = () => {
         } catch (error: any) {
             toast.error(error.message || 'Failed to resend invitation');
         }
+    };
+
+    // --- F8.6 org invitations (resend / revoke) ----------------------------
+    const handleResendInvitation = async (invitation: Invitation) => {
+        if (!currentOrg?.id) return;
+
+        setBusyInvitationId(invitation.id);
+        try {
+            await invitationService.resendInvitation(currentOrg.id, invitation);
+            toast.success('Invitation re-sent');
+            await fetchOrgSurfaces();
+        } catch (error: any) {
+            // The server refuses a second PENDING invite for the same address
+            // (409 INVITATION_ALREADY_PENDING); relay its sentence verbatim.
+            toast.error(error.message || 'Failed to resend invitation');
+        } finally {
+            setBusyInvitationId(null);
+        }
+    };
+
+    const handleRevokeInvitation = async (invitation: Invitation) => {
+        if (!currentOrg?.id) return;
+
+        setBusyInvitationId(invitation.id);
+        try {
+            await invitationService.revokeInvitation(currentOrg.id, invitation.id);
+            toast.success('Invitation revoked');
+            await fetchOrgSurfaces();
+        } catch (error: any) {
+            toast.error(error.message || 'Failed to revoke invitation');
+        } finally {
+            setBusyInvitationId(null);
+        }
+    };
+
+    /** Per-project override this member carries for the ACTIVE project, if any. */
+    const overrideFor = (member: TeamMember): RoleOverride | null => {
+        const projectId = currentProject?.id;
+        const email = member.email?.toLowerCase();
+        return (
+            overrides.find(
+                (entry) =>
+                    (!projectId || entry.project_id === projectId) &&
+                    (entry.user_id === member.id || (!!email && entry.user_email?.toLowerCase() === email)),
+            ) ?? null
+        );
+    };
+
+    const formatTimestamp = (value?: string | null): string => {
+        if (!value) return '-';
+        const when = new Date(value);
+        return Number.isNaN(when.getTime()) ? '-' : when.toLocaleDateString();
     };
 
     const handleRemoveSelected = async () => {
@@ -264,7 +401,7 @@ const TeamManagementPage: React.FC = () => {
                         <Button variant="secondary" onClick={() => setIsInviteModalOpen(false)} className="min-h-[44px]">Cancel</Button>
                         <Button
                           onClick={handleInviteMember}
-                          disabled={!inviteEmail || !canManagePeople}
+                          disabled={!inviteEmail || !canInvite}
                           title={manageTeamHint ?? undefined}
                           className="min-h-[44px]"
                         >
@@ -301,7 +438,14 @@ const TeamManagementPage: React.FC = () => {
                     <div className="text-red-800 font-medium">
                         {selectedMembers.size} member(s) selected
                     </div>
-                    <Button variant="danger" onClick={handleRemoveSelected}>
+                    {/* Destructive, so it follows the same two-layer gate as every
+                        other people action: role first, abilities endpoint second. */}
+                    <Button
+                      variant="danger"
+                      onClick={handleRemoveSelected}
+                      disabled={!canRemoveMember}
+                      title={manageTeamHint ?? undefined}
+                    >
                         Remove Selected
                     </Button>
                 </Card>
@@ -344,7 +488,11 @@ const TeamManagementPage: React.FC = () => {
                                     </td>
                                 </tr>
                             ) : (
-                                teamMembers.map((member) => (
+                                teamMembers.map((member) => {
+                                    // F8.6 - a per-project override reshapes this row's
+                                    // authority; show it beside the role it modifies.
+                                    const override = overrideFor(member);
+                                    return (
                                     <tr key={member.id}>
                                         <td className="px-6 py-4 whitespace-nowrap">
                                             <input 
@@ -383,6 +531,18 @@ const TeamManagementPage: React.FC = () => {
                                                 ))}
                                               </select>
                                             </RoleTooltip>
+                                            {override && (
+                                              <div className="mt-1" data-testid={`role-override-badge-${member.id}`}>
+                                                <RoleTooltip
+                                                  role={override.role}
+                                                  text={`Grants ${roleLabel(override.role)} on this project only, on top of the organization role.`}
+                                                >
+                                                  <Badge variant="warning">
+                                                    Override · {roleLabel(override.role)}
+                                                  </Badge>
+                                                </RoleTooltip>
+                                              </div>
+                                            )}
                                             {!canManagePeople && abilityOverrodeRole && (
                                               <PermissionDenied
                                                 compact
@@ -394,6 +554,20 @@ const TeamManagementPage: React.FC = () => {
                                             )}
                                             {!canManagePeople && !abilityOverrodeRole && (
                                               <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">{manageTeamHint}</p>
+                                            )}
+                                            {overridesError && (
+                                              <p className="mt-1 text-[11px] text-amber-700 dark:text-amber-300" data-testid="overrides-error">
+                                                {overridesError}
+                                              </p>
+                                            )}
+                                            {!canManagePeople && overridesError === null && currentOrg?.id && (
+                                              <PermissionDenied
+                                                compact
+                                                className="mt-1"
+                                                action="member:update"
+                                                requiredRole="admin"
+                                                title="Role overrides are listed for organizers only"
+                                              />
                                             )}
                                         </td>
                                         <td className="px-6 py-4 whitespace-nowrap">
@@ -410,24 +584,181 @@ const TeamManagementPage: React.FC = () => {
                                                     <button
                                                         type="button"
                                                         onClick={() => handleResendInvite(member.id)}
-                                                        className="min-h-[44px] px-2 text-brand-primary hover:text-brand-primary/80 sm:min-h-0"
+                                                        disabled={!canInvite}
+                                                        title={manageTeamHint ?? undefined}
+                                                        className="min-h-[44px] px-2 text-brand-primary hover:text-brand-primary/80 disabled:opacity-50 disabled:cursor-not-allowed sm:min-h-0"
                                                     >
                                                         Resend Invite
                                                     </button>
                                                 )}
-                                                <button 
-                                                    onClick={() => handleRemoveMember(member.id)}
-                                                    className="text-red-600 hover:text-red-900"
-                                                >
-                                                    Remove
-                                                </button>
+                                                {/* Three outcomes, never silence: removable, refused BY THE
+                                                    SERVER (say so below), or refused by the caller's own
+                                                    role (annotate the missing control). */}
+                                                {canRemoveMember ? (
+                                                    <button 
+                                                        onClick={() => handleRemoveMember(member.id)}
+                                                        className="text-red-600 hover:text-red-900"
+                                                    >
+                                                        Remove
+                                                    </button>
+                                                ) : roleAllowsManaging && !abilityAllowsRemoving ? null : (
+                                                    <span
+                                                        className="text-xs text-slate-400 dark:text-slate-500"
+                                                        title={manageTeamHint ?? undefined}
+                                                        data-testid={`remove-hidden-${member.id}`}
+                                                    >
+                                                        Removal unavailable
+                                                    </span>
+                                                )}
                                             </div>
+                                            {roleAllowsManaging && !abilityAllowsRemoving && (
+                                              <div className="mt-1 text-right" data-testid="remove-denied">
+                                                <PermissionDenied
+                                                  compact
+                                                  action="member:remove"
+                                                  requiredRole="admin"
+                                                  title="Removing people needs an organizer"
+                                                />
+                                              </div>
+                                            )}
                                         </td>
                                     </tr>
-                                ))
+                                    );
+                                })
                             )}
                         </tbody>
                     </table>
+                )}
+            </Card>
+
+            {/* F8.6 — Pending invitations (F8.5 org surface). Resend re-issues the
+                invite; revoke kills the outstanding credential. Both are gated by
+                the SAME role + abilities pair as every other people action, and a
+                refusal is stated rather than hidden. */}
+            <Card padding="none" data-testid="invitations-card">
+                <div className="p-4 border-b border-slate-200 dark:border-slate-600 flex items-center justify-between">
+                    <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-50">Pending invitations</h2>
+                    {currentOrg?.id ? (
+                        <span className="text-xs text-slate-500 dark:text-slate-400">
+                            Organization: {currentOrg.name}
+                        </span>
+                    ) : (
+                        <span className="text-xs text-slate-500 dark:text-slate-400" data-testid="invitations-no-org">
+                            Select an organization to manage invitations
+                        </span>
+                    )}
+                </div>
+
+                {!currentOrg?.id ? (
+                    <p className="px-6 py-6 text-sm text-slate-500 dark:text-slate-400">
+                        Invitations belong to an organization. Pick one with the organization switcher in the top bar.
+                    </p>
+                ) : !canManagePeople ? (
+                    <div className="px-6 py-4">
+                        {inviteDeniedByAbility ? (
+                            <PermissionDenied
+                                compact
+                                action="member:invite"
+                                requiredRole="admin"
+                                title="Your project role no longer allows inviting people"
+                            />
+                        ) : (
+                            <p className="text-sm text-slate-500 dark:text-slate-400" data-testid="invitations-viewer-note">
+                                {manageTeamHint} Only organizers can see or send invitations.
+                            </p>
+                        )}
+                    </div>
+                ) : (
+                    <>
+                        {/* The roster is readable at the admin floor, but SENDING is a
+                            separate ability - a downgrade is announced, not hidden. */}
+                        {!abilityAllowsInviting && (
+                            <div className="px-6 pt-4" data-testid="invitations-invite-denied">
+                                <PermissionDenied
+                                    compact
+                                    action="member:invite"
+                                    requiredRole="admin"
+                                    title="Your organization role no longer allows inviting people"
+                                />
+                            </div>
+                        )}
+                        {invitesLoading ? (
+                            <p className="px-6 py-6 text-sm text-slate-500 dark:text-slate-400" data-testid="invitations-loading">
+                                Loading invitations…
+                            </p>
+                        ) : invitesError ? (
+                            <div className="px-6 py-4" data-testid="invitations-error">
+                                <p className="text-sm text-red-600 dark:text-red-400">{invitesError}</p>
+                                <button
+                                    type="button"
+                                    onClick={() => fetchOrgSurfaces()}
+                                    className="mt-2 text-xs font-semibold text-brand-primary hover:text-brand-primary/80"
+                                >
+                                    Try again
+                                </button>
+                            </div>
+                        ) : invitations.length === 0 ? (
+                            <p className="px-6 py-6 text-sm text-slate-500 dark:text-slate-400" data-testid="invitations-empty">
+                                No pending invitations.
+                            </p>
+                        ) : (
+                            <ul className="divide-y divide-slate-200 dark:divide-slate-600" data-testid="invitations-list">
+                                {invitations.map((invitation) => (
+                                    <li
+                                        key={invitation.id}
+                                        className="px-6 py-4 flex flex-wrap items-center justify-between gap-3"
+                                        data-testid={`invitation-row-${invitation.id}`}
+                                    >
+                                        <div className="min-w-0">
+                                            <div className="text-sm font-medium text-slate-900 dark:text-slate-50 truncate">
+                                                {invitation.email}
+                                            </div>
+                                            <div className="mt-0.5 flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+                                                <RoleTooltip role={invitation.role} text={roleBlurb(invitation.role)}>
+                                                    <span className="underline decoration-dotted underline-offset-2">
+                                                        {roleLabel(invitation.role)}
+                                                    </span>
+                                                </RoleTooltip>
+                                                <span aria-hidden="true">·</span>
+                                                <span>Expires {formatTimestamp(invitation.expires_at)}</span>
+                                            </div>
+                                        </div>
+                                        <div className="flex items-center gap-2">
+                                            <Button
+                                                size="sm"
+                                                variant="secondary"
+                                                onClick={() => handleResendInvitation(invitation)}
+                                                disabled={!canInvite || busyInvitationId === invitation.id}
+                                                title={manageTeamHint ?? undefined}
+                                                data-testid={`invitation-resend-${invitation.id}`}
+                                            >
+                                                Resend
+                                            </Button>
+                                            {canRevokeInvite ? (
+                                                <Button
+                                                    size="sm"
+                                                    variant="danger"
+                                                    onClick={() => handleRevokeInvitation(invitation)}
+                                                    disabled={busyInvitationId === invitation.id}
+                                                    data-testid={`invitation-revoke-${invitation.id}`}
+                                                >
+                                                    Revoke
+                                                </Button>
+                                            ) : (
+                                                <span
+                                                    className="text-xs text-slate-400 dark:text-slate-500"
+                                                    title={manageTeamHint ?? undefined}
+                                                    data-testid={`invitation-revoke-hidden-${invitation.id}`}
+                                                >
+                                                    Revocation unavailable
+                                                </span>
+                                            )}
+                                        </div>
+                                    </li>
+                                ))}
+                            </ul>
+                        )}
+                    </>
                 )}
             </Card>
 

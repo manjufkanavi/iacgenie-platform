@@ -1,12 +1,13 @@
 import React, { useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useAppStore } from '../store/useAppStore';
+import { useAbilities } from '../hooks/useAbilities';
 import {
   NAV_ITEM_LABELS,
   SIDEBAR_ARIA_LABEL,
   SIDEBAR_SECTION_LABELS,
 } from '../constants/navigation';
-import { ChevronDown, ChevronRight, ChevronLeft, LayoutDashboard, Wrench, Rocket, BarChart3, Workflow, Settings, CreditCard, Code2, FileText, CheckCircle2, Book, FileCode, LogOut, Compass, PackageSearch, Radar, ShieldCheck } from 'lucide-react';
+import { ChevronDown, ChevronRight, ChevronLeft, LayoutDashboard, Wrench, Rocket, BarChart3, Workflow, Settings, CreditCard, Code2, FileText, CheckCircle2, Book, FileCode, LogOut, Compass, PackageSearch, Radar, ShieldCheck, Users } from 'lucide-react';
 
 interface NavItemProps {
   icon: React.ReactNode;
@@ -62,7 +63,15 @@ const Sidebar: React.FC<SidebarProps> = ({
   isSidebarCollapsed = false, 
   onToggleSidebar 
 }) => {
-  const { currentView, navigate, signOut } = useAppStore();
+  const { currentView, navigate, signOut, currentProject } = useAppStore();
+  // F8.6 - nav filtering. The Team Members room is an organizer surface: its
+  // controls (invite, role change, removal) all sit behind the admin floor, so a
+  // caller the abilities endpoint refuses gets a tidier rail instead of a dead
+  // end. `can()` stays OPTIMISTIC when the endpoint cannot answer, and the route
+  // itself is untouched - a direct link still opens the page, which renders its
+  // own honest denied states.
+  const abilities = useAbilities({ projectId: currentProject?.id });
+  const canSeeTeamNav = abilities.can('member:invite');
   // The Architect stage is addressed by URL (/architect) rather than by a store
   // view name, so its highlight tracks the router location like every other
   // direct-link destination does.
@@ -172,6 +181,10 @@ const Sidebar: React.FC<SidebarProps> = ({
               <NavItem viewName="billing" icon={<CreditCard className="h-4 w-4" />} label="Billing" isCollapsed={isSidebarCollapsed} isActive={currentView === 'billing'} onClick={() => navigate('billing')} />
               <NavItem viewName="developer" icon={<Code2 className="h-4 w-4" />} label="Developer" isCollapsed={isSidebarCollapsed} isActive={currentView === 'developer'} onClick={() => navigate('developer')} />
               <NavItem viewName="audit-log" icon={<FileText className="h-4 w-4" />} label="Audit Log" isCollapsed={isSidebarCollapsed} isActive={currentView === 'audit-log'} onClick={() => navigate('audit-log')} />
+              {/* F8.6 - shown only when the abilities answer permits inviting people. */}
+              {canSeeTeamNav && (
+                <NavItem viewName="team-members" icon={<Users className="h-4 w-4" />} label={NAV_ITEM_LABELS.teamMembers} isCollapsed={isSidebarCollapsed} isActive={currentView === 'team-members'} onClick={() => navigate('team-members')} />
+              )}
               <NavItem viewName="human-review" icon={<CheckCircle2 className="h-4 w-4" />} label="Human Review" isCollapsed={isSidebarCollapsed} isActive={currentView === 'human-review'} onClick={() => navigate('human-review')} />
               {/* F2.8 — Drift Inbox: what the fleet ACTUALLY looks like vs the code. */}
               <NavItem viewName="drift-inbox" icon={<Radar className="h-4 w-4" />} label={NAV_ITEM_LABELS.driftInbox} isCollapsed={isSidebarCollapsed} isActive={currentView === 'drift-inbox'} onClick={() => navigate('drift-inbox')} />

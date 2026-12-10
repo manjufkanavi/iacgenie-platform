@@ -27,6 +27,8 @@ export const NAV_ITEM_LABELS = {
   architect: 'Architect',
   /** F2.8 — the drift inbox (EVOLUTION-PLAN §F2.5-F2.8). */
   driftInbox: 'Drift Inbox',
+  /** F8.6 — the people room; matches the page's own <h1>. */
+  teamMembers: 'Team Members',
 } as const;
 
 /** Screen-reader label for the desktop nav landmark (was "Workspace navigation"). */

@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { useAppStore } from '../store/useAppStore';
 import ProjectDropdown from './ProjectDropdown';
+import OrgSwitcher from './OrgSwitcher';
 import NotificationBell from './NotificationBell';
 import { openCommandPalette } from '../components/CommandPalette';
 import ModelHealthPill from '../components/ModelHealthPill';
@@ -46,7 +47,7 @@ const TopBar: React.FC<TopBarProps> = ({ onToggleMobileSidebar }) => {
     <>
       <header className="h-16 border-b border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-4 md:px-6 flex items-center justify-between sticky top-0 z-40 select-none shadow-sm">
         
-        {/* Left Side: Mobile Menu Button + Project Switcher */}
+        {/* Left Side: Mobile Menu Button + Org Switcher + Project Switcher */}
         <div className="flex items-center gap-3">
           <button
             onClick={onToggleMobileSidebar}
@@ -56,6 +57,11 @@ const TopBar: React.FC<TopBarProps> = ({ onToggleMobileSidebar }) => {
             <Menu className="h-5 w-5" />
           </button>
           
+          {/* F8.6 — the org switcher is mounted HERE and nowhere else (U0.7:
+              one component for both the phone and desktop chrome). Tenant first,
+              project second: a project only means something inside an org. */}
+          <OrgSwitcher />
+
           <ProjectDropdown />
         </div>
 

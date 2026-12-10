@@ -4,6 +4,7 @@ import { AVAILABLE_MODELS } from './constants.ts';
 import { LLMCompletionResponse } from './types';
 
 import { projectService } from '../services/projectService';
+import { orgService, type Organization } from '../services/orgService';
 import { useProjectStore } from './useProjectStore';
 import { localAuthService } from '../services/localAuthService';
 import { usePipelineStore } from './usePipelineStore';
@@ -162,6 +163,12 @@ interface AppState {
     projects: Project[];
     isLoadingProjects: boolean;
     projectError: string | null;
+
+    // Organization State (F8.6 — mirrors the projects triple exactly)
+    orgs: Organization[];
+    currentOrg: Organization | null;
+    isLoadingOrgs: boolean;
+    orgError: string | null;
     
     // Actions
     signIn: (user: User) => void;
@@ -188,6 +195,12 @@ interface AppState {
     deleteProject: (projectId: string) => Promise<void>;
     setCurrentProject: (project: Project | null) => void;
     clearCurrentProject: () => void;
+
+    // Organization Actions (F8.6)
+    listOrgs: () => Promise<void>;
+    setCurrentOrgId: (orgId: string) => Promise<void>;
+    setCurrentOrg: (org: Organization | null) => void;
+    clearCurrentOrg: () => void;
     
     // 🔧 FIX: Initialize authentication state
     initializeAuth: () => void;
@@ -197,6 +210,16 @@ interface AppState {
     // Simulation state
     deploymentMode: DeploymentMode;
     setDeploymentMode: (mode: DeploymentMode) => void;
+}
+
+/** Cached org roster from localStorage — malformed/absent cache reads as []. */
+function readStoredOrgs(): Organization[] {
+    try {
+        const parsed = JSON.parse(localStorage.getItem('orgs') || '[]');
+        return Array.isArray(parsed) ? (parsed as Organization[]) : [];
+    } catch {
+        return [];
+    }
 }
 
 export const useAppStore = create<AppState>((set, get) => ({
@@ -236,6 +259,12 @@ export const useAppStore = create<AppState>((set, get) => ({
     projects: [],
     isLoadingProjects: false,
     projectError: null,
+
+    // Organization State
+    orgs: [],
+    currentOrg: null,
+    isLoadingOrgs: false,
+    orgError: null,
 
     // 🔧 FIX: Initialize authentication state from localStorage
     initializeAuth: () => {
@@ -309,6 +338,29 @@ export const useAppStore = create<AppState>((set, get) => ({
                 localStorage.removeItem('currentProjectId');
             }
         }
+
+        // F8.6 — organizations ride the same rails as projects: list them, then
+        // honour the cached choice. Neither failure may block the dashboard.
+        try {
+            await get().listOrgs();
+        } catch (error) {
+            console.warn('Failed to load organizations after sign in:', error);
+            set({
+                orgs: [],
+                isLoadingOrgs: false,
+                orgError: 'Failed to load organizations. Please try refreshing the page.',
+            });
+        }
+
+        const cachedOrgId = localStorage.getItem('currentOrgId');
+        if (cachedOrgId) {
+            try {
+                await get().setCurrentOrgId(cachedOrgId);
+            } catch (error) {
+                console.warn('Failed to restore cached organization:', error);
+                localStorage.removeItem('currentOrgId');
+            }
+        }
     },
     
     signOut: async () => {
@@ -317,9 +369,12 @@ export const useAppStore = create<AppState>((set, get) => ({
         } catch (error) {
             console.error('Logout failed:', error);
         }
-        set({ isAuthenticated: false, user: null, currentProject: null });
+        set({ isAuthenticated: false, user: null, currentProject: null, orgs: [], currentOrg: null });
         // Clear cached project on logout
         localStorage.removeItem('currentProjectId');
+        // F8.6 - the org context is per-session too; a shared machine must not
+        // inherit the previous tenant's selection.
+        localStorage.removeItem('currentOrgId');
         // Clear persisted Zustand auth state
         useAuthStore.getState().logout();
         
@@ -804,6 +859,59 @@ export const useAppStore = create<AppState>((set, get) => ({
     },
     setCurrentProject: (project) => set({ currentProject: project }),
     clearCurrentProject: () => set({ currentProject: null }),
+
+    // Organization Actions (F8.6) — deliberate twin of the project actions above:
+    // same "fresh API wins, localStorage is the offline floor" rule, same
+    // swallow-and-record-error posture so a flaky /api/orgs never blanks the app.
+    listOrgs: async () => {
+        set({ isLoadingOrgs: true, orgError: null });
+        try {
+            const page = await orgService.listOrganizations();
+            const fetched = Array.isArray(page?.items) ? page.items : [];
+
+            // Remember the newest proof we have; fall back to it when the API
+            // answers with nothing (first boot, empty roster, transient 5xx).
+            if (fetched.length > 0) {
+                localStorage.setItem('orgs', JSON.stringify(fetched));
+            }
+            const storedCurrentId = localStorage.getItem('currentOrgId');
+            const remembered = fetched.find((org: Organization) => org.id === storedCurrentId);
+            const currentOrg = remembered ?? get().currentOrg ?? (fetched[0] ?? null);
+
+            set({ orgs: fetched, currentOrg, isLoadingOrgs: false });
+        } catch (error) {
+            const storedOrgs = readStoredOrgs();
+            const storedCurrentId = localStorage.getItem('currentOrgId');
+            const fallback =
+                storedOrgs.find((org: Organization) => org.id === storedCurrentId) ?? (storedOrgs[0] ?? null);
+
+            set({
+                orgs: storedOrgs,
+                currentOrg: fallback,
+                isLoadingOrgs: false,
+                orgError: error instanceof Error ? error.message : 'Failed to load organizations',
+            });
+        }
+    },
+    setCurrentOrgId: async (orgId: string) => {
+        const known = get().orgs.find((org: Organization) => org.id === orgId);
+        if (known) {
+            set({ currentOrg: known });
+            localStorage.setItem('currentOrgId', orgId);
+            return;
+        }
+        // Unknown id: prove it against the API instead of believing localStorage.
+        await get().listOrgs();
+        const refreshed = get().orgs.find((org: Organization) => org.id === orgId);
+        if (refreshed) {
+            set({ currentOrg: refreshed });
+            localStorage.setItem('currentOrgId', orgId);
+            return;
+        }
+        console.warn('[orgs] Organization not found or not accessible:', orgId);
+    },
+    setCurrentOrg: (org: Organization | null) => set({ currentOrg: org }),
+    clearCurrentOrg: () => set({ currentOrg: null }),
     hasProjectEditAccess: (projectId: string) => {
         const user = get().user;
         if (!user) return false;
