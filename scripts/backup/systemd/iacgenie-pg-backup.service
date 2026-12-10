@@ -1,0 +1,40 @@
+# =============================================================================
+# TEMPLATE — nightly PostgreSQL dump (F9.7). NOT installed by anything in this
+# repo: copying units onto a host is an ANSIBLE decision (SSOT). See
+# scripts/backup/PROPOSAL-ansible-backup-snippets.md before applying.
+#
+# Install (reference only):
+#   sudo cp scripts/backup/pg_backup.sh /usr/local/sbin/iacgenie-pg-backup.sh
+#   sudo chmod 0755 /usr/local/sbin/iacgenie-pg-backup.sh
+#   sudo cp iacgenie-pg-backup.{service,timer} /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now iacgenie-pg-backup.timer
+# =============================================================================
+[Unit]
+Description=IaCGenie — PostgreSQL backup (pg_dump custom format)
+Documentation=file:/usr/share/doc/iacgenie/RUNBOOK-backup-dr.md
+# Durability must not depend on the app being up: no Wants=/After= on the
+# platform services, only on the thing we actually read (docker/socket).
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+User=iacgenie-backup
+Group=iacgenie-backup
+# Operator-owned config: BACKUP_DIR, POSTGRES_*, AGE_RECIPIENT, retention.
+# Leading "-" => absence is tolerable (script falls back to its defaults).
+EnvironmentFile=-/etc/iacgenie/backup.env
+ExecStart=/usr/local/sbin/iacgenie-pg-backup.sh
+# A stuck dump must not pile up behind the next tick.
+TimeoutStartSec=3600
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=6
+# Defence in depth: the dump contains every secret the platform stores.
+PrivateTmp=yes
+ProtectHome=yes
+NoNewPrivileges=yes
+UMask=0077
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=iacgenie-pg-backup

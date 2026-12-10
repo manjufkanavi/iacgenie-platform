@@ -1,0 +1,82 @@
+# =============================================================================
+# pgBackRest configuration — ENTERPRISE OPTION (F9.7, EVOLUTION-PLAN §F9.7)
+#
+# STATUS: TEMPLATE ONLY. Nothing in this repo renders or loads it, and the
+# community/default path is pg_backup.sh (pg_dump custom format), which needs
+# no extra daemon, no WAL archiving and no repository server.
+#
+# WHY YOU MIGHT WANT IT ANYWAY
+#   pg_dump is a LOGICAL, point-in-time-full-copy tool: every backup costs a
+#   full scan, and recovery granularity is "the dump". pgBackRest takes a full
+#   plus INCREMENTAL/DIFFERENTIAL physical backups driven by WAL archiving, so:
+#     * backup windows shrink as the database grows (incrementals only move
+#       changed blocks);
+#     * recovery is PITR — any committed second — instead of "last night";
+#     * checksums, compression, encryption and parallelism are built in, and
+#       `verify` checks the repository without restoring.
+#   Cost: you must enable ARCHIVING on the cluster (restart), stand up a
+#   repository, and manage stanza lifecycles. Budget an afternoon, not a cron.
+#
+# THERE IS ALREADY A MANAGED COPY OF SOMETHING SIMILAR
+#   infra/ansible/roles/backup/templates/pgbackrest.conf.j2 renders a real
+#   /etc/pgbackrest/pgbackrest.conf for Ansible-managed hosts. THIS FILE IS NOT
+#   ITS SOURCE — it is the hand-rolled reference for hosts NOT under Ansible
+#   (self-hosted customers, the F9.2 bundle path). If you adopt pgBackRest on
+#   managed hosts, extend the ROLE, not this file (Ansible is SSOT).
+#
+# Placement: /etc/pgbackrest/pgbackrest.conf, mode 0640, owner root:pgbackup.
+# Secrets below are PLACEHOLDERS — pull real values from OpenBao at deploy time
+# (see docs/RUNBOOK-backup-dr.md §Secret handling).
+# =============================================================================
+
+[global]
+# --- Repository: S3-compatible (MinIO in a pinch, real object store in prod) ---
+repo1-type=s3
+repo1-s3-endpoint=CHANGE-ME.object.storage.example.com
+repo1-s3-region=us-east-1
+# Credentials: prefer an IAM-style role or a dedicated low-privilege key that
+# can ONLY touch this bucket prefix. Never reuse MINIO_ROOT_USER.
+repo1-s3-key=CHANGE-ME-access-key
+repo1-s3-key-secret=CHANGE-ME-secret-key
+repo1-s3-bucket=iacgenie-pgbackrest
+repo1-s3-uri-style=path
+repo1-path=/iacgenie/prod
+repo1-cipher-type=aes-256-cbc
+# CIPHER PASSPHRASE GOES IN A SEPARATE FILE (mode 0600, root-only), never here:
+#   /etc/pgbackrest/cipher.pass
+repo1-cipher-pass=CIPHER_PASSPHRASE_PLACEHOLDER
+
+# --- Transport tuning -------------------------------------------------------
+process-max=2
+compress-type=zst
+compress-level=3
+lock-path=/var/run/pgbackrest
+softexpire=14
+# Fail loudly rather than quietly degrading to a slower strategy.
+storage-repo-hard-limit=95
+
+# --- Logging ----------------------------------------------------------------
+log-level-console=info
+log-level-file=detail
+log-path=/var/log/pgbackrest
+log-timestamp=enable
+
+# --- Cluster definition -----------------------------------------------------
+# One stanza per database cluster. `pg1-host-type=socket` assumes pgBackRest
+# runs ON the database host; use tls-server/host settings for a remote agent.
+[iacgenie]
+pg1-path=/var/lib/postgresql/data
+pg1-port=5432
+pg1-host-type=socket
+pg1-socket-path=/var/run/postgresql
+
+# --- Retention (FULL/DIFF/INCREMENTAL pyramid) ------------------------------
+# Four fulls ≈ monthly coverage when paired with softexpire above.
+repo1-retention-full=4
+repo1-retention-diff=7
+# Schedule note: `stanza-create` once, then a differential every 6h and a full
+# nightly is a sane starting point; tune to the measured backup window.
+
+# --- Recovery sanity --------------------------------------------------------
+# `pgbackrest info`, `pgbackrest verify` and a real restore are the only proofs
+# that this file works. See the quarterly drill in docs/RUNBOOK-backup-dr.md.

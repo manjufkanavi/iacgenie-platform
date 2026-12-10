@@ -1,0 +1,15 @@
+# Object mirror — 03:30 local, hourly-capable. Objects change continuously
+# (state files especially), so a tighter cadence than the DB dump is justified:
+# every hour of mirror lag is an hour of state you cannot reproduce.
+[Unit]
+Description=Hourly IaCGenie MinIO mirror timer
+
+[Timer]
+OnCalendar=*-*-*:30
+RandomizedDelaySec=600
+Persistent=true
+AccuracySec=60
+Unit=iacgenie-minio-mirror.service
+
+[Install]
+WantedBy=timers.target

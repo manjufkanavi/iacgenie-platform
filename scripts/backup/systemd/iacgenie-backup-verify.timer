@@ -1,0 +1,12 @@
+# Weekly verification — Sunday 05:00, comfortably after the nightly jobs.
+[Unit]
+Description=Weekly IaCGenie backup verification timer
+
+[Timer]
+OnCalendar=Sun *-*-* 05:00:00
+RandomizedDelaySec=900
+Persistent=true
+Unit=iacgenie-backup-verify.service
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,29 @@
+# =============================================================================
+# TEMPLATE — MinIO bucket mirror (F9.7). Same install/ownership rules as
+# iacgenie-pg-backup.service (Ansible decides; see the PROPOSAL doc).
+# =============================================================================
+[Unit]
+Description=IaCGenie — MinIO bucket mirror (state + artifacts)
+Documentation=file:/usr/share/doc/iacgenie/RUNBOOK-backup-dr.md
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=iacgenie-backup
+Group=iacgenie-backup
+EnvironmentFile=-/etc/iacgenie/backup.env
+# MC_MIRROR_DEST and MC_BUCKETS come from the same env file as the DB backup:
+# one place to audit "where do our copies go?".
+ExecStart=/usr/local/sbin/iacgenie-mc-mirror-minio.sh
+TimeoutStartSec=3600
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=6
+PrivateTmp=yes
+ProtectHome=yes
+NoNewPrivileges=yes
+UMask=0077
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=iacgenie-minio-mirror

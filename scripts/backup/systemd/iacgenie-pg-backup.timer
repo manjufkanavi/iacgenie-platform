@@ -1,0 +1,17 @@
+# Nightly PostgreSQL dump — 02:30 local, jittered, catch-up aware.
+#
+# Persistent=true matters: a host that was down at 02:30 runs the missed dump
+# at boot instead of silently skipping a night (that gap IS your RPO).
+# RandomizedDelaySec keeps a fleet of IaCGenie hosts from dumping in unison.
+[Unit]
+Description=Nightly IaCGenie PostgreSQL backup timer
+
+[Timer]
+OnCalendar=*-*-* 02:30:00
+RandomizedDelaySec=1800
+Persistent=true
+AccuracySec=60
+Unit=iacgenie-pg-backup.service
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,28 @@
+# =============================================================================
+# TEMPLATE — weekly backup verification (F9.7). Proves the copies are READABLE,
+# because an untested backup is a hypothesis. Runs:
+#   1. sha256 sidecar verification over the local dump directory
+#   2. mc compatibility/connectivity probe (alias, buckets, versioning)
+# It does NOT restore — restoration is the quarterly DRILL (see runbook §Drill).
+# =============================================================================
+[Unit]
+Description=IaCGenie — weekly backup integrity verification
+Documentation=file:/usr/share/doc/iacgenie/RUNBOOK-backup-dr.md
+
+[Service]
+Type=oneshot
+User=iacgenie-backup
+Group=iacgenie-backup
+EnvironmentFile=-/etc/iacgenie/backup.env
+ExecStart=/bin/bash -c 'set -euo pipefail; \
+  d="${BACKUP_DIR:-/var/backups/iacgenie/postgres}"; \
+  cd "$d"; \
+  find . -maxdepth 1 -name "*.sha256" -print0 | xargs -0 -r sha256sum -c --strict; \
+  /usr/local/sbin/iacgenie-mc-mirror-minio.sh --check'
+TimeoutStartSec=1800
+PrivateTmp=yes
+ProtectHome=yes
+NoNewPrivileges=yes
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=iacgenie-backup-verify
