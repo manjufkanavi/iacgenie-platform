@@ -30,7 +30,7 @@ from typing import Any
 
 import httpx
 
-from utils.gateway_host import gateway_host_override
+from utils.gateway_host import effective_base_url, gateway_host_override
 
 logger = logging.getLogger(__name__)
 
@@ -65,7 +65,9 @@ def models_url_for(base_url: Any) -> str:
     return f"{base}/models"
 
 
-def request_headers(cfg: dict[str, Any]) -> dict[str, str]:
+def request_headers(
+    cfg: dict[str, Any], effective_url: str | None = None
+) -> dict[str, str]:
     """Build the probe headers: identity first, operator overrides LAST.
 
     Merging ``cfg["headers"]`` last is deliberate - a gateway that inspects the
@@ -75,10 +77,22 @@ def request_headers(cfg: dict[str, Any]) -> dict[str, str]:
 
     Underneath all of it sits the Docker host-gateway shim
     (:mod:`utils.gateway_host`): a config pointing at ``host.docker.internal``
-    needs ``Host: 127.0.0.1:<port>`` or the host daemon replies 403.
+    needs ``Host: 127.0.0.1:<port>`` or the host daemon replies 403. The same
+    module turns a host-side ``http://127.0.0.1:<port>`` into that alias first,
+    because loopback inside the container is the container itself.
+
+    Args:
+        cfg: the model config being probed.
+        effective_url: base URL already translated by the caller; omitted means
+            translate ``cfg["base_url"]`` here (kept equal to what gets dialed).
     """
-    # Host-gateway alias earns a 403 from daemons that vet Host against 127.0.0.1.
-    headers = gateway_host_override(cfg.get("base_url"), cfg.get("headers"))
+    # loopback→gateway + Host shim (user types host-side URL)
+    eff_url = (
+        effective_base_url(str(cfg.get("base_url") or ""))
+        if effective_url is None
+        else effective_url
+    )
+    headers = gateway_host_override(eff_url, cfg.get("headers"))
     headers = {"Content-Type": "application/json", **headers}
     api_key = cfg.get("api_key") or ""
     if api_key:
@@ -163,7 +177,9 @@ async def test_connection(cfg: dict[str, Any]) -> dict[str, Any]:
     cfg = cfg if isinstance(cfg, dict) else {}
 
     try:
-        url = models_url_for(cfg.get("base_url"))
+        # loopback→gateway + Host shim (user types host-side URL)
+        eff_url = effective_base_url(str(cfg.get("base_url") or ""))
+        url = models_url_for(eff_url)
         if not url:
             return _verdict(
                 False,
@@ -178,7 +194,7 @@ async def test_connection(cfg: dict[str, Any]) -> dict[str, Any]:
 
         timeout = timeout_seconds(cfg)
         async with httpx.AsyncClient(timeout=timeout) as client:
-            response = await client.get(url, headers=request_headers(cfg))
+            response = await client.get(url, headers=request_headers(cfg, eff_url))
 
         elapsed_ms = _elapsed_ms(started)
         status_code = getattr(response, "status_code", None)

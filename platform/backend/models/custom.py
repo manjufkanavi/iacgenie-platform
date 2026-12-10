@@ -7,9 +7,9 @@ Supports any custom model via REST API endpoint (BYOM - Bring Your Own Model)
 
 """
 
-from typing import Dict, Any, Optional
+from typing import Any
 
-from utils.gateway_host import gateway_host_override
+from utils.gateway_host import effective_base_url, gateway_host_override
 
 from .base import BaseModelProvider, ModelResponse, ModelStatus
 
@@ -111,12 +111,13 @@ class CustomProvider(BaseModelProvider):
         elif auth_type == "custom":
             custom_headers = metadata.get("custom_headers", {})
             headers.update(custom_headers)
-        # host.docker.internal earns a 403: host daemons vet Host as 127.0.0.1.
-        shim = gateway_host_override(self.config.base_url, headers)
+        # loopback→gateway + Host shim (user types host-side URL)
+        eff_url = effective_base_url(self.config.base_url)
+        shim = gateway_host_override(eff_url, headers)
         headers = {**shim, **headers}
         if self.config.headers:
             headers.update(self.config.headers)
-        response_data = await self._make_request(self.config.base_url, payload, headers)
+        response_data = await self._make_request(eff_url, payload, headers)
         print("LM STUDIO RESPONSE:", response_data)
         # Extract content based on response format
         response_format = metadata.get("response_format", "openai")
@@ -139,8 +140,8 @@ class CustomProvider(BaseModelProvider):
         )
 
     def _replace_placeholders(
-        self, payload: Dict[str, Any], replacements: Dict[str, Any]
-    ) -> Dict[str, Any]:
+        self, payload: dict[str, Any], replacements: dict[str, Any]
+    ) -> dict[str, Any]:
         """Replace placeholders in custom payload format"""
         import json
 
@@ -150,7 +151,7 @@ class CustomProvider(BaseModelProvider):
             payload_str = payload_str.replace(placeholder, str(value))
         return json.loads(payload_str)
 
-    def _extract_nested_value(self, data: Dict[str, Any], path: str) -> Any:
+    def _extract_nested_value(self, data: dict[str, Any], path: str) -> Any:
         """Extract value from nested dictionary using dot notation"""
         keys = path.split(".")
         current = data
@@ -162,8 +163,8 @@ class CustomProvider(BaseModelProvider):
         return current
 
     def _extract_tokens_used(
-        self, response_data: Dict[str, Any], format_type: str
-    ) -> Optional[int]:
+        self, response_data: dict[str, Any], format_type: str
+    ) -> int | None:
         """Extract token usage from response based on format"""
         try:
             if format_type == "openai":
@@ -180,7 +181,7 @@ class CustomProvider(BaseModelProvider):
                 if tokens_path:
                     return self._extract_nested_value(response_data, tokens_path)
                 return None
-        except Exception:
+        except Exception:  # noqa: BLE001 - token accounting is advisory, never fatal
             return None
 
     async def health_check(self) -> ModelStatus:
@@ -217,18 +218,17 @@ class CustomProvider(BaseModelProvider):
                     headers["Authorization"] = f"Bearer {self.config.api_key}"
                 elif auth_type == "api_key" and self.config.api_key:
                     headers["X-API-Key"] = self.config.api_key
-                # Same 403 trap on the health ping: rewrite the gateway alias Host.
-                shim = gateway_host_override(self.config.base_url, headers)
+                # loopback→gateway + Host shim (user types host-side URL)
+                eff_url = effective_base_url(self.config.base_url)
+                shim = gateway_host_override(eff_url, headers)
                 headers = {**shim, **headers}
-                await self._make_request(self.config.base_url, payload, headers)
+                await self._make_request(eff_url, payload, headers)
                 return ModelStatus.AVAILABLE
         except Exception as e:
             import logging
 
             logger = logging.getLogger(__name__)
-            logger.error(
-                f"Health check failed for {self.config.name}: {e}", exc_info=True
-            )
+            logger.exception(f"Health check failed for {self.config.name}")
             if "401" in str(e) or "authentication" in str(e).lower():
                 return ModelStatus.UNAVAILABLE
             elif "429" in str(e) or "rate limit" in str(e).lower():

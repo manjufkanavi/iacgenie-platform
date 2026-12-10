@@ -13,28 +13,23 @@ The function now uses a proper singleton pattern instead of calling itself.
 
 """
 
-import time
-import os
-
 import logging
-
-from typing import Any, Dict, Optional
-
+import os
+import time
 from dataclasses import dataclass
-
-from utils.gateway_host import gateway_host_override
+from typing import Any
 
 from config.llm_config import llm_config
-
-from .models import LLMRequest, LLMResponse, Usage, Choice
+from utils.gateway_host import effective_base_url, gateway_host_override
 
 from .exceptions import (
+    CircuitBreakerError,
     ProviderError,
     ProviderRateLimitError,
-    ValidationError,
-    CircuitBreakerError,
     SSRFError,
+    ValidationError,
 )
+from .models import Choice, LLMRequest, LLMResponse, Usage
 
 logger = logging.getLogger(__name__)
 
@@ -61,10 +56,10 @@ class LLMService:
     """
 
     def __init__(self) -> None:
-        self._providers: Dict[str, Any] = {}
-        self._cache: Dict[str, Any] = {}
-        self._rate_limits: Dict[str, Dict[str, Any]] = {}
-        self._circuit_breakers: Dict[str, Dict[str, Any]] = {}
+        self._providers: dict[str, Any] = {}
+        self._cache: dict[str, Any] = {}
+        self._rate_limits: dict[str, dict[str, Any]] = {}
+        self._circuit_breakers: dict[str, dict[str, Any]] = {}
         self._initialize_providers()
         logger.info("LLM Service initialized")
 
@@ -85,10 +80,10 @@ class LLMService:
     async def generate_completion(
         self,
         request: LLMRequest,
-        tenant_id: Optional[str] = None,
-        session_id: Optional[str] = None,
-        build_id: Optional[str] = None,
-        model_config: Optional[Dict[str, Any]] = None,
+        tenant_id: str | None = None,
+        session_id: str | None = None,
+        build_id: str | None = None,
+        model_config: dict[str, Any] | None = None,
         cache_enabled: bool = True,
         rate_limit_enabled: bool = True,
     ) -> CompletionResult:
@@ -175,14 +170,14 @@ class LLMService:
             # Trigger circuit breaker on error
             self._trigger_circuit_breaker(provider)
             raise ProviderError(
-                f"Provider {provider} failed: {str(e)}", provider=provider
+                f"Provider {provider} failed: {e!s}", provider=provider
             ) from e
 
     async def _litellm_completion(
         self,
         request: LLMRequest,
         provider: str,
-        model_config: Optional[Dict[str, Any]] = None,
+        model_config: dict[str, Any] | None = None,
     ) -> LLMResponse:
         """Real completion via litellm against the supplied model config.
 
@@ -211,7 +206,7 @@ class LLMService:
         else:
             messages = [{"role": "user", "content": request.prompt or ""}]
 
-        kwargs: Dict[str, Any] = {
+        kwargs: dict[str, Any] = {
             "model": litellm_model,
             "messages": messages,
             "temperature": (
@@ -223,10 +218,11 @@ class LLMService:
         kwargs["api_key"] = api_key
         base_url = (mcfg.get("base_url") or "").strip()
         if base_url:
-            kwargs["api_base"] = base_url.rstrip("/")
-            # Gateway alias => 403: the host daemon vets Host as 127.0.0.1.
+            # loopback→gateway + Host shim (user types host-side URL)
+            eff_url = effective_base_url(base_url)
+            kwargs["api_base"] = eff_url.rstrip("/")
             mine = kwargs.get("extra_headers") or {}
-            shim = gateway_host_override(base_url, mine)
+            shim = gateway_host_override(eff_url, mine)
             if shim:
                 kwargs["extra_headers"] = {**shim, **mine}
         if mcfg.get("timeout"):
@@ -266,10 +262,10 @@ class LLMService:
     async def _generate_with_existing_service(
         self,
         request: LLMRequest,
-        tenant_id: Optional[str],
-        session_id: Optional[str],
-        build_id: Optional[str],
-        model_config: Optional[Dict[str, Any]] = None,
+        tenant_id: str | None,
+        session_id: str | None,
+        build_id: str | None,
+        model_config: dict[str, Any] | None = None,
     ) -> LLMResponse:
         """Generate completion using the real litellm-backed path."""
         return await self._litellm_completion(
@@ -280,7 +276,7 @@ class LLMService:
         self,
         request: LLMRequest,
         provider: str,
-        model_config: Optional[Dict[str, Any]] = None,
+        model_config: dict[str, Any] | None = None,
     ) -> LLMResponse:
         """Standalone path — now also real (delegates to litellm helper)."""
         return await self._litellm_completion(request, provider, model_config)
@@ -366,9 +362,7 @@ class LLMService:
         time_ok = last_fail and (
             time.time() - last_fail < llm_config.CIRCUIT_BREAKER_RECOVERY_TIMEOUT
         )
-        if failures_over and time_ok:
-            return True
-        return False
+        return bool(failures_over and time_ok)
 
     def _trigger_circuit_breaker(self, provider: str) -> None:
         """Trigger circuit breaker for provider."""
@@ -403,7 +397,7 @@ class LLMService:
 # Global service instance (singleton pattern)
 
 
-_llm_service_instance: Optional[LLMService] = None
+_llm_service_instance: LLMService | None = None
 
 
 def get_llm_service() -> LLMService:

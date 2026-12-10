@@ -1,19 +1,14 @@
 # SPDX-License-Identifier: MPL-2.0
 import json
-
-from typing import Dict, Any, Optional, List
-
-from models.iac_state import IaCState
+import logging
+from typing import Any
 
 from models.error_classes import ErrorClass
-
+from models.iac_state import IaCState
 from models.pipeline_phases import PipelinePhase
-
-from utils.gateway_host import gateway_host_override
+from utils.gateway_host import effective_base_url, gateway_host_override
 
 from .base_agent import BaseAgent
-
-import logging
 
 logger = logging.getLogger(__name__)
 
@@ -84,11 +79,11 @@ class ClarifyAgent(BaseAgent):
     def __init__(self) -> None:
         super().__init__("clarify_agent")
         self.question_count = 0
-        self._model_config: Optional[Dict[str, Any]] = None
-        self._conversation_history: List[Dict[str, str]] = []
+        self._model_config: dict[str, Any] | None = None
+        self._conversation_history: list[dict[str, str]] = []
 
     async def initialize(
-        self, state: IaCState, model_config: Optional[Dict[str, Any]] = None
+        self, state: IaCState, model_config: dict[str, Any] | None = None
     ) -> bool:
         """Initialize the clarify agent."""
         await super().initialize(state)
@@ -97,7 +92,7 @@ class ClarifyAgent(BaseAgent):
         self._conversation_history = []
         return True
 
-    def set_model_config(self, config: Dict[str, Any]) -> None:
+    def set_model_config(self, config: dict[str, Any]) -> None:
         """Set the model config for LLM calls (can be called after initialize)."""
         self._model_config = config
 
@@ -105,7 +100,7 @@ class ClarifyAgent(BaseAgent):
         """Track conversation turns for multi-turn clarification."""
         self._conversation_history.append({"role": role, "content": content})
 
-    async def execute(self) -> Dict[str, Any]:
+    async def execute(self) -> dict[str, Any]:
         """
         Execute the clarify agent logic.
         Returns:
@@ -134,7 +129,7 @@ class ClarifyAgent(BaseAgent):
                 )
             # Main clarification logic
             return await self._perform_clarification()
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - owe a verdict, never a crash
             import traceback
 
             logger.error(f"ClarifyAgent execution failed: {e}")
@@ -147,7 +142,7 @@ class ClarifyAgent(BaseAgent):
                 "next_phase": PipelinePhase.ESCALATE,
             }
 
-    def _validate_response(self, result: Dict[str, Any]) -> Optional[str]:
+    def _validate_response(self, result: dict[str, Any]) -> str | None:
         """Validate the parsed LLM response against the expected schema and constraints."""
         if not isinstance(result, dict):
             return "Response must be a JSON object."
@@ -203,7 +198,7 @@ class ClarifyAgent(BaseAgent):
 
         return None
 
-    async def _perform_clarification(self) -> Dict[str, Any]:
+    async def _perform_clarification(self) -> dict[str, Any]:
         """Perform the main clarification process using LLM with retry/validation."""
         self.log_message("Starting LLM-based clarification process")
 
@@ -282,9 +277,9 @@ class ClarifyAgent(BaseAgent):
                 # Process the valid clarification result and return
                 return await self._process_clarification_result(result)
 
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - retries feed on any failure
                 last_error = e
-                self.log_message(f"Attempt {attempt} failed: {str(e)}", "warning")
+                self.log_message(f"Attempt {attempt} failed: {e!s}", "warning")
 
                 # Append failed assistant response and corrective instruction to messages history
                 if "response_text" in locals():
@@ -294,7 +289,7 @@ class ClarifyAgent(BaseAgent):
 
                 feedback = (
                     f"CRITICAL ERROR: Your previous response was invalid. "
-                    f"Details: {str(e)}\n"
+                    f"Details: {e!s}\n"
                     f"Please correct the error, ensure your reasoning is inside the 'thinking' key of the JSON object, "
                     f"and output a single PURE, VALID JSON object with all required keys."
                 )
@@ -303,7 +298,7 @@ class ClarifyAgent(BaseAgent):
         # If all attempts failed, propagate the last error
         raise last_error or ValueError("All clarification attempts failed.")
 
-    async def _get_llm_config_for_clarify(self) -> Optional[Dict[str, Any]]:
+    async def _get_llm_config_for_clarify(self) -> dict[str, Any] | None:
         """Build or retrieve an LLM config suitable for clarification calls.
 
         Priority: model_config (from orchestrator) -> DB -> ai_service registry -> local fallback.
@@ -326,7 +321,7 @@ class ClarifyAgent(BaseAgent):
                             )
                             if isinstance(configs, list) and len(configs) > 0:
                                 raw_config = configs[0]
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - schema drift must not stall us
                 self.log_message(f"Failed to load LLM config from DB: {e}", "warning")
 
         if raw_config:
@@ -400,7 +395,7 @@ class ClarifyAgent(BaseAgent):
                     "temperature": config.temperature,
                     "timeout": config.timeout,
                 }
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - optional source; fall back to defaults
             self.log_message(
                 f"Failed to load LLM config from ai_service: {e}", "warning"
             )
@@ -417,12 +412,12 @@ class ClarifyAgent(BaseAgent):
         }
 
     async def _llm_chat(
-        self, messages: List[Dict[str, str]], config: Dict[str, Any]
+        self, messages: list[dict[str, str]], config: dict[str, Any]
     ) -> str:
         """Make a chat completion call via the LLM Proxy with direct litellm fallback."""
         # Try LLM Proxy first
         try:
-            from modules.llm_proxy.models import LLMRequest, LLMMessage
+            from modules.llm_proxy.models import LLMMessage, LLMRequest
             from modules.llm_proxy.service import get_llm_service
 
             llm_req = LLMRequest(  # type: ignore[call-arg]
@@ -447,7 +442,7 @@ class ClarifyAgent(BaseAgent):
                 return result.response.choices[0].text.strip()
             else:
                 raise ValueError(f"LLM Proxy returned empty response: {result}")
-        except Exception as proxy_err:
+        except Exception as proxy_err:  # noqa: BLE001 - proxy is best-effort
             self.log_message(
                 f"LLM Proxy call failed, falling back to direct litellm: {proxy_err}",
                 "warning",
@@ -472,7 +467,7 @@ class ClarifyAgent(BaseAgent):
         else:
             litellm_model = f"{provider}/{model}"
 
-        kwargs: Dict[str, Any] = {
+        kwargs: dict[str, Any] = {
             "model": litellm_model,
             "messages": messages,
             "temperature": config.get("temperature", 0.1),
@@ -488,10 +483,11 @@ class ClarifyAgent(BaseAgent):
         if api_key:
             kwargs["api_key"] = api_key
         if base_url:
-            kwargs["api_base"] = base_url
-            # host.docker.internal => 403: host daemons vet Host as 127.0.0.1.
+            # loopback→gateway + Host shim (user types host-side URL)
+            eff_url = effective_base_url(base_url)
+            kwargs["api_base"] = eff_url
             mine = kwargs.get("extra_headers") or {}
-            shim = gateway_host_override(base_url, mine)
+            shim = gateway_host_override(eff_url, mine)
             if shim:
                 kwargs["extra_headers"] = {**shim, **mine}
 
@@ -503,10 +499,13 @@ class ClarifyAgent(BaseAgent):
             if not response.choices:
                 raise ValueError("LLM returned empty choices array")
             return response.choices[0].message.content
-        except Exception as e:
-            raise Exception(f"LiteLLM API error: {e}")
+        except Exception as e:  # noqa: BLE001 - SDK shapes vary wildly
+            # Flat Exception on purpose: BaseAgent classifies by message, and a
+            raise Exception(  # noqa: TRY002 - subclass would only add ceremony
+                f"LiteLLM API error: {e}"
+            )
 
-    def _parse_llm_response(self, response_text: str) -> Optional[Dict[str, Any]]:
+    def _parse_llm_response(self, response_text: str) -> dict[str, Any] | None:
         """Extract and parse JSON from LLM response."""
         text = response_text.strip()
 
@@ -578,8 +577,8 @@ class ClarifyAgent(BaseAgent):
         return None
 
     async def _process_clarification_result(
-        self, result: Dict[str, Any]
-    ) -> Dict[str, Any]:
+        self, result: dict[str, Any]
+    ) -> dict[str, Any]:
         """Process the LLM's clarification result and update state accordingly."""
         if not result.get("is_complete", False):
             message = result.get("message", "Please clarify your request further.")
@@ -601,7 +600,7 @@ class ClarifyAgent(BaseAgent):
                             message = parsed_msg["message"]
                         if not options and "options" in parsed_msg:
                             options = parsed_msg["options"]
-                except Exception:
+                except Exception:  # noqa: BLE001, S110 - junk reply extracts nothing
                     pass
 
             # If the model hallucinates a nested response inside the options array, extract it
@@ -610,10 +609,10 @@ class ClarifyAgent(BaseAgent):
                 and isinstance(options, list)
                 and len(options) == 1
                 and isinstance(options[0], dict)
+                and "message" in options[0]
             ):
-                if "message" in options[0]:
-                    message = options[0]["message"]
-                    options = options[0].get("options", [])
+                message = options[0]["message"]
+                options = options[0].get("options", [])
 
             # Validate options to prevent hallucinated nested JSON
             sanitized_options: list[dict[str, Any] | str] = []
@@ -743,7 +742,7 @@ class ClarifyAgent(BaseAgent):
                 },
             }
 
-    async def _handle_retry_with_feedback(self) -> Dict[str, Any]:
+    async def _handle_retry_with_feedback(self) -> dict[str, Any]:
         """Handle multi-turn clarification: pass user answers back to LLM for re-analysis."""
         if self.state is None:
             return {
@@ -804,7 +803,7 @@ class ClarifyAgent(BaseAgent):
 
         return await self._process_clarification_result(result)
 
-    async def handle_error(self, error: Exception) -> Dict[str, Any]:
+    async def handle_error(self, error: Exception) -> dict[str, Any]:
         """Handle errors specific to the clarify agent."""
         error_class = self.classify_error(error)
         # Custom error handling for clarification
@@ -812,7 +811,7 @@ class ClarifyAgent(BaseAgent):
             error_class = ErrorClass.CLARIFICATION
         return {
             "error_class": error_class,
-            "message": f"Clarification error: {str(error)}",
+            "message": f"Clarification error: {error!s}",
             "can_retry": error_class == ErrorClass.RETRYABLE,
-            "retry_feedback": f"Error during clarification: {str(error)}",
+            "retry_feedback": f"Error during clarification: {error!s}",
         }

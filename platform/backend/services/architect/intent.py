@@ -48,7 +48,8 @@ import json
 import logging
 import os
 import re
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+from collections.abc import Mapping, Sequence
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -61,17 +62,17 @@ logger = logging.getLogger(__name__)
 #: ``intent_class`` values carried by the recipe manifests, so a classified
 #: intent can be compared against the catalog without a translation table.
 #: ``"unknown"`` is a real member, not a sentinel: it means "widen the net".
-INTENT_CLASSES: Tuple[str, ...] = ("web_app", "api_backend", "analytics", "unknown")
+INTENT_CLASSES: tuple[str, ...] = ("web_app", "api_backend", "analytics", "unknown")
 
 #: The subset an LLM is allowed to answer with (everything but ``unknown``,
 #: which the caller infers from weak/contradictory evidence).
-ANSWERABLE_INTENTS: Tuple[str, ...] = ("web_app", "api_backend", "analytics")
+ANSWERABLE_INTENTS: tuple[str, ...] = ("web_app", "api_backend", "analytics")
 
 #: Keyword evidence per intent. ENGLISH ONLY, lowercase, and matched on WORD
 #: BOUNDARIES - a bare ``"app"`` would fire on "happy", and a bare ``"bi"`` would
 #: fire on half the English language. Multi-word entries are kept because they
 #: disambiguate ("data lake" says analytics; "lake" alone says nothing).
-KEYWORD_RULES: Dict[str, Tuple[str, ...]] = {
+KEYWORD_RULES: dict[str, tuple[str, ...]] = {
     "web_app": (
         "website",
         "web site",
@@ -202,7 +203,7 @@ KEYWORD_RULES: Dict[str, Tuple[str, ...]] = {
 #: Few-shot exemplars baked into the system prompt. Six prompts, evenly spread,
 #: INCLUDING one deliberate ``unknown`` so the model learns that abstaining is a
 #: legal answer instead of forcing every prompt into a category.
-EXAMPLE_PROMPTS: Tuple[Tuple[str, str], ...] = (
+EXAMPLE_PROMPTS: tuple[tuple[str, str], ...] = (
     (
         "We need a containerised web app served by Docker behind a load balancer.",
         "web_app",
@@ -264,7 +265,7 @@ _TOKEN_PATTERN = re.compile(r"[a-z0-9]+")
 # ---------------------------------------------------------------------------
 
 
-def _phrase_pattern(keyword: str) -> "re.Pattern[str]":
+def _phrase_pattern(keyword: str) -> re.Pattern[str]:
     """Compile ``keyword`` into a word-boundary matcher tolerant of punctuation.
 
     Words are separated by whitespace, hyphen, slash or underscore so that
@@ -280,7 +281,7 @@ def _phrase_pattern(keyword: str) -> "re.Pattern[str]":
 
 
 #: Compiled view of :data:`KEYWORD_RULES`, built once at import.
-_COMPILED_RULES: Dict[str, Tuple[Tuple[str, "re.Pattern[str]", float], ...]] = {
+_COMPILED_RULES: dict[str, tuple[tuple[str, re.Pattern[str], float], ...]] = {
     intent: tuple(
         (keyword, _phrase_pattern(keyword), float(len(keyword.split())))
         for keyword in keywords
@@ -289,15 +290,15 @@ _COMPILED_RULES: Dict[str, Tuple[Tuple[str, "re.Pattern[str]", float], ...]] = {
 }
 
 
-def tokenize(text: str) -> List[str]:
+def tokenize(text: str) -> list[str]:
     """Lowercase alphanumeric tokens - the shared currency of scoring."""
     return _TOKEN_PATTERN.findall(str(text or "").lower())
 
 
-def _score_intent(normalised_prompt: str, intent: str) -> Tuple[float, List[str]]:
+def _score_intent(normalised_prompt: str, intent: str) -> tuple[float, list[str]]:
     """Total keyword weight for ``intent`` plus the keywords that fired."""
     total = 0.0
-    hits: List[str] = []
+    hits: list[str] = []
     for keyword, pattern, weight in _COMPILED_RULES.get(intent, ()):
         if pattern.search(normalised_prompt):
             total += weight
@@ -305,7 +306,7 @@ def _score_intent(normalised_prompt: str, intent: str) -> Tuple[float, List[str]
     return total, hits
 
 
-def score_all_intents(prompt: str) -> Dict[str, float]:
+def score_all_intents(prompt: str) -> dict[str, float]:
     """Per-intent keyword mass for ``prompt`` (empty intents score 0.0).
 
     Exposed because tuning the keyword lists is a game played with numbers: a
@@ -318,7 +319,7 @@ def score_all_intents(prompt: str) -> Dict[str, float]:
     }
 
 
-def classify_intent_heuristic(prompt: str) -> Tuple[str, float]:
+def classify_intent_heuristic(prompt: str) -> tuple[str, float]:
     """Keyword-scored classification - deterministic, offline, never raises.
 
     Returns:
@@ -367,7 +368,7 @@ def classify_intent_heuristic(prompt: str) -> Tuple[str, float]:
 _JSON_OBJECT_PATTERN = re.compile(r"\{[^{}]*\}", re.DOTALL)
 
 
-def parse_intent_reply(reply: Any) -> Tuple[str, float]:
+def parse_intent_reply(reply: Any) -> tuple[str, float]:
     """Extract ``(intent, confidence)`` from a model reply.
 
     Models wrap JSON in prose or markdown fences despite being told not to, so
@@ -381,13 +382,13 @@ def parse_intent_reply(reply: Any) -> Tuple[str, float]:
             named intent is outside :data:`INTENT_CLASSES`.
     """
     text = reply if isinstance(reply, str) else str(reply or "")
-    candidate: Optional[str] = None
+    candidate: str | None = None
     for chunk in _JSON_OBJECT_PATTERN.findall(text):
         candidate = chunk
         break
     if candidate is None:
         stripped = text.strip()
-        if stripped.startswith("{") or stripped.startswith("["):
+        if stripped.startswith(("{", "[")):
             candidate = stripped
     if candidate is None:
         raise ValueError(f"no JSON object in model reply: {text[:120]!r}")
@@ -397,7 +398,10 @@ def parse_intent_reply(reply: Any) -> Tuple[str, float]:
     except ValueError as exc:
         raise ValueError(f"model reply is not valid JSON: {exc}") from exc
     if not isinstance(payload, dict):
-        raise ValueError("model reply JSON is not an object")
+        # ValueError, not TypeError: every caller of this parser catches the
+        raise ValueError(  # noqa: TRY004 - one exception type for one parser
+            "model reply JSON is not an object"
+        )
 
     intent = str(payload.get("intent") or "").strip().lower()
     if intent not in INTENT_CLASSES:
@@ -415,7 +419,7 @@ def parse_intent_reply(reply: Any) -> Tuple[str, float]:
     return intent, confidence
 
 
-def build_classify_messages(prompt: str) -> List[Dict[str, str]]:
+def build_classify_messages(prompt: str) -> list[dict[str, str]]:
     """System-plus-user message list for the classification call.
 
     The six :data:`EXAMPLE_PROMPTS` are folded into the system message as
@@ -484,9 +488,9 @@ class DefaultLlm:
 
     def __init__(
         self,
-        model: Optional[str] = None,
-        base_url: Optional[str] = None,
-        api_key: Optional[str] = None,
+        model: str | None = None,
+        base_url: str | None = None,
+        api_key: str | None = None,
         temperature: float = 0.0,
         max_tokens: int = 128,
         timeout: float = 30.0,
@@ -507,8 +511,8 @@ class DefaultLlm:
             raise RuntimeError(f"litellm transport unavailable: {exc}") from exc
         return litellm
 
-    def _kwargs(self, messages: Sequence[Mapping[str, str]]) -> Dict[str, Any]:
-        kwargs: Dict[str, Any] = {
+    def _kwargs(self, messages: Sequence[Mapping[str, str]]) -> dict[str, Any]:
+        kwargs: dict[str, Any] = {
             "model": self.model,
             "messages": [dict(message) for message in messages],
             "temperature": self.temperature,
@@ -520,13 +524,14 @@ class DefaultLlm:
             "chat_template_kwargs": {"enable_thinking": False},
         }
         if self.base_url:
-            kwargs["api_base"] = self.base_url
-            # host.docker.internal => 403 (daemon vets Host as 127.0.0.1); lazy
-            # import keeps this module's stdlib-only-at-import-time promise.
-            from utils.gateway_host import gateway_host_override
+            # Lazy import keeps this module's stdlib-only-at-import-time promise.
+            from utils.gateway_host import effective_base_url, gateway_host_override
 
+            # loopback→gateway + Host shim (user types host-side URL)
+            eff_url = effective_base_url(self.base_url)
+            kwargs["api_base"] = eff_url
             mine = kwargs.get("extra_headers") or {}
-            shim = gateway_host_override(self.base_url, mine)
+            shim = gateway_host_override(eff_url, mine)
             if shim:
                 kwargs["extra_headers"] = {**shim, **mine}
         if self.api_key:
@@ -556,9 +561,8 @@ class DefaultLlm:
 def _choice_text(response: Any) -> str:
     """Pull ``choices[0].message.content`` out of either SDK response shape."""
     choices = getattr(response, "choices", None)
-    if not choices:
-        if isinstance(response, dict) and response.get("choices"):
-            choices = response["choices"]
+    if not choices and isinstance(response, dict) and response.get("choices"):
+        choices = response["choices"]
     if not choices:
         raise ValueError("LLM returned no choices")
     first = choices[0]
@@ -634,7 +638,7 @@ def _prompt_text(messages: Sequence[Mapping[str, str]]) -> str:
     return "\n".join(part for part in parts if part)
 
 
-def _dispatch(invoke: Any, messages: List[Dict[str, str]]) -> Any:
+def _dispatch(invoke: Any, messages: list[dict[str, str]]) -> Any:
     """Call ``invoke`` trying the shapes clients in the wild accept.
 
     Positional messages first (the norm), then keyword, then the flattened prompt
@@ -647,7 +651,7 @@ def _dispatch(invoke: Any, messages: List[Dict[str, str]]) -> Any:
         lambda: invoke(messages=messages),
         lambda: invoke(_prompt_text(messages)),
     )
-    last: Optional[BaseException] = None
+    last: BaseException | None = None
     for attempt in attempts:
         try:
             return attempt()
@@ -658,7 +662,7 @@ def _dispatch(invoke: Any, messages: List[Dict[str, str]]) -> Any:
 
 
 
-def _request_raw_reply(llm: Any, messages: List[Dict[str, str]]) -> str:
+def _request_raw_reply(llm: Any, messages: list[dict[str, str]]) -> str:
     """Call whichever completion verb the client offers, draining coroutines.
 
     Supports the shapes seen in this codebase (``complete``/``chat``/``generate``
@@ -689,7 +693,7 @@ async def _await_anything(awaitable: Any) -> Any:
     return awaitable
 
 
-def classify_intent(llm: Any, prompt: str) -> Tuple[str, float, Optional[str]]:
+def classify_intent(llm: Any, prompt: str) -> tuple[str, float, str | None]:
     """Classify ``prompt`` through ``llm``, degrading to the heuristic on trouble.
 
     Args:
@@ -720,7 +724,7 @@ def classify_intent(llm: Any, prompt: str) -> Tuple[str, float, Optional[str]]:
     return intent, confidence, "llm"
 
 
-async def aclassify_intent(llm: Any, prompt: str) -> Tuple[str, float, Optional[str]]:
+async def aclassify_intent(llm: Any, prompt: str) -> tuple[str, float, str | None]:
     """Async flavour of :func:`classify_intent` (awaits async clients correctly).
 
     Identical contract, identical fallbacks; the agent prefers this because
@@ -744,7 +748,7 @@ async def aclassify_intent(llm: Any, prompt: str) -> Tuple[str, float, Optional[
     return intent, confidence, "llm"
 
 
-async def _arequest_raw_reply(llm: Any, messages: List[Dict[str, str]]) -> str:
+async def _arequest_raw_reply(llm: Any, messages: list[dict[str, str]]) -> str:
     """Awaitable companion of :func:`_request_raw_reply`."""
     invoke = _pick_invoker(llm)
     result = _dispatch(invoke, messages)
@@ -754,11 +758,11 @@ async def _arequest_raw_reply(llm: Any, messages: List[Dict[str, str]]) -> str:
 __all__ = [
     "ANSWERABLE_INTENTS",
     "CLASSIFY_SYSTEM_PROMPT",
-    "DefaultLlm",
     "EXAMPLE_PROMPTS",
-    "HeuristicLlm",
     "INTENT_CLASSES",
     "KEYWORD_RULES",
+    "DefaultLlm",
+    "HeuristicLlm",
     "aclassify_intent",
     "build_classify_messages",
     "classify_intent",
