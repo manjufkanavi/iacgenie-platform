@@ -16,6 +16,8 @@ import {
   roleLabel,
   type Role,
 } from '../constants/roles';
+import PermissionDenied from '../components/ui/PermissionDenied';
+import { useAbilities } from '../hooks/useAbilities';
 import { useAppStore } from '../store/useAppStore';
 import { toast } from 'react-hot-toast';
 import { teamMemberService } from '../services/teamMemberService';
@@ -47,8 +49,24 @@ const TeamManagementPage: React.FC = () => {
       user?.roles?.projects?.[currentProject?.id ?? ''] ?? user?.roles?.global ?? (user as any)?.role;
     const myRole: Role = normalizeRole(declaredRole ?? 'member');
     const roleIsKnown = Boolean(declaredRole);
-    const canManagePeople = !roleIsKnown || canManageTeam(myRole);
+    // F8.4 - the profile role is the FIRST gate; the abilities endpoint is the
+    // SECOND (it resolves org memberships and per-project overrides, which the
+    // profile cannot know). Either saying no is a no; when the endpoint cannot
+    // be reached `can()` stays optimistic and this page behaves as before.
+    // NB: hand the hook the role ONLY when it is positively known. Passing the
+    // defaulted 'member' would turn "profile says nothing" into "profile says
+    // member", and this page has always let an unprofiled visitor manage their
+    // own project rather than locking everybody out.
+    const abilities = useAbilities({
+      projectId: currentProject?.id,
+      role: roleIsKnown ? myRole : null,
+    });
+    const roleAllowsManaging = !roleIsKnown || canManageTeam(myRole);
+    const abilityAllowsManaging = abilities.can('member:update');
+    const canManagePeople = roleAllowsManaging && abilityAllowsManaging;
     const manageTeamHint = canManagePeople ? null : PERMISSION_HINTS.manageTeam;
+    // Role said yes, server said no => explain instead of greying out silently.
+    const abilityOverrodeRole = roleAllowsManaging && !abilityAllowsManaging;
     const [teamMembers, setTeamMembers] = useState<TeamMember[]>([]);
     const [availableUsers, _setAvailableUsers] = useState<AvailableUser[]>([]);
     void _setAvailableUsers;
@@ -365,7 +383,16 @@ const TeamManagementPage: React.FC = () => {
                                                 ))}
                                               </select>
                                             </RoleTooltip>
-                                            {!canManagePeople && (
+                                            {!canManagePeople && abilityOverrodeRole && (
+                                              <PermissionDenied
+                                                compact
+                                                className="mt-1"
+                                                action="member:update"
+                                                requiredRole="admin"
+                                                title="Your project role no longer allows managing people"
+                                              />
+                                            )}
+                                            {!canManagePeople && !abilityOverrodeRole && (
                                               <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">{manageTeamHint}</p>
                                             )}
                                         </td>

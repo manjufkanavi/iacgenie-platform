@@ -62,6 +62,13 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from middleware.auth_middleware import verify_access_token
+# F8.4: ability floors (policy in services/permissions.py; endpoint map and
+# exemptions in routers/abilities.py).
+from routers.abilities import require_ability
+# The DECISION verbs (/approve, /reject, /escalate) are deliberately NOT
+# decorated: standing there is a domain rule (roster, emergency roles, change
+# windows, self-approval) with its own error taxonomy - see the exemptions
+# list in routers/abilities.py.
 from services.approvals import windows as cw
 
 logger = logging.getLogger(__name__)
@@ -825,7 +832,10 @@ async def list_change_windows(
     return {"items": [_window_view(row) for row in rows]}
 
 
-@router.post("/change-windows", status_code=201)
+@router.post(
+    "/change-windows", status_code=201,
+    dependencies=[Depends(require_ability("change-window:create"))],
+)
 async def create_change_window(
     body: CreateChangeWindowRequest,
     user: Dict[str, Any] = Depends(verify_access_token),
@@ -938,7 +948,11 @@ async def create_change_window(
     return {"item": _window_view(params)}
 
 
-@router.delete("/change-windows/{window_id}")
+# F8.4: removing a window re-opens change control - destructive.
+@router.delete(
+    "/change-windows/{window_id}",
+    dependencies=[Depends(require_ability("change-window:delete"))],
+)
 async def delete_change_window(
     window_id: str,
     user: Dict[str, Any] = Depends(verify_access_token),
@@ -1438,7 +1452,10 @@ async def list_escalations(
     return {"items": [_escalation_view(row) for row in rows]}
 
 
-@router.post("/escalations/{escalation_id}/resolve")
+@router.post(
+    "/escalations/{escalation_id}/resolve",
+    dependencies=[Depends(require_ability("remediation:resolve-escalation"))],
+)
 async def resolve_escalation(
     escalation_id: str,
     body: ResolveEscalationRequest,

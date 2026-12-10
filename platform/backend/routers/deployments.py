@@ -11,6 +11,8 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from middleware.auth_middleware import verify_access_token
+# F8.4: ability floors (policy in services/permissions.py).
+from routers.abilities import require_ability
 from db.db_provider import db_provider
 from fastapi import WebSocket, WebSocketDisconnect
 import json
@@ -236,7 +238,10 @@ async def list_deployments(
         )
 
 
-@router.post("/{project_id}")
+@router.post(
+    "/{project_id}",
+    dependencies=[Depends(require_ability("deployment:create"))],
+)
 async def create_deployment(
     project_id: str, dep: DeploymentRequest, user: Any = Depends(verify_access_token)
 ) -> Any:
@@ -269,7 +274,10 @@ async def create_deployment(
         )
 
 
-@router.put("/{project_id}/{dep_id}")
+@router.put(
+    "/{project_id}/{dep_id}",
+    dependencies=[Depends(require_ability("deployment:update"))],
+)
 async def update_deployment(
     project_id: str,
     dep_id: str,
@@ -307,7 +315,11 @@ async def update_deployment(
         )
 
 
-@router.delete("/{project_id}/{dep_id}")
+# F8.4: teardown is destructive - admin floor.
+@router.delete(
+    "/{project_id}/{dep_id}",
+    dependencies=[Depends(require_ability("deployment:teardown"))],
+)
 async def delete_deployment(
     project_id: str, dep_id: str, user: Any = Depends(verify_access_token)
 ) -> Any:
@@ -393,7 +405,10 @@ async def deployment_logs_websocket(websocket: WebSocket, dep_id: str) -> None:
             pass
 
 
-@router.post("/{project_id}/{dep_id}/cancel")
+@router.post(
+    "/{project_id}/{dep_id}/cancel",
+    dependencies=[Depends(require_ability("deployment:cancel"))],
+)
 async def cancel_deployment(
     project_id: str, dep_id: str, user: Any = Depends(verify_access_token)
 ) -> Any:

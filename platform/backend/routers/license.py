@@ -16,6 +16,9 @@ from pydantic import BaseModel, Field
 from middleware.auth_middleware import require_admin, verify_token
 from services import license_service
 from services.license_service import LicenseError
+# F8.4: one vocabulary for the destructive verb (require_admin stays as the
+# belt to the ability's braces).
+from routers.abilities import require_ability
 
 logger = logging.getLogger(__name__)
 
@@ -87,7 +90,11 @@ async def activate_license(
     }
 
 
-@router.delete("")
+# F8.4: dropping the installed licence is destructive.
+@router.delete(
+    "",
+    dependencies=[Depends(require_ability("license:deactivate"))],
+)
 async def deactivate_license(admin: dict[str, Any] = Depends(require_admin)) -> dict[str, Any]:
     """Remove the stored license (installation reverts to unlicensed state)."""
     actor = str(admin.get("uid", "unknown"))

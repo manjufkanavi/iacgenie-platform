@@ -3,25 +3,52 @@ name: Isolation Gate - Two-Tenant (F8.3)
 # MERGE GATE for multi-tenant isolation (evolution-plan feature F8.3).
 #
 # Purpose: no change may land that weakens the separation between two tenants.
-# Four properties are asserted (mirrors the research test template):
-#   P1. cross-tenant read             => 0 rows
-#   P2. missing tenant                => 0 rows
-#   P3. 200 parallel pooled requests  => no leakage
-#   P4. cache-key isolation           => tenant-scoped keys
+# Five properties are asserted -- four from the research test template, plus the
+# engine-level enforcement F8.2 placed underneath them:
+#   P1. cross-tenant read              => 0 rows
+#   P2. missing tenant                 => 0 rows
+#   P3. 200 parallel pooled requests   => no leakage
+#   P4. cache-key isolation            => tenant-scoped keys
+#   P1'/P2'/writes: PostgreSQL ROW LEVEL SECURITY (revisions 042/043) -- which is
+#       why this job boots a real postgres:15-alpine service instead of leaning on
+#       the SQLite proxies the other modules use.
 #
-# TALLY UPDATED BY F8.2 -- every formerly tracked gap is now an ASSERTION:
+# ============================================================================
+# EXPECTED TALLY -- CONTRACT. This block, tests/isolation/README.md and the
+# markers inside the suite are ONE declaration; they change in ONE commit.
+# ============================================================================
+#   GATED RUN (this job: postgres service up, RLS proof activated):
+#       29 passed - 0 xfailed - 0 skipped - 0 failed - 0 errors
+#   BARE LOCAL RUN (no PostgreSQL, no CI / IACGENIE_RLS_TESTS opt-in):
+#       26 passed - 0 xfailed - 3 skipped - 0 failed - 0 errors
+#
+#   The 3-test difference is exactly tests/isolation/test_rls_enforcement.py,
+#   which SKIPS CLEANLY without a reachable PostgreSQL rather than passing
+#   vacuously (a superuser or BYPASSRLS role sails through the policies and would
+#   "prove" nothing). Any other outcome means a marker drifted, or a test was
+#   added without updating this block and the README together.
+#
+#   NOTE THE ASYMMETRY: because this job PROVIDES the service container, the RLS
+#   module treats the database as MANDATORY under CI -- if postgres never becomes
+#   reachable the module FAILS instead of skipping, so the line above can never be
+#   quietly invalidated by an environment problem.
+#
+# Formerly tracked gaps -- every one is now an ASSERTION; nothing in the suite is
+# ALLOWED to fail or xfail:
 #   * GAP-1 CLOSED: middleware.multi_tenant.tenant_isolation_filter pins a
 #     zero-match sentinel for non-admins with no tenant (the xfail pair had its
 #     markers removed and the regression pin was deleted per the README procedure).
 #   * P4 AWAKE: utils/cache_keys.cache_key exists, so the two discovery-based
-#     cache-isolation tests now run instead of skipping.
-#   * GAP-2 dispositioned: session_states is IN the tenant set (org derived from
-#     the session owner's membership, migration 042); the adapter-level floor for
+#     cache-isolation tests run instead of skipping.
+#   * GAP-2 DISPOSITIONED: session_states is IN the tenant set (org derived from
+#     the session owner's membership, migration 042), pinned from both sides by
+#     test_gap2_session_states.py; the adapter-level floor for
 #     list_sessions(user_id=None) stays pinned until it is threaded.
-# Expected healthy outcome: 24 passed, 0 xfailed, 0 skipped, 0 failed, 0 errors.
+#
 # The gate FAILS on any REGRESSION of currently-enforced behaviour (P1 predicate/
 # filter/SQL/middleware layers, the 400 MISSING_PROJECT_ID boundary, P3 pool
-# hygiene) and equally on a gap closing without the documented marker flip.
+# hygiene, the RLS trio) and equally on a gap closing without the documented
+# marker flip.
 #
 # No .gitea/workflows mirror: no act_runner is deployed on this instance, so a
 # Gitea copy would never execute (same rationale as nightly-tofu-compat.yml).
@@ -45,6 +72,37 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
+    # Throwaway credentials for the ephemeral service container below -- never a
+    # real secret, and never taken from the repository's .env files. The database
+    # NAME matches platform/backend/.env.test so a developer reproducing the gate
+    # locally meets the same shape.
+    env:
+      POSTGRES_HOST: localhost
+      POSTGRES_PORT: "5432"
+      POSTGRES_USER: test_user
+      POSTGRES_PASSWORD: gate_only_credential
+      POSTGRES_DB: iacgenie_test
+
+    services:
+      # Same major version as the dev stack (infra/docker-compose/docker-compose.base.yml
+      # pins postgres:15-alpine). RLS semantics are what is under test, but staying
+      # on the shipped major removes a whole class of "green in CI" surprises.
+      postgres:
+        image: postgres:15-alpine
+        env:
+          POSTGRES_USER: test_user
+          POSTGRES_PASSWORD: gate_only_credential
+          POSTGRES_DB: iacgenie_test
+        ports:
+          - 5432:5432
+        # Actions blocks on this health check before the first step runs, so the
+        # suite never races the postmaster's startup.
+        options: >-
+          --health-cmd "pg_isready -U test_user -d iacgenie_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -62,10 +120,14 @@ jobs:
       - name: Run two-tenant isolation suite (-ra prints xfail/skip reasons)
         working-directory: platform/backend
         env:
-          # Test-only values -- identical to platform/backend/.env.test.
+          # Test-only values -- same posture as platform/backend/.env.test.
           ENVIRONMENT: test
           LOG_LEVEL: DEBUG
-          DATABASE_URL: postgresql://test_user:***@localhost:5432/iacgenie_test
+          DATABASE_URL: postgresql://test_user:gate_only_credential@localhost:5432/iacgenie_test
           REDIS_URL: redis://localhost:6379/1
           JWT_SECRET: test-jwt-secret-change-me
+          # Opt-in for tests/isolation/test_rls_enforcement.py: it believes the
+          # job-level POSTGRES_* trio only under CI (or IACGENIE_RLS_TESTS=1), so
+          # ambient .env credentials can never drag a stray run onto a live DB.
+          CI: "true"
         run: python -m pytest tests/isolation -v --tb=short -ra

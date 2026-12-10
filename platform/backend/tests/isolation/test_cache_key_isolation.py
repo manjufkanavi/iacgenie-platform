@@ -1,15 +1,17 @@
-"""PROPERTY P4 -- cache-key isolation. DISCOVERY-BASED, AUTO-ACTIVATING.
+"""PROPERTY P4 -- cache-key isolation. Discovery-based, AUTO-ACTIVATED -- ACTIVE SINCE F8.2.
 
-There is no org/tenant-prefixed cache-key primitive in the codebase yet: that
-lands with F8.2 (org-prefixed Redis keys / MinIO object paths, alongside RLS).
-Rather than ship dead assertions, this module DISCOVERS the builder at run time:
+F8.2 landed ``utils/cache_keys.cache_key(org_id, namespace, *parts)``, so the
+runtime discovery below FINDS it and both tests now RUN instead of skipping: keys
+differ per tenant, embed the tenant identifier, and a naive dict store keyed by them
+never lets tenant A resolve tenant B's entry. Tally contribution: 2 PASSED -- they
+were the suite's original two skips, awakened by the F8.2 primitive.
 
-  * when none exists  -> both tests SKIP with a pointer to F8.2 (today's state);
-  * when one appears  -> both tests activate AUTOMATICALLY and demand that keys
-    differ per tenant, embed the tenant identifier, and that a naive dict store
-    keyed by them never lets tenant A resolve tenant B's entry.
-
-Discovery is kept as a HELPER (not a test) so the tally stays honest: 2 skips.
+Why the discovery SURVIVES the awakening: a cache key is concatenated by whoever
+writes the cache call, so the durable defence is a test that goes RED when the
+builder disappears or drifts to a signature that cannot carry a tenant. Deleting
+``utils/cache_keys`` -- or renaming its parameters away from anything
+tenant-shaped -- therefore fails the gate here rather than silently reverting P4 to
+"whatever each caller felt like assembling".
 """
 
 from __future__ import annotations
@@ -22,7 +24,7 @@ import re
 
 import pytest
 
-# Modules that WOULD host such a builder if F8.2 landed them.
+# Candidate homes for such a builder; utils.cache_keys is the one F8.2 shipped.
 _CANDIDATE_MODULE_NAMES = (
     "utils.cache_keys",
     "utils.cache",
@@ -39,9 +41,10 @@ _NAME_HINTS = ("cach", "redis")
 _TENANT_PARAM_RE = re.compile(r"tenant|org|project", re.IGNORECASE)
 
 SKIP_REASON = (
-    "P4 cache-key isolation: no org/tenant-prefixed cache-key builder exists yet -- "
-    "F8.2 prerequisite (org-prefixed Redis keys / MinIO paths). This test auto-activates "
-    "once F8.2 lands the builder."
+    "P4 cache-key isolation: no org/tenant-prefixed cache-key builder was FOUND. "
+    "utils/cache_keys.cache_key is the F8.2 primitive these tests activate on, so a "
+    "skip here is a REGRESSION SIGNAL: restore it, or teach the candidate list / "
+    "_calls_for() about its successor."
 )
 
 

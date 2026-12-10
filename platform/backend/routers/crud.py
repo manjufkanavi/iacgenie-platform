@@ -27,6 +27,10 @@ async def get_db():
 from db.adapters.base import IDatabaseAdapter
 
 from middleware.auth_middleware import get_user_id, require_admin
+# F8.4: ability floors (policy in services/permissions.py). NOTE the deliberate
+# exemptions documented in routers/abilities.py: team_members_router keeps its
+# roster-based check_admin_or_owner, which is stricter and DB-authoritative.
+from routers.abilities import require_ability
 
 from services.cloud_adapters.registry import DEFAULT_CLOUD, SUPPORTED_CLOUDS
 
@@ -957,7 +961,7 @@ async def list_projects(
         raise HTTPException(status_code=500, detail=str(e))
 
 
-@projects_router.post("/")
+@projects_router.post("/", dependencies=[Depends(require_ability("project:create"))])
 async def create_project(
     project: Dict[str, Any],
     current_user_id: str = Depends(get_current_user_id),
@@ -1000,7 +1004,10 @@ async def get_project(
         raise HTTPException(status_code=500, detail=str(e))
 
 
-@projects_router.put("/{project_id}")
+@projects_router.put(
+    "/{project_id}",
+    dependencies=[Depends(require_ability("project:update"))],
+)
 async def update_project(
     project_id: str,
     project: Dict[str, Any],
@@ -1029,7 +1036,11 @@ async def update_project(
         raise HTTPException(status_code=500, detail=str(e))
 
 
-@projects_router.delete("/{project_id}")
+# F8.4: destructive - admin floor (was: any authenticated caller).
+@projects_router.delete(
+    "/{project_id}",
+    dependencies=[Depends(require_ability("project:delete"))],
+)
 async def delete_project(
     project_id: str,
     current_user_id: str = Depends(get_current_user_id),
@@ -1310,7 +1321,10 @@ async def list_deployments(
         raise HTTPException(status_code=500, detail=str(e))
 
 
-@deployments_router.post("/{project_id}")
+@deployments_router.post(
+    "/{project_id}",
+    dependencies=[Depends(require_ability("deployment:create"))],
+)
 async def create_deployment(
     project_id: str,
     deployment: DeploymentCreate,
@@ -1350,7 +1364,10 @@ async def get_deployment(
         raise HTTPException(status_code=500, detail=str(e))
 
 
-@deployments_router.put("/{project_id}/{deployment_id}")
+@deployments_router.put(
+    "/{project_id}/{deployment_id}",
+    dependencies=[Depends(require_ability("deployment:update"))],
+)
 async def update_deployment(
     project_id: str,
     deployment_id: str,
@@ -1374,7 +1391,11 @@ async def update_deployment(
         raise HTTPException(status_code=500, detail=str(e))
 
 
-@deployments_router.delete("/{project_id}/{deployment_id}")
+# F8.4: teardown is destructive - admin floor.
+@deployments_router.delete(
+    "/{project_id}/{deployment_id}",
+    dependencies=[Depends(require_ability("deployment:teardown"))],
+)
 async def delete_deployment(
     project_id: str,
     deployment_id: str,

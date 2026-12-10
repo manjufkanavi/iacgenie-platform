@@ -353,6 +353,9 @@ For detailed webhook documentation, see the Webhooks section.
     from routers.import_generate import router as import_generate_router
     from routers.import_adopt import router as import_adopt_router
     from routers.repo_adopt import router as repo_adopt_router
+    # F8.4: CASL-style ability surface - GET /api/abilities/me feeds the
+    # dashboard's hide/disable decisions (hooks/useAbilities.ts).
+    from routers.abilities import router as abilities_router
 
     app.include_router(auth_router)
     app.include_router(team_members_router)
@@ -441,6 +444,9 @@ For detailed webhook documentation, see the Webhooks section.
     # Entirely local: the grant is verified against LICENSE_PUBLIC_KEY, never
     # fetched from a vendor server (no phone-home).
     app.include_router(license_router)
+    # F8.4: abilities - the FE's single source of truth for what THIS user
+    # may do in THEIR org/project (role + overrides + can{} map).
+    app.include_router(abilities_router)
 
     # Prometheus metrics endpoint
     @app.get("/api/metrics", tags=["metrics"])

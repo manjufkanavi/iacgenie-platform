@@ -7,6 +7,8 @@ import Modal from '../ui/Modal';
 import PageHeader from '../layout/PageHeader';
 import Input from '../ui/Input';
 import DeploymentPreviewModal from '../common/DeploymentPreviewModal';
+import PermissionDenied from '../components/ui/PermissionDenied';
+import { useAbilities } from '../hooks/useAbilities';
 import LogViewer from '../LogViewer';
 import { ICONS } from '../constants.ts';
 import { deploymentService, DeploymentRecord } from '../services/deploymentService';
@@ -30,6 +32,11 @@ const ProviderLogo: React.FC<{ provider: CloudProvider }> = ({ provider }) => {
 
 const DeploymentsPage: React.FC = () => {
   const { currentProjectId } = useProjectStore();
+  // F8.4 - starting a deployment is a member errand; TEARING one down is not.
+  // The abilities endpoint decides (it knows overrides), the UI merely obeys.
+  const abilities = useAbilities({ projectId: currentProjectId });
+  const canCreateDeployment = abilities.can('deployment:create');
+  const canTeardown = abilities.can('deployment:teardown');
   const [deployments, setDeployments] = useState<DeploymentRecord[]>([]);
   const [generations, setGenerations] = useState<Generation[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -151,14 +158,18 @@ const DeploymentsPage: React.FC = () => {
             <Button variant="primary" onClick={() => useAppStore.getState().navigate('generator')} className="min-h-[44px] w-full sm:w-auto">
               Generate Infrastructure
             </Button>
-            <Button
-              variant="secondary"
-              onClick={() => setIsCreateModalOpen(true)}
-              disabled={availableGenerations.length === 0}
-              className="min-h-[44px] w-full sm:w-auto"
-            >
-              Deploy Existing Generation
-            </Button>
+            {canCreateDeployment ? (
+              <Button
+                variant="secondary"
+                onClick={() => setIsCreateModalOpen(true)}
+                disabled={availableGenerations.length === 0}
+                className="min-h-[44px] w-full sm:w-auto"
+              >
+                Deploy Existing Generation
+              </Button>
+            ) : (
+              <PermissionDenied compact action="deployment:create" requiredRole="member" />
+            )}
         </div>
     </div>
   );
@@ -172,9 +183,13 @@ const DeploymentsPage: React.FC = () => {
       subtitle="Monitor, manage, and debug your infrastructure deployments."
       actions={
         currentProjectId ? (
-          <Button onClick={() => setIsCreateModalOpen(true)} disabled={availableGenerations.length === 0}>
-            Create Deployment
-          </Button>
+          canCreateDeployment ? (
+            <Button onClick={() => setIsCreateModalOpen(true)} disabled={availableGenerations.length === 0}>
+              Create Deployment
+            </Button>
+          ) : (
+            <PermissionDenied compact action="deployment:create" requiredRole="member" />
+          )
         ) : undefined
       }
     />
@@ -402,9 +417,18 @@ const DeploymentsPage: React.FC = () => {
                                         <Button variant="secondary" size="sm" onClick={() => handleViewLogs(dep)}>
                                             View Logs
                                         </Button>
-                                        <Button variant="danger" size="sm" onClick={() => handleDeleteDeployment(dep.id)}>
-                                            Delete
-                                        </Button>
+                                        {canTeardown ? (
+                                            <Button variant="danger" size="sm" onClick={() => handleDeleteDeployment(dep.id)}>
+                                                Delete
+                                            </Button>
+                                        ) : (
+                                            <PermissionDenied
+                                                compact
+                                                action="deployment:teardown"
+                                                requiredRole="admin"
+                                                title="Only an admin can tear a deployment down"
+                                            />
+                                        )}
                                     </td>
                                 </tr>
                             ))}

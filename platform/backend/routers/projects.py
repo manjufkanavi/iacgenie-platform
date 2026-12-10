@@ -6,7 +6,7 @@ Handles project-related operations with Keycloak authentication
 
 """
 
-from fastapi import APIRouter, HTTPException, Request, Body
+from fastapi import APIRouter, HTTPException, Request, Body, Depends
 
 from fastapi.responses import JSONResponse
 
@@ -18,6 +18,8 @@ import logging
 import traceback
 
 from middleware.auth_middleware import verify_access_token
+# F8.4: ability floors - the policy lives in services/permissions.py.
+from routers.abilities import require_ability
 
 from db.db_provider import db_provider
 
@@ -56,7 +58,10 @@ async def list_projects(request: Request) -> Dict[str, Any]:
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
-@router.post("/projects")
+@router.post(
+    "/projects",
+    dependencies=[Depends(require_ability("project:create"))],
+)
 async def create_project(request: Request, body: ProjectCreate = Body(...)) -> Any:
     """Create a new project for authenticated user"""
     print("DEBUG: create_project endpoint called")
@@ -130,7 +135,10 @@ async def get_project(project_id: str, request: Request) -> Dict[str, Any]:
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
-@router.put("/projects/{project_id}")
+@router.put(
+    "/projects/{project_id}",
+    dependencies=[Depends(require_ability("project:update"))],
+)
 async def update_project(
     project_id: str, request: Request, body: ProjectUpdate = Body(...)
 ) -> Dict[str, Any]:
@@ -175,7 +183,12 @@ async def update_project(
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
-@router.delete("/projects/{project_id}")
+# F8.4: deletion used to admit ANY authenticated caller - the single largest
+# hole the ability sweep closed. Destructive => admin floor.
+@router.delete(
+    "/projects/{project_id}",
+    dependencies=[Depends(require_ability("project:delete"))],
+)
 async def delete_project(project_id: str, request: Request) -> Dict[str, Any]:
     """Delete a project"""
     try:

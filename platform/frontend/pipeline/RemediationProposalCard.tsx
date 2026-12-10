@@ -30,6 +30,8 @@ import GateChecklist, { gateLabel } from './GateChecklist';
 import RepairDiffModal from './RepairDiffModal';
 import { evaluateChangeWindow } from './changeWindow';
 import { PERMISSION_HINTS } from '../constants/roles';
+import PermissionDenied from '../components/ui/PermissionDenied';
+import { useAbilities } from '../hooks/useAbilities';
 import type { Role } from '../constants/roles';
 import type { ProposalStatus, RemediationProposal } from '../services/remediationService';
 
@@ -204,15 +206,26 @@ const LoadedCard: React.FC<RemediationProposalCardProps & { proposal: Remediatio
   const blast = proposal.blast_radius;
   const rollbackPlan = proposal.rollback_plan;
 
-  const canDecide = currentUserRole === 'owner' || currentUserRole === 'admin';
+  // F8.4 - the role says MAY, the ability map says MAY-NOW. The role comes from
+  // the user profile; the abilities endpoint additionally knows org memberships
+  // and per-project overrides, so a demoted admin sees the truth here instead of
+  // discovering it through a 403 toast. Local role stays the FIRST gate: when the
+  // abilities endpoint is unreachable the card behaves exactly as it did.
+  const abilities = useAbilities({ role: currentUserRole });
+  const roleAllowsDeciding = currentUserRole === 'owner' || currentUserRole === 'admin';
+  const canDecide = roleAllowsDeciding && abilities.can('remediation:approve');
+  const mayReject = roleAllowsDeciding && abilities.can('remediation:reject');
+  const mayRollback = roleAllowsDeciding && abilities.can('remediation:rollback');
+  // Server disagrees with the local role => say so instead of greying out silently.
+  const abilityOverridesRole = roleAllowsDeciding && !abilities.can('remediation:approve');
   const decidable = proposal.status === 'drafted' || proposal.status === 'gated';
   const anyBusy = busy !== null;
 
   const approveAllowed =
     canDecide && failedGates.length === 0 && (evaluation.inWindow || isEmergencyApprover);
   const approveEnabled = approveAllowed && !anyBusy;
-  const rejectEnabled = canDecide && !anyBusy;
-  const rollbackEnabled = canDecide && !anyBusy;
+  const rejectEnabled = mayReject && !anyBusy;
+  const rollbackEnabled = mayRollback && !anyBusy;
 
   // Highest-priority applicable hint only — stacked excuses read as noise.
   let approveHint: string | null = null;
@@ -409,6 +422,16 @@ const LoadedCard: React.FC<RemediationProposalCardProps & { proposal: Remediatio
 
       {/* (g)+(h) Decision footer -------------------------------------------- */}
       <footer className="px-4 py-3 border-t border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/60">
+        {abilityOverridesRole && (
+          <PermissionDenied
+            compact
+            className="mb-2 w-full"
+            action="remediation:approve"
+            requiredRole="admin"
+            title="This proposal is not yours to decide"
+            description="Your project role changed since sign-in - refresh to pick up the new permissions."
+          />
+        )}
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"

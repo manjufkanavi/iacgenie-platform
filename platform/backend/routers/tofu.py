@@ -109,10 +109,29 @@ from services import sim_profiles
 from services import sim_templates
 from services.tofu_runner import TofuRunner, VALID_COMMANDS
 from utils.workspace_security import check_edit_permissions, validate_path
+# F8.4: ability floors (policy in services/permissions.py; endpoint map and
+# exemptions in routers/abilities.py). Session OWNERSHIP stays where it was -
+# `_authorize_session` - the ability layer only sets the role floor.
+from routers.abilities import require_ability
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/tofu", tags=["Tofu Stages"])
+
+
+def _stage_action(request: Request) -> str:
+    """Map an OpenTofu stage onto its ability id (F8.4).
+
+    Planning/validation stages share one floor; the two stages that MUTATE real
+    remote state (``apply``, ``destroy``) carry their own destructive entries so
+    the audit sweep and the dashboard can name them individually.
+    """
+    stage = str(request.path_params.get("stage", "")).strip().lower()
+    if stage == "apply":
+        return "tofu:apply"
+    if stage == "destroy":
+        return "tofu:destroy"
+    return "tofu:stage"
 
 # 10 stage executions / minute / user; status reads are cheaper: 60/min.
 stage_limiter = RateLimiter(default_limit=10, default_window=60)
@@ -800,7 +819,10 @@ async def read_snapshot_files(
     }
 
 
-@router.post("/{session_id}/revert")
+@router.post(
+    "/{session_id}/revert",
+    dependencies=[Depends(require_ability("tofu:rollback"))],
+)
 async def revert_snapshot(
     session_id: str,
     request: Request,
@@ -947,7 +969,10 @@ async def get_plan(
     }
 
 
-@router.post("/{session_id}/plan/approve")
+@router.post(
+    "/{session_id}/plan/approve",
+    dependencies=[Depends(require_ability("tofu:plan-approve"))],
+)
 async def approve_plan(
     session_id: str,
     request: Request,
@@ -997,7 +1022,10 @@ async def approve_plan(
     }
 
 
-@router.post("/{session_id}/plan/revoke")
+@router.post(
+    "/{session_id}/plan/revoke",
+    dependencies=[Depends(require_ability("tofu:plan-revoke"))],
+)
 async def revoke_plan(
     session_id: str,
     request: Request,
@@ -1077,7 +1105,10 @@ async def list_sim_templates(
     return {"session_id": session_id, "variants": variants}
 
 
-@router.post("/{session_id}/sim-template")
+@router.post(
+    "/{session_id}/sim-template",
+    dependencies=[Depends(require_ability("tofu:simulate"))],
+)
 async def create_sim_template(
     session_id: str,
     request: Request,
@@ -1109,7 +1140,10 @@ async def create_sim_template(
     return {"session_id": session_id, **desc}
 
 
-@router.post("/{session_id}/sim-verify")
+@router.post(
+    "/{session_id}/sim-verify",
+    dependencies=[Depends(require_ability("tofu:simulate"))],
+)
 async def verify_sim_resources(
     session_id: str,
     request: Request,
@@ -1166,7 +1200,10 @@ async def get_sim_status(
     }
 
 
-@router.post("/{session_id}/sim-destroy")
+@router.post(
+    "/{session_id}/sim-destroy",
+    dependencies=[Depends(require_ability("tofu:simulate"))],
+)
 async def destroy_sim_resources(
     session_id: str,
     request: Request,
@@ -1193,7 +1230,10 @@ async def destroy_sim_resources(
     return {"session_id": session_id, **descriptor}
 
 
-@router.post("/{session_id}/sim-policy")
+@router.post(
+    "/{session_id}/sim-policy",
+    dependencies=[Depends(require_ability("tofu:simulate"))],
+)
 async def set_sim_policy(
     session_id: str,
     request: Request,
@@ -1679,7 +1719,10 @@ async def list_rollback_artifacts(
     return {"session_id": session_id, "artifacts": artifacts, "count": len(artifacts)}
 
 
-@router.post("/{session_id}/rollback")
+@router.post(
+    "/{session_id}/rollback",
+    dependencies=[Depends(require_ability("tofu:rollback"))],
+)
 async def rollback_to_artifact(
     session_id: str,
     request: Request,
@@ -1859,7 +1902,12 @@ async def rollback_to_artifact(
 
 
 
-@router.post("/{session_id}/{stage}")
+# F8.4: one route, THREE abilities - the selector reads the stage so an apply
+# is auditable as `tofu:apply` rather than a faceless stage run.
+@router.post(
+    "/{session_id}/{stage}",
+    dependencies=[Depends(require_ability(_stage_action))],
+)
 async def run_tofu_stage(
     session_id: str,
     stage: str,

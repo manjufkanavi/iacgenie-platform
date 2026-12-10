@@ -3,6 +3,8 @@ import { Archive, ShieldAlert, Trash2 } from 'lucide-react';
 import Card from '../ui/Card';
 import Button from '../ui/Button';
 import DeleteConfirmModal from '../ui/DeleteConfirmModal';
+import PermissionDenied from '../components/ui/PermissionDenied';
+import { useAbilities } from '../hooks/useAbilities';
 import { projectService } from '../services/projectService';
 import { projectDeletionCopy } from './dangerZoneCopy';
 import { auditLogService } from '../services/auditLogService';
@@ -55,6 +57,14 @@ async function logDangerAction(
 const DangerZonePanel: React.FC<DangerZonePanelProps> = ({ projectId, projectName, disabled = false }) => {
   const displayName = (projectName || '').trim() || 'Untitled Project';
   const deletionCopy = projectDeletionCopy();
+
+  // F8.4 - the abilities endpoint knows about org memberships and per-project
+  // overrides; the role alone does not. Destructive verbs are admin-or-above on
+  // the backend, so a viewer/ordinary member is told WHY the button is gone
+  // instead of wondering whether the feature exists.
+  const abilities = useAbilities({ projectId });
+  const canArchive = abilities.can('project:archive');
+  const canDelete = abilities.can('project:delete');
 
   const [openAction, setOpenAction] = useState<DangerActionKind | null>(null);
   const [confirmation, setConfirmation] = useState('');
@@ -141,14 +151,24 @@ const DangerZonePanel: React.FC<DangerZonePanelProps> = ({ projectId, projectNam
               Mark this project read-only and hide it from the default project lists.
             </p>
           </div>
-          <Button
-            variant="secondary"
-            className="mt-2 sm:mt-0"
-            data-testid="danger-archive-button"
-            onClick={() => { setConfirmation(''); setOpenAction('archive'); }}
-          >
-            Archive Project
-          </Button>
+          {canArchive ? (
+            <Button
+              variant="secondary"
+              className="mt-2 sm:mt-0"
+              data-testid="danger-archive-button"
+              onClick={() => { setConfirmation(''); setOpenAction('archive'); }}
+            >
+              Archive Project
+            </Button>
+          ) : (
+            <PermissionDenied
+              compact
+              className="mt-2 sm:mt-0 sm:max-w-xs"
+              action="project:archive"
+              requiredRole="admin"
+              title="Only an admin can archive this project"
+            />
+          )}
         </div>
 
         <div className="mt-4 flex flex-col sm:flex-row sm:items-center sm:justify-between border-t border-slate-200 dark:border-slate-600 pt-4">
@@ -160,14 +180,24 @@ const DangerZonePanel: React.FC<DangerZonePanelProps> = ({ projectId, projectNam
               {deletionCopy.summary}
             </p>
           </div>
-          <Button
-            variant="danger"
-            className="mt-2 sm:mt-0"
-            data-testid="danger-delete-button"
-            onClick={() => { setConfirmation(''); setOpenAction('delete'); }}
-          >
-            Delete Project
-          </Button>
+          {canDelete ? (
+            <Button
+              variant="danger"
+              className="mt-2 sm:mt-0"
+              data-testid="danger-delete-button"
+              onClick={() => { setConfirmation(''); setOpenAction('delete'); }}
+            >
+              Delete Project
+            </Button>
+          ) : (
+            <PermissionDenied
+              compact
+              className="mt-2 sm:mt-0 sm:max-w-xs"
+              action="project:delete"
+              requiredRole="admin"
+              title="Only an admin can delete this project"
+            />
+          )}
         </div>
       </Card>
 

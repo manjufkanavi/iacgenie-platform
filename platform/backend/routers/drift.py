@@ -68,6 +68,9 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from middleware.auth_middleware import verify_access_token
+# F8.4: ability floors (policy in services/permissions.py; endpoint map and
+# exemptions in routers/abilities.py).
+from routers.abilities import require_ability
 from services.drift.events import (
     EVENT_STATUSES,
     SEVERITY_LEVELS,
@@ -78,6 +81,11 @@ from services.drift.scheduler import SAFE_NAME_RE, _as_utc
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/drift", tags=["drift"])
+
+#: F8.4 - the three SCAN triggers share ONE floor: an authenticated writer may
+#: queue a probe, nobody lower may. Named so the decorator stays readable (and
+#: so the floor is declared once instead of three times).
+SCAN_GATE = [Depends(require_ability("drift:scan"))]
 
 
 #: Queue the trigger endpoint publishes to. Reported back to the caller because
@@ -848,7 +856,7 @@ async def _transition(
 # ---------------------------------------------------------------------------
 
 
-@router.post("/scans", status_code=202)
+@router.post("/scans", status_code=202, dependencies=SCAN_GATE)
 async def trigger_scan(
     body: TriggerScanRequest,
     user: Dict[str, Any] = Depends(verify_access_token),
@@ -915,7 +923,7 @@ async def trigger_scan(
     return {"enqueued": enqueued, "queue": DRIFT_QUEUE}
 
 
-@router.post("/scans/cm", status_code=202)
+@router.post("/scans/cm", status_code=202, dependencies=SCAN_GATE)
 async def trigger_cm_scan(
     body: TriggerCmScanRequest,
     user: Dict[str, Any] = Depends(verify_access_token),
@@ -1021,7 +1029,7 @@ async def trigger_cm_scan(
     return {"enqueued": enqueued, "queue": CM_DRIFT_QUEUE}
 
 
-@router.post("/shadow-infra/scan", status_code=202)
+@router.post("/shadow-infra/scan", status_code=202, dependencies=SCAN_GATE)
 async def trigger_shadow_scan(
     body: ShadowInfraScanRequest,
     user: Dict[str, Any] = Depends(verify_access_token),
@@ -1275,7 +1283,10 @@ async def get_event_diff(
     }
 
 
-@router.post("/events/{event_id}/ack")
+@router.post(
+    "/events/{event_id}/ack",
+    dependencies=[Depends(require_ability("drift:acknowledge"))],
+)
 async def acknowledge_event(
     event_id: str,
     user: Dict[str, Any] = Depends(verify_access_token),
@@ -1305,7 +1316,10 @@ async def acknowledge_event(
     )
 
 
-@router.post("/events/{event_id}/snooze")
+@router.post(
+    "/events/{event_id}/snooze",
+    dependencies=[Depends(require_ability("drift:snooze"))],
+)
 async def snooze_event(
     event_id: str,
     body: SnoozeEventRequest,
@@ -1348,7 +1362,10 @@ async def snooze_event(
     )
 
 
-@router.post("/events/{event_id}/resolve")
+@router.post(
+    "/events/{event_id}/resolve",
+    dependencies=[Depends(require_ability("drift:resolve"))],
+)
 async def resolve_event(
     event_id: str,
     body: ResolveEventRequest,

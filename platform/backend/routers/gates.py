@@ -45,6 +45,9 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from middleware.auth_middleware import verify_access_token
+# F8.4: ability floors (policy in services/permissions.py; endpoint map and
+# exemptions in routers/abilities.py).
+from routers.abilities import require_ability
 from services.gates import (
     CritiqueInputError,
     GateInputError,
@@ -260,7 +263,10 @@ def _normalise_choices(request: GateRunRequest) -> Dict[str, Any]:
     return {"kinds": kinds, "severity": severity, "category": category, "bundle": bundle}
 
 
-@router.post("/run")
+@router.post(
+    "/run",
+    dependencies=[Depends(require_ability("gate:run"))],
+)
 async def run_gate_suite(
     request: GateRunRequest,
     user: Dict[str, Any] = Depends(verify_access_token),
@@ -297,7 +303,10 @@ async def run_gate_suite(
     return payload
 
 
-@router.post("/g3")
+@router.post(
+    "/g3",
+    dependencies=[Depends(require_ability("gate:run"))],
+)
 async def run_semantic_gate(
     request: GateG3Request,
     user: Dict[str, Any] = Depends(verify_access_token),
@@ -354,7 +363,10 @@ async def run_semantic_gate(
     return payload
 
 
-@router.post("/g4")
+@router.post(
+    "/g4",
+    dependencies=[Depends(require_ability("gate:run"))],
+)
 async def run_sandbox_gate(
     request: GateG4Request,
     user: Dict[str, Any] = Depends(verify_access_token),
@@ -390,7 +402,10 @@ async def run_sandbox_gate(
     return payload
 
 
-@router.post("/critique")
+@router.post(
+    "/critique",
+    dependencies=[Depends(require_ability("gate:run"))],
+)
 async def run_dual_model_critique(
     request: GateCritiqueRequest,
     user: Dict[str, Any] = Depends(verify_access_token),

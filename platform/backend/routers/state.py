@@ -13,6 +13,10 @@ from repositories.state_repository import StateRepository
 from observability.audit_logger import AuditLogger
 
 from middleware.auth_middleware import verify_access_token
+# F8.4: ability floors (policy in services/permissions.py). Project OWNERSHIP
+# checks (`check_edit_permissions`) and the fleet-wide admin rule
+# (`_require_admin_principal`) stay exactly where they are.
+from routers.abilities import require_ability
 
 # F2.1: remote OpenTofu state (MinIO/S3 backend + native locking). Imported as
 # a MODULE so tests can swap ``state_backend.state_backend_service`` wholesale;
@@ -212,7 +216,10 @@ async def list_state_backends(
         )
 
 
-@router.post("/backends/provision")
+@router.post(
+    "/backends/provision",
+    dependencies=[Depends(require_ability("state:backend-provision"))],
+)
 async def provision_state_backends(
     payload: Optional[BackendProvisionRequest] = Body(default=None),
     user: Any = Depends(verify_access_token),
@@ -324,7 +331,10 @@ async def get_project_backend(
         )
 
 
-@router.patch("/{project_id}/backend")
+@router.patch(
+    "/{project_id}/backend",
+    dependencies=[Depends(require_ability("state:backend-update"))],
+)
 async def update_project_backend(
     payload: BackendSettingRequest = Body(...),
     user: Any = Depends(verify_access_token),
@@ -419,7 +429,10 @@ async def update_project_backend(
 # cannot silently turn "provision every project" into "describe project
 # named 'encryption'".
 
-@router.post("/backends/encryption/provision")
+@router.post(
+    "/backends/encryption/provision",
+    dependencies=[Depends(require_ability("state:encryption-provision"))],
+)
 async def provision_state_encryption(
     payload: Optional[EncryptionProvisionRequest] = Body(default=None),
     user: Any = Depends(verify_access_token),
@@ -534,7 +547,10 @@ async def get_project_encryption(
         )
 
 
-@router.patch("/backends/{project_id}/encryption")
+@router.patch(
+    "/backends/{project_id}/encryption",
+    dependencies=[Depends(require_ability("state:encryption-update"))],
+)
 async def update_project_encryption(
     payload: EncryptionSettingRequest = Body(...),
     user: Any = Depends(verify_access_token),
@@ -614,7 +630,10 @@ async def update_project_encryption(
         )
 
 
-@router.post("/backends/{project_id}/encryption/rotate")
+@router.post(
+    "/backends/{project_id}/encryption/rotate",
+    dependencies=[Depends(require_ability("state:encryption-rotate"))],
+)
 async def rotate_project_encryption(
     user: Any = Depends(verify_access_token),
     project_id: str = Path(..., description="Project ID"),
@@ -755,7 +774,10 @@ async def list_state_versions(
         )
 
 
-@router.post("/{project_id}/versions/snapshot")
+@router.post(
+    "/{project_id}/versions/snapshot",
+    dependencies=[Depends(require_ability("state:snapshot"))],
+)
 async def capture_state_version(
     payload: Optional[SnapshotRequest] = Body(default=None),
     user: Any = Depends(verify_access_token),
@@ -810,7 +832,12 @@ async def capture_state_version(
         )
 
 
-@router.post("/{project_id}/versions/{version_id}/restore")
+# F8.4: destructive but ceremony-guarded (typed project name + lock refusal
+# + pre-restore backup) - see the floor note in services/permissions.py.
+@router.post(
+    "/{project_id}/versions/{version_id}/restore",
+    dependencies=[Depends(require_ability("state:restore"))],
+)
 async def restore_state_version(
     payload: RestoreConfirmRequest = Body(...),
     user: Any = Depends(verify_access_token),
@@ -1082,7 +1109,10 @@ async def get_state(
         )
 
 
-@router.post("/{session_id}/checkpoint")
+@router.post(
+    "/{session_id}/checkpoint",
+    dependencies=[Depends(require_ability("state:checkpoint"))],
+)
 async def create_checkpoint(
     user: Any = Depends(verify_access_token),
     session_id: str = Path(..., description="Session ID"),
@@ -1134,7 +1164,10 @@ async def create_checkpoint(
         )
 
 
-@router.post("/{session_id}/restore")
+@router.post(
+    "/{session_id}/restore",
+    dependencies=[Depends(require_ability("state:restore"))],
+)
 async def restore_from_checkpoint(
     user: Any = Depends(verify_access_token),
     session_id: str = Path(..., description="Session ID"),
@@ -1290,7 +1323,11 @@ async def get_state_versions(
         )
 
 
-@router.delete("/{session_id}")
+# F8.4: deleting persisted state is destructive - admin floor.
+@router.delete(
+    "/{session_id}",
+    dependencies=[Depends(require_ability("state:delete"))],
+)
 async def delete_state(
     user: Any = Depends(verify_access_token),
     session_id: str = Path(..., description="Session ID"),

@@ -1,9 +1,11 @@
 """PROPERTY P3 -- 200 parallel requests through the pool => no leakage.
 
-SQLite QueuePool stands in for PgBouncer+Postgres until F8.2; the invariant
-under test -- POOLED-SESSION TENANT BLEED (a recycled connection/session serving
-another tenant's rows, or a write landing on another tenant's rows) -- is
-identical whether the broker sits in front of Postgres or not.
+SQLite QueuePool stands in for PgBouncer+Postgres. F8.2 added engine-level RLS
+(``test_rls_enforcement.py`` proves it against a real PostgreSQL), and this proxy is
+kept anyway: the invariant under test -- POOLED-SESSION TENANT BLEED (a recycled
+connection/session serving another tenant's rows, or a write landing on another
+tenant's rows) -- is identical whether the broker sits in front of Postgres or not,
+and unlike the RLS module it needs no database to run.
 
 What is really being proven:
   * every pooled session observes EXACTLY its own tenant's rows (never a superset,

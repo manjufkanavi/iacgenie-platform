@@ -324,12 +324,17 @@ class FakeCrudDb:
 @pytest.fixture
 def crud_client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
     import routers.crud as crud
+    from middleware.auth_middleware import verify_token
 
     db = FakeCrudDb()
     app = FastAPI()
     app.include_router(crud.projects_router)
     app.dependency_overrides[crud.get_db] = lambda: db
     app.dependency_overrides[crud.get_current_user_id] = lambda: "uid-owner"
+    # F8.4: these routes now also carry an ability floor (project:create /
+    # project:update), which resolves the caller through `verify_token`. Stub
+    # that seam too - the fixture is about CM-tool validation, not authZ.
+    app.dependency_overrides[verify_token] = lambda: {"uid": "uid-owner", "role": "admin"}
     monkeypatch.setattr(crud, "db_provider", types.SimpleNamespace(adapter=db))
     return TestClient(app)
 
