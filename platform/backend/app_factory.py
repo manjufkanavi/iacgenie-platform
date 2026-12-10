@@ -366,6 +366,16 @@ For detailed webhook documentation, see the Webhooks section.
     # Installation-level configuration living beside the org routers but on its
     # OWN prefix: the realm belongs to the install, not to one organisation.
     from routers.idp_mapping import idp_mapping_router
+    # P5.4 / F8.10: SCIM 2.0 provisioning (Okta / Entra joiner-leaver). Lives on
+    # its OWN /scim prefix and authenticates with an ORG-SCOPED bearer token,
+    # NOT a platform JWT - see routers/scim.py for why that distinction is
+    # structural rather than cosmetic. Logic sits in the framework-free
+    # platform/backend/scim/ package so an ee/ extractor can lift it wholesale.
+    from routers.scim import (
+        groups_router as scim_groups_router,
+        register_scim_error_handler,
+        users_router as scim_users_router,
+    )
 
     app.include_router(auth_router)
     app.include_router(team_members_router)
@@ -467,6 +477,12 @@ For detailed webhook documentation, see the Webhooks section.
     # F8.7: the mapping vocabulary the JWT validator consults as a ROLE
     # SUGGESTION at login (membership/overrides in the app DB still win).
     app.include_router(idp_mapping_router)
+    # P5.4 / F8.10: SCIM 2.0 Users + Groups endpoints. The exception handler is
+    # registered FIRST so a refusal raised anywhere in the scim stack is rendered
+    # in SCIM's own error dialect instead of leaking a FastAPI 500 body.
+    register_scim_error_handler(app)
+    app.include_router(scim_users_router)
+    app.include_router(scim_groups_router)
 
     # Prometheus metrics endpoint
     @app.get("/api/metrics", tags=["metrics"])

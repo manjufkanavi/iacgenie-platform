@@ -37,8 +37,9 @@ same fail-closed answer the application layer gives (``NO_TENANT_SENTINEL``).
 EXEMPTIONS
 ----------
 Paths that must answer before any identity exists: ``/api/auth/*`` (login,
-callback, refresh), health/readiness probes, the OpenAPI/docs surfaces and the
-licence endpoints (an unlicensed install still has to be able to UPLOAD a grant).
+callback, refresh), health/readiness probes, the OpenAPI/docs surfaces, the
+licence endpoints (an unlicensed install still has to be able to UPLOAD a grant)
+and ``/scim/*`` (machine traffic carrying its own org-scoped credential).
 They are exempt from RESOLVING an org; they are not exempt from enforcing one -
 a route that needs a tenant must ask for it explicitly.
 """
@@ -55,6 +56,12 @@ logger = logging.getLogger(__name__)
 #: Prefixes answered without resolving a tenant (see module docstring).
 EXEMPT_PATH_PREFIXES: tuple[str, ...] = (
     "/api/auth",
+    # P5.4: the SCIM provisioning surface authenticates with an ORG-SCOPED
+    # bearer credential (scim_tokens), not a platform JWT - so there is no
+    # user identity here to resolve a tenant FROM, and guessing one would be
+    # worse than none. Those routes publish request.state.scim_org_id from the
+    # VERIFIED credential instead (routers/scim.require_scim_principal).
+    "/scim",
     "/health",
     "/healthz",
     "/readyz",

@@ -458,6 +458,10 @@ services:
       # retune the claim name / switch the lookup off without a rebuild.
       IDP_GROUP_MAPPING_ENABLED: ${IDP_GROUP_MAPPING_ENABLED:-true}
       IDP_GROUP_CLAIMS: ${IDP_GROUP_CLAIMS:-realm_groups,groups}
+      # P5.4: SCIM 2.0 provisioning (/scim/v2). Machine traffic authenticated by
+      # an org-scoped bearer token issued under /api/orgs/{id}/scim-token;
+      # false closes the inbound provisioning door entirely.
+      SCIM_ENABLED: ${SCIM_ENABLED:-true}
       JWT_SECRET: ${IACGENIE_JWT_SECRET:?set IACGENIE_JWT_SECRET in environments/<env>/.env}
       # VFY-0.2: persistent sandbox workspace for generated code + tofu runs.
       # Backed by the named volume iacgenie_workspaces (bottom of this file).
@@ -679,6 +683,10 @@ services:
       # retune the claim name / switch the lookup off without a rebuild.
       IDP_GROUP_MAPPING_ENABLED: ${IDP_GROUP_MAPPING_ENABLED:-true}
       IDP_GROUP_CLAIMS: ${IDP_GROUP_CLAIMS:-realm_groups,groups}
+      # P5.4: SCIM 2.0 provisioning (/scim/v2). Machine traffic authenticated by
+      # an org-scoped bearer token issued under /api/orgs/{id}/scim-token;
+      # false closes the inbound provisioning door entirely.
+      SCIM_ENABLED: ${SCIM_ENABLED:-true}
       JWT_SECRET: ${IACGENIE_JWT_SECRET:?set IACGENIE_JWT_SECRET in environments/<env>/.env}
       # P5.1: GCP cloud adapter (services/cloud_adapters/gcp.py). Optional -
       # only consulted when a project targets GCP. Standard Google SDK names;
@@ -841,6 +849,10 @@ services:
       # retune the claim name / switch the lookup off without a rebuild.
       IDP_GROUP_MAPPING_ENABLED: ${IDP_GROUP_MAPPING_ENABLED:-true}
       IDP_GROUP_CLAIMS: ${IDP_GROUP_CLAIMS:-realm_groups,groups}
+      # P5.4: SCIM 2.0 provisioning (/scim/v2). Machine traffic authenticated by
+      # an org-scoped bearer token issued under /api/orgs/{id}/scim-token;
+      # false closes the inbound provisioning door entirely.
+      SCIM_ENABLED: ${SCIM_ENABLED:-true}
       JWT_SECRET: ${IACGENIE_JWT_SECRET:?set IACGENIE_JWT_SECRET in environments/<env>/.env}
       # VFY-0.2: persistent sandbox workspace + tofu plugin cache (named volumes)
       WORKSPACE_ROOT: /workspace/sandboxes

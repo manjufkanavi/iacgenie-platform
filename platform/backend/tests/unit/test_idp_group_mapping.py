@@ -478,8 +478,16 @@ def test_the_ddl_is_idempotent_and_closes_the_role_vocabulary() -> None:
     assert "VARCHAR(255)" in text and "VARCHAR(500)" in text
 
 
+#: The expected GRAPH TIP. This card's own revision is 045; successors chain
+#: above it (046 = SCIM provisioning tables, P5.4), so the fence names the tip
+#: instead of assuming 045 stays latest. Bump the constant when a successor
+#: lands - never loosen the check into "somewhere there is a head".
+EXPECTED_HEAD = "046"
+
+
 def test_graph_still_has_exactly_one_head() -> None:
     graph = _graph()
     children = {parent for parent in graph.values() if parent}
     heads = sorted(set(graph) - children)
-    assert heads == [CARD_REVISION], f"unexpected heads: {heads}"
+    assert heads == [EXPECTED_HEAD], f"unexpected heads: {heads}"
+    assert CARD_REVISION in graph

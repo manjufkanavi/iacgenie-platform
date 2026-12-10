@@ -468,6 +468,10 @@ def test_router_surface_is_exactly_the_documented_operations():
         "/api/orgs/{org_id}/invitations/{invitation_id}",
         "/api/orgs/{org_id}/overrides",
         "/api/orgs/{org_id}/overrides/{user_id}/{project_id}",
+        # P5.4: the admin side of SCIM provisioning lives here, because minting a
+        # tenant-wide machine credential must ride the platform's JWT authZ.
+        "/api/orgs/{org_id}/scim-token",
+        "/api/orgs/{org_id}/scim-token/{token_id}",
     }
     assert {route.path for route in orgs.invitations_router.routes} == {
         "/api/invitations/{token}/accept"
@@ -1185,3 +1189,152 @@ def test_invitation_template_renders_through_either_provider(
     )
     assert "https://app/invite/xyz" in rendered
     assert "expire in 7 days" in rendered
+
+
+# ===========================================================================
+# SCIM credentials (P5.4) - the ADMIN half of the provisioning pipe
+# ===========================================================================
+
+
+class FakeScimTokenStore:
+    """In-memory stand-in for :class:`scim.tokens.ScimTokenRepository`.
+
+    Uses the REAL hashing helpers so "the plaintext is never stored" is tested
+    rather than asserted: whatever ``issue`` hands back must not appear in the
+    stored row.
+    """
+
+    def __init__(self) -> None:
+        self.rows: dict[str, dict[str, Any]] = {}
+
+    def issue(self, org_id: str, name: str, *, created_by: str | None = None):
+        from scim.tokens import generate_scim_token, hash_scim_token, token_hint
+
+        clean = (name or "").strip()
+        if not clean:
+            raise ValueError("name required")
+        if any(
+            row["org_id"] == str(org_id)
+            and row["name"] == clean
+            and row["revoked_at"] is None
+            for row in self.rows.values()
+        ):
+            from scim.errors import ScimApiError
+
+            raise ScimApiError(409, "uniqueness", f"a live token named {clean!r} exists")
+        plaintext = generate_scim_token()
+        token_id = str(uuid.uuid4())
+        self.rows[token_id] = {
+            "id": token_id,
+            "org_id": str(org_id),
+            "name": clean,
+            "token_hash": hash_scim_token(plaintext),
+            "token_hint": token_hint(plaintext),
+            "created_by": created_by,
+            "created_at": datetime.now(UTC),
+            "last_used_at": None,
+            "revoked_at": None,
+        }
+        return dict(self.rows[token_id]), plaintext
+
+    def list_tokens(self, org_id: str, *, include_revoked: bool = False):
+        return [
+            dict(row)
+            for row in self.rows.values()
+            if row["org_id"] == str(org_id)
+            and (include_revoked or row["revoked_at"] is None)
+        ]
+
+    def revoke(self, org_id: str, token_id: str) -> bool:
+        row = self.rows.get(str(token_id))
+        if row is None or row["org_id"] != str(org_id) or row["revoked_at"] is not None:
+            return False
+        row["revoked_at"] = datetime.now(UTC)
+        return True
+
+
+def _build_scim_client(user: dict[str, Any], repo, store: FakeScimTokenStore) -> TestClient:
+    app = FastAPI()
+    app.include_router(orgs.orgs_router)
+    app.dependency_overrides[orgs.get_org_repository_dep] = lambda: repo
+    app.dependency_overrides[orgs.get_scim_token_repository_dep] = lambda: store
+    app.dependency_overrides[verify_token] = lambda: dict(user)
+    return TestClient(app, raise_server_exceptions=False)
+
+
+@pytest.fixture()
+def scim_store() -> FakeScimTokenStore:
+    return FakeScimTokenStore()
+
+
+def test_scim_token_issue_shows_the_plaintext_once_and_audits(
+    repo, monkeypatch, email_stub, scim_store
+):
+    _wire_repo_into_ability_layer(monkeypatch, repo)
+    client = _build_scim_client(OWNER, repo, scim_store)
+    response = client.post(f"/api/orgs/{ORG_ID}/scim-token", json={"name": "okta"})
+    assert response.status_code == 201, response.text
+    body = response.json()
+    assert body["token"].startswith("iscim_")
+    assert body["token_hint"] == body["token"][: len(body["token_hint"])]
+    assert "note" in body, "the response must tell the operator it is one-shot"
+    stored = next(iter(scim_store.rows.values()))
+    assert stored["token_hash"] != body["token"]
+    assert body["token"] not in str(stored)
+    assert "org.scim_token.issued" in _audit_actions(repo)
+
+
+def test_scim_token_listing_never_exposes_material(
+    repo, monkeypatch, email_stub, scim_store
+):
+    _wire_repo_into_ability_layer(monkeypatch, repo)
+    client = _build_scim_client(OWNER, repo, scim_store)
+    client.post(f"/api/orgs/{ORG_ID}/scim-token", json={"name": "okta"})
+    client.post(f"/api/orgs/{ORG_ID}/scim-token", json={"name": "entra"})
+    listing = client.get(f"/api/orgs/{ORG_ID}/scim-token")
+    assert listing.status_code == 200
+    assert listing.json()["total"] == 2
+    for item in listing.json()["items"]:
+        assert "token" not in item
+        assert "token_hash" not in item
+        assert item["revoked"] is False
+
+
+def test_scim_token_revocation_is_guarded_and_audited(
+    repo, monkeypatch, email_stub, scim_store
+):
+    _wire_repo_into_ability_layer(monkeypatch, repo)
+    client = _build_scim_client(OWNER, repo, scim_store)
+    issued = client.post(f"/api/orgs/{ORG_ID}/scim-token", json={"name": "okta"}).json()
+    revoked = client.delete(f"/api/orgs/{ORG_ID}/scim-token/{issued['id']}")
+    assert revoked.status_code == 200
+    assert revoked.json()["revoked"] is True
+    assert "org.scim_token.revoked" in _audit_actions(repo)
+    again = client.delete(f"/api/orgs/{ORG_ID}/scim-token/{issued['id']}")
+    assert again.status_code == 404
+    assert _detail(again)["code"] == "SCIM_TOKEN_NOT_FOUND"
+
+
+def test_duplicate_live_token_name_is_a_coded_conflict(
+    repo, monkeypatch, email_stub, scim_store
+):
+    _wire_repo_into_ability_layer(monkeypatch, repo)
+    client = _build_scim_client(OWNER, repo, scim_store)
+    client.post(f"/api/orgs/{ORG_ID}/scim-token", json={"name": "okta"})
+    clash = client.post(f"/api/orgs/{ORG_ID}/scim-token", json={"name": "okta"})
+    assert clash.status_code == 409
+    assert _detail(clash)["code"] == "SCIM_TOKEN_NAME_TAKEN"
+
+
+def test_scim_token_surface_is_admin_gated_twice(repo, monkeypatch, email_stub, scim_store):
+    """F8.4 ability floor AND the org-local admin check both bite."""
+    _wire_repo_into_ability_layer(monkeypatch, repo)
+    member_client = _build_scim_client(MEMBER, repo, scim_store)
+    refused = member_client.post(f"/api/orgs/{ORG_ID}/scim-token", json={"name": "okta"})
+    assert refused.status_code == 403
+    stranger_client = _build_scim_client(STRANGER, repo, scim_store)
+    outsider = stranger_client.get(f"/api/orgs/{ORG_ID}/scim-token")
+    # The ability floor fires BEFORE the org-local membership check, so a
+    # non-member is told "you lack the ability" rather than confirmed absent.
+    assert outsider.status_code == 403
+    assert _detail(outsider)["action"] == "identity:scim-token-manage"

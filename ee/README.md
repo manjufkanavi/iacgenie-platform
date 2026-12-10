@@ -61,10 +61,16 @@ ee    ──✓──▶  core        allowed (EE builds on core protocols/regis
 | [`saml/`](saml/README.md) | SAML connector extras beyond the core Keycloak/OIDC path: enterprise IdP quirks, attribute mapping packs, metadata federation | Empty — policy only |
 | [`support/`](support/README.md) | Support features: diagnostics bundles, escalation tooling, fleet health collectors | Empty — policy only |
 
-Candidate backlog — discussed, **deliberately not residents yet**: SCIM 2.0
-provisioning (P5.4), marketplace/gallery publishing (P5.6), dedicated-database
-hybrid tenancy (P5.8). They graduate into `ee/` only when a customer asks loudly
-enough to justify maintenance.
+Candidate backlog — discussed, **deliberately not residents yet**: marketplace/
+gallery publishing (P5.6), dedicated-database hybrid tenancy (P5.8). They graduate
+into `ee/` only when a customer asks loudly enough to justify maintenance.
+
+**SCIM 2.0 provisioning (P5.4) shipped in the CORE instead** (`platform/backend/
+scim/` + `routers/scim.py`, MPL-2.0): a self-hosted install must be able to answer
+"who is in my tenant?" without paying anybody. It is nonetheless written as a
+promotion candidate — framework-free package, injected collaborators, one tenant
+rule — so moving it here later is a directory move plus two re-pointed imports.
+See `platform/docs/SCIM-PROVISIONING.md` §8 and `docs/OPEN-CORE.md`.
 
 ## 4. House rules for whoever fills these in
 

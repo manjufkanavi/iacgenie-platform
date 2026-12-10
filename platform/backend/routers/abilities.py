@@ -92,6 +92,17 @@ routers/idp_mapping.py (prefix /api/idp-mappings, F8.7)
                                                 the mapping is how an operator
                                                 explains a role greeting)
 
+routers/orgs.py :: SCIM credentials (P5.4 / F8.10)
+    GET    /api/orgs/{org_id}/scim-token            -> identity:scim-token-manage  admin
+    POST   /api/orgs/{org_id}/scim-token            -> identity:scim-token-manage  admin
+    DELETE /api/orgs/{org_id}/scim-token/{token_id} -> identity:scim-token-manage  admin
+                                               (minting a tenant-wide MACHINE
+                                                credential is privilege shaping;
+                                                the /scim/v2 endpoints it unlocks
+                                                authenticate with that credential
+                                                instead of a JWT, so they carry no
+                                                ability of their own)
+
 Registry entries with NO route yet (contractual, for F8.5/F8.8/F8.6):
 ``project:archive``, ``org:member-remove``, ``org:invite-revoke``.
 

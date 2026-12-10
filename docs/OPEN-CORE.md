@@ -50,10 +50,16 @@ and `install.sh`.
 Today the split is **boundary only**: `ee/` holds policy and placeholders, and
 everything operational lives in the core. Planned residents (RBAC-override extras,
 SAML connector extras, support tooling) and the promotion criteria for them are
-documented in [`ee/README.md`](../ee/README.md). Candidate backlog — SCIM
-provisioning, marketplace publishing, dedicated-database hybrid tenancy — is
-discussed there and deliberately unbuilt. When a capability graduates, it gains an
-entry in the grant `features` list and a row in the table below:
+documented in [`ee/README.md`](../ee/README.md). Of the former candidate backlog,
+**SCIM provisioning is now BUILT — and deliberately stays in the core** (card
+P5.4): a self-hosted install must be able to answer "who is in my tenant?" without
+paying anybody. It ships as a *promotion candidate*: the implementation is a
+framework-free package (`platform/backend/scim/`) with a written extraction
+boundary, so moving it behind BUSL later is a directory move, not a rewrite. See
+[`platform/docs/SCIM-PROVISIONING.md`](../platform/docs/SCIM-PROVISIONING.md) §EE
+boundary. Marketplace publishing and dedicated-database hybrid tenancy remain
+unbuilt. When a capability graduates, it gains an entry in the grant `features`
+list and a row in the table below:
 
 | Capability | Community | Enterprise | Unlock |
 |------------|-----------|------------|--------|
@@ -63,6 +69,7 @@ entry in the grant `features` list and a row in the table below:
 | Advanced RBAC-override extras | ✖ | ✅ | `ee/rbac/` *(planned)* |
 | SAML / enterprise IdP connector extras | ✖ | ✅ | `ee/saml/` *(planned)* |
 | Fleet support & diagnostics tooling | ✖ | ✅ | `ee/support/` *(planned)* |
+| SCIM 2.0 provisioning (`/scim/v2`) | ✅ | ✅ | — *(ships in core; EE promotion candidate)* |
 
 ## 3. What each licence actually lets you do
 

@@ -211,6 +211,42 @@ class OrgRepository:
         return self._query(sql, {"user_id": str(user_id)})
 
     # ------------------------------------------------------------------
+    # Account directory (support surface for SCIM provisioning, P5.4)
+    # ------------------------------------------------------------------
+
+    def find_user_by_email(self, email: str) -> dict[str, Any] | None:
+        """The platform account for ``email`` (case-insensitive), or ``None``.
+
+        SCIM joiner-leaver needs exactly one question answered - "has this
+        address EVER signed up?" - because an admitted SCIM user becomes an
+        ``org_memberships`` row while an unknown one becomes a pending
+        ``invitations`` row (F8.5 semantics). Read-only and deliberately narrow
+        (three columns): it is reached from an unauthenticated-ish device path
+        and must never drag password material along.
+        """
+        sql = """
+            SELECT id, email, name
+            FROM users
+            WHERE LOWER(email) = LOWER(:email)
+        """
+        rows = self._query(sql, {"email": normalize_email(email)})
+        return rows[0] if rows else None
+
+    def rename_user(self, user_id: str, display_name: str) -> bool:
+        """Set the account's DISPLAY name; ``False`` when no such account.
+
+        Used by SCIM ``PUT``/``PATCH`` on ``name`` (the platform keeps one
+        display column, so given/family arrive pre-joined by the caller).
+        Cosmetic only - it never touches credentials, roles or SSO identity.
+        """
+        cleaned = (display_name or "").strip()
+        if not cleaned:
+            return False
+        sql = "UPDATE users SET name = :name WHERE id = :user_id"
+        _rows, rowcount = self._execute(sql, {"name": cleaned, "user_id": str(user_id)})
+        return bool(rowcount)
+
+    # ------------------------------------------------------------------
     # Memberships
     # ------------------------------------------------------------------
 

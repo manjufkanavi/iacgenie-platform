@@ -16,6 +16,9 @@ THE SURFACE
     GET    /api/orgs/{org_id}/overrides             per-project role overrides
     PUT    /api/orgs/{org_id}/overrides/{uid}/{pid} grant/replace override
     DELETE /api/orgs/{org_id}/overrides/{uid}/{pid} withdraw override
+    GET    /api/orgs/{org_id}/scim-token            SCIM credentials (admin+)
+    POST   /api/orgs/{org_id}/scim-token            ISSUE one (admin+, shown once)
+    DELETE /api/orgs/{org_id}/scim-token/{tid}      revoke a credential (admin+)
 
 ``invitations_router`` (``/api/invitations``)::
 
@@ -87,6 +90,8 @@ from repositories.org_repository import (
     normalize_email,
 )
 from routers.abilities import require_ability
+from scim.errors import ScimApiError
+from scim.tokens import ScimTokenRepository, token_view
 from services.audit import log_admin_action
 from services.permissions import (
     CANONICAL_ADMIN,
@@ -145,6 +150,12 @@ class OverrideRoleUpdate(BaseModel):
     role: str = Field(..., min_length=1, max_length=32)
 
 
+class ScimTokenCreate(BaseModel):
+    """POST /api/orgs/{id}/scim-token body (P5.4)."""
+
+    name: str = Field(..., min_length=1, max_length=120)
+
+
 # ---------------------------------------------------------------------------
 # Injection seam + identity capture
 # ---------------------------------------------------------------------------
@@ -156,6 +167,22 @@ def get_org_repository_dep() -> OrgRepository:
 
 
 RepoDep = Annotated[OrgRepository, Depends(get_org_repository_dep)]
+
+
+def get_scim_token_repository_dep(
+    repo: Annotated[OrgRepository, Depends(get_org_repository_dep)],
+) -> ScimTokenRepository:
+    """SCIM credential store sharing the ORG REPOSITORY'S ENGINE (P5.4).
+
+    One pool for the tenancy tables and their SCIM satellites - and the reason a
+    test can hand the whole surface a single fake.
+    """
+    return ScimTokenRepository(engine=repo.engine)
+
+
+ScimTokensDep = Annotated[
+    ScimTokenRepository, Depends(get_scim_token_repository_dep)
+]
 
 
 def _capture_actor(
@@ -891,6 +918,122 @@ async def delete_override(
         request=request,
     )
     return {"removed": True, "user_id": user_id, "project_id": project_id}
+
+
+# ===========================================================================
+# SCIM credentials (P5.4 / F8.10) - the admin side of the provisioning pipe
+# ===========================================================================
+#
+# The /scim/v2 endpoints themselves live in routers/scim.py and authenticate
+# with the credential issued HERE. Keeping issuance on the JWT-authenticated
+# org-admin surface is deliberate: minting a tenant-wide, non-expiring machine
+# credential must ride the platform's own authorization (F8.4 ability +
+# org-local admin check + audit), not the machine path it unlocks.
+#
+# The plaintext is returned EXACTLY ONCE and never stored (SHA-256 hash only,
+# ``scim.tokens.hash_scim_token``); a lost credential is ROTATED, not recovered.
+
+
+@orgs_router.get(
+    "/{org_id}/scim-token",
+    dependencies=[Depends(require_ability("identity:scim-token-manage"))],
+)
+async def list_scim_tokens(
+    org_id: str,
+    repo: RepoDep,
+    tokens: ScimTokensDep,
+    token: Annotated[dict[str, Any], Depends(verify_token)],
+) -> dict[str, Any]:
+    """Credentials of this org (admin+). Digests never appear - only the hint."""
+    _require_org_role(repo, token, org_id, minimum=CANONICAL_ADMIN)
+    rows = tokens.list_tokens(str(org_id), include_revoked=True)
+    return {"items": [token_view(row) for row in rows], "total": len(rows)}
+
+
+@orgs_router.post(
+    "/{org_id}/scim-token",
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_ability("identity:scim-token-manage"))],
+)
+async def issue_scim_token(
+    org_id: str,
+    body: ScimTokenCreate,
+    repo: RepoDep,
+    request: Request,
+    tokens: ScimTokensDep,
+    token: Annotated[dict[str, Any], Depends(verify_token)],
+) -> dict[str, Any]:
+    """Issue an org-scoped SCIM bearer token for an IdP connector (admin+).
+
+    Paste the returned ``token`` into Okta/Entra ONCE: afterwards only its hash
+    exists. Re-issuing under a live name is a 409 - revoke first, so an operator
+    can never end up with two indistinguishable live credentials.
+    """
+    _require_org_role(repo, token, org_id, minimum=CANONICAL_ADMIN)
+    try:
+        row, plaintext = tokens.issue(
+            str(org_id), body.name, created_by=user_identifier(token)
+        )
+    except ScimApiError as exc:
+        clash = exc.status_code == status.HTTP_409_CONFLICT
+        raise _http_error(
+            exc.status_code,
+            "CONFLICT" if clash else "BAD_REQUEST",
+            "SCIM_TOKEN_NAME_TAKEN" if clash else "INVALID_SCIM_TOKEN",
+            exc.detail,
+        ) from exc
+    # Issuing a credential that can admit/eject members is a security event.
+    _write_audit(
+        repo,
+        user_id=user_identifier(token),
+        org_id=str(org_id),
+        action="org.scim_token.issued",
+        resource_type="scim_token",
+        resource_id=str(row.get("id")),
+        details={"org_id": org_id, "name": body.name, "token_hint": token_view(row)["token_hint"]},
+        request=request,
+    )
+    view = token_view(row)
+    view["token"] = plaintext  # shown once, never persisted, never logged
+    view["note"] = (
+        "Copy this token now - only its SHA-256 hash is stored. Configure it as "
+        "the SCIM bearer credential for /scim/v2."
+    )
+    return view
+
+
+@orgs_router.delete(
+    "/{org_id}/scim-token/{token_id}",
+    dependencies=[Depends(require_ability("identity:scim-token-manage"))],
+)
+async def revoke_scim_token(
+    org_id: str,
+    token_id: str,
+    repo: RepoDep,
+    request: Request,
+    tokens: ScimTokensDep,
+    token: Annotated[dict[str, Any], Depends(verify_token)],
+) -> dict[str, Any]:
+    """Revoke a SCIM credential (admin+). The row survives as evidence."""
+    _require_org_role(repo, token, org_id, minimum=CANONICAL_ADMIN)
+    if not tokens.revoke(str(org_id), str(token_id)):
+        raise _http_error(
+            status.HTTP_404_NOT_FOUND,
+            "NOT_FOUND",
+            "SCIM_TOKEN_NOT_FOUND",
+            f"SCIM token {token_id} does not exist (or is already revoked) in this organization.",
+        )
+    _write_audit(
+        repo,
+        user_id=user_identifier(token),
+        org_id=str(org_id),
+        action="org.scim_token.revoked",
+        resource_type="scim_token",
+        resource_id=str(token_id),
+        details={"org_id": org_id},
+        request=request,
+    )
+    return {"revoked": True, "token_id": str(token_id)}
 
 
 # ===========================================================================

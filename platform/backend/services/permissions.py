@@ -548,6 +548,18 @@ ABILITIES: tuple[Ability, ...] = (
         CANONICAL_ADMIN,
         description="Configure IdP group -> role mappings.",
     ),
+    # --- SCIM provisioning (P5.4 / F8.10) ----------------------------------
+    # Issuing or withdrawing an org-scoped SCIM bearer credential is privilege
+    # shaping of the highest order: the holder can admit and eject members of
+    # the tenant from outside the platform. Admin floor, and revocation rides
+    # the SAME action (one verb, "manage", rather than a read/write split that
+    # would let a viewer watch credentials circulate).
+    _ability(
+        "identity",
+        "scim-token-manage",
+        CANONICAL_ADMIN,
+        description="Issue, list and revoke organisation SCIM tokens.",
+    ),
 )
 
 ABILITY_INDEX: Mapping[tuple[str, str], Ability] = {

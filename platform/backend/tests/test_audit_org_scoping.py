@@ -544,4 +544,11 @@ def test_migration_044_shapes_and_chains_onto_043():
             revisions[rev] = mig.name
             revises[rev] = down
     heads = {r for r in revisions if r not in set(revises.values())}
-    assert heads == {"044"}, f"expected exactly one head (044), got {sorted(heads)}"
+    # The DURABLE invariant: the graph never BRANCHES, and 044 stays on the spine.
+    # Pinning the literal tip here went stale the moment F8.7 stacked 045 above
+    # it (and P5.4 stacked 046 above that) - a fence that cries wolf on every
+    # legitimate successor trains reviewers to ignore it, so it asserts topology
+    # instead of trivia. "Exactly one head, and it is the expected tip" is
+    # enforced once, in tests/unit/test_idp_group_mapping.py.
+    assert len(heads) == 1, f"branched migration graph: {sorted(heads)}"
+    assert "044" in revisions

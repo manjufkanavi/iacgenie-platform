@@ -1,8 +1,10 @@
 # IdP group → role mapping (F8.7)
 
 Admin-configurable mapping from an identity-provider group to a canonical app
-role. Shipped as part of the F8 multi-user wave; **SCIM stays deferred to
-Phase 5** and SAML attribute contracts are out of scope.
+role. Shipped as part of the F8 multi-user wave; SAML attribute contracts are out
+of scope. SCIM provisioning (**P5.4**) has since landed in Phase 5 and consults
+these very rows as one of its role candidates — see
+[`SCIM-PROVISIONING.md`](./SCIM-PROVISIONING.md).
 
 ```
 Keycloak group ──► idp_group_mappings (app DB) ──► SUGGESTED role at login
@@ -120,6 +122,8 @@ something to map. It is a **repo file**: invoking it contacts the Keycloak on
 
 ## Deliberately absent
 
-* **SCIM provisioning** — Phase 5 (P5-track), per §F8.
+- **SCIM provisioning** — no longer absent: landed as P5.4 and consuming these
+  rows as one of its role candidates (`platform/backend/scim/`,
+  `platform/docs/SCIM-PROVISIONING.md`).
 * **Automatic org join by email domain** — F8.9, deferred by the spec.
 * **SAML attribute mapping** — the card covers OIDC group claims only.
