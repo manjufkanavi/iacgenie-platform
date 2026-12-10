@@ -97,3 +97,8 @@ platform/backend/tests/e2e/vfy35_state.json
 *.tfstate.*
 crash.log
 .tofu-plugin-cache/
+
+# SOC2 / P5.7 evidence artefacts produced by scripts/compliance/*.
+# Contains usernames, IPs and role assignments - never commit. Packets travel
+# as hash-listed attachments (see docs/SOC2-CONTROLS.md §1).
+evidence/

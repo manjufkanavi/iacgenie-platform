@@ -30,6 +30,8 @@ export const NAV_ITEM_LABELS = {
   driftInbox: 'Drift Inbox',
   /** F8.6 — the people room; matches the page's own <h1>. */
   teamMembers: 'Team Members',
+  /** P5.6 — the recipe gallery; matches the page's own <h1>. */
+  recipes: 'Recipe Gallery',
 } as const;
 
 /** Screen-reader label for the desktop nav landmark (was "Workspace navigation"). */

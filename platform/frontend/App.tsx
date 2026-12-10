@@ -38,6 +38,7 @@ import PipelineDashboardPage from './pages/PipelineDashboardPage';
 import PipelineDetailView from './pages/PipelineDetailView';
 import RetiredRouteRedirects from './routes/RetiredRouteRedirects';
 import ArchitectPage from './pages/ArchitectPage';
+import RecipeGalleryPage from './pages/RecipeGalleryPage';
 import ImportWizardPage from './pages/ImportWizardPage';
 import ClarifyAgentPanel from './pipeline/ClarifyAgentPanel';
 import AppErrorBoundary from './common/AppErrorBoundary';
@@ -80,6 +81,7 @@ const LocationSyncer: React.FC = () => {
       '/drift-inbox': 'drift-inbox',
       '/usage-analytics': 'usage-analytics',
       '/team-members': 'team-members',
+      '/recipes': 'recipe-gallery',
       '/license': 'license',
       '/workspace-manager': 'workspace-manager',
       // Pipeline agentic loop routes
@@ -155,6 +157,7 @@ const PublicLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => 
       'drift-inbox': '/drift-inbox',
       'usage-analytics': '/usage-analytics',
       'team-members': '/team-members',
+      'recipe-gallery': '/recipes',
       'license': '/license',
       'pipeline-dashboard': '/pipelines',
       'clarify-agent': '/pipelines/new',
@@ -278,6 +281,7 @@ const App: React.FC = () => {
       'pipeline-detail': 'Run Detail',
       'workspace-manager': 'Project Editor',
       'agent-configuration': 'Agent Configuration',
+      'recipe-gallery': 'Recipe Gallery',
     };
     document.title = `${viewTitles[currentView] || 'App'} - Iacgenie AI`;
   }, [currentView]);
@@ -315,6 +319,7 @@ const App: React.FC = () => {
       'drift-inbox': '/drift-inbox',
       'usage-analytics': '/usage-analytics',
       'team-members': '/team-members',
+      'recipe-gallery': '/recipes',
       'license': '/license',
       // Pipeline agentic loop paths
       'pipeline-dashboard': '/pipelines',
@@ -379,6 +384,8 @@ const App: React.FC = () => {
       case 'drift-inbox': return <DriftInboxPage />;
       case 'usage-analytics': return <UsageAnalyticsPage />;
       case 'team-members': return <TeamManagementPage />;
+      // P5.6: the recipe gallery - browse/submit/moderate/rate + instantiate.
+      case 'recipe-gallery': return <RecipeGalleryPage />;
       // F9.4: licensing state, binding request and offline activation.
       case 'license': return <LicensePage />;
       // Pipeline agentic loop pages (placeholder - to be implemented)
@@ -449,6 +456,8 @@ const App: React.FC = () => {
         <Route path="/drift-inbox" element={<ProtectedRoute>{renderDashboardLayout()}</ProtectedRoute>} />
         <Route path="/usage-analytics" element={<ProtectedRoute>{renderDashboardLayout()}</ProtectedRoute>} />
         <Route path="/team-members" element={<ProtectedRoute>{renderDashboardLayout()}</ProtectedRoute>} />
+        {/* P5.6 - Recipe Gallery: the browsable face of the F3.2 catalog. */}
+        <Route path="/recipes" element={<ProtectedRoute>{renderDashboardLayout()}</ProtectedRoute>} />
         {/* F9.4 - Licensing: instance binding + offline grant activation. */}
         <Route path="/license" element={<ProtectedRoute>{renderDashboardLayout()}</ProtectedRoute>} />
         <Route path="/workspace-manager" element={<ProtectedRoute>{renderDashboardLayout()}</ProtectedRoute>} />

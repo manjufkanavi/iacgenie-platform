@@ -103,6 +103,15 @@ routers/orgs.py :: SCIM credentials (P5.4 / F8.10)
                                                 instead of a JWT, so they carry no
                                                 ability of their own)
 
+routers/recipe_gallery.py (prefix /api/recipes, P5.6)
+    POST   /api/recipes                        -> recipe:submit            member
+                                               (lands PENDING - submission is
+                                                not publication)
+    POST   /api/recipes/{recipe_id}/moderate   -> recipe:moderate           admin
+    GET    /api/recipes/pending                -> recipe:moderate           admin
+                                               (the queue IS the moderation
+                                                surface; readers never see it)
+
 Registry entries with NO route yet (contractual, for F8.5/F8.8/F8.6):
 ``project:archive``, ``org:member-remove``, ``org:invite-revoke``.
 

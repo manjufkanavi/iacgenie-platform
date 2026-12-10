@@ -426,6 +426,7 @@ export const useAppStore = create<AppState>((set, get) => ({
             'drift-inbox': '/drift-inbox',
             'usage-analytics': '/usage-analytics',
             'team-members': '/team-members',
+            'recipe-gallery': '/recipes',
             'license': '/license',
             'pipeline-dashboard': '/pipelines',
             'clarify-agent': '/pipelines/new',

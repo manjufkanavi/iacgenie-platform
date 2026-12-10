@@ -61,6 +61,8 @@ export type View =
   | 'docs' | 'api-docs' | 'about' | 'privacy' | 'terms' | 'contact' | 'aup'
   | 'human-review' | 'usage-analytics' | 'drift-inbox'
   | 'team-members'
+  // P5.6 recipe gallery (browse / submit / moderate / instantiate)
+  | 'recipe-gallery'
   // F9.4 licensing surface (status, binding request, offline activation)
   | 'license'
   // Pipeline agentic loop views

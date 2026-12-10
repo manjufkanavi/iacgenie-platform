@@ -560,6 +560,22 @@ ABILITIES: tuple[Ability, ...] = (
         CANONICAL_ADMIN,
         description="Issue, list and revoke organisation SCIM tokens.",
     ),
+    # --- Recipe gallery (P5.6) ----------------------------------------------
+    # Contributing a recipe lands it PENDING MODERATION - the submit action
+    # therefore carries no destructive weight and sits at the member floor.
+    # Deciding OTHER PEOPLE'S submissions reshapes what the whole gallery
+    # serves, so approval/rejection wears the admin floor.
+    _ability(
+        "recipe",
+        "submit",
+        description="Submit a recipe to the gallery (lands pending moderation).",
+    ),
+    _ability(
+        "recipe",
+        "moderate",
+        CANONICAL_ADMIN,
+        description="Approve or reject a pending recipe submission.",
+    ),
 )
 
 ABILITY_INDEX: Mapping[tuple[str, str], Ability] = {

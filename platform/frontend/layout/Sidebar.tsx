@@ -8,7 +8,7 @@ import {
   SIDEBAR_ARIA_LABEL,
   SIDEBAR_SECTION_LABELS,
 } from '../constants/navigation';
-import { ChevronDown, ChevronRight, ChevronLeft, LayoutDashboard, Wrench, Rocket, BarChart3, Workflow, Settings, CreditCard, Code2, FileText, CheckCircle2, Book, FileCode, LogOut, Compass, PackageSearch, Radar, ShieldCheck, Users } from 'lucide-react';
+import { ChevronDown, ChevronRight, ChevronLeft, LayoutDashboard, Wrench, Rocket, BarChart3, Workflow, Settings, CreditCard, Code2, FileText, CheckCircle2, Book, FileCode, LogOut, Compass, PackageSearch, Radar, ShieldCheck, Users, LibraryBig } from 'lucide-react';
 
 interface NavItemProps {
   icon: React.ReactNode;
@@ -158,6 +158,8 @@ const Sidebar: React.FC<SidebarProps> = ({
               <NavItem viewName="dashboard" icon={<LayoutDashboard className="h-4 w-4" />} label="Dashboard" isCollapsed={isSidebarCollapsed} isActive={currentView === 'dashboard'} onClick={() => navigate('dashboard')} />
               <NavItem viewName="generator" icon={<Wrench className="h-4 w-4" />} label="Generator" isCollapsed={isSidebarCollapsed} isActive={currentView === 'generator'} onClick={() => navigate('generator')} />
               <NavItem viewName="architect" icon={<Compass className="h-4 w-4" />} label="Architect" isCollapsed={isSidebarCollapsed} isActive={isArchitectActive} onClick={() => routerNavigate('/architect')} />
+              {/* P5.6 - Recipe Gallery: store-view navigation like its siblings. */}
+              <NavItem viewName="recipe-gallery" icon={<LibraryBig className="h-4 w-4" />} label={NAV_ITEM_LABELS.recipes} isCollapsed={isSidebarCollapsed} isActive={currentView === 'recipe-gallery'} onClick={() => navigate('recipe-gallery')} />
               <NavItem viewName="deployments" icon={<Rocket className="h-4 w-4" />} label="Deployments" isCollapsed={isSidebarCollapsed} isActive={currentView === 'deployments'} onClick={() => navigate('deployments')} />
               {/* F6.6 — brownfield import wizard; URL-addressed exactly like Architect. */}
               <NavItem viewName="import" icon={<PackageSearch className="h-4 w-4" />} label="Import" isCollapsed={isSidebarCollapsed} isActive={isImportActive} onClick={() => routerNavigate('/import')} />

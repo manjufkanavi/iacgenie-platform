@@ -65,6 +65,17 @@ Candidate backlog — discussed, **deliberately not residents yet**: marketplace
 gallery publishing (P5.6), dedicated-database hybrid tenancy (P5.8). They graduate
 into `ee/` only when a customer asks loudly enough to justify maintenance.
 
+P5.6 note: the CORE gallery shipped complete without publishing (MPL-2.0). Its
+promotable half is already fenced behind a seam —
+`platform/backend/services/recipe_marketplace.py` defines the
+`RecipePublishSink` protocol plus `set_publish_sink()` registration; the
+moderation flow calls `notify_approved()` exactly once per approved public
+recipe, and with no sink registered it is a logged no-op. An EE marketplace
+module would implement the protocol and register itself at bootstrap — no core
+edit required. The sink receives the renderable recipe (schema + template
+pointer), not the browsing projection. Behaviour and the surrounding gallery
+rules: `platform/docs/RECIPE-GALLERY.md`.
+
 **SCIM 2.0 provisioning (P5.4) shipped in the CORE instead** (`platform/backend/
 scim/` + `routers/scim.py`, MPL-2.0): a self-hosted install must be able to answer
 "who is in my tenant?" without paying anybody. It is nonetheless written as a
