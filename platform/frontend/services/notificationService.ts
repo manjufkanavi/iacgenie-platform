@@ -19,6 +19,15 @@
  * `DriftAlertSettings.webhookSigned` reports WHETHER a signing secret is stored;
  * the value itself is never transmitted to a browser. A settings GET rendered in a
  * page must not hand any reader the ability to forge alerts a receiver would accept.
+ *
+ * CHAT ENDPOINTS COME BACK MASKED TOO (P5.5)
+ * -------------------------------------------
+ * A Slack/Teams incoming-webhook URL embeds the token that authorises posting as
+ * the platform, so `slack_webhook_url` / `teams_webhook_url` are server-side
+ * masks (`https://hooks.slack.com/***`) paired with a `*_webhook_set` presence
+ * flag. Writes therefore follow the same rule as the signing secret: OMIT to keep
+ * the stored endpoint, send `''` to clear it. Posting the mask back verbatim is
+ * refused by the API rather than stored as a bogus endpoint.
  */
 import { API_BASE } from '../apiBase';
 import { getAuthHeaders } from './authHeaders';
@@ -60,6 +69,14 @@ export interface DriftAlertSettings {
   webhook_url: string | null;
   /** Presence flag only — the secret itself is never returned. */
   webhook_signed: boolean;
+  /** Slack channel (P5.5). Displayed value is MASKED, never the credential. */
+  slack_enabled: boolean;
+  slack_webhook_url: string | null;
+  slack_webhook_set: boolean;
+  /** Microsoft Teams channel (P5.5). Same masking rule as Slack. */
+  teams_enabled: boolean;
+  teams_webhook_url: string | null;
+  teams_webhook_set: boolean;
   min_severity: DriftAlertMinSeverity;
   cooldown_minutes: number;
 }
@@ -74,21 +91,30 @@ export interface DriftAlertSettingsRequest {
   webhook_enabled: boolean;
   webhook_url?: string | null;
   webhook_secret?: string | null;
+  slack_enabled: boolean;
+  /** `null`/omitted KEEPS the stored endpoint; `''` clears it. */
+  slack_webhook_url?: string | null;
+  teams_enabled: boolean;
+  teams_webhook_url?: string | null;
   min_severity: DriftAlertMinSeverity;
   cooldown_minutes: number;
 }
 
+/** The dispatcher's CLOSED channel vocabulary (mirrors `services/drift/notifier.py`). */
+export type AlertChannelName = 'bell' | 'email' | 'webhook' | 'slack' | 'teams';
+
 export type AlertChannelStatus = 'sent' | 'skipped' | 'failed';
 
 export interface AlertChannelResult {
-  channel: 'bell' | 'email' | 'webhook';
+  channel: AlertChannelName;
   status: AlertChannelStatus;
+  /** Recipient, recipient count, or a MASKED endpoint for chat channels. */
   target: string;
   detail: string;
 }
 
 export interface AlertTestResult {
-  results: Record<'bell' | 'email' | 'webhook', AlertChannelResult>;
+  results: Record<AlertChannelName, AlertChannelResult>;
   dispatched: boolean;
   reason: string | null;
   trigger: string;

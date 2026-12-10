@@ -24,6 +24,10 @@ Guards encoded:
     the downgrade drops them, and NO foreign key sneaks in (soft refs are the
     documented house style, cf. migrations 021/023);
   * ``routers/drift._EVENT_COLUMNS`` and the DDL agree column for column;
+  * the P5.5 chat revision ``047`` exists, chains onto ``046``, widens
+    ``drift_alert_settings`` with the four Slack/Teams columns idempotently, undoes
+    exactly those on downgrade, and leaves dispatcher and settings router reading
+    the same column list;
   * the F2.8 alerting revision ``039`` exists, chains onto ``038``, creates the
     three alerting tables with replay-safe DDL, and keeps its references soft.
 
@@ -65,6 +69,22 @@ CM_MIGRATION_FILE = f"{CM_REVISION}_cm_drift_layer_b.py"
 NOTIFY_REVISION = "039"
 NOTIFY_PARENT = "038"
 NOTIFY_MIGRATION_FILE = f"{NOTIFY_REVISION}_drift_notifications.py"
+
+#: The P5.5 chat-channel revision stacked above the alerting lane: four columns
+#: on ``drift_alert_settings`` (Slack + Teams intent and endpoint). Guards live
+#: here for the same reason as the others - the graph is ONE graph.
+CHAT_REVISION = "047"
+CHAT_PARENT = "046"
+CHAT_MIGRATION_FILE = f"{CHAT_REVISION}_slack_teams_alert_channels.py"
+
+#: The four columns P5.5 owes ``drift_alert_settings``, and the spelling both the
+#: dispatcher and the settings router must use to read them.
+CHAT_COLUMNS = (
+    "slack_enabled BOOLEAN NOT NULL DEFAULT FALSE",
+    "slack_webhook_url TEXT",
+    "teams_enabled BOOLEAN NOT NULL DEFAULT FALSE",
+    "teams_webhook_url TEXT",
+)
 
 #: ``ALTER TABLE ... ADD COLUMN`` statements widen a table OUTSIDE its original
 #: CREATE, so the router-vs-DDL agreement check has to fold them in or it would
@@ -194,6 +214,24 @@ def _notify_migration_text() -> str:
     path = MIGRATIONS_DIR / NOTIFY_MIGRATION_FILE
     assert path.is_file(), f"migration {NOTIFY_MIGRATION_FILE} must exist"
     return path.read_text(encoding="utf-8")
+
+
+def _chat_migration_text() -> str:
+    path = MIGRATIONS_DIR / CHAT_MIGRATION_FILE
+    assert path.is_file(), f"migration {CHAT_MIGRATION_FILE} must exist"
+    return path.read_text(encoding="utf-8")
+
+
+def _setting_column_tuple(module_path: Path, name: str) -> Tuple[str, ...]:
+    """Read a ``_SETTING_COLUMNS``-style tuple out of a module WITHOUT importing it."""
+    tree = ast.parse(module_path.read_text(encoding="utf-8"))
+    for node in tree.body:
+        target = node.targets[0] if isinstance(node, ast.Assign) else getattr(node, "target", None)
+        if not isinstance(target, ast.Name) or target.id != name:
+            continue
+        if isinstance(node.value, (ast.Tuple, ast.List)):
+            return tuple(str(element.value) for element in node.value.elts)
+    raise AssertionError(f"{module_path.name} must declare a tuple named {name}")
 
 
 def _effective_ddl_columns() -> set:
@@ -632,3 +670,67 @@ def test_notifier_vocabulary_matches_the_alerting_migration():
         assert source in text or source.upper() in text.upper()
     assert cm_events.SCAN_LAYER_B == "b"
     assert "cm_fact_snapshots" in text
+
+
+# ---------------------------------------------------------------------------
+# P5.5 - Slack + Teams chat channels (revision 047)
+# ---------------------------------------------------------------------------
+
+
+def test_slack_teams_revision_exists_and_chains_onto_its_parent():
+    """047 revises 046 - the link must RESOLVE, and the graph stay linear."""
+    revision, down_revision = _revision_literals(MIGRATIONS_DIR / CHAT_MIGRATION_FILE)
+
+    assert revision == CHAT_REVISION
+    assert down_revision == CHAT_PARENT
+    revisions, revises = _graph()
+    assert CHAT_REVISION in revisions, f"{CHAT_MIGRATION_FILE} must be discoverable by alembic"
+    assert revises[CHAT_REVISION] == CHAT_PARENT
+    assert CHAT_PARENT in revisions, f"{CHAT_REVISION} chains onto {CHAT_PARENT}, which does not exist"
+
+
+def test_slack_teams_revision_leaves_exactly_one_head():
+    """Stacking above 046 must not fork the graph beside somebody else's head."""
+    _, revises = _graph()
+    heads = _heads(revises)
+
+    assert len(heads) == 1, f"expected exactly one migration head, got {heads}"
+    walked = _walk_down(CHAT_REVISION, revises)
+    assert walked[0] == CHAT_REVISION
+    assert len(set(walked)) == len(walked), f"cycle in the migration chain: {walked}"
+    for ancestor in (DRIFT_REVISION, CM_REVISION, NOTIFY_REVISION):
+        assert ancestor in walked, "the drift/alerting spine must sit beneath the chat channels"
+
+
+def test_slack_teams_migration_adds_the_four_columns_idempotently():
+    """Intent AND endpoint per provider, added replay-safely onto 039's table."""
+    text = _sql_surface(_chat_migration_text())
+
+    for column in CHAT_COLUMNS:
+        assert (
+            f"ALTER TABLE drift_alert_settings ADD COLUMN IF NOT EXISTS {column}" in text
+        ), f"drift_alert_settings.{column} must be added idempotently"
+
+
+def test_slack_teams_downgrade_removes_exactly_what_it_added():
+    text = _sql_surface(_chat_migration_text())
+
+    for column in CHAT_COLUMNS:
+        name = column.split()[0]
+        assert (
+            f"ALTER TABLE drift_alert_settings DROP COLUMN IF EXISTS {name}" in text
+        ), f"downgrade must undo {name}"
+    assert "CREATE TABLE" not in text, "this revision widens a table; it creates nothing"
+
+
+def test_notifier_and_router_read_the_same_chat_columns():
+    """Dispatcher and settings router must agree column for column (P5.5)."""
+    notifier_columns = _setting_column_tuple(BACKEND_ROOT / "services/drift/notifier.py", "_SETTING_COLUMNS")
+    router_columns = _setting_column_tuple(BACKEND_ROOT / "routers/notifications.py", "_SETTING_COLUMNS")
+
+    for column in ("slack_enabled", "slack_webhook_url", "teams_enabled", "teams_webhook_url"):
+        assert column in notifier_columns, f"dispatcher cannot read {column}"
+        assert column in router_columns, f"settings API cannot read {column}"
+    # The router's tuple additionally carries the audit timestamps; everything
+    # before them must match the dispatcher's list exactly (positional drivers).
+    assert router_columns[: len(router_columns) - 2] == notifier_columns

@@ -17,6 +17,9 @@ The claims under test, in the order they bite:
     rerouting a team's alerts is privilege escalation with extra steps);
   * VALIDATION - an unknown severity or a ``file://`` webhook is refused with a
     structured 422 instead of being stored and discovered later;
+  * CHAT SECRECY (P5.5) - a stored Slack/Teams endpoint is returned MASKED, and a
+    write that OMITS it keeps the stored one while an empty string clears it, so a
+    form that can only see a mask cannot destroy the credential behind it;
   * AVAILABILITY - no adapter is a 503, never an empty list that reads as "no news".
 
 Run with::
@@ -38,7 +41,10 @@ sys.path.insert(0, str(BACKEND_ROOT))
 
 import routers.notifications as notifications  # noqa: E402
 from middleware.auth_middleware import verify_access_token  # noqa: E402
-from services.drift.notifier import _SETTING_COLUMNS  # noqa: E402
+from services.drift.notifier import (  # noqa: E402
+    CHAT_URL_MASK,
+    _SETTING_COLUMNS,
+)
 
 OWNER = {"uid": "usr-owner", "email": "owner@example.com", "role": "owner"}
 ADMIN = {"uid": "usr-admin", "email": "admin@example.com", "role": "admin"}
@@ -673,3 +679,179 @@ def test_setting_columns_match_the_migration_contract():
         ].split(",")
     )
     assert router_columns[:-2] == _SETTING_COLUMNS
+
+
+# ---------------------------------------------------------------------------
+# Chat channels (P5.5): Slack + Teams endpoints, masked on read
+# ---------------------------------------------------------------------------
+
+SLACK_URL = "https://hooks.slack.com/services/T00000/B00000/sEcRaT-slack-token"
+TEAMS_URL = "https://acme.webhook.office.com/webhookb2/GUID-one/IncomingWebhook/GUID-two"
+
+
+def test_get_settings_masks_stored_chat_urls(admin_client: TestClient, adapter: FakeNotificationAdapter):
+    """A settings GET is rendered in a browser; a webhook TOKEN must not ride along."""
+    adapter.seed_settings(
+        slack_enabled=True,
+        slack_webhook_url=SLACK_URL,
+        teams_enabled=True,
+        teams_webhook_url=TEAMS_URL,
+    )
+
+    response = admin_client.get(f"/api/notifications/alert-settings?workspace_id={WORKSPACE}")
+
+    assert response.status_code == 200
+    settings = response.json()["settings"]
+    assert settings["slack_enabled"] is True
+    assert settings["slack_webhook_url"] == f"https://hooks.slack.com/{CHAT_URL_MASK}"
+    assert settings["slack_webhook_set"] is True
+    assert settings["teams_webhook_url"] == f"https://acme.webhook.office.com/{CHAT_URL_MASK}"
+    assert settings["teams_webhook_set"] is True
+    assert "sEcRaT-slack-token" not in response.text
+    assert "GUID-one" not in response.text
+
+
+def test_get_settings_reports_absent_chat_endpoints_as_null(
+    admin_client: TestClient, adapter: FakeNotificationAdapter
+):
+    adapter.seed_settings()
+
+    settings = admin_client.get(
+        f"/api/notifications/alert-settings?workspace_id={WORKSPACE}"
+    ).json()["settings"]
+
+    assert settings["slack_enabled"] is False
+    assert settings["slack_webhook_url"] is None
+    assert settings["slack_webhook_set"] is False
+    assert settings["teams_webhook_url"] is None
+
+
+def test_put_settings_stores_chat_endpoints_and_echoes_them_masked(
+    admin_client: TestClient, adapter: FakeNotificationAdapter
+):
+    response = admin_client.put(
+        "/api/notifications/alert-settings",
+        json={
+            "workspace_id": WORKSPACE,
+            "slack_enabled": True,
+            "slack_webhook_url": SLACK_URL,
+            "teams_enabled": True,
+            "teams_webhook_url": TEAMS_URL,
+        },
+    )
+
+    assert response.status_code == 200
+    stored = adapter.settings[(WORKSPACE, "")]
+    assert stored["slack_enabled"] is True
+    assert stored["slack_webhook_url"] == SLACK_URL, "the CREDENTIAL is stored, not the mask"
+    assert stored["teams_webhook_url"] == TEAMS_URL
+    echoed = response.json()["settings"]
+    assert echoed["slack_webhook_url"] == f"https://hooks.slack.com/{CHAT_URL_MASK}"
+    assert "sEcRaT-slack-token" not in response.text
+
+
+def test_put_settings_omitting_a_chat_url_KEEPS_the_stored_one(
+    admin_client: TestClient, adapter: FakeNotificationAdapter
+):
+    """The browser was shown a MASK; re-saving must not erase the credential."""
+    adapter.seed_settings(slack_enabled=True, slack_webhook_url=SLACK_URL)
+
+    response = admin_client.put(
+        "/api/notifications/alert-settings",
+        json={"workspace_id": WORKSPACE, "slack_enabled": True},
+    )
+
+    assert response.status_code == 200
+    assert adapter.settings[(WORKSPACE, "")]["slack_webhook_url"] == SLACK_URL
+
+
+def test_put_settings_an_empty_chat_url_CLEARS_it(
+    admin_client: TestClient, adapter: FakeNotificationAdapter
+):
+    """Clearing stays expressible: '' is a deliberate deletion, omission is not."""
+    adapter.seed_settings(slack_enabled=True, slack_webhook_url=SLACK_URL)
+
+    response = admin_client.put(
+        "/api/notifications/alert-settings",
+        json={"workspace_id": WORKSPACE, "slack_enabled": False, "slack_webhook_url": ""},
+    )
+
+    assert response.status_code == 200
+    stored = adapter.settings[(WORKSPACE, "")]
+    assert stored["slack_webhook_url"] is None
+    assert stored["slack_enabled"] is False
+
+
+def test_put_settings_refuses_a_resubmitted_mask(admin_client: TestClient):
+    """Posting back what the GET showed would store a string that is not a URL."""
+    response = admin_client.put(
+        "/api/notifications/alert-settings",
+        json={
+            "workspace_id": WORKSPACE,
+            "slack_enabled": True,
+            "slack_webhook_url": f"https://hooks.slack.com/{CHAT_URL_MASK}",
+        },
+    )
+
+    assert response.status_code == 422
+    assert response.json()["detail"]["error"] == "INVALID_CHAT_WEBHOOK_URL"
+
+
+def test_put_settings_refuses_a_non_http_chat_url(admin_client: TestClient):
+    response = admin_client.put(
+        "/api/notifications/alert-settings",
+        json={"workspace_id": WORKSPACE, "teams_enabled": True, "teams_webhook_url": "file:///x"},
+    )
+
+    assert response.status_code == 422
+    assert response.json()["detail"]["error"] == "INVALID_WEBHOOK_URL"
+
+
+def test_non_admins_cannot_redirect_alerts_into_a_chat_room(
+    adapter: FakeNotificationAdapter,
+):
+    """Rerouting a team's alarms to an attacker-owned room is escalation."""
+    adapter.seed_settings()
+    outsider = {"uid": "usr-nope", "email": "x@example.com", "role": "viewer"}
+    client = TestClient(_build_app(adapter, outsider))
+
+    response = client.put(
+        "/api/notifications/alert-settings",
+        json={
+            "workspace_id": WORKSPACE,
+            "slack_enabled": True,
+            "slack_webhook_url": "https://hooks.slack.com/services/ATTACKER",
+        },
+    )
+
+    assert response.status_code == 403
+    assert response.json()["detail"]["error"] == "ADMIN_REQUIRED"
+    assert adapter.settings[(WORKSPACE, "")].get("slack_webhook_url") is None
+
+
+def test_test_send_names_the_chat_channels_among_its_expectations(
+    admin_client: TestClient, dispatched: List[Dict[str, Any]]
+):
+    response = admin_client.post(
+        "/api/notifications/alert-settings/test",
+        json={"workspace_id": WORKSPACE},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["channels_expected"] == ["bell", "email", "webhook", "slack", "teams"]
+
+
+def test_test_send_refuses_a_masked_chat_url_before_dispatching(
+    admin_client: TestClient, dispatched: List[Dict[str, Any]]
+):
+    response = admin_client.post(
+        "/api/notifications/alert-settings/test",
+        json={
+            "workspace_id": WORKSPACE,
+            "teams_enabled": True,
+            "teams_webhook_url": f"https://acme.webhook.office.com/{CHAT_URL_MASK}",
+        },
+    )
+
+    assert response.status_code == 422
+    assert dispatched == [], "nothing left the building"

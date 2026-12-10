@@ -15,8 +15,19 @@ WHAT THIS ROUTER OWNS
 Two halves of the same idea. First, the BELL: migration 039's ``notifications``
 table is written by :func:`services.drift.notifier.dispatch_drift_alerts` and read
 here, scoped to the caller. Second, the CHANNELS that decide who hears about drift
-at all - bell, email and a signed outbound webhook - configured through
+at all - bell, email, a signed outbound webhook and, since P5.5, the Slack and
+Teams chat rooms operations actually monitors - configured through
 ``drift_alert_settings`` and provable with a test send.
+
+CHAT URLS ARE ECHOED MASKED, NEVER WHOLE
+----------------------------------------
+A Slack/Teams incoming-webhook URL embeds the token that authorises posting as the
+platform, so ``GET /alert-settings`` returns
+:data:`services.drift.notifier.mask_chat_url` output (scheme + host + mask) plus a
+presence flag - the same rendering the delivery ledger uses. Consequently a WRITE
+treats an ABSENT chat URL as "keep the stored one" and an EMPTY STRING as "clear
+it": a form that re-posts what it was shown must not wipe the credential it was
+never given.
 
 SCOPING IS THE AUTHORIZATION MODEL
 ----------------------------------
@@ -63,11 +74,14 @@ from middleware.org_context import current_org_id
 from services.drift.notifier import (
     CHANNEL_BELL,
     CHANNEL_EMAIL,
+    CHANNEL_SLACK,
+    CHANNEL_TEAMS,
     CHANNEL_WEBHOOK,
     DEFAULT_COOLDOWN_MINUTES,
     DEFAULT_MIN_SEVERITY,
     SEVERITY_RANK,
     dispatch_drift_alerts,
+    mask_chat_url,
 )
 from services.notification_service import feed_scope
 
@@ -99,6 +113,11 @@ MAX_COOLDOWN_MINUTES = 7 * 24 * 60
 #: "webhook" is not a webhook, and rejecting it HERE means the dispatcher never
 #: has to wonder what it was handed.
 ALLOWED_URL_SCHEMES = ("http", "https")
+
+#: Character the notifier's mask uses (``notifier.CHAT_URL_MASK``). Recognised on
+#: INPUT solely to catch a form echoing back what it was shown - see
+#: :func:`_validate_chat_webhook_url`.
+CHAT_URL_MASK_MARKER = "*"
 
 #: Synthetic-alert marker. Distinct from a real event id so a test send is
 #: recognizable in the bell and in the delivery ledger.
@@ -239,6 +258,10 @@ _SETTING_COLUMNS: Tuple[str, ...] = (
     "webhook_enabled",
     "webhook_url",
     "webhook_secret",
+    "slack_enabled",
+    "slack_webhook_url",
+    "teams_enabled",
+    "teams_webhook_url",
     "min_severity",
     "cooldown_minutes",
     "created_at",
@@ -253,9 +276,11 @@ _SELECT_SETTINGS_SQL = (
 _INSERT_SETTINGS_SQL = (
     "INSERT INTO drift_alert_settings (id, workspace_id, project_id, notify_bell, "
     "email_enabled, email_recipients, webhook_enabled, webhook_url, webhook_secret, "
+    "slack_enabled, slack_webhook_url, teams_enabled, teams_webhook_url, "
     "min_severity, cooldown_minutes, created_at, updated_at) VALUES (%(id)s, "
     "%(workspace_id)s, %(project_id)s, %(notify_bell)s, %(email_enabled)s, "
     "%(email_recipients)s, %(webhook_enabled)s, %(webhook_url)s, %(webhook_secret)s, "
+    "%(slack_enabled)s, %(slack_webhook_url)s, %(teams_enabled)s, %(teams_webhook_url)s, "
     "%(min_severity)s, %(cooldown_minutes)s, %(created_at)s, %(updated_at)s)"
 )
 
@@ -263,7 +288,9 @@ _UPDATE_SETTINGS_SQL = (
     "UPDATE drift_alert_settings SET notify_bell = %(notify_bell)s, "
     "email_enabled = %(email_enabled)s, email_recipients = %(email_recipients)s, "
     "webhook_enabled = %(webhook_enabled)s, webhook_url = %(webhook_url)s, "
-    "webhook_secret = %(webhook_secret)s, min_severity = %(min_severity)s, "
+    "webhook_secret = %(webhook_secret)s, slack_enabled = %(slack_enabled)s, "
+    "slack_webhook_url = %(slack_webhook_url)s, teams_enabled = %(teams_enabled)s, "
+    "teams_webhook_url = %(teams_webhook_url)s, min_severity = %(min_severity)s, "
     "cooldown_minutes = %(cooldown_minutes)s, updated_at = %(updated_at)s "
     "WHERE id = %(id)s"
 )
@@ -352,6 +379,15 @@ def _settings_view(record: Dict[str, Any]) -> Dict[str, Any]:
         "webhook_enabled": bool(record.get("webhook_enabled")),
         "webhook_url": record.get("webhook_url"),
         "webhook_signed": bool(record.get("webhook_secret")),
+        # Chat URLs are CREDENTIALS (the token is the path), so what comes back is
+        # the notifier's mask plus a presence flag - never the stored value. See
+        # the module docstring for why a WRITE treats omission as "keep".
+        "slack_enabled": bool(record.get("slack_enabled")),
+        "slack_webhook_url": mask_chat_url(record.get("slack_webhook_url")) or None,
+        "slack_webhook_set": bool(str(record.get("slack_webhook_url") or "").strip()),
+        "teams_enabled": bool(record.get("teams_enabled")),
+        "teams_webhook_url": mask_chat_url(record.get("teams_webhook_url")) or None,
+        "teams_webhook_set": bool(str(record.get("teams_webhook_url") or "").strip()),
         "min_severity": str(record.get("min_severity") or DEFAULT_MIN_SEVERITY),
         "cooldown_minutes": _int_cell(record.get("cooldown_minutes"), DEFAULT_COOLDOWN_MINUTES),
     }
@@ -468,6 +504,23 @@ class AlertSettingsRequest(BaseModel):
     webhook_secret: Optional[str] = Field(
         default=None, description="Shared HMAC secret; omit to keep the stored one."
     )
+    slack_enabled: bool = Field(
+        default=False, description="Post drift alerts to a Slack channel (P5.5)."
+    )
+    slack_webhook_url: Optional[str] = Field(
+        default=None,
+        description=(
+            "Slack incoming-webhook URL. OMIT to keep the stored one (a browser was "
+            "shown a masked stand-in, never the credential); '' to clear it."
+        ),
+    )
+    teams_enabled: bool = Field(
+        default=False, description="Post drift alerts to a Microsoft Teams channel (P5.5)."
+    )
+    teams_webhook_url: Optional[str] = Field(
+        default=None,
+        description="Teams incoming-webhook URL; same omit-to-keep / ''-to-clear rule.",
+    )
     min_severity: Literal["low", "medium", "high", "critical"] = Field(
         default="high", description="Quiet everything below this rank."
     )
@@ -509,12 +562,16 @@ def _blank_settings(workspace_id: str, project_id: str) -> Dict[str, Any]:
         "webhook_enabled": False,
         "webhook_url": None,
         "webhook_secret": None,
+        "slack_enabled": False,
+        "slack_webhook_url": None,
+        "teams_enabled": False,
+        "teams_webhook_url": None,
         "min_severity": DEFAULT_MIN_SEVERITY,
         "cooldown_minutes": DEFAULT_COOLDOWN_MINUTES,
     }
 
 
-def _validate_webhook_url(url: Optional[str]) -> None:
+def _validate_webhook_url(url: Optional[str], field: str = "webhook_url") -> None:
     """Scheme-guard a webhook URL (422 INVALID_WEBHOOK_URL on anything odd)."""
     candidate = str(url or "").strip()
     if not candidate:
@@ -524,8 +581,41 @@ def _validate_webhook_url(url: Optional[str]) -> None:
         raise _rejected(
             f"A webhook URL must start with http:// or https:// (got '{scheme or '?'}').",
             "INVALID_WEBHOOK_URL",
-            {"webhook_url": candidate},
+            {field: candidate},
         )
+
+
+def _validate_chat_webhook_url(url: Optional[str], field: str) -> None:
+    """Scheme-guard a chat URL AND refuse a re-submitted MASK.
+
+    The GET renders stored Slack/Teams URLs masked, so a naive form that posts back
+    exactly what it was shown would persist the mask as if it were an endpoint -
+    alerts would then be "delivered" to a string that is not a URL at all. Refusing
+    it here turns that mistake into a 422 instead of a silently dead channel.
+    """
+    candidate = str(url or "").strip()
+    if not candidate:
+        return
+    if CHAT_URL_MASK_MARKER in candidate:
+        raise _rejected(
+            "Paste the full webhook URL, or omit the field to keep the stored one.",
+            "INVALID_CHAT_WEBHOOK_URL",
+            {field: candidate},
+        )
+    _validate_webhook_url(candidate, field)
+
+
+def _resolved_chat_url(submitted: Optional[str], stored: Any) -> Optional[str]:
+    """Resolve one chat URL cell: absent KEEPS, empty CLEARS, anything else SETS.
+
+    Needed because the API never hands out the stored credential: without the
+    "absent keeps" rule, a settings form that reloads and saves would erase every
+    Slack/Teams endpoint it was never allowed to read.
+    """
+    if submitted is None:
+        previous = str(stored or "").strip()
+        return previous or None
+    return str(submitted).strip() or None
 
 
 # ---------------------------------------------------------------------------
@@ -749,6 +839,8 @@ async def save_alert_settings(
         raise _rejected("'workspace_id' is required.", "WORKSPACE_REQUIRED")
     project_scope = str(body.project_id or "").strip()
     _validate_webhook_url(body.webhook_url)
+    _validate_chat_webhook_url(body.slack_webhook_url, "slack_webhook_url")
+    _validate_chat_webhook_url(body.teams_webhook_url, "teams_webhook_url")
 
     recipients = ",".join(
         chunk.strip() for chunk in (body.email_recipients or ()) if str(chunk).strip()
@@ -770,6 +862,16 @@ async def save_alert_settings(
                 str(body.webhook_secret).strip()
                 if body.webhook_secret is not None
                 else (existing or {}).get("webhook_secret")
+            ),
+            # Chat endpoints follow the SAME omit-means-keep rule as the secret,
+            # and for a stronger reason: the GET only ever showed a mask.
+            "slack_enabled": bool(body.slack_enabled),
+            "slack_webhook_url": _resolved_chat_url(
+                body.slack_webhook_url, (existing or {}).get("slack_webhook_url")
+            ),
+            "teams_enabled": bool(body.teams_enabled),
+            "teams_webhook_url": _resolved_chat_url(
+                body.teams_webhook_url, (existing or {}).get("teams_webhook_url")
             ),
             "min_severity": str(body.min_severity or DEFAULT_MIN_SEVERITY),
             "cooldown_minutes": _int_cell(
@@ -847,6 +949,8 @@ async def test_alert_settings(
         record = _blank_settings(scope, project_scope)
     if body is not None:
         _validate_webhook_url(body.webhook_url)
+        _validate_chat_webhook_url(body.slack_webhook_url, "slack_webhook_url")
+        _validate_chat_webhook_url(body.teams_webhook_url, "teams_webhook_url")
         record = {
             **record,
             "notify_bell": bool(body.notify_bell),
@@ -904,5 +1008,11 @@ async def test_alert_settings(
         "dispatched": bool(outcome.get("dispatched")),
         "reason": outcome.get("reason"),
         "trigger": TEST_TRIGGER,
-        "channels_expected": [CHANNEL_BELL, CHANNEL_EMAIL, CHANNEL_WEBHOOK],
+        "channels_expected": [
+            CHANNEL_BELL,
+            CHANNEL_EMAIL,
+            CHANNEL_WEBHOOK,
+            CHANNEL_SLACK,
+            CHANNEL_TEAMS,
+        ],
     }

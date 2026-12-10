@@ -8,6 +8,8 @@
  *   bell     in-app notifications for owners/admins (always available, on by default)
  *   email    SMTP2GO, opt-in, comma-separated recipients
  *   webhook  outbound HMAC-signed `drift.detected` POST, opt-in
+ *   slack    Slack incoming webhook, Block Kit card (P5.5), opt-in
+ *   teams    Microsoft Teams incoming webhook, MessageCard (P5.5), opt-in
  *
  * Plus the two knobs that decide SIGNAL versus NOISE: ``min_severity`` (threshold)
  * and ``cooldown_minutes`` (spacing). "Send test alert" fires one synthetic CRITICAL
@@ -19,6 +21,15 @@
  * the form degrades to a summary with an explanatory note rather than inviting an
  * action that cannot succeed. The signing SECRET is never displayed — the backend
  * does not send it; only ``webhookSigned`` says one is stored.
+ *
+ * CHAT URLS FOLLOW THE SAME RULE, ONE STEP LOUDER (P5.5)
+ * -------------------------------------------------------
+ * A Slack/Teams webhook URL IS a credential, so the API returns a mask
+ * (`https://hooks.slack.com/***`) plus a presence flag. The inputs therefore start
+ * EMPTY and say what is stored underneath them: leaving one blank keeps the
+ * endpoint, typing a new one replaces it, and "Forget" deletes it deliberately.
+ * Prefilling the box with the mask would invite the operator to save the mask as
+ * if it were a URL — which the API rightly refuses.
  */
 import React, { useCallback, useEffect, useState } from 'react';
 import toast from 'react-hot-toast';
@@ -38,7 +49,17 @@ import { useAppStore } from '../store/useAppStore';
 
 const SEVERITY_OPTIONS: DriftAlertMinSeverity[] = ['low', 'medium', 'high', 'critical'];
 
-const CHANNEL_ORDER: Array<AlertChannelResult['channel']> = ['bell', 'email', 'webhook'];
+const CHANNEL_ORDER: Array<AlertChannelResult['channel']> = [
+  'bell',
+  'email',
+  'webhook',
+  'slack',
+  'teams',
+];
+
+/** Placeholder grammar shared by both chat endpoints (mask + provenance). */
+const chatPlaceholder = (masked: string | null, fallback: string): string =>
+  masked ? `stored — ${masked} (leave blank to keep)` : fallback;
 
 const pillClasses = (status: AlertChannelResult['status']): string => {
   switch (status) {
@@ -49,6 +70,19 @@ const pillClasses = (status: AlertChannelResult['status']): string => {
     default:
       return 'bg-slate-100 text-slate-700 border-slate-200';
   }
+};
+
+/**
+ * Resolve one chat-endpoint field for the wire.
+ *
+ * `''` is a DELIBERATE deletion (the operator pressed Forget), `null` is silence
+ * (keep whatever the server holds) - the two must not blur, because the browser
+ * was never shown the stored credential and cannot resend it.
+ */
+const chatUrlSubmission = (draft: string, forgotten: boolean): string | null => {
+  const typed = draft.trim();
+  if (forgotten && !typed) return '';
+  return typed || null;
 };
 
 interface DriftAlertChannelsPanelProps {
@@ -79,6 +113,14 @@ const DriftAlertChannelsPanel: React.FC<DriftAlertChannelsPanelProps> = ({
   const [minSeverity, setMinSeverity] = useState<DriftAlertMinSeverity>('high');
   const [cooldownMinutes, setCooldownMinutes] = useState(60);
   const [hadStoredSecret, setHadStoredSecret] = useState(false);
+  const [slackEnabled, setSlackEnabled] = useState(false);
+  const [slackUrl, setSlackUrl] = useState('');
+  const [slackStored, setSlackStored] = useState<string | null>(null);
+  const [slackForgotten, setSlackForgotten] = useState(false);
+  const [teamsEnabled, setTeamsEnabled] = useState(false);
+  const [teamsUrl, setTeamsUrl] = useState('');
+  const [teamsStored, setTeamsStored] = useState<string | null>(null);
+  const [teamsForgotten, setTeamsForgotten] = useState(false);
 
   const applySettings = useCallback((settings: DriftAlertSettings) => {
     setNotifyBell(Boolean(settings.notify_bell));
@@ -87,6 +129,10 @@ const DriftAlertChannelsPanel: React.FC<DriftAlertChannelsPanelProps> = ({
     setWebhookEnabled(Boolean(settings.webhook_enabled));
     setWebhookUrl(settings.webhook_url ?? '');
     setHadStoredSecret(Boolean(settings.webhook_signed));
+    setSlackEnabled(Boolean(settings.slack_enabled));
+    setSlackStored(settings.slack_webhook_set ? settings.slack_webhook_url ?? null : null);
+    setTeamsEnabled(Boolean(settings.teams_enabled));
+    setTeamsStored(settings.teams_webhook_set ? settings.teams_webhook_url ?? null : null);
     setMinSeverity(settings.min_severity ?? 'high');
     setCooldownMinutes(Number(settings.cooldown_minutes ?? 60));
   }, []);
@@ -124,6 +170,12 @@ const DriftAlertChannelsPanel: React.FC<DriftAlertChannelsPanelProps> = ({
     webhook_url: webhookUrl.trim() || null,
     // Blank means KEEP the stored secret (the backend treats omission that way).
     webhook_secret: webhookSecret.trim() ? webhookSecret.trim() : null,
+    // Chat endpoints: a typed URL REPLACES, "Forget" CLEARS, blank KEEPS. Sending
+    // the masked placeholder back would store a string that is not a URL at all.
+    slack_enabled: slackEnabled,
+    slack_webhook_url: chatUrlSubmission(slackUrl, slackForgotten),
+    teams_enabled: teamsEnabled,
+    teams_webhook_url: chatUrlSubmission(teamsUrl, teamsForgotten),
     min_severity: minSeverity,
     cooldown_minutes: Number.isFinite(cooldownMinutes) ? Math.max(0, cooldownMinutes) : 60,
   });
@@ -134,6 +186,12 @@ const DriftAlertChannelsPanel: React.FC<DriftAlertChannelsPanelProps> = ({
       const payload = await notificationService.saveAlertSettings(buildRequest());
       applySettings(payload.settings);
       setWebhookSecret('');
+      // Drafts are consumed: the server now holds the new state and the boxes go
+      // back to saying what is stored rather than pretending to be editable.
+      setSlackUrl('');
+      setSlackForgotten(false);
+      setTeamsUrl('');
+      setTeamsForgotten(false);
       toast.success('Alert channels saved.');
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Could not save the alert channels.');
@@ -219,6 +277,12 @@ const DriftAlertChannelsPanel: React.FC<DriftAlertChannelsPanelProps> = ({
                 <li>
                   Webhook: {webhookEnabled ? `on (${webhookUrl || 'no URL'})` : 'off'}
                   {hadStoredSecret ? ', signed' : ''}
+                </li>
+                <li>
+                  Slack: {slackEnabled ? `on (${slackStored || 'no URL'})` : 'off'}
+                </li>
+                <li>
+                  Teams: {teamsEnabled ? `on (${teamsStored || 'no URL'})` : 'off'}
                 </li>
                 <li>
                   Minimum severity: {minSeverity} · cooldown {cooldownMinutes} minute(s)
@@ -326,6 +390,128 @@ const DriftAlertChannelsPanel: React.FC<DriftAlertChannelsPanelProps> = ({
                   <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
                     Requests carry <code className="font-mono">X-IACGenie-Timestamp</code> and{' '}
                     <code className="font-mono">X-IACGenie-Signature: sha256=…</code>.
+                  </p>
+                </div>
+              </fieldset>
+
+              {/* Slack (P5.5) */}
+              <fieldset className="space-y-2" data-testid="channels-slack-group">
+                <legend className="text-sm font-semibold text-slate-700 dark:text-slate-300">
+                  Slack
+                </legend>
+                <label className="flex items-center gap-2 text-sm text-slate-700 dark:text-slate-300">
+                  <input
+                    type="checkbox"
+                    data-testid="channels-slack-enabled"
+                    checked={slackEnabled}
+                    onChange={(mouseEvent) => setSlackEnabled(mouseEvent.target.checked)}
+                  />
+                  Post drift alerts to a Slack channel
+                </label>
+                <div>
+                  <label
+                    htmlFor="channels-slack-url"
+                    className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
+                  >
+                    Incoming webhook URL {slackStored ? '(stored — leave blank to keep)' : ''}
+                  </label>
+                  <div className="flex gap-2">
+                    <input
+                      id="channels-slack-url"
+                      data-testid="channels-slack-url"
+                      type="password"
+                      autoComplete="off"
+                      value={slackUrl}
+                      onChange={(mouseEvent) => {
+                        setSlackUrl(mouseEvent.target.value);
+                        setSlackForgotten(false);
+                      }}
+                      placeholder={chatPlaceholder(slackStored, 'https://hooks.slack.com/services/…')}
+                      className="flex-1 bg-white border border-slate-300 rounded-md py-2 px-3 text-sm dark:bg-slate-800 dark:border-slate-600"
+                    />
+                    {slackStored ? (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        data-testid="channels-slack-forget"
+                        onClick={() => {
+                          setSlackUrl('');
+                          setSlackForgotten(true);
+                        }}
+                      >
+                        Forget
+                      </Button>
+                    ) : null}
+                  </div>
+                  {/* The MASK is the only thing this page ever knew about the URL. */}
+                  <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                    Stored:{' '}
+                    <span className="font-mono" data-testid="channels-slack-stored">
+                      {slackStored ?? 'not configured'}
+                    </span>{' '}
+                    — the token stays server-side.
+                  </p>
+                </div>
+              </fieldset>
+
+              {/* Microsoft Teams (P5.5) */}
+              <fieldset className="space-y-2" data-testid="channels-teams-group">
+                <legend className="text-sm font-semibold text-slate-700 dark:text-slate-300">
+                  Microsoft Teams
+                </legend>
+                <label className="flex items-center gap-2 text-sm text-slate-700 dark:text-slate-300">
+                  <input
+                    type="checkbox"
+                    data-testid="channels-teams-enabled"
+                    checked={teamsEnabled}
+                    onChange={(mouseEvent) => setTeamsEnabled(mouseEvent.target.checked)}
+                  />
+                  Post drift alerts to a Teams channel
+                </label>
+                <div>
+                  <label
+                    htmlFor="channels-teams-url"
+                    className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
+                  >
+                    Incoming webhook URL {teamsStored ? '(stored — leave blank to keep)' : ''}
+                  </label>
+                  <div className="flex gap-2">
+                    <input
+                      id="channels-teams-url"
+                      data-testid="channels-teams-url"
+                      type="password"
+                      autoComplete="off"
+                      value={teamsUrl}
+                      onChange={(mouseEvent) => {
+                        setTeamsUrl(mouseEvent.target.value);
+                        setTeamsForgotten(false);
+                      }}
+                      placeholder={chatPlaceholder(
+                        teamsStored,
+                        'https://contoso.webhook.office.com/webhookb2/…',
+                      )}
+                      className="flex-1 bg-white border border-slate-300 rounded-md py-2 px-3 text-sm dark:bg-slate-800 dark:border-slate-600"
+                    />
+                    {teamsStored ? (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        data-testid="channels-teams-forget"
+                        onClick={() => {
+                          setTeamsUrl('');
+                          setTeamsForgotten(true);
+                        }}
+                      >
+                        Forget
+                      </Button>
+                    ) : null}
+                  </div>
+                  <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                    Stored:{' '}
+                    <span className="font-mono" data-testid="channels-teams-stored">
+                      {teamsStored ?? 'not configured'}
+                    </span>{' '}
+                    — the token stays server-side.
                   </p>
                 </div>
               </fieldset>

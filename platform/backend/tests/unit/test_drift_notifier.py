@@ -17,7 +17,10 @@ What is being defended, in order of how badly it hurts when broken:
     panel's test send depends on that.
   * the SETTINGS FALLBACK chain prefers the project row over the workspace row and
     ends at conservative defaults.
-  * webhook SIGNATURES are verifiable by a receiver that shares the secret.
+  * webhook SIGNATURES are verifiable by a receiver that shares the secret;
+  * the P5.5 CHAT channels (Slack Block Kit, Teams MessageCard) obey the SAME floor
+    and cooldown, write the SAME ledger rows, and never echo their credential -
+    an incoming-webhook URL is a token, and a log line is not the place for one.
 
 Run with::
 
@@ -42,6 +45,8 @@ from services.drift import notifier  # noqa: E402
 from services.drift.notifier import (  # noqa: E402
     CHANNEL_BELL,
     CHANNEL_EMAIL,
+    CHANNEL_SLACK,
+    CHANNEL_TEAMS,
     CHANNEL_WEBHOOK,
     DELIVERY_FAILED,
     DELIVERY_SENT,
@@ -753,6 +758,302 @@ async def test_webhook_does_not_retry_a_four_xx(no_wait: None, monkeypatch_http:
     assert outcome["channels"][CHANNEL_WEBHOOK]["status"] == DELIVERY_FAILED
     assert sum(len(client.posts) for client in FakeHttpClient.instances) == 1
     assert adapter.deliveries_for(CHANNEL_WEBHOOK)[0]["status"] == DELIVERY_FAILED
+
+
+# ---------------------------------------------------------------------------
+# Channels: Slack + Teams chat webhooks (P5.5, migration 047)
+# ---------------------------------------------------------------------------
+
+SLACK_URL = "https://hooks.slack.com/services/T00000/B00000/sEcRaT-slack-token"
+TEAMS_URL = "https://acme.webhook.office.com/webhookb2/GUID-one/IncomingWebhook/GUID-two"
+
+
+def _enable_chat(adapter: FakeNotifierAdapter, **overrides: Any) -> None:
+    """Both chat channels LIVE: enabled, with credential-bearing endpoints.
+
+    Overrides are applied to the POLICY DICT rather than splatted alongside the
+    defaults, so a test can switch one channel off without colliding with the
+    keyword it is trying to override.
+    """
+    policy: Dict[str, Any] = {
+        "notify_bell": True,
+        "email_enabled": False,
+        "email_recipients": None,
+        "webhook_enabled": False,
+        "webhook_url": None,
+        "webhook_secret": None,
+        "slack_enabled": True,
+        "slack_webhook_url": SLACK_URL,
+        "teams_enabled": True,
+        "teams_webhook_url": TEAMS_URL,
+        "min_severity": "high",
+        "cooldown_minutes": 60,
+    }
+    policy.update(overrides)
+    adapter.settings[:] = [_settings_row("set-chat", "", **policy)]
+
+
+def _all_posts() -> List[Dict[str, Any]]:
+    """Every POST the HTTP double saw, across every client instance."""
+    return [post for client in FakeHttpClient.instances for post in client.posts]
+
+
+def _single_post() -> Dict[str, Any]:
+    posts = _all_posts()
+    assert len(posts) == 1, f"expected exactly one POST, saw {len(posts)}"
+    return posts[0]
+
+
+async def test_slack_payload_is_block_kit_with_a_plain_text_fallback(
+    monkeypatch_http: pytest.MonkeyPatch,
+):
+    """Slack reads BLOCKS; legacy clients and forwards read ``text``. Ship both."""
+    adapter = FakeNotifierAdapter()
+    _enable_chat(adapter, teams_enabled=False)
+
+    outcome = await dispatch_drift_alerts(
+        adapter,
+        workspace_id=WORKSPACE,
+        project_id="proj-alpha",
+        events=[make_event(resource_address="aws_instance.web", severity="critical")],
+    )
+
+    assert outcome["channels"][CHANNEL_SLACK]["status"] == DELIVERY_SENT
+    payload = json.loads(_single_post()["content"])
+
+    kinds = [block["type"] for block in payload["blocks"]]
+    assert kinds[0] == "header" and kinds[-1] == "context"
+    assert "Drift detected in ws-alpha" in payload["blocks"][0]["text"]["text"]
+
+    fields = payload["blocks"][1]["fields"]
+    flat = " | ".join(field["text"] for field in fields)
+    assert WORKSPACE in flat and "proj-alpha" in flat and "critical" in flat
+
+    assert "aws_instance.web" in payload["blocks"][3]["text"]["text"], "the sample is in the card"
+    assert "aws_instance.web" in payload["text"], "the fallback carries the same finding"
+
+
+async def test_teams_payload_is_a_message_card_with_facts(
+    monkeypatch_http: pytest.MonkeyPatch,
+):
+    adapter = FakeNotifierAdapter()
+    _enable_chat(adapter, slack_enabled=False)
+
+    outcome = await dispatch_drift_alerts(
+        adapter,
+        workspace_id=WORKSPACE,
+        project_id="proj-alpha",
+        events=[make_event(resource_address="aws_instance.web", severity="high")],
+    )
+
+    assert outcome["channels"][CHANNEL_TEAMS]["status"] == DELIVERY_SENT
+    payload = json.loads(_single_post()["content"])
+
+    assert payload["@type"] == "MessageCard"
+    assert payload["@context"] == "https://schema.org/extensions"
+    assert payload["themeColor"] == notifier.TEAM_THEME_COLORS["high"]
+    assert "ws-alpha" in payload["summary"]
+
+    facts = {fact["name"]: fact["value"] for fact in payload["sections"][0]["facts"]}
+    assert facts["Workspace"] == WORKSPACE
+    assert facts["Maximum severity"] == "high"
+    assert "aws_instance.web" in facts["Affected"]
+
+
+async def test_chat_endpoints_are_masked_in_the_result_and_the_ledger(
+    monkeypatch_http: pytest.MonkeyPatch,
+):
+    """The token IS the credential: nowhere may it be echoed back."""
+    adapter = FakeNotifierAdapter()
+    _enable_chat(adapter)
+
+    outcome = await dispatch_drift_alerts(
+        adapter,
+        workspace_id=WORKSPACE,
+        project_id="proj-alpha",
+        events=[make_event()],
+    )
+
+    expected_targets = {
+        CHANNEL_SLACK: f"https://hooks.slack.com/{notifier.CHAT_URL_MASK}",
+        CHANNEL_TEAMS: f"https://acme.webhook.office.com/{notifier.CHAT_URL_MASK}",
+    }
+    echoed = json.dumps(outcome)
+    assert "sEcRaT-slack-token" not in echoed, "the Slack token leaked into the response"
+    assert "GUID-one" not in echoed, "the Teams webhook guid leaked into the response"
+
+    for channel, target in expected_targets.items():
+        result = outcome["channels"][channel]
+        row = adapter.deliveries_for(channel)[0]
+        assert result["status"] == DELIVERY_SENT
+        assert result["target"] == target, "host kept, credential masked"
+        assert row["target"] == target, "the ledger agrees with the API's mask"
+
+
+async def test_chat_channel_off_writes_no_row_and_posts_nothing(
+    monkeypatch_http: pytest.MonkeyPatch,
+):
+    """Opting out is a DECISION, not a malfunction - so it earns no receipt row."""
+    adapter = FakeNotifierAdapter()
+    _enable_chat(adapter, slack_enabled=False, teams_enabled=False)
+
+    outcome = await dispatch_drift_alerts(
+        adapter,
+        workspace_id=WORKSPACE,
+        project_id="proj-alpha",
+        events=[make_event()],
+    )
+
+    assert outcome["channels"][CHANNEL_SLACK] == {
+        "channel": CHANNEL_SLACK,
+        "status": DELIVERY_SKIPPED,
+        "target": "",
+        "detail": "slack_disabled",
+    }
+    assert outcome["channels"][CHANNEL_TEAMS]["detail"] == "teams_disabled"
+    assert _all_posts() == []
+    assert adapter.deliveries_for(CHANNEL_SLACK) == []
+    assert adapter.deliveries_for(CHANNEL_TEAMS) == []
+
+
+async def test_chat_channel_on_without_a_url_is_skipped_not_failed(
+    monkeypatch_http: pytest.MonkeyPatch,
+):
+    """Misconfiguration is REPORTED, and it is not the provider's fault."""
+    adapter = FakeNotifierAdapter()
+    _enable_chat(adapter, slack_webhook_url=None)
+
+    outcome = await dispatch_drift_alerts(
+        adapter,
+        workspace_id=WORKSPACE,
+        project_id="proj-alpha",
+        events=[make_event()],
+    )
+
+    assert outcome["channels"][CHANNEL_SLACK]["status"] == DELIVERY_SKIPPED
+    assert outcome["channels"][CHANNEL_SLACK]["detail"] == "slack_webhook_url_unset"
+    assert outcome["channels"][CHANNEL_TEAMS]["status"] == DELIVERY_SENT
+    assert len(_all_posts()) == 1, "only the configured Teams channel reached the network"
+
+
+async def test_chat_channels_obey_the_severity_floor(
+    monkeypatch_http: pytest.MonkeyPatch,
+):
+    """Threshold first, fan-out second: a quiet batch reaches NOBODY, chat included."""
+    adapter = FakeNotifierAdapter()
+    _enable_chat(adapter)
+
+    outcome = await dispatch_drift_alerts(
+        adapter,
+        workspace_id=WORKSPACE,
+        project_id="proj-alpha",
+        events=[make_event(severity="low")],
+    )
+
+    assert outcome["reason"] == "below_threshold"
+    assert outcome["channels"] == {}
+    assert _all_posts() == []
+    assert adapter.deliveries == [], "quiet is intended behaviour, not a malfunction"
+
+
+async def test_chat_channels_obey_the_workspace_cooldown(
+    monkeypatch_http: pytest.MonkeyPatch,
+):
+    """Identical throttling: an alert that already went out silences EVERY channel."""
+    adapter = FakeNotifierAdapter(
+        settings=[],
+        last_sent=datetime.now(timezone.utc) - timedelta(minutes=1),
+    )
+    _enable_chat(adapter)
+
+    outcome = await dispatch_drift_alerts(
+        adapter,
+        workspace_id=WORKSPACE,
+        project_id="proj-alpha",
+        events=[make_event()],
+    )
+
+    assert outcome["reason"] == "cooldown"
+    assert _all_posts() == []
+    assert adapter.deliveries_for(CHANNEL_SLACK) == []
+
+
+async def test_force_reaches_both_chat_channels_through_the_cooldown(
+    monkeypatch_http: pytest.MonkeyPatch, no_wait: None
+):
+    """The settings panel's test send probes a channel it JUST configured."""
+    adapter = FakeNotifierAdapter(last_sent=datetime.now(timezone.utc))
+    _enable_chat(adapter)
+
+    outcome = await dispatch_drift_alerts(
+        adapter,
+        workspace_id=WORKSPACE,
+        project_id="proj-alpha",
+        events=[make_event()],
+        force=True,
+    )
+
+    assert outcome["reason"] is None
+    assert outcome["channels"][CHANNEL_SLACK]["status"] == DELIVERY_SENT
+    assert outcome["channels"][CHANNEL_TEAMS]["status"] == DELIVERY_SENT
+
+
+async def test_chat_rejection_is_a_failed_row_that_leaks_no_token(
+    monkeypatch_http: pytest.MonkeyPatch,
+):
+    adapter = FakeNotifierAdapter()
+    _enable_chat(adapter, teams_enabled=False)
+    RESPONSE_CODES.extend([400])
+
+    outcome = await dispatch_drift_alerts(
+        adapter,
+        workspace_id=WORKSPACE,
+        project_id="proj-alpha",
+        events=[make_event()],
+    )
+
+    assert outcome["channels"][CHANNEL_SLACK]["status"] == DELIVERY_FAILED
+    row = adapter.deliveries_for(CHANNEL_SLACK)[0]
+    assert row["status"] == DELIVERY_FAILED
+    assert row["detail"] == "HTTP 400"
+    assert "sEcRaT-slack-token" not in row["target"]
+    assert len(_all_posts()) == 1, "a 4xx is permanent; do not burn the receiver's patience"
+
+
+async def test_chat_retries_once_on_five_xx_like_the_generic_webhook(
+    no_wait: None, monkeypatch_http: pytest.MonkeyPatch
+):
+    """One shared retry policy - that is what 'identically' has to mean."""
+    adapter = FakeNotifierAdapter()
+    _enable_chat(adapter, teams_enabled=False)
+    RESPONSE_CODES.extend([503, 200])
+
+    outcome = await dispatch_drift_alerts(
+        adapter,
+        workspace_id=WORKSPACE,
+        project_id="proj-alpha",
+        events=[make_event()],
+    )
+
+    assert outcome["channels"][CHANNEL_SLACK]["status"] == DELIVERY_SENT
+    assert len(_all_posts()) == 2
+
+
+def test_slack_escape_neutralises_mrkdwn_control_characters():
+    """Resource addresses come from cloud APIs; they must not smuggle links."""
+    escaped = notifier._slack_escape("aws_<https://evil.example|x>&y")
+    # Every control character is backslashed, so Slack renders it as text instead
+    # of resolving it into a link or a mention of somebody who did not speak.
+    assert escaped == "aws_\\<https://evil.example|x\\>\\&y"
+
+
+def test_mask_chat_url_keeps_the_host_and_drops_everything_after_it():
+    assert notifier.mask_chat_url(SLACK_URL) == f"https://hooks.slack.com/{notifier.CHAT_URL_MASK}"
+    assert notifier.mask_chat_url(TEAMS_URL) == (
+        f"https://acme.webhook.office.com/{notifier.CHAT_URL_MASK}"
+    )
+    assert notifier.mask_chat_url("") == "", "nothing stored means nothing to mask"
+    assert notifier.mask_chat_url("not-a-url") == notifier.CHAT_URL_MASK
 
 
 # ---------------------------------------------------------------------------

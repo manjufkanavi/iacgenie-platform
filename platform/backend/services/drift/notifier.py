@@ -12,7 +12,15 @@ WHY THIS MODULE IS BETWEEN THE LEDGER AND THE PERSON
 guarantee anybody notices. This module closes that gap: when events land, decide
 whether they are WORTH interrupting anyone for, and if so deliver them over the
 channels that workspace chose - the in-app bell (a ``notifications`` row per
-owner/admin), email (SMTP2GO) and an outbound HMAC-signed webhook.
+owner/admin), email (SMTP2GO), an outbound HMAC-signed webhook and, since P5.5,
+the two rooms operations actually sits in: a Slack channel (Block Kit) and a
+Microsoft Teams channel (MessageCard).
+
+Five channels, ONE gate. Severity flooring and the cooldown are decided ONCE,
+above the fan-out, so every channel obeys them identically; what differs per
+channel is only the dialect its receiver understands. Chat webhook URLs are
+credentials (the token is the path) and are therefore MASKED in every log line and
+ledger row, unlike the operator-supplied generic webhook URL.
 
 THE THRESHOLD IS THE PRODUCT
 ----------------------------
@@ -66,7 +74,18 @@ import json
 import logging
 import uuid
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence
+from typing import (
+    Any,
+    Callable,
+    Dict,
+    Iterable,
+    List,
+    Mapping,
+    Optional,
+    Sequence,
+    Tuple,
+)
+from urllib.parse import urlparse
 
 from services.drift.scheduler import _as_utc, _row_mapper, _rows
 
@@ -78,9 +97,14 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 
 #: Channel labels, exactly as spelled in ``drift_alert_deliveries.channel``.
+#: ``slack``/``teams`` joined the vocabulary in P5.5 (migration 047): both are
+#: incoming-webhook POSTs like :data:`CHANNEL_WEBHOOK`, differing only in the
+#: PAYLOAD DIALECT their receiver understands (Block Kit vs MessageCard).
 CHANNEL_BELL = "bell"
 CHANNEL_EMAIL = "email"
 CHANNEL_WEBHOOK = "webhook"
+CHANNEL_SLACK = "slack"
+CHANNEL_TEAMS = "teams"
 
 #: Closed delivery vocabulary. ``skipped`` is a FACT ("not configured"), not an
 #: apology, and is recorded alongside success and failure on purpose.
@@ -126,6 +150,42 @@ WEBHOOK_TIMEOUT_SECONDS = 10.0
 WEBHOOK_ATTEMPTS = 2
 WEBHOOK_RETRY_BACKOFF_SECONDS = 1.0
 
+#: Chat-channel wire constants (P5.5). Slack and Teams share the transport and
+#: differ in dialect: Slack speaks BLOCK KIT, Teams speaks MESSAGECARD.
+SLACK_USER_AGENT = "IaCGenie-Drift-Notifier/1.0 (+slack)"
+TEAMS_USER_AGENT = "IaCGenie-Drift-Notifier/1.0 (+teams)"
+
+#: Slack caps a ``plain_text`` header at 150 characters and a section at ~3000;
+#: clipping HERE keeps a hostile resource address from making the whole POST
+#: invalid (Slack rejects the message outright, taking the alert with it).
+SLACK_TITLE_LIMIT = 150
+SLACK_SECTION_LIMIT = 2500
+
+#: Accent colours for the Teams MessageCard, hottest first. Six hex digits, no
+#: '#' - the connector rejects a prefixed value.
+TEAM_THEME_COLORS: Mapping[str, str] = {
+    "critical": "B22222",
+    "high": "D2691E",
+    "medium": "DAA520",
+    "low": "5F6AE0",
+}
+TEAM_DEFAULT_THEME_COLOR = "808080"
+
+#: Prefix emoji per severity, so the headline is readable at thumbnail size.
+SEVERITY_EMOJI: Mapping[str, str] = {
+    "critical": ":rotating_light:",
+    "high": ":fire:",
+    "medium": ":warning:",
+    "low": ":eyes:",
+}
+
+#: Substituted for every character AFTER the host when a chat URL is echoed into
+#: a log line or the delivery ledger. Incoming-webhook URLs ARE credentials - the
+#: token is the path - so copying one verbatim into a table operators browse (or
+#: into stdout, which is usually shipped somewhere wider) would be handing out a
+#: pen to anyone who can post as the platform.
+CHAT_URL_MASK = "***"
+
 #: Sentinel for the workspace-level settings row (migration 039).
 WORKSPACE_SCOPE_SENTINEL = ""
 
@@ -144,6 +204,10 @@ _SETTING_COLUMNS = (
     "webhook_enabled",
     "webhook_url",
     "webhook_secret",
+    "slack_enabled",
+    "slack_webhook_url",
+    "teams_enabled",
+    "teams_webhook_url",
     "min_severity",
     "cooldown_minutes",
 )
@@ -341,6 +405,11 @@ def _defaults() -> Dict[str, Any]:
         "webhook_enabled": False,
         "webhook_url": None,
         "webhook_secret": None,
+        # P5.5 chat channels: OFF and EMPTY like every other outbound channel.
+        "slack_enabled": False,
+        "slack_webhook_url": None,
+        "teams_enabled": False,
+        "teams_webhook_url": None,
         "min_severity": DEFAULT_MIN_SEVERITY,
         "cooldown_minutes": DEFAULT_COOLDOWN_MINUTES,
     }
@@ -704,6 +773,61 @@ def _webhook_payload(
     }
 
 
+def _webhook_headers(secret: str, raw_body: str) -> Dict[str, str]:
+    """Delivery headers for ONE attempt; the signature is rebuilt every time.
+
+    The timestamp is INSIDE the signed material, so re-using a stale header would
+    certify a moment that has already passed - a receiver enforcing freshness
+    would rightly reject it.
+    """
+    headers = {"Content-Type": "application/json", "User-Agent": WEBHOOK_USER_AGENT}
+    if secret:
+        timestamp = str(int(datetime.now(timezone.utc).timestamp()))
+        headers[WEBHOOK_TIMESTAMP_HEADER] = timestamp
+        headers[WEBHOOK_SIGNATURE_HEADER] = _sign_webhook(secret, timestamp, raw_body)
+    return headers
+
+
+async def _post_json_with_retry(
+    url: str,
+    raw_body: str,
+    headers_for_attempt: Callable[[int], Dict[str, str]],
+) -> Tuple[int, str]:
+    """POST ``raw_body`` to ``url``, retrying ONCE; returns ``(status_code, detail)``.
+
+    ONE retry, because a transient blip during a deploy is common and a
+    permanently dead receiver must not stall the lane. Only 5xx and transport
+    faults repeat: a 4xx is a permanent statement about OUR payload and burning a
+    receiver's patience with it buys nothing.
+
+    Shared by the generic webhook AND both chat channels so the retry policy has
+    exactly one home - three copies of a loop is how "identical to the existing
+    channels" quietly stops being true.
+    """
+    import httpx  # local import: the drift lane must not import HTTP at module load
+
+    status_code = 0
+    detail = ""
+    for attempt in range(WEBHOOK_ATTEMPTS):
+        try:
+            async with httpx.AsyncClient(timeout=WEBHOOK_TIMEOUT_SECONDS) as client:
+                response = await client.post(
+                    url, content=raw_body, headers=headers_for_attempt(attempt)
+                )
+            status_code = int(getattr(response, "status_code", 0) or 0)
+            detail = f"HTTP {status_code}"
+            if 200 <= status_code < 300:
+                return status_code, detail
+            if status_code < 500 or attempt + 1 >= WEBHOOK_ATTEMPTS:
+                return status_code, detail
+        except Exception as exc:  # noqa: BLE001 - an unreachable receiver is data
+            detail = str(exc)[:200] or "transport_error"
+            if attempt + 1 >= WEBHOOK_ATTEMPTS:
+                return status_code, detail
+        await asyncio.sleep(WEBHOOK_RETRY_BACKOFF_SECONDS)
+    return status_code, detail
+
+
 async def _deliver_webhook(
     db: Any,
     *,
@@ -721,7 +845,6 @@ async def _deliver_webhook(
     if not url:
         return _channel_result(CHANNEL_WEBHOOK, DELIVERY_SKIPPED, detail="webhook_url_unset")
 
-    secret = _text(settings.get("webhook_secret"))
     raw_body = json.dumps(
         _webhook_payload(
             workspace_id=workspace_id,
@@ -731,50 +854,24 @@ async def _deliver_webhook(
         separators=(",", ":"),
         sort_keys=True,
     )
+    secret = _text(settings.get("webhook_secret"))
 
-    import httpx  # local import: the drift lane must not import HTTP at module load
-
-    status_code = 0
-    detail = ""
-    for attempt in range(WEBHOOK_ATTEMPTS):
-        headers = {
-            "Content-Type": "application/json",
-            "User-Agent": WEBHOOK_USER_AGENT,
-        }
-        if secret:
-            timestamp = str(int(datetime.now(timezone.utc).timestamp()))
-            headers[WEBHOOK_TIMESTAMP_HEADER] = timestamp
-            headers[WEBHOOK_SIGNATURE_HEADER] = _sign_webhook(secret, timestamp, raw_body)
-        try:
-            async with httpx.AsyncClient(timeout=WEBHOOK_TIMEOUT_SECONDS) as client:
-                response = await client.post(url, content=raw_body, headers=headers)
-            status_code = int(getattr(response, "status_code", 0) or 0)
-            if 200 <= status_code < 300:
-                detail = f"HTTP {status_code}"
-                await _log_delivery(
-                    db,
-                    workspace_id=workspace_id,
-                    project_id=project_id,
-                    channel=CHANNEL_WEBHOOK,
-                    target=url,
-                    event_ids=_event_ids(events),
-                    status=DELIVERY_SENT,
-                    detail=detail,
-                    created_at=created_at,
-                )
-                return _channel_result(
-                    CHANNEL_WEBHOOK, DELIVERY_SENT, target=url, detail=detail
-                )
-            detail = f"HTTP {status_code}"
-            # Only 5xx is worth repeating: a 4xx is a permanent statement about
-            # OUR payload and retrying it burns the receiver's patience.
-            if status_code < 500 or attempt + 1 >= WEBHOOK_ATTEMPTS:
-                break
-        except Exception as exc:  # noqa: BLE001 - an unreachable receiver is data
-            detail = str(exc)[:200] or "transport_error"
-            if attempt + 1 >= WEBHOOK_ATTEMPTS:
-                break
-        await asyncio.sleep(WEBHOOK_RETRY_BACKOFF_SECONDS)
+    status_code, detail = await _post_json_with_retry(
+        url, raw_body, lambda _attempt: _webhook_headers(secret, raw_body)
+    )
+    if 200 <= status_code < 300:
+        await _log_delivery(
+            db,
+            workspace_id=workspace_id,
+            project_id=project_id,
+            channel=CHANNEL_WEBHOOK,
+            target=url,
+            event_ids=_event_ids(events),
+            status=DELIVERY_SENT,
+            detail=detail,
+            created_at=created_at,
+        )
+        return _channel_result(CHANNEL_WEBHOOK, DELIVERY_SENT, target=url, detail=detail)
 
     logger.warning("drift alert webhook to %s failed: %s", url, detail)
     await _log_delivery(
@@ -788,8 +885,293 @@ async def _deliver_webhook(
         detail=detail[:500],
         created_at=created_at,
     )
-    return _channel_result(
-        CHANNEL_WEBHOOK, DELIVERY_FAILED, target=url, detail=detail[:200]
+    return _channel_result(CHANNEL_WEBHOOK, DELIVERY_FAILED, target=url, detail=detail[:200])
+
+
+# ---------------------------------------------------------------------------
+# Channels: Slack + Teams chat webhooks (P5.5, migration 047)
+# ---------------------------------------------------------------------------
+
+
+def _clip(value: Any, limit: int) -> str:
+    """Clip to ``limit`` characters, MARKING the cut rather than hiding it.
+
+    Providers reject oversized blocks/cards outright, so truncation is not polish
+    here - it is the difference between a shortened alert and no alert at all.
+    """
+    text_value = str(value or "").strip()
+    if len(text_value) <= limit:
+        return text_value
+    return f"{text_value[: max(0, limit - 1)].rstrip()}\u2026"
+
+
+def mask_chat_url(url: Any) -> str:
+    """Reduce a chat webhook URL to scheme + host, masking everything after it.
+
+    Slack and Teams incoming-webhook URLs are CREDENTIALS: the token that authorises
+    posting as the platform lives in the path. Echoing one verbatim into a log line
+    (usually shipped somewhere wider) or into ``drift_alert_deliveries.target``
+    (browsable by every admin) would publish that pen. Host is kept because "did it
+    reach hooks.slack.com?" is the question the ledger exists to answer.
+
+    PUBLIC on purpose: :mod:`routers.notifications` renders the SAME mask when it
+    echoes a stored URL back to a browser, and two spellings of one mask would be
+    two things to maintain (and a chance for the API to disagree with the ledger).
+    """
+    candidate = _text(url)
+    if not candidate:
+        return ""
+    try:
+        parsed = urlparse(candidate)
+    except ValueError:
+        return CHAT_URL_MASK
+    if not parsed.netloc:
+        return CHAT_URL_MASK
+    return f"{parsed.scheme}://{parsed.netloc}/{CHAT_URL_MASK}"
+
+
+def _slack_escape(value: Any) -> str:
+    """Neutralise mrkdwn control characters in attacker-influenced text.
+
+    Resource addresses arrive from cloud APIs, not from us; unescaped ``<...>``
+    would let a crafted address smuggle a link (or a mention) into somebody's
+    Slack client.
+    """
+    return str(value or "").replace("&", "\\&").replace("<", "\\<").replace(">", "\\>")
+
+
+def _slack_payload(
+    *,
+    workspace_id: str,
+    project_id: Optional[str],
+    events: Sequence[Mapping[str, Any]],
+) -> Dict[str, Any]:
+    """Block Kit message for one drift batch (plus a plain-text ``text`` fallback).
+
+    ``text`` is not decoration: legacy clients, accessibility layers and forwarded
+    copies read ONLY that field, so an alert that exists purely as blocks is an
+    alert half its readers never see.
+    """
+    severity = _max_severity(events)
+    emoji = SEVERITY_EMOJI.get(severity, "")
+    heading = _clip(f"{emoji} {_alert_title(workspace_id)}".strip(), SLACK_TITLE_LIMIT)
+    moments = [stamp for stamp in (_as_utc(event.get("detected_at")) for event in events) if stamp]
+    detected = max(moments).isoformat() if moments else ""
+
+    samples = [
+        "- "
+        + _slack_escape(_text(event.get("resource_address")) or "(aggregate)")
+        + f" \u00b7 {_slack_escape(_text(event.get('action')))}"
+        + f" \u00b7 {_slack_escape(_text(event.get('severity'))) or 'unlabelled'}"
+        for event in list(events)[:BELL_SAMPLE_LIMIT]
+    ]
+    remaining = len(events) - len(samples)
+    if remaining > 0:
+        samples.append(f"_\u2026 and {remaining} more \u2014 see the Drift Inbox_")
+    body = "\n".join(samples) or "_no sampled resources_"
+
+    return {
+        "blocks": [
+            {"type": "header", "text": {"type": "plain_text", "text": heading, "emoji": True}},
+            {
+                "type": "section",
+                "fields": [
+                    {"type": "mrkdwn", "text": f"*Workspace*\n{_slack_escape(workspace_id)}"},
+                    {
+                        "type": "mrkdwn",
+                        "text": f"*Project*\n{_slack_escape(project_id) or '(workspace)'}",
+                    },
+                    {"type": "mrkdwn", "text": f"*Max severity*\n{severity}"},
+                    {"type": "mrkdwn", "text": f"*Events*\n{len(events)}"},
+                ],
+            },
+            {"type": "divider"},
+            {
+                "type": "section",
+                "text": {"type": "mrkdwn", "text": _clip(body, SLACK_SECTION_LIMIT)},
+            },
+            {
+                "type": "context",
+                "elements": [
+                    {
+                        "type": "mrkdwn",
+                        "text": _clip(
+                            f"IaC Genie \u00b7 drift.detected \u00b7 detected at {detected or 'unknown'}",
+                            SLACK_SECTION_LIMIT,
+                        ),
+                    }
+                ],
+            },
+        ],
+        "text": _alert_body(events, workspace_id),
+    }
+
+
+def _teams_payload(
+    *,
+    workspace_id: str,
+    project_id: Optional[str],
+    events: Sequence[Mapping[str, Any]],
+) -> Dict[str, Any]:
+    """MessageCard for one drift batch - the dialect Teams webhooks still accept.
+
+    Markdown rendering is deliberately LEFT OFF (no ``"markdown": true``): the
+    connector expands markup in ``text`` and facts, and a resource address is
+    attacker-influenced text. Plain text reads just as well inside a card and
+    cannot smuggle formatting or a link into somebody's chat.
+    """
+    severity = _max_severity(events)
+    samples = _sample_addresses(events)
+    moments = [stamp for stamp in (_as_utc(event.get("detected_at")) for event in events) if stamp]
+    detected = max(moments).isoformat() if moments else ""
+    body = _alert_body(events, workspace_id)
+
+    return {
+        "@type": "MessageCard",
+        "@context": "https://schema.org/extensions",
+        "themeColor": TEAM_THEME_COLORS.get(severity, TEAM_DEFAULT_THEME_COLOR),
+        "summary": _clip(f"[IaC Genie] {body}", 1000),
+        "title": _alert_title(workspace_id),
+        "text": body,
+        "sections": [
+            {
+                "activityTitle": _alert_title(workspace_id),
+                "activitySubtitle": f"{len(events)} event(s) at maximum severity '{severity}'",
+                "facts": [
+                    {"name": "Workspace", "value": _clip(workspace_id, 200)},
+                    {"name": "Project", "value": _clip(project_id or "(workspace)", 200)},
+                    {"name": "Maximum severity", "value": severity},
+                    {"name": "Affected", "value": _clip("; ".join(samples) or "(aggregate)", 500)},
+                    {"name": "Detected at", "value": detected or "unknown"},
+                ],
+            }
+        ],
+    }
+
+
+async def _deliver_chat(
+    db: Any,
+    *,
+    channel: str,
+    enabled: Any,
+    disabled_detail: str,
+    url: str,
+    url_unset_detail: str,
+    payload: Mapping[str, Any],
+    user_agent: str,
+    workspace_id: str,
+    project_id: Optional[str],
+    events: Sequence[Mapping[str, Any]],
+    created_at: datetime,
+) -> Dict[str, Any]:
+    """Deliver ONE chat-provider alert; the gate and the receipt match the webhook's.
+
+    Enabled-flag first, URL second, NETWORK third - so "switched off", "switched on
+    but unconfigured" and "the provider said no" remain three distinguishable rows
+    in ``drift_alert_deliveries`` instead of collapsing into one shrug. Severity
+    flooring and cooldown are NOT re-implemented here: they happen once, upstream,
+    in :func:`dispatch_drift_alerts`, which is exactly why every channel obeys them
+    identically.
+    """
+    if not bool(enabled):
+        return _channel_result(channel, DELIVERY_SKIPPED, detail=disabled_detail)
+    if not url:
+        return _channel_result(channel, DELIVERY_SKIPPED, detail=url_unset_detail)
+
+    raw_body = json.dumps(dict(payload), separators=(",", ":"), sort_keys=True)
+    target = mask_chat_url(url)
+
+    status_code, detail = await _post_json_with_retry(
+        url,
+        raw_body,
+        lambda _attempt: {"Content-Type": "application/json", "User-Agent": user_agent},
+    )
+    if 200 <= status_code < 300:
+        await _log_delivery(
+            db,
+            workspace_id=workspace_id,
+            project_id=project_id,
+            channel=channel,
+            target=target,
+            event_ids=_event_ids(events),
+            status=DELIVERY_SENT,
+            detail=detail,
+            created_at=created_at,
+        )
+        return _channel_result(channel, DELIVERY_SENT, target=target, detail=detail)
+
+    logger.warning("drift alert %s delivery to %s failed: %s", channel, target, detail)
+    await _log_delivery(
+        db,
+        workspace_id=workspace_id,
+        project_id=project_id,
+        channel=channel,
+        target=target,
+        event_ids=_event_ids(events),
+        status=DELIVERY_FAILED,
+        detail=detail[:500],
+        created_at=created_at,
+    )
+    return _channel_result(channel, DELIVERY_FAILED, target=target, detail=detail[:200])
+
+
+async def _deliver_slack(
+    db: Any,
+    *,
+    workspace_id: str,
+    project_id: Optional[str],
+    events: Sequence[Mapping[str, Any]],
+    settings: Mapping[str, Any],
+    created_at: datetime,
+) -> Dict[str, Any]:
+    """Post a Block Kit alert to a Slack incoming webhook. Never raises."""
+    return await _deliver_chat(
+        db,
+        channel=CHANNEL_SLACK,
+        enabled=settings.get("slack_enabled"),
+        disabled_detail="slack_disabled",
+        url=_text(settings.get("slack_webhook_url")),
+        url_unset_detail="slack_webhook_url_unset",
+        payload=_slack_payload(
+            workspace_id=workspace_id,
+            project_id=project_id,
+            events=events,
+        ),
+        user_agent=SLACK_USER_AGENT,
+        workspace_id=workspace_id,
+        project_id=project_id,
+        events=events,
+        created_at=created_at,
+    )
+
+
+async def _deliver_teams(
+    db: Any,
+    *,
+    workspace_id: str,
+    project_id: Optional[str],
+    events: Sequence[Mapping[str, Any]],
+    settings: Mapping[str, Any],
+    created_at: datetime,
+) -> Dict[str, Any]:
+    """Post a MessageCard alert to a Microsoft Teams incoming webhook. Never raises."""
+    return await _deliver_chat(
+        db,
+        channel=CHANNEL_TEAMS,
+        enabled=settings.get("teams_enabled"),
+        disabled_detail="teams_disabled",
+        url=_text(settings.get("teams_webhook_url")),
+        url_unset_detail="teams_webhook_url_unset",
+        payload=_teams_payload(
+            workspace_id=workspace_id,
+            project_id=project_id,
+            events=events,
+        ),
+        user_agent=TEAMS_USER_AGENT,
+        workspace_id=workspace_id,
+        project_id=project_id,
+        events=events,
+        created_at=created_at,
     )
 
 
@@ -872,6 +1254,14 @@ async def dispatch_drift_alerts(
     )
     channels[CHANNEL_WEBHOOK] = await _safe_channel(
         CHANNEL_WEBHOOK, _deliver_webhook, db=db, **kwargs
+    )
+    # P5.5 chat channels ride the SAME gate (threshold above, cooldown above) and
+    # the SAME receipt book, so they cannot drift into behaving differently.
+    channels[CHANNEL_SLACK] = await _safe_channel(
+        CHANNEL_SLACK, _deliver_slack, db=db, **kwargs
+    )
+    channels[CHANNEL_TEAMS] = await _safe_channel(
+        CHANNEL_TEAMS, _deliver_teams, db=db, **kwargs
     )
 
     dispatched = any(
