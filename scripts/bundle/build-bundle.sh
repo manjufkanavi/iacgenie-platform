@@ -7,6 +7,12 @@
 #   images/*.tar[.gz]   every stack image, docker-save(d)
 #   sbom/*.spdx.json    syft SBOM per image (skipped w/ warning if no syft)
 #   env.example         env template (repo platform/env.example + compose vars)
+#   prices/             PRICE SNAPSHOTS (F9.8): versioned JSON dumped by
+#                       platform/backend/scripts/export_price_snapshots.py from a
+#                       reachable database, else the bundled seed catalogue - so
+#                       an air-gapped install always receives SOME honest prices
+#                       (labels say which). Covered by SHA256SUMS like everything
+#                       else; described in manifest.json under "prices".
 #   manifest.json       version, commit, image ids/digests, signer fingerprint
 #   images.list         one image ref per line (consumed by bundle.sh)
 #   SHA256SUMS          checksums of every payload file
@@ -39,6 +45,10 @@
 #   --generate-test-key   generate a throwaway keypair INTO the bundle
 #                         (demo/test only — never ship this in production)
 #   --no-compress         ship plain .tar images instead of .tar.gz
+#   --prices-file PATH    ship THIS pre-generated price-snapshot document instead
+#                         of exporting one (curated dataset path)
+#   --skip-prices         ship no price snapshots (the platform falls back to its
+#                         compiled-in seed catalogue; discouraged for air-gap)
 #   --skip-sbom           do not run syft even if installed
 #   --no-pull             never docker pull; fail if an image is missing
 #   --outdir DIR          output dir (default: <repo>/dist)
@@ -67,9 +77,12 @@ DEFAULT_COMPOSE="$REPO_ROOT/infra/docker-compose/docker-compose.base.yml"
 VERSION="" COMMIT="" ARCH="" OSTARGET="linux"
 ONLY="" EXCLUDE="" KEY_PATH="" GEN_TEST_KEY=0
 COMPRESS=1 SKIP_SBOM=0 NO_PULL=0 KEEP_STAGE=0 DRY_RUN=0 WITH_HELM=0
+SKIP_PRICES=0 PRICES_FILE=""
 OUTDIR="$REPO_ROOT/dist"
 COMPOSE_FILES=()
 CHART_DIR="$REPO_ROOT/charts/iacgenie"
+PRICE_EXPORTER="$REPO_ROOT/platform/backend/scripts/export_price_snapshots.py"
+PYTHON_BIN="${PYTHON_BIN:-python3}"
 
 err()  { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 warn() { printf 'WARN: %s\n' "$*" >&2; }
@@ -88,6 +101,8 @@ while [[ $# -gt 0 ]]; do
     --generate-test-key) GEN_TEST_KEY=1; shift ;;
     --no-compress)      COMPRESS=0; shift ;;
     --skip-sbom)        SKIP_SBOM=1; shift ;;
+    --prices-file)      PRICES_FILE="$2"; shift 2 ;;
+    --skip-prices)      SKIP_PRICES=1; shift ;;
     --no-pull)          NO_PULL=1; shift ;;
     --outdir)           OUTDIR="$2"; shift 2 ;;
     --helm)             WITH_HELM=1; shift ;;
@@ -131,6 +146,19 @@ if [[ -z "$ARCH" ]]; then
   esac
 fi
 [[ "$ARCH" == "amd64" || "$ARCH" == "arm64" ]] || warn "unusual arch label: $ARCH"
+
+# Price snapshots (F9.8) are OPTIONAL at build time but strongly preferred: the
+# exporter needs a reachable database (or at least a python interpreter for the
+# --from-seed fallback). A missing toolchain is a WARN, never a build failure -
+# the platform boots with its compiled-in catalogue either way.
+HAVE_PY=0
+if [[ $SKIP_PRICES -eq 0 ]] && command -v "$PYTHON_BIN" >/dev/null 2>&1; then HAVE_PY=1; fi
+if [[ $SKIP_PRICES -eq 0 && $HAVE_PY -eq 0 ]]; then
+  warn "python interpreter '$PYTHON_BIN' not found - price snapshots will be SKIPPED"
+fi
+if [[ -n "$PRICES_FILE" && ! -f "$PRICES_FILE" ]]; then
+  err "--prices-file not found: $PRICES_FILE"
+fi
 
 HAVE_SYFT=0
 if [[ $SKIP_SBOM -eq 0 ]] && command -v syft >/dev/null 2>&1; then HAVE_SYFT=1; fi
@@ -209,6 +237,15 @@ if [[ $DRY_RUN -eq 1 ]]; then
   esac
   printf 'signing:  %s\n' "$SIGN_PLAN"
   printf 'syft:     %s\n' "$([[ $HAVE_SYFT -eq 1 ]] && echo yes || echo "no (SBOMs skipped)")"
+  if [[ $SKIP_PRICES -eq 1 ]]; then
+    printf 'prices:   SKIPPED (no snapshot document shipped)\n'
+  elif [[ -n "$PRICES_FILE" ]]; then
+    printf 'prices:   %s -> prices/%s (curated file)\n' "$PRICES_FILE" "$(basename "$PRICES_FILE")"
+  elif [[ $HAVE_PY -eq 1 ]]; then
+    printf 'prices:   %s -> prices/price-snapshots.json (live DB export, else bundled seed)\n' "$PRICE_EXPORTER"
+  else
+    printf 'prices:   SKIPPED (no python interpreter for the exporter)\n'
+  fi
   printf 'drivers:  bundle.sh + install.sh (rendered from assets/*.sh.in)\n'
   if [[ $WITH_HELM -eq 1 ]]; then
     printf 'helm:     %s -> helm/<chart>.tgz + helm/image-tags.yaml (tags FROM manifest.json)\n' "$CHART_DIR"
@@ -225,6 +262,7 @@ STAGE="$(mktemp -d "${TMPDIR:-/tmp}/iacgenie-bundle.XXXXXX")"
 cleanup_stage() { [[ $KEEP_STAGE -eq 0 ]] && rm -rf "$STAGE"; }
 trap cleanup_stage EXIT
 mkdir -p "$STAGE"/{compose,images,sbom,keys,docs}
+[[ $SKIP_PRICES -eq 1 ]] || mkdir -p "$STAGE/prices"
 [[ $WITH_HELM -eq 1 ]] && mkdir -p "$STAGE/helm"
 
 BUNDLE_NAME="iacgenie-bundle-${VERSION}-${OSTARGET}-${ARCH}"
@@ -299,6 +337,61 @@ done
 # 5) docs ---------------------------------------------------------------------
 [[ -f "$QUICKSTART" ]] && cp "$QUICKSTART" "$STAGE/docs/QUICKSTART.md"
 
+# 5b) price snapshots (F9.8) ---------------------------------------------------
+# Prices ship INSIDE the bundle: a disconnected install cannot download them, so
+# the document is produced HERE and replayed on arrival by
+# POST /api/cost/pricing/import-snapshots ('./bundle.sh import-prices' does it).
+# Priority:
+#   1. --prices-file : a curated/pre-generated document (audited dataset)
+#   2. live export   : DATABASE_URL / POSTGRES_* reachable from the builder
+#   3. --from-seed   : the compiled-in catalogue (clearly LABELLED as seed)
+#   4. skip          : last resort, warned about loudly
+PRICES_MODE="skipped"; PRICES_REL=""; PRICES_META="null"
+if [[ $SKIP_PRICES -eq 1 ]]; then
+  warn "--skip-prices: shipping NO price snapshots; air-gapped installs fall back to the compiled-in seed catalogue"
+elif [[ -n "$PRICES_FILE" ]]; then
+  cp "$PRICES_FILE" "$STAGE/prices/$(basename "$PRICES_FILE")"
+  PRICES_REL="prices/$(basename "$PRICES_FILE")"; PRICES_MODE="provided-file"
+elif [[ $HAVE_PY -eq 1 ]]; then
+  PRICES_DEST="$STAGE/prices/price-snapshots.json"
+  PRICES_ORIGIN="bundle ${VERSION} (${COMMIT:0:12})"
+  prices_have_content() { [[ "$(jq -r '.counts.snapshots // 0' "$1" 2>/dev/null || echo 0)" != "0" ]]; }
+  if "$PYTHON_BIN" "$PRICE_EXPORTER" --out "$PRICES_DEST" --origin "$PRICES_ORIGIN" --quiet \
+     && prices_have_content "$PRICES_DEST"; then
+    PRICES_MODE="database-export"
+  elif "$PYTHON_BIN" "$PRICE_EXPORTER" --from-seed --out "$PRICES_DEST" --origin "$PRICES_ORIGIN" --quiet; then
+    PRICES_MODE="bundled-seed"
+    warn "price database unreachable or EMPTY - shipping the BUNDLED SEED catalogue (approximate list prices, labelled as seed)"
+  else
+    rm -f "$PRICES_DEST"
+    warn "price-snapshot export failed - the bundle ships no prices; import one manually after install"
+    warn "  (recover with: docker run --rm iacgenie-backend python /app/scripts/export_price_snapshots.py --from-seed --stdout > prices/price-snapshots.json)"
+  fi
+  if [[ "$PRICES_MODE" != "skipped" ]]; then PRICES_REL="prices/$(basename "$PRICES_DEST")"; fi
+else
+  warn "no python interpreter - the bundle ships no price snapshots"
+fi
+
+# Describe what ACTUALLY shipped: bundle.sh and manifest readers rely on this.
+if [[ -n "$PRICES_REL" && -f "$STAGE/$PRICES_REL" ]]; then
+  PRICES_META="$(jq -c --arg mode "$PRICES_MODE" --arg file "$PRICES_REL" '{
+      mode: $mode,
+      file: $file,
+      kind: (.kind // null),
+      schema_version: (.schema_version // null),
+      origin: (.origin // ""),
+      fetched_at: (.fetched_at // null),
+      exported_at: (.exported_at // null),
+      prices_as_of: (.prices_as_of.latest // null),
+      snapshots: (.counts.snapshots // 0),
+      terms: (.counts.terms // 0),
+      services: (.counts.services // []),
+      note: "import with: ./bundle.sh import-prices (POST /api/cost/pricing/import-snapshots)"
+    }' "$STAGE/$PRICES_REL" 2>/dev/null \
+    || echo "{\"mode\":\"$PRICES_MODE\",\"file\":\"$PRICES_REL\"}")"
+  info "prices: $PRICES_REL ($PRICES_MODE, $(jq -r '.snapshots // "?"' <<<"$PRICES_META") snapshot(s), $(jq -r '.terms // "?"' <<<"$PRICES_META") term(s))"
+fi
+
 # 6) signing key material ------------------------------------------------------
 if [[ "$SIGMODE" == "external" ]]; then
   openssl pkey -in "$PRIV_KEY" -pubout -out "$STAGE/keys/signer-public.pem" 2>/dev/null \
@@ -334,6 +427,7 @@ jq -n \
   --arg signer_fp "$FP_COLON" \
   --argjson compose_files "[$COMPOSE_LIST]" \
   --argjson images "$IMAGES_JSON" \
+  --argjson prices "$PRICES_META" \
   '{
     schema: ($schema|tonumber),
     name: $name,
@@ -347,6 +441,7 @@ jq -n \
     compose_files: $compose_files,
     env_template: "env.example",
     images: $images,
+    prices: $prices,
     signature: {
       algorithm: "ed25519",
       signer_fingerprint: $signer_fp,
@@ -464,6 +559,7 @@ info "DONE"
 printf '  bundle:   %s (%s)\n' "$TARBALL" "$(wc -c < "$TARBALL" | tr -d ' ') bytes"
 printf '  images:   %d\n' "${#IMAGES[@]}"
 printf '  sboms:    %s\n' "$([[ $HAVE_SYFT -eq 1 ]] && echo "$(ls "$STAGE/sbom" 2>/dev/null | wc -l | tr -d ' ') generated" || echo "SKIPPED (no syft)")"
+printf '  prices:   %s\n' "${PRICES_REL:-none shipped}"
 printf '  signer:   %s (%s)\n' "$FP_COLON" "$SIGMODE"
 [[ $WITH_HELM -eq 1 ]] && printf '  helm:     helm/%s + helm/image-tags.yaml\n' "$CHART_TGZ"
 [[ $KEEP_STAGE -eq 1 ]] && printf '  stage:    %s\n' "$STAGE"

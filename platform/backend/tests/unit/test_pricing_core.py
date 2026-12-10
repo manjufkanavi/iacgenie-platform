@@ -886,6 +886,12 @@ def test_daily_price_sync_task_records_successful_snapshots(monkeypatch):
     monkeypatch.setattr(
         sync_module, "_default_transport", lambda url: json.dumps(SAMPLE_BULK_JSON)
     )
+    # Pinned HERMETICALLY on purpose. This test is about the beat driving the real
+    # sync body and recording successes - not about persistence. Left unpinned, a
+    # developer-local .env drags a live Postgres engine (bound to whichever event
+    # loop opened it first) into an ``asyncio.run`` per service, and the run fails
+    # on a cross-loop future rather than on anything this test measures.
+    monkeypatch.setattr(celery_worker, "_get_optional_adapter", lambda: None)
 
     results = celery_worker.price_sync_daily()
 

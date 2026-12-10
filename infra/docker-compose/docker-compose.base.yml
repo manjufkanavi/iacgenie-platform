@@ -513,6 +513,14 @@ services:
       LICENSE_PUBLIC_KEY: ${LICENSE_PUBLIC_KEY:-./data/licenses/license-public.pem}
       LICENSE_READ_ONLY_UNTIL_ACTIVATED: ${LICENSE_READ_ONLY_UNTIL_ACTIVATED:-false}
       LICENSE_STATE_DIR: ${LICENSE_STATE_DIR:-/app/data/licenses}
+      # F9.8: air-gap mode. "true" makes services/pricing/sync.py REFUSE every
+      # external price fetch (the pricing package's only network site) and turns
+      # POST /api/cost/pricing/refresh into a 409. Prices then ship INSIDE the
+      # bundle (prices/price-snapshots.json) and are replayed with
+      # POST /api/cost/pricing/import-snapshots - offline database work, which
+      # stays legal while this is on. Set it true on a disconnected host; leave
+      # it false wherever the daily price_sync_daily beat should download.
+      AIRGAP_MODE: ${AIRGAP_MODE:-false}
       # F8.5: transactional email (services/email_service.py). EMAIL_PROVIDER
       # picks the transport (auto|sendgrid|smtp2go); with NEITHER key set the
       # service degrades to log-only "would send" - invitations still ISSUE,
@@ -704,6 +712,10 @@ services:
       CM_VERIFY_TIMEOUT_SECONDS: ${CM_VERIFY_TIMEOUT_SECONDS:-900}
       CM_DRY_RUN_TIMEOUT_SECONDS: ${CM_DRY_RUN_TIMEOUT_SECONDS:-300}
       DOCKER_BIN: ${DOCKER_BIN:-docker}
+      # F9.8: same switch as iacgenie-backend, and it MUST be set here too -
+      # price_sync_daily executes IN THIS WORKER, so an air-gapped stack that
+      # forgot it would keep dialing the AWS price API from the worker lane.
+      AIRGAP_MODE: ${AIRGAP_MODE:-false}
     networks:
       - iacgenie-backend
       # VFY-4.1: sidecar RPC segment (worker tofu executions).

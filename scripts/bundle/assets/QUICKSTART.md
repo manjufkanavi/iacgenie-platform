@@ -14,6 +14,7 @@ host with **no internet access**.
 | `images/*.tar.gz` | All stack images (`docker save`; load with `docker load`) |
 | `sbom/*.spdx.json` | SPDX SBOM per image (generated with syft) |
 | `env.example` | Environment template — copy to `.env` and fill in secrets |
+| `prices/price-snapshots.json` | Versioned AWS price snapshots (F9.8) — the OFFLINE price source for air-gapped installs; imported by `bundle.sh import-prices` |
 | `manifest.json` | Version, git commit, image IDs/digests, signer fingerprint |
 | `images.list` | One image reference per line |
 | `SHA256SUMS` / `SHA256SUMS.sig` | Checksums + ed25519 detached signature |
@@ -99,6 +100,19 @@ With `--registry`, each image is retagged as `<registry>/<repo-path>:<tag>`
 and pushed. Point your compose env at the mirrored refs afterwards if you do
 not want to load locally.
 
+`load` also imports the bundled **price snapshots** (`prices/`) into the running
+backend — the offline counterpart of downloading prices. It needs an admin
+bearer token, so on a first install (stack not up yet) it will report that and
+you can retry later:
+
+```sh
+IACGENIE_ADMIN_TOKEN=<admin-jwt> ./bundle.sh import-prices
+```
+
+Set `AIRGAP_MODE=true` in `.env` on a disconnected host: the platform then
+refuses every external price fetch and `POST /api/cost/pricing/refresh` answers
+409 by design. Refresh procedure + staleness warnings: `platform/docs/AIRGAP.md`.
+
 ### 3. Configure and start
 
 ```sh
@@ -137,6 +151,10 @@ Overrides: `SMOKE_BACKEND_URL`, `SMOKE_FRONTEND_URL`, `SMOKE_TIMEOUT` (seconds).
 - **First-run provisioning** (OpenBao init/unseal, `alembic upgrade head` behind
   the migrator gate, bootstrap admin) is performed by `install.sh`;
   `bundle.sh up` starts the containers mechanically and assumes `.env` is final.
+- **Cost panels are all UNKNOWN / "prices stale"** → no snapshot was imported, or the
+  imported one is old. Check `GET /api/cost/prices-status` (`freshness.stale`,
+  `freshness.prices_as_of`) and re-run `./bundle.sh import-prices` with a newer
+  document. Never treat an unknown price as `$0`.
 - **Licence activation** → sign in as the bootstrap admin, then
   `GET /api/license/binding-request` → send the `instance_id` to your vendor →
   `POST /api/license/activate`. Community installs stay functional (warn-only)

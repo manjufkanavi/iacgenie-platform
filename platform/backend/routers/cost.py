@@ -9,7 +9,15 @@ actually asks:
                              it do we actually know?
 ``GET  /api/cost/prices-status``
                              Where did today's numbers come from - the bundled
-                             catalogue or a downloaded AWS snapshot?
+                             catalogue or a downloaded AWS snapshot - and how OLD
+                             is it (dated stamps + a staleness verdict)?
+``POST /api/cost/pricing/refresh``
+                             User-triggered price refresh. ONLINE-ONLY: refused
+                             with 409 while ``AIRGAP_MODE`` is set.
+``POST /api/cost/pricing/import-snapshots``
+                             Replay a versioned snapshot document (the file that
+                             ships inside the air-gap bundle) into the price
+                             tables. LEGAL in air-gap mode - it is offline work.
 ``GET  /api/cost/assumptions``
                              Which usage guesses drive the totals for this project?
 ``PUT  /api/cost/assumptions``
@@ -30,6 +38,11 @@ THREE RULES THIS MODULE REFUSES TO BREAK
    values instead of inventing success. Same story for
    ``GET /prices-status``: ``db_connected`` tells the truth about whether a
    snapshot table was consulted.
+4. AIR-GAP IS ANNOUNCED, NOT HIDDEN. ``AIRGAP_MODE=1`` disables the outbound
+   price fetch (see :mod:`services.pricing.sync`); the status endpoint says so,
+   the refresh endpoint refuses politely, and imported bundle snapshots keep the
+   ``fetched_at`` stamp they arrived with so a stale catalogue stays visibly
+   stale instead of masquerading as this morning's download.
 
 HOUSE STYLE NOTES
 -----------------
@@ -51,19 +64,24 @@ from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Any, Dict, List, Optional, Tuple
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Body, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
-from middleware.auth_middleware import verify_access_token
+from middleware.auth_middleware import require_admin, verify_access_token
 from services.pricing import (
     SEED_CHECKSUM,
     SEED_PRICES_AS_OF,
     SEED_SOURCE,
+    airgap_enabled,
+    airgap_notice,
     estimate_from_specs,
+    fetch_and_ingest,
+    import_snapshot_document,
     plan_json_estimate,
     seed_terms,
 )
 from services.pricing.seed import SEED_REGION
+from services.pricing.sync import PriceSnapshotDocumentError, PricingSyncError
 
 logger = logging.getLogger(__name__)
 
@@ -120,6 +138,25 @@ _FALSY_FLAGS = frozenset({"false", "f", "no", "n", "off", "0"})
 
 
 # ---------------------------------------------------------------------------
+# Price freshness / refresh knobs (EVOLUTION-PLAN F9.8)
+# ---------------------------------------------------------------------------
+
+#: Age (in days) past which a snapshot is REPORTED as stale. Surfacing only -
+#: nothing here blocks an estimate, because refusing to price a slightly older
+#: snapshot would be far worse than showing a dated number.
+PRICE_STALENESS_THRESHOLD_DAYS = 30
+
+#: Services the user-triggered refresh covers by default. Mirrors the daily beat
+#: list in ``celery_worker.PRICE_SYNC_SERVICE_REGIONS``: each AWS bulk offer is
+#: hundreds of megabytes, so the default set stays deliberately small. Callers
+#: may widen it explicitly via ``service_codes``.
+DEFAULT_REFRESH_SERVICE_CODES: Tuple[str, ...] = ("AmazonEC2", "AmazonS3", "AWSLambda")
+
+#: Region assumed when a refresh names none (the platform's home region).
+DEFAULT_REFRESH_REGION = "us-east-1"
+
+
+# ---------------------------------------------------------------------------
 # Pydantic schemas (defined here - house style)
 # ---------------------------------------------------------------------------
 
@@ -155,6 +192,23 @@ class AssumptionsUpdateRequest(BaseModel):
     assumptions: Dict[str, Any] = Field(
         default_factory=dict,
         description="Subset of the allowed assumption keys to pin.",
+    )
+
+
+class PriceRefreshRequest(BaseModel):
+    """Which price slices a user wants pulled from upstream RIGHT NOW."""
+
+    region: str = Field(
+        default=DEFAULT_REFRESH_REGION,
+        min_length=1,
+        description="Region to refresh (each service offer is region-specific).",
+    )
+    service_codes: Optional[List[str]] = Field(
+        default=None,
+        description=(
+            "AWS bulk service codes to refresh; defaults to the three services the "
+            "generator emits by default."
+        ),
     )
 
 
@@ -465,6 +519,123 @@ async def _fetch_snapshot_rows(adapter: Any) -> List[Dict[str, Any]]:
     return [seen[key] for key in sorted(seen)]
 
 
+def _days_between(older_iso: Optional[str], now: datetime) -> Optional[int]:
+    """Whole days between an ISO date/timestamp and ``now`` (``None`` if unknown).
+
+    Only the DATE part matters for staleness, so a full timestamp is truncated -
+    a snapshot fetched at 23:59 yesterday is one day old, not twenty-three hours.
+    """
+    if not older_iso:
+        return None
+    text = str(older_iso).strip().replace("Z", "+00:00")
+    try:
+        moment = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    reference = now if now.tzinfo else now.replace(tzinfo=timezone.utc)
+    return max(0, (reference - moment).days)
+
+
+def _freshness_block(
+    stamps: List[Dict[str, Any]], *, source: str, note: Optional[str] = None
+) -> Dict[str, Any]:
+    """Summarise snapshot currency as DATED STAMPS plus a staleness verdict.
+
+    ``prices_as_of`` here is the OLDEST stamp in play (a total mixing a fresh EC2
+    file with a stale S3 file is only as trustworthy as the stale one), while
+    ``newest_effective_date`` shows the best case. ``stale`` is ``None`` when the
+    stamps could not be determined at all - unknown stays unknown rather than
+    being rounded down to "fresh".
+    """
+    now = datetime.now(timezone.utc)
+    per_service: List[Dict[str, Any]] = []
+    ages: List[int] = []
+    stale_services: List[str] = []
+
+    for stamp in stamps:
+        effective = stamp.get("effective_date")
+        age = _days_between(effective, now) if effective else None
+        entry = {
+            "service_code": stamp.get("service_code"),
+            "region": stamp.get("region"),
+            "effective_date": effective,
+            "fetched_at": stamp.get("fetched_at"),
+            "source": stamp.get("source"),
+            "age_days": age,
+            "stale": None if age is None else age >= PRICE_STALENESS_THRESHOLD_DAYS,
+        }
+        per_service.append(entry)
+        if age is None:
+            continue
+        ages.append(age)
+        if entry["stale"]:
+            stale_services.append(
+                f"{entry['service_code']}/{entry['region']} ({age}d)"
+            )
+
+    dates = sorted(
+        str(stamp["effective_date"]) for stamp in stamps if stamp.get("effective_date")
+    )
+    return {
+        "checked_at": now.isoformat(timespec="seconds"),
+        "threshold_days": PRICE_STALENESS_THRESHOLD_DAYS,
+        "prices_as_of": dates[0] if dates else None,
+        "newest_effective_date": dates[-1] if dates else None,
+        "oldest_age_days": max(ages) if ages else None,
+        "stale": bool(stale_services) if dates else None,
+        "stale_services": stale_services,
+        "per_service": per_service,
+        "source": source,
+        "air_gap": airgap_enabled(),
+        "air_gap_note": airgap_notice(),
+        "refresh_endpoint": "/api/cost/pricing/refresh",
+        "note": note,
+    }
+
+
+async def _fetch_snapshot_stamps(adapter: Any) -> List[Dict[str, Any]]:
+    """Per-slice currency stamps (effective date + upstream fetch timestamp).
+
+    A SEPARATE read from :func:`_fetch_snapshot_rows` on purpose: the status
+    endpoint's snapshot projection is a frozen contract its clients already
+    parse, while freshness needs ``created_at`` too. Best effort - a driver that
+    chokes on the extra column degrades the stamp block, never the whole status.
+    """
+    rows = await _execute(
+        adapter,
+        "SELECT service_code, region, effective_date, created_at, source "
+        "FROM price_snapshots ORDER BY service_code, region, effective_date DESC",
+    )
+    seen: Dict[Tuple[str, str], Dict[str, Any]] = {}
+    for row in rows or []:
+        cells = _cells(row)
+        if len(cells) < 4:
+            continue
+        service_code, region, effective_date, created_at = cells[:4]
+        source = cells[4] if len(cells) > 4 else None
+        pair = (str(service_code), str(region))
+        if pair in seen:
+            continue  # newest row already won (ORDER BY puts it first)
+        seen[pair] = {
+            "service_code": service_code,
+            "region": region,
+            "effective_date": (
+                effective_date.isoformat()
+                if hasattr(effective_date, "isoformat")
+                else (str(effective_date) if effective_date is not None else None)
+            ),
+            "fetched_at": (
+                created_at.isoformat()
+                if hasattr(created_at, "isoformat")
+                else (str(created_at) if created_at is not None else None)
+            ),
+            "source": source,
+        }
+    return [seen[key] for key in sorted(seen)]
+
+
 # ---------------------------------------------------------------------------
 # Provenance decoration
 # ---------------------------------------------------------------------------
@@ -660,13 +831,289 @@ async def prices_status(
     if non_seed and not any(row.get("source") == SEED_SOURCE for row in snapshots):
         notes.append("every snapshot came from a download; the seed catalogue is idle")
 
+    # Freshness is a SECOND, best-effort read: dated stamps + a staleness verdict
+    # (F9.8). Losing it must never cost the operator the snapshot list above.
+    freshness_notes: List[str] = []
+    if adapter is None:
+        freshness = _freshness_block(
+            [
+                {
+                    "service_code": row.get("service_code"),
+                    "region": row.get("region"),
+                    "effective_date": row.get("effective_date"),
+                    "fetched_at": None,
+                    "source": row.get("source"),
+                }
+                for row in snapshots
+            ],
+            source="seed",
+            note=(
+                "no database - stamps describe the bundled catalogue, which is "
+                "approximate list pricing rather than a measured download"
+            ),
+        )
+    else:
+        try:
+            stamps = await _fetch_snapshot_stamps(adapter)
+            freshness = _freshness_block(
+                stamps or [
+                    {
+                        "service_code": row.get("service_code"),
+                        "region": row.get("region"),
+                        "effective_date": row.get("effective_date"),
+                        "fetched_at": None,
+                        "source": row.get("source"),
+                    }
+                    for row in snapshots
+                ],
+                source="database",
+            )
+        except Exception:
+            logger.exception("prices-status: could not read price snapshot stamps")
+            freshness = _freshness_block([], source="unknown", note="stamp read failed")
+            freshness_notes.append(
+                "price snapshot stamps could not be read - freshness is UNKNOWN "
+                "(treat displayed prices as potentially stale)"
+            )
+
+    if freshness.get("stale"):
+        notes.append(
+            "price snapshots are STALE (>= "
+            f"{PRICE_STALENESS_THRESHOLD_DAYS} days old): "
+            + ", ".join(freshness["stale_services"])
+        )
+    notes.extend(freshness_notes)
+
     return {
         "snapshots": snapshots,
         # Seed is "active" while nothing newer-than-the-catalogue has landed.
         "seed_active": not non_seed,
         "coverage": _catalogue_coverage(),
         "db_connected": db_connected,
+        "freshness": freshness,
         "notes": notes,
+    }
+
+
+@router.post("/pricing/refresh")
+async def refresh_prices(
+    body: Optional[PriceRefreshRequest] = None,
+    user: Dict[str, Any] = Depends(require_admin),
+    adapter: Optional[Any] = Depends(get_cost_adapter),
+) -> Dict[str, Any]:
+    """USER-TRIGGERED price refresh - the online counterpart of the bundle import.
+
+    Pulls the requested AWS bulk offers through
+    :func:`services.pricing.sync.fetch_and_ingest` (the pricing package's ONLY
+    network site) and stores each as a NEW immutable snapshot, leaving history
+    intact. Admin-only: this spends bandwidth and mutates shared price data.
+
+    AIR-GAP BEHAVIOUR: with ``AIRGAP_MODE`` set the endpoint refuses with 409
+    before touching a socket. The supported offline path is
+    ``POST /api/cost/pricing/import-snapshots`` with a document shipped inside
+    the bundle - see platform/docs/AIRGAP.md.
+
+    Partial failure is reported, never hidden: each service comes back with its
+    outcome, and the call answers 502 only when NOTHING was refreshed (a caller
+    must never read a failed refresh as success).
+
+    Raises:
+        HTTPException: 403 for a non-admin, 409 in air-gap mode, 503 without a
+            database, 502 when every requested service failed.
+    """
+    if airgap_enabled():
+        notice = airgap_notice() or ""
+        logger.warning(
+            "price refresh refused for %s: air-gap mode", user.get("uid")
+        )
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error": "AIR_GAP_MODE",
+                "message": (
+                    "Price refresh is disabled: this installation runs with "
+                    "AIRGAP_MODE set. Import a price-snapshot document instead "
+                    "(POST /api/cost/pricing/import-snapshots)."
+                ),
+                "code": "AIRGAP_REFRESH_REFUSED",
+                "hint": notice,
+                "alternative": "/api/cost/pricing/import-snapshots",
+            },
+        )
+
+    if adapter is None:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error": "PRICING_STORAGE_UNAVAILABLE",
+                "message": (
+                    "No database adapter is configured, so a refreshed snapshot "
+                    "could not be stored. Refusing to pretend otherwise."
+                ),
+                "code": "COST_ADAPTER_MISSING",
+            },
+        )
+
+    requested = (body.service_codes if body else None) or list(
+        DEFAULT_REFRESH_SERVICE_CODES
+    )
+    region = (body.region if body and body.region else DEFAULT_REFRESH_REGION).strip()
+
+    results: List[Dict[str, Any]] = []
+    errors: List[Dict[str, Any]] = []
+    for service_code in requested:
+        code = str(service_code).strip()
+        if not code:
+            continue
+        try:
+            # ``fetch_and_ingest`` is dual-mode (allow_sync_or_async): inside this
+            # coroutine it hands back awaitable work rather than blocking here.
+            summary = await fetch_and_ingest(adapter, code, region)
+        except PricingSyncError as exc:
+            # Operational failure (DNS, TLS, throttling, surprising shape): the
+            # previous snapshot stays authoritative and the resolver keeps
+            # failing closed on whatever it cannot price.
+            logger.warning("price refresh failed for %s/%s: %s", code, region, exc)
+            errors.append({"service_code": code, "region": region, "error": str(exc)})
+            results.append({"service_code": code, "region": region, "status": "error"})
+            continue
+        results.append(
+            {
+                "service_code": code,
+                "region": region,
+                "status": "ok",
+                "items": summary.get("items"),
+                "effective_date": summary.get("effective_date"),
+                "checksum": summary.get("checksum"),
+                "snapshot_id": summary.get("snapshot_id"),
+                "source": summary.get("source"),
+            }
+        )
+
+    refreshed = len([row for row in results if row["status"] == "ok"])
+    if requested and refreshed == 0:
+        raise HTTPException(
+            status_code=502,
+            detail={
+                "error": "PRICE_REFRESH_FAILED",
+                "message": (
+                    "None of the requested price offers could be refreshed; the "
+                    "previous snapshots remain authoritative."
+                ),
+                "code": "PRICE_REFRESH_UPSTREAM_FAILURE",
+                "errors": errors,
+            },
+        )
+
+    return {
+        "requested": [row["service_code"] for row in results],
+        "region": region,
+        "refreshed": refreshed,
+        "failed": len(errors),
+        "results": results,
+        "errors": errors,
+        "air_gap": False,
+        "note": (
+            None
+            if not errors
+            else "some services failed to refresh; their previous snapshots stand"
+        ),
+    }
+
+
+@router.post("/pricing/import-snapshots")
+async def import_price_snapshots(
+    document: Dict[str, Any] = Body(
+        ...,
+        description=(
+            "Versioned price-snapshot document as dumped by "
+            "scripts/export_price_snapshots.py (kind=iacgenie-price-snapshots)."
+        ),
+    ),
+    user: Dict[str, Any] = Depends(require_admin),
+    adapter: Optional[Any] = Depends(get_cost_adapter),
+) -> Dict[str, Any]:
+    """Import bundled price snapshots - the OFFLINE refresh path (F9.8).
+
+    Accepts the JSON document that ships inside the release bundle and replays it
+    through the same write path a live download uses, preserving each snapshot's
+    ``effective_date``, ``source``, ``checksum`` and ``fetched_at`` so an imported
+    catalogue never impersonates a fresh download. No network is involved, which
+    is exactly why it stays legal while ``AIRGAP_MODE`` is set.
+
+    Malformed or future-schema documents are refused with 422 (with the reasons),
+    and individually unusable snapshots are SKIPPED and reported - a half-loaded
+    bundle is surfaced, never smoothed over.
+
+    Raises:
+        HTTPException: 403 for a non-admin, 422 for an unusable document (or one
+            that imported nothing), 503 without a database.
+    """
+    if adapter is None:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error": "PRICING_STORAGE_UNAVAILABLE",
+                "message": (
+                    "No database adapter is configured, so snapshots cannot be "
+                    "stored. Nothing was imported."
+                ),
+                "code": "COST_ADAPTER_MISSING",
+            },
+        )
+
+    try:
+        summary = await import_snapshot_document(adapter, document or {})
+    except PriceSnapshotDocumentError as exc:
+        logger.warning("price snapshot import rejected: %s", exc)
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error": "SNAPSHOT_DOCUMENT_INVALID",
+                "message": str(exc),
+                "code": "PRICE_SNAPSHOT_DOCUMENT_REJECTED",
+            },
+        ) from exc
+
+    if summary["imported"] == 0:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error": "SNAPSHOT_DOCUMENT_EMPTY",
+                "message": (
+                    "The document contained no importable snapshot; existing price "
+                    "data was left untouched."
+                ),
+                "code": "PRICE_SNAPSHOT_NOTHING_IMPORTED",
+                "skipped": summary["skipped"],
+                "warnings": summary["warnings"],
+            },
+        )
+
+    logger.info(
+        "price snapshots imported by %s: %d snapshot(s), %d term(s), prices_as_of=%s",
+        user.get("uid"),
+        summary["imported"],
+        summary["items"],
+        summary["prices_as_of"],
+    )
+    return {
+        "imported": summary["imported"],
+        "skipped": summary["skipped"],
+        "items": summary["items"],
+        "snapshots": summary["snapshots"],
+        "schema_version": summary["schema_version"],
+        "prices_as_of": summary["prices_as_of"],
+        "fetched_at": summary["fetched_at"],
+        "warnings": summary["warnings"],
+        "persisted": summary["persisted"],
+        "air_gap": summary["air_gap"],
+        "note": (
+            "Prices came from the imported bundle; refresh them by importing a "
+            "newer document (or clearing AIRGAP_MODE on a host with egress)."
+            if summary["air_gap"]
+            else None
+        ),
     }
 
 

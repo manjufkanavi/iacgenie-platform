@@ -18,7 +18,10 @@ Doctrine baked into the package:
   historical estimates stay reproducible.
 * PRICING FAILS CLOSED. Unknown means ``None`` + ``unknown_price``, never ``0.0``.
 * TRANSPORT IS INJECTABLE. No test - and no air-gapped install - is forced onto
-  the public internet.
+  the public internet. ``AIRGAP_MODE=1`` turns that preference into a hard rule:
+  :func:`fetch_and_ingest` refuses to dial out, and prices arrive as versioned
+  snapshot documents (``read_snapshot_dataset`` -> ``build_snapshot_document`` ->
+  ``import_snapshot_document``) shipped inside the release bundle.
 * EVERY NUMBER CARRIES PROVENANCE (``prices_as_of`` + ``source``), because seed
   figures must never masquerade as live list prices.
 """
@@ -53,18 +56,36 @@ from services.pricing.levers import (
 )
 from services.pricing.service import estimate_from_specs, plan_json_estimate
 from services.pricing.sync import (
+    AIRGAP_ENV_VAR,
+    PRICE_SNAPSHOT_DOCUMENT_KIND,
+    PRICE_SNAPSHOT_SCHEMA_VERSION,
+    AirGapModeEnabled,
+    PriceSnapshotDocumentError,
     PricingSyncError,
+    airgap_enabled,
+    airgap_notice,
+    build_snapshot_document,
     ensure_seed_if_empty,
     fetch_and_ingest,
+    import_snapshot_document,
     ingest_payload,
     ingest_terms,
     load_terms,
+    read_snapshot_dataset,
 )
 
 __all__ = [
+    "AIRGAP_ENV_VAR",
     "HOURS_PER_MONTH",
     "INDEX_URL",
+    "PRICE_SNAPSHOT_DOCUMENT_KIND",
+    "PRICE_SNAPSHOT_SCHEMA_VERSION",
+    "AirGapModeEnabled",
     "PricingSyncError",
+    "PriceSnapshotDocumentError",
+    "airgap_enabled",
+    "airgap_notice",
+    "build_snapshot_document",
     "PriceResolver",
     "ResolvedQuote",
     "SEED_CHECKSUM",
@@ -78,9 +99,11 @@ __all__ = [
     "ensure_seed_if_empty",
     "estimate_from_specs",
     "fetch_and_ingest",
+    "import_snapshot_document",
     "ingest_payload",
     "ingest_terms",
     "load_terms",
+    "read_snapshot_dataset",
     "parse_bulk_csv",
     "parse_bulk_json",
     "plan_json_estimate",

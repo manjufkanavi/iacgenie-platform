@@ -424,11 +424,9 @@ def build_rate_table_with_provenance(
     region = str(region or DEFAULT_REGION)
     rates: Dict[Tuple[str, str, str], float] = {}
     provenance: Dict[Tuple[str, str, str], str] = {}
-    snapshot_present = False
 
     terms = _load_seed_terms()
     if terms:
-        snapshot_present = True
         derived, _skipped = _rates_from_terms(terms)
         scoped = {key: value for key, value in derived.items() if key[1] == region}
         probed = _resolver_probe_rates(terms, scoped.keys())
@@ -440,14 +438,20 @@ def build_rate_table_with_provenance(
         provenance.update(dict.fromkeys(FALLBACK_RATE_ROWS, SOURCE_FALLBACK))
         logger.warning(PRICING_ABSENT_NOTE)
 
-    # The reference tier is REGION SCOPED TOO: quoting a us-east-1 Graviton
-    # price for Frankfurt would be a fabrication wearing a decimal point.
-    if snapshot_present:
-        for key, value in _rows_to_rates(REFERENCE_RATE_ROWS).items():
-            if key[1] != region or key in rates:
-                continue
-            rates[key] = value
-            provenance[key] = SOURCE_REFERENCE
+    # The reference tier fills the gaps of BOTH worlds: the Graviton siblings the
+    # bundled seed omits, and - when pricing is WHOLLY absent - the shapes
+    # FALLBACK_RATE_ROWS never carried. Skipping it in the degraded world would
+    # leave an air-gapped trimmed install unable to quantify the very CPU swap it
+    # exists to advise (EVOLUTION-PLAN F9.8); ``SOURCE_REFERENCE`` labelling plus
+    # ``rate_table_report()['degraded']`` keep telling the truth about how solid
+    # such a number is. REGION SCOPED, and a later tier NEVER overwrites an
+    # earlier one: quoting a us-east-1 Graviton price for Frankfurt would be a
+    # fabrication wearing a decimal point.
+    for key, value in _rows_to_rates(REFERENCE_RATE_ROWS).items():
+        if key[1] != region or key in rates:
+            continue
+        rates[key] = value
+        provenance[key] = SOURCE_REFERENCE
 
     return rates, provenance
 

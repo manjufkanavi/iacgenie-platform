@@ -10,7 +10,11 @@
 # Commands:
 #   ./bundle.sh verify                          checksums + ed25519 signature + fingerprint
 #   ./bundle.sh load                            docker load every bundled image
+#                                              (+ import the bundled price snapshots)
 #   ./bundle.sh load --registry HOST[/ns]       load, then retag+push to your registry mirror
+#   ./bundle.sh import-prices                   (re)import prices/price-snapshots.json into
+#                                               the running backend - the OFFLINE price
+#                                               refresh used when AIRGAP_MODE=true
 #   ./bundle.sh up                              docker compose up -d (expects ./.env)
 #   ./bundle.sh smoke                           backend/frontend health checks + ps summary
 #   ./bundle.sh info                            show manifest summary
@@ -163,7 +167,77 @@ cmd_load() {
 
   printf 'Loaded %d/%d images%s\n' "$loaded" "$total" \
     "$([[ -n "$registry" ]] && printf ' (mirrored to %s)' "$registry")"
+
+  # Prices ride along with the images: an air-gapped stack is USELESS without
+  # them (every cost panel would be a wall of UNKNOWNs). Best effort here - a
+  # missing token or a not-yet-booted backend must not undo a successful load,
+  # so the failure is reported and './bundle.sh import-prices' can retry.
+  if [[ -d prices ]]; then
+    cmd_import_prices || printf "WARNING: price snapshots NOT imported - run '%s import-prices' once the stack is up.\n" "${BASH_SOURCE[0]}" >&2
+  fi
+
   [[ $loaded -eq "$total" ]] || return 1
+}
+
+# ---------------------------------------------------------------------------
+# Price snapshots (F9.8) - the OFFLINE refresh path
+# ---------------------------------------------------------------------------
+# An air-gapped host cannot download AWS price lists, so the bundle CARRIES them
+# (prices/price-snapshots.json, dumped by
+# platform/backend/scripts/export_price_snapshots.py). Importing goes through the
+# backend's admin endpoint, which validates the document's schema_version and
+# replays every snapshot through the same write path a live download uses -
+# preserving effective_date/source/checksum/fetched_at so an imported catalogue
+# never impersonates a fresh download.
+#
+# Requires an ADMIN bearer token (the endpoint is admin-only):
+#   IACGENIE_ADMIN_TOKEN=<jwt> ./bundle.sh import-prices
+# Without one this prints the exact curl to run and exits non-zero - it never
+# pretends an import happened.
+
+prices_document() { # -> path of the shipped snapshot document
+  local cand
+  for cand in prices/price-snapshots.json prices/*.json; do
+    [[ -e "$cand" ]] && { printf '%s' "$cand"; return 0; }
+  done
+  return 1
+}
+
+cmd_import_prices() {
+  local doc url token body rc=0
+  doc="$(prices_document)" || { bad "no price-snapshot document found under prices/"; return 1; }
+
+  url="${IACGENIE_BACKEND_URL:-http://127.0.0.1:${IACGENIE_BACKEND_PORT:-3003}}"
+  token="${IACGENIE_ADMIN_TOKEN:-}"
+  body="$url/api/cost/pricing/import-snapshots"
+
+  printf 'Importing price snapshots from %s ...\n' "$doc"
+  if ! command -v curl >/dev/null 2>&1; then
+    bad "curl is required to reach the backend import endpoint"
+    printf '  Manual alternative (POST as an admin, e.g. from an authenticated shell):\n' >&2
+    printf '    POST %s\n    Authorization: Bearer <admin-jwt>\n    body: <%s\n' "$body" "$doc" >&2
+    return 1
+  fi
+
+  local args=(-fsS --max-time "${PRICES_IMPORT_TIMEOUT:-120}"
+              -H 'Content-Type: application/json' --data-binary "@$doc")
+  if [[ -n "$token" ]]; then
+    args+=(-H "Authorization: Bearer $token")
+  else
+    printf 'NOTE: IACGENIE_ADMIN_TOKEN is unset - the endpoint will reject the call (401).\n'
+  fi
+
+  local response
+  if ! response="$(curl "${args[@]}" "$body" 2>&1)"; then
+    bad "price snapshot import failed: $response"
+    printf '  Retry with an admin token: IACGENIE_ADMIN_TOKEN=<jwt> %s import-prices\n' "${BASH_SOURCE[0]}"
+    printf '  Air-gap reminder: with AIRGAP_MODE=true no external fetch is possible -\n' >&2
+    printf '  importing a newer document IS the refresh procedure (platform/docs/AIRGAP.md).\n' >&2
+    return 1
+  fi
+
+  ok "price snapshots imported: $(printf '%s' "$response" | tr -d '\n' | head -c 200)"
+  return $rc
 }
 
 compose_args() {
@@ -227,10 +301,12 @@ cmd_smoke() {
 case "${1:-help}" in
   verify) shift; cmd_verify ;;
   load)   shift; cmd_load "$@" ;;
+  import-prices|prices) shift; cmd_import_prices ;;
   up)     shift; cmd_up "$@" ;;
   smoke)  shift; cmd_smoke ;;
   info)   shift; cmd_info ;;
   help|--help|-h|"")
-    sed -n '2,20p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' ;;
-  *) err "unknown command: $1 (try: verify | load [--registry R] | up | smoke | info)" ;;
+    # Leading comment block only (robust against header growth).
+    awk 'NR > 1 { if (!/^#/) exit; sub(/^# ?/, ""); print }' "${BASH_SOURCE[0]}" ;;
+  *) err "unknown command: $1 (try: verify | load [--registry R] | import-prices | up | smoke | info)" ;;
 esac

@@ -7,6 +7,10 @@ public verification key, and a `bundle.sh` runtime driver
 (`verify → load [--registry retag/push] → up → smoke`). Operators get
 `QUICKSTART.md` inside the bundle.
 
+Price snapshots travel too (F9.8): the builder fills `prices/` so a disconnected
+installation receives real, versioned price data instead of a wall of UNKNOWNs.
+See `platform/docs/AIRGAP.md`.
+
 ## Layout
 
 | Path                | Role                                                        |
@@ -44,10 +48,30 @@ Key flags (full list: `build-bundle.sh --help`):
 - `--generate-test-key` — **DEMO ONLY**; ships a throwaway keypair into the bundle
 - `--skip-sbom`, `--no-pull`, `--keep-stage`, `--outdir`
 - `--helm` — package the Kubernetes chart into the bundle (`helm/`)
+- `--prices-file PATH` — ship a curated/pre-generated price-snapshot document
+- `--skip-prices` — ship no prices (discouraged for air-gap installs)
 
 Output: `dist/iacgenie-bundle-<version>-<os>-<arch>.tar.gz` plus a `.sha256`
 sidecar. Publish the tarball checksum and the signer fingerprint through an
 out-of-band channel (release announcement), per `QUICKSTART.md`.
+
+### Price snapshots (`prices/`, F9.8)
+
+Produced in this order, first success wins:
+
+1. `--prices-file` — your audited dataset, copied verbatim.
+2. Live export — `platform/backend/scripts/export_price_snapshots.py` reading
+   `price_snapshots` + `price_terms` from a reachable database (`$DATABASE_URL`
+   or `POSTGRES_*` on the builder).
+3. `--from-seed` — the compiled-in catalogue, labelled `source: "seed"`
+   (approximate list prices, not billing truth).
+4. Nothing — warned loudly; the platform falls back to its own catalogue.
+
+Whatever ships is summarised in `manifest.json` under `"prices"` (mode,
+`snapshots`, `terms`, `prices_as_of`, `fetched_at`) and covered by
+`SHA256SUMS`. On the target host, `./bundle.sh import-prices` (also run at the
+end of `./bundle.sh load`) POSTs it to
+`POST /api/cost/pricing/import-snapshots` with an admin bearer token.
 
 ### Architecture caveat
 

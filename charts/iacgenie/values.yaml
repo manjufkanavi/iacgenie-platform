@@ -177,6 +177,11 @@ config:
   LICENSE_STATE_DIR: /app/data/licenses
   LICENSE_PUBLIC_KEY: /app/data/licenses/license-public.pem
   LICENSE_READ_ONLY_UNTIL_ACTIVATED: "false"
+  # F9.8: air-gap mode. "true" disables every external price fetch
+  # (services/pricing/sync.py) and turns POST /api/cost/pricing/refresh into a
+  # 409; prices then arrive from the bundle document imported through
+  # POST /api/cost/pricing/import-snapshots. See platform/docs/AIRGAP.md.
+  AIRGAP_MODE: "false"
   IDP_GROUP_MAPPING_ENABLED: "true"
   IDP_GROUP_CLAIMS: realm_groups,groups
   EMAIL_PROVIDER: auto
