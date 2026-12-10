@@ -1,0 +1,237 @@
+# SPDX-License-Identifier: MPL-2.0
+"""VFY: a model config aimed at ``host.docker.internal`` stops earning a 403.
+
+THE BUG BEING PINNED DOWN
+-------------------------
+The backend runs in a container; the inference daemon (Splash, Ollama, LM
+Studio...) runs on the HOST bound to ``127.0.0.1:8000``. Configs therefore carry
+``http://host.docker.internal:8000/v1``, and httpx/OpenAI/LiteLLM faithfully
+derive ``Host: host.docker.internal:8000`` from it. Several host daemons VET
+that header against their loopback binding and reply 403 - a credential-shaped
+lie about a header the operator never wrote. ``utils.gateway_host`` supplies
+``Host: 127.0.0.1:<port>`` instead, and every call site folds it UNDER its own
+headers so an explicit operator value still wins.
+
+SCHEME (why the assertions below are trustworthy)
+-------------------------------------------------
+Part one drives the helper DIRECTLY - it is pure, so the truth about alias
+matching, default ports and precedence is observable without any fixture. Part
+two proves the wiring: ``httpx.AsyncClient`` is replaced by a RECORDING stub
+(pattern copied from ``tests/unit/test_model_connectivity.py``), so the probe's
+own header pipeline runs verbatim and the captured request headers are the ones
+that would hit the wire. NO SOCKET IS EVER OPENED and no daemon is consulted.
+
+Run with::
+
+    cd platform/backend && .venv/bin/python -m pytest tests/unit/test_gateway_host.py -q
+"""
+
+import sys
+from pathlib import Path
+from typing import Any, Self
+
+import httpx
+import pytest
+
+BACKEND_ROOT = Path(__file__).resolve().parents[2]  # platform/backend
+if str(BACKEND_ROOT) not in sys.path:
+    sys.path.insert(0, str(BACKEND_ROOT))
+
+from models.base import ModelConfig
+from models.custom import CustomProvider
+from services import model_connectivity
+from utils.gateway_host import HOST_GATEWAY_ALIASES, gateway_host_override
+
+# NB: reached through the module, never imported as ``test_connection`` - a
+# bare ``test_*`` name in this file would be COLLECTED as a test of its own.
+probe = model_connectivity.test_connection
+
+GATEWAY_URL = "http://host.docker.internal:8000/v1"
+
+#: What an operator who KNOWS what they are doing would type themselves.
+HOSTILE = {"Host": "evil.example"}
+
+
+# ---------------------------------------------------------------------------
+# Part 1: the helper itself
+# ---------------------------------------------------------------------------
+
+
+def test_a_gateway_alias_gets_the_loopback_host_header() -> None:
+    assert gateway_host_override(GATEWAY_URL) == {"Host": "127.0.0.1:8000"}
+
+
+def test_podmans_spelling_of_the_same_alias_is_covered() -> None:
+    assert gateway_host_override("http://host.containers.internal:8000/v1") == {
+        "Host": "127.0.0.1:8000"
+    }
+    assert HOST_GATEWAY_ALIASES >= {"host.docker.internal", "host.containers.internal"}
+
+
+@pytest.mark.parametrize("spelling", ["Host", "host", "HOST", "HoSt"])
+def test_an_explicit_operator_host_always_wins(spelling: str) -> None:
+    """Any casing of an operator-supplied Host silences the shim outright."""
+    assert gateway_host_override(GATEWAY_URL, {spelling: "gateway.internal"}) == {}
+    assert gateway_host_override(GATEWAY_URL, {"host": "gateway.internal"}) == {}
+
+
+def test_an_ordinary_endpoint_is_left_exactly_as_it_was() -> None:
+    assert gateway_host_override("https://api.openai.com/v1") == {}
+    assert gateway_host_override("https://api.openai.com/v1", {"Accept": "*/*"}) == {}
+
+
+def test_https_through_the_gateway_defaults_to_443() -> None:
+    assert gateway_host_override("https://host.docker.internal/v1") == {
+        "Host": "127.0.0.1:443"
+    }
+
+
+def test_plain_http_without_a_port_defaults_to_80() -> None:
+    assert gateway_host_override("http://host.docker.internal/v1") == {
+        "Host": "127.0.0.1:80"
+    }
+
+
+@pytest.mark.parametrize(
+    "junk",
+    [None, "", "   ", "not-a-url", "http://host.docker.internal:notaPort/v1"],
+)
+def test_degenerate_input_yields_no_header_rather_than_a_crash(junk: Any) -> None:
+    """A half-typed Base URL must degrade to 'send what httpx computes'."""
+    assert gateway_host_override(junk) == {}
+
+
+def test_other_existing_headers_do_not_suppress_the_shim() -> None:
+    assert gateway_host_override(GATEWAY_URL, {"Authorization": "Bearer sk-x"}) == {
+        "Host": "127.0.0.1:8000"
+    }
+
+
+# ---------------------------------------------------------------------------
+# Part 2: the wiring - what the probe ACTUALLY puts on the wire
+# ---------------------------------------------------------------------------
+
+
+def install_gateway(monkeypatch: pytest.MonkeyPatch) -> dict:
+    """Record every ``GET`` the probe makes; answer 200 to all of them."""
+
+    calls: dict = {"gets": []}
+
+    class StubClient:
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            pass
+
+        async def __aenter__(self) -> Self:
+            return self
+
+        async def __aexit__(self, *exc_info: object) -> bool:
+            return False
+
+        async def get(self, url: str, **kwargs: Any) -> Any:
+            calls["gets"].append({"url": url, **kwargs})
+            return httpx.Response(200, json={"data": [{"id": "m1"}]})
+
+    monkeypatch.setattr(httpx, "AsyncClient", StubClient)
+    return calls
+
+
+def sent_host(calls: dict) -> str | None:
+    """The Host header of the recorded request, matched ignoring case."""
+    headers = calls["gets"][0]["headers"]
+    for key, value in headers.items():
+        if str(key).lower() == "host":
+            return value
+    return None
+
+
+async def test_probe_reaches_the_gateway_alias_with_a_loopback_host(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Without the shim this request dies with 403 before the key is judged."""
+    calls = install_gateway(monkeypatch)
+
+    result = await probe(
+        {"base_url": GATEWAY_URL, "api_key": "sk-local", "headers": {}}
+    )
+
+    assert result["success"] is True
+    assert sent_host(calls) == "127.0.0.1:8000"
+
+
+async def test_an_explicit_probe_host_still_outvotes_the_shim(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls = install_gateway(monkeypatch)
+
+    cfg = {"base_url": GATEWAY_URL, "api_key": "sk-local", "headers": HOSTILE}
+    await probe(cfg)
+
+    assert sent_host(calls) == "evil.example"
+
+
+async def test_a_public_endpoint_keeps_deriving_its_own_host(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The shim must stay invisible outside Docker's gateway names."""
+    calls = install_gateway(monkeypatch)
+
+    await probe({"base_url": "https://api.openai.com/v1", "api_key": "sk-x"})
+
+    assert sent_host(calls) is None
+# ---------------------------------------------------------------------------
+# Part 3: the OTHER call sites share one rule - shim underneath, human on top
+# ---------------------------------------------------------------------------
+
+
+class RecordingProvider(CustomProvider):
+    """CustomProvider that never opens a socket; it just writes down headers."""
+
+    def __init__(self, config: Any) -> None:
+        super().__init__(config)
+        self.sent: list[tuple[str, dict]] = []
+
+    async def _make_request(self, url: str, payload: Any, headers: dict) -> Any:
+        self.sent.append((url, headers))
+        return {"choices": [{"message": {"content": "ok"}}]}
+
+
+def provider_for(headers: dict | None) -> RecordingProvider:
+    config = ModelConfig(
+        name="splash",
+        provider="custom",
+        api_key="sk-local",
+        base_url=GATEWAY_URL,
+        model_name="local/qwen",
+        headers=headers,
+    )
+    return RecordingProvider(config)
+
+
+async def test_generation_through_the_gateway_rewrites_host() -> None:
+    provider = provider_for(None)
+
+    await provider.generate("terraform please")
+
+    assert provider.sent[0][0] == GATEWAY_URL
+    assert provider.sent[0][1]["Host"] == "127.0.0.1:8000"
+
+
+async def test_a_saved_custom_host_header_beats_the_shim() -> None:
+    provider = provider_for(dict(HOSTILE))
+
+    await provider.generate("terraform please")
+
+    assert provider.sent[0][1]["Host"] == "evil.example"
+
+
+def test_the_classifier_transport_folds_the_same_rewrite_in() -> None:
+    """``services/architect/intent.py`` hands it to LiteLLM as extra_headers."""
+    from services.architect.intent import DefaultLlm
+
+    gateway_llm = DefaultLlm(model="m", base_url=GATEWAY_URL, api_key="sk-x")
+    public_llm = DefaultLlm(model="m", base_url="https://api.openai.com/v1")
+
+    assert gateway_llm._kwargs([{"role": "user", "content": "ship"}])[
+        "extra_headers"
+    ] == {"Host": "127.0.0.1:8000"}
+    assert "extra_headers" not in public_llm._kwargs([])

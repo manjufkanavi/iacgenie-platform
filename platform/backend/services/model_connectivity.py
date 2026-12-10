@@ -30,6 +30,8 @@ from typing import Any
 
 import httpx
 
+from utils.gateway_host import gateway_host_override
+
 logger = logging.getLogger(__name__)
 
 #: Used when a config carries no usable timeout (seconds).
@@ -70,8 +72,14 @@ def request_headers(cfg: dict[str, Any]) -> dict[str, str]:
     ``Host`` header (virtual-host routing, some corporate proxies) must be able
     to win over the value httpx derived from the URL. Comparison ignores case so
     an ``authorization`` override REPLACES ours instead of shipping two copies.
+
+    Underneath all of it sits the Docker host-gateway shim
+    (:mod:`utils.gateway_host`): a config pointing at ``host.docker.internal``
+    needs ``Host: 127.0.0.1:<port>`` or the host daemon replies 403.
     """
-    headers = {"Content-Type": "application/json"}
+    # Host-gateway alias earns a 403 from daemons that vet Host against 127.0.0.1.
+    headers = gateway_host_override(cfg.get("base_url"), cfg.get("headers"))
+    headers = {"Content-Type": "application/json", **headers}
     api_key = cfg.get("api_key") or ""
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"

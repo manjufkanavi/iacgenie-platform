@@ -22,6 +22,8 @@ from typing import Any, Dict, Optional
 
 from dataclasses import dataclass
 
+from utils.gateway_host import gateway_host_override
+
 from config.llm_config import llm_config
 
 from .models import LLMRequest, LLMResponse, Usage, Choice
@@ -222,6 +224,11 @@ class LLMService:
         base_url = (mcfg.get("base_url") or "").strip()
         if base_url:
             kwargs["api_base"] = base_url.rstrip("/")
+            # Gateway alias => 403: the host daemon vets Host as 127.0.0.1.
+            mine = kwargs.get("extra_headers") or {}
+            shim = gateway_host_override(base_url, mine)
+            if shim:
+                kwargs["extra_headers"] = {**shim, **mine}
         if mcfg.get("timeout"):
             kwargs["timeout"] = float(mcfg["timeout"])
 

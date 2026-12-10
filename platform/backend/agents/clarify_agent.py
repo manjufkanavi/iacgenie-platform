@@ -9,6 +9,8 @@ from models.error_classes import ErrorClass
 
 from models.pipeline_phases import PipelinePhase
 
+from utils.gateway_host import gateway_host_override
+
 from .base_agent import BaseAgent
 
 import logging
@@ -487,6 +489,11 @@ class ClarifyAgent(BaseAgent):
             kwargs["api_key"] = api_key
         if base_url:
             kwargs["api_base"] = base_url
+            # host.docker.internal => 403: host daemons vet Host as 127.0.0.1.
+            mine = kwargs.get("extra_headers") or {}
+            shim = gateway_host_override(base_url, mine)
+            if shim:
+                kwargs["extra_headers"] = {**shim, **mine}
 
         if provider in ["openai", "mistral", "custom", "lmstudio", "ollama"]:
             kwargs["response_format"] = {"type": "json_object"}

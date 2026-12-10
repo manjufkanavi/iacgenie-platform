@@ -521,6 +521,14 @@ class DefaultLlm:
         }
         if self.base_url:
             kwargs["api_base"] = self.base_url
+            # host.docker.internal => 403 (daemon vets Host as 127.0.0.1); lazy
+            # import keeps this module's stdlib-only-at-import-time promise.
+            from utils.gateway_host import gateway_host_override
+
+            mine = kwargs.get("extra_headers") or {}
+            shim = gateway_host_override(self.base_url, mine)
+            if shim:
+                kwargs["extra_headers"] = {**shim, **mine}
         if self.api_key:
             kwargs["api_key"] = self.api_key
         return kwargs

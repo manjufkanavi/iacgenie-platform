@@ -9,6 +9,8 @@ Supports any custom model via REST API endpoint (BYOM - Bring Your Own Model)
 
 from typing import Dict, Any, Optional
 
+from utils.gateway_host import gateway_host_override
+
 from .base import BaseModelProvider, ModelResponse, ModelStatus
 
 
@@ -109,6 +111,9 @@ class CustomProvider(BaseModelProvider):
         elif auth_type == "custom":
             custom_headers = metadata.get("custom_headers", {})
             headers.update(custom_headers)
+        # host.docker.internal earns a 403: host daemons vet Host as 127.0.0.1.
+        shim = gateway_host_override(self.config.base_url, headers)
+        headers = {**shim, **headers}
         if self.config.headers:
             headers.update(self.config.headers)
         response_data = await self._make_request(self.config.base_url, payload, headers)
@@ -212,6 +217,9 @@ class CustomProvider(BaseModelProvider):
                     headers["Authorization"] = f"Bearer {self.config.api_key}"
                 elif auth_type == "api_key" and self.config.api_key:
                     headers["X-API-Key"] = self.config.api_key
+                # Same 403 trap on the health ping: rewrite the gateway alias Host.
+                shim = gateway_host_override(self.config.base_url, headers)
+                headers = {**shim, **headers}
                 await self._make_request(self.config.base_url, payload, headers)
                 return ModelStatus.AVAILABLE
         except Exception as e:
