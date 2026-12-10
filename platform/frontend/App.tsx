@@ -22,6 +22,7 @@ import ContactUsPage from './pages/ContactUsPage';
 import DeveloperSettingsPage from './pages/DeveloperSettingsPage';
 import ForgotPasswordPage from './pages/ForgotPasswordPage';
 import HumanReviewQueuePage from './pages/HumanReviewQueuePage';
+import DriftInboxPage from './pages/DriftInboxPage';
 import LandingPage from './pages/LandingPage';
 import SignInPage from './pages/SignInPage';
 import SignUpPage from './pages/SignUpPage';
@@ -74,6 +75,7 @@ const LocationSyncer: React.FC = () => {
       '/contact': 'contact',
       '/aup': 'aup',
       '/human-review': 'human-review',
+      '/drift-inbox': 'drift-inbox',
       '/usage-analytics': 'usage-analytics',
       '/team-members': 'team-members',
       '/workspace-manager': 'workspace-manager',
@@ -147,6 +149,7 @@ const PublicLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => 
       'contact': '/contact',
       'aup': '/aup',
       'human-review': '/human-review',
+      'drift-inbox': '/drift-inbox',
       'usage-analytics': '/usage-analytics',
       'team-members': '/team-members',
       'pipeline-dashboard': '/pipelines',
@@ -254,6 +257,7 @@ const App: React.FC = () => {
       'contact': 'Contact Us',
       'aup': 'Acceptable Use Policy',
       'human-review': 'Human Review Queue',
+      'drift-inbox': 'Drift Inbox',
       'usage-analytics': 'Usage Analytics',
       'team-members': 'Team Members',
       // Pipeline agentic loop views
@@ -303,6 +307,7 @@ const App: React.FC = () => {
       'contact': '/contact',
       'aup': '/aup',
       'human-review': '/human-review',
+      'drift-inbox': '/drift-inbox',
       'usage-analytics': '/usage-analytics',
       'team-members': '/team-members',
       // Pipeline agentic loop paths
@@ -364,6 +369,8 @@ const App: React.FC = () => {
       case 'billing': return <BillingPage />;
       case 'audit-log': return <AuditLogPage />;
       case 'human-review': return <HumanReviewQueuePage />;
+      // F2.8: the drift inbox - what the fleet ACTUALLY looks like versus the code.
+      case 'drift-inbox': return <DriftInboxPage />;
       case 'usage-analytics': return <UsageAnalyticsPage />;
       case 'team-members': return <TeamManagementPage />;
       // Pipeline agentic loop pages (placeholder - to be implemented)
@@ -428,6 +435,10 @@ const App: React.FC = () => {
         <Route path="/billing" element={<ProtectedRoute>{renderDashboardLayout()}</ProtectedRoute>} />
         <Route path="/audit-log" element={<ProtectedRoute>{renderDashboardLayout()}</ProtectedRoute>} />
         <Route path="/human-review" element={<ProtectedRoute>{renderDashboardLayout()}</ProtectedRoute>} />
+        {/* F2.8 — Drift Inbox: filtered drift events, diff viewer, triage and the
+            Propose-AI-Fix bridge into the guarded remediation loop. Accepts
+            ?event=<id> so a notification bell deep-link lands on the finding. */}
+        <Route path="/drift-inbox" element={<ProtectedRoute>{renderDashboardLayout()}</ProtectedRoute>} />
         <Route path="/usage-analytics" element={<ProtectedRoute>{renderDashboardLayout()}</ProtectedRoute>} />
         <Route path="/team-members" element={<ProtectedRoute>{renderDashboardLayout()}</ProtectedRoute>} />
         <Route path="/workspace-manager" element={<ProtectedRoute>{renderDashboardLayout()}</ProtectedRoute>} />

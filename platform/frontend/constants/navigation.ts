@@ -25,6 +25,8 @@ export const NAV_ITEM_LABELS = {
   runs: 'Runs',
   sessions: 'Session Manager',
   architect: 'Architect',
+  /** F2.8 — the drift inbox (EVOLUTION-PLAN §F2.5-F2.8). */
+  driftInbox: 'Drift Inbox',
 } as const;
 
 /** Screen-reader label for the desktop nav landmark (was "Workspace navigation"). */

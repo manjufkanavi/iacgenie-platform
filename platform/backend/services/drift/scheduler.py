@@ -831,6 +831,7 @@ async def scan_one_workspace(
         # Normalize the verdict the ledger JUST confirmed. Skipped when the row
         # itself did not land: events pointing at a scan that does not exist are
         # worse than no events, because they look like findings nobody can trace.
+        produced: Any = None
         try:
             produced = normalizer(
                 db=db,
@@ -838,10 +839,42 @@ async def scan_one_workspace(
                 plan_output="\n".join(plan_capture or ()) or None,
             )
             if hasattr(produced, "__await__"):
-                await produced
+                produced = await produced
         except Exception as exc:  # noqa: BLE001 - the verdict outranks its bookkeeping
             logger.warning(
                 "drift normalization failed for %s (scan %s): %s", wid, scan_id, exc
             )
+
+        # F2.8: ALERT the humans once the events exist to be talked about. Kept in
+        # its OWN try/except (same tone as the neighbours above) because an alarm is
+        # a courtesy layered on top of a completed observation: a misconfigured
+        # webhook or an unreachable mail provider must never retroactively fail the
+        # probe that already spent six minutes contacting the fleet. Dispatch is
+        # additionally self-contained (it swallows its own faults), so this guard is
+        # belt-and-braces rather than the only net.
+        if produced:
+            try:
+                from services.drift.notifier import (
+                    dispatch_drift_alerts,
+                    fetch_events_for_scan,
+                )
+
+                alert_outcome = await dispatch_drift_alerts(
+                    db,
+                    workspace_id=wid,
+                    project_id=pid,
+                    events=await fetch_events_for_scan(db, scan_id),
+                )
+                logger.info(
+                    "drift alerts for %s (scan %s): dispatched=%s reason=%s",
+                    wid,
+                    scan_id,
+                    alert_outcome.get("dispatched"),
+                    alert_outcome.get("reason"),
+                )
+            except Exception as exc:  # noqa: BLE001 - the verdict outranks its alarm
+                logger.warning(
+                    "drift alert dispatch failed for %s (scan %s): %s", wid, scan_id, exc
+                )
 
     return summary

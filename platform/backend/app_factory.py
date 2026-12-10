@@ -320,6 +320,7 @@ For detailed webhook documentation, see the Webhooks section.
     from routers.remediation import router as remediation_router
     from routers.drift import router as drift_router
     from routers.addresses import router as addresses_router
+    from routers.notifications import router as notifications_router
     from routers.gates import router as gates_router
     from routers.import_ import router as import_router
     from routers.import_generate import router as import_generate_router
@@ -381,6 +382,11 @@ For detailed webhook documentation, see the Webhooks section.
     # GET /api/state/{session_id}, so nesting this beneath it would be captured
     # by that parameterised route depending on include order.
     app.include_router(addresses_router)
+    # F2.8: the notification inbox behind the dashboard bell, plus the per-workspace
+    # drift alert channels (bell / SMTP2GO email / signed outbound webhook) that
+    # services/drift/notifier.py fans events out to. Reads are scoped to the caller;
+    # changing a channel is owner/admin only.
+    app.include_router(notifications_router)
     # F7.2: OPTIONAL AWS Config/EventBridge relay - HMAC-signed webhook
     # ingestion plus the operator status/template surfaces. Shares the
     # /api/monitoring prefix with the schedules router above; distinct paths.

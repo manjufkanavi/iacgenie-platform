@@ -22,7 +22,9 @@ Guards encoded:
   * the table, its three indexes and every column the router selects are present,
     the downgrade drops them, and NO foreign key sneaks in (soft refs are the
     documented house style, cf. migrations 021/023);
-  * ``routers/drift._EVENT_COLUMNS`` and the DDL agree column for column.
+  * ``routers/drift._EVENT_COLUMNS`` and the DDL agree column for column;
+  * the F2.8 alerting revision ``039`` exists, chains onto ``038``, creates the
+    three alerting tables with replay-safe DDL, and keeps its references soft.
 
 Run with::
 
@@ -40,6 +42,7 @@ sys.path.insert(0, str(BACKEND_ROOT))
 
 MIGRATIONS_DIR = BACKEND_ROOT / "migrations" / "versions"
 ROUTER_PATH = BACKEND_ROOT / "routers" / "drift.py"
+APP_FACTORY_PATH = BACKEND_ROOT / "app_factory.py"
 
 #: The revision this card introduces, and the spine beneath it.
 DRIFT_REVISION = "034"
@@ -54,6 +57,13 @@ MIGRATION_FILE = f"{DRIFT_REVISION}_drift_events.py"
 CM_REVISION = "038"
 CM_PARENT = "037"
 CM_MIGRATION_FILE = f"{CM_REVISION}_cm_drift_layer_b.py"
+
+#: The F2.8 alerting revision stacked above it: the notification inbox, the
+#: per-workspace channel policy and the delivery ledger. Guards live here too
+#: rather than in a third chain file - the graph is ONE graph.
+NOTIFY_REVISION = "039"
+NOTIFY_PARENT = "038"
+NOTIFY_MIGRATION_FILE = f"{NOTIFY_REVISION}_drift_notifications.py"
 
 #: ``ALTER TABLE ... ADD COLUMN`` statements widen a table OUTSIDE its original
 #: CREATE, so the router-vs-DDL agreement check has to fold them in or it would
@@ -176,6 +186,12 @@ def _migration_text() -> str:
 def _cm_migration_text() -> str:
     path = MIGRATIONS_DIR / CM_MIGRATION_FILE
     assert path.is_file(), f"migration {CM_MIGRATION_FILE} must exist"
+    return path.read_text(encoding="utf-8")
+
+
+def _notify_migration_text() -> str:
+    path = MIGRATIONS_DIR / NOTIFY_MIGRATION_FILE
+    assert path.is_file(), f"migration {NOTIFY_MIGRATION_FILE} must exist"
     return path.read_text(encoding="utf-8")
 
 
@@ -479,6 +495,129 @@ def test_router_exposes_the_advisory_flag_and_the_cm_trigger():
 
 
 def test_cm_service_vocabulary_matches_the_migration():
+    """Producers, layer label and pseudo-address prefixes stay in one voice."""
+    from services.drift import cm_events
+
+    text = _cm_migration_text()
+
+    for source in (
+        cm_events.SOURCE_CHEF,
+        cm_events.SOURCE_PUPPET,
+        cm_events.SOURCE_ANSIBLE,
+    ):
+        assert source in text or source.upper() in text.upper()
+    assert cm_events.SCAN_LAYER_B == "b"
+    assert "cm_fact_snapshots" in text
+
+
+# -------------------------------------------------------------------------
+# F2.8 alerting (revision 039) - companion guards
+# ---------------------------------------------------------------------------
+
+
+def test_drift_notifications_revision_exists_and_chains_onto_its_parent():
+    """039 revises 038 - the link must RESOLVE, and the graph stay linear."""
+    revision, down_revision = _revision_literals(MIGRATIONS_DIR / NOTIFY_MIGRATION_FILE)
+
+    assert revision == NOTIFY_REVISION
+    assert down_revision == NOTIFY_PARENT
+    revisions, revises = _graph()
+    assert NOTIFY_REVISION in revisions, f"{NOTIFY_MIGRATION_FILE} must be discoverable by alembic"
+    assert revises[NOTIFY_REVISION] == NOTIFY_PARENT
+    assert NOTIFY_PARENT in revisions, f"{NOTIFY_REVISION} chains onto {NOTIFY_PARENT}, which does not exist"
+
+
+def test_drift_notifications_revision_leaves_exactly_one_head():
+    """Stacking above 038 must not fork the graph beside somebody else's head."""
+    _, revises = _graph()
+    heads = _heads(revises)
+
+    assert len(heads) == 1, f"expected exactly one migration head, got {heads}"
+    walked = _walk_down(NOTIFY_REVISION, revises)
+    assert walked[0] == NOTIFY_REVISION
+    assert len(set(walked)) == len(walked), f"cycle in the migration chain: {walked}"
+    for ancestor in (DRIFT_REVISION, CM_REVISION):
+        assert ancestor in walked, "the F2.5/F2.7 spine must still sit beneath the alerting lane"
+
+
+def test_drift_notifications_migration_creates_the_three_tables():
+    text = _sql_surface(_notify_migration_text())
+
+    assert "CREATE TABLE IF NOT EXISTS notifications" in text
+    assert "CREATE TABLE IF NOT EXISTS drift_alert_settings" in text
+    assert "CREATE TABLE IF NOT EXISTS drift_alert_deliveries" in text
+    for column in (
+        "user_id VARCHAR NOT NULL,",
+        "kind VARCHAR NOT NULL DEFAULT 'drift_alert',",
+        "read_at TIMESTAMP,",
+        "workspace_id VARCHAR NOT NULL,",
+        "project_id VARCHAR NOT NULL DEFAULT '',",
+        "min_severity VARCHAR NOT NULL DEFAULT 'high',",
+        "cooldown_minutes INTEGER NOT NULL DEFAULT 60,",
+        "channel VARCHAR NOT NULL,",
+        "status VARCHAR NOT NULL,",
+    ):
+        assert " ".join(column.split()) in text, f"the alerting DDL is missing {column!r}"
+
+
+def test_drift_notifications_indexes_exist_and_the_downgrade_is_reverse_ordered():
+    text = _sql_surface(_notify_migration_text())
+
+    for index in (
+        "ix_notifications_user_created",
+        "ix_notifications_user_unread",
+        "ix_notifications_workspace",
+        "ix_drift_alert_settings_scope",
+        "ix_drift_alert_deliveries_ws_created",
+    ):
+        assert f"CREATE INDEX IF NOT EXISTS {index}" in text, f"{index} must exist"
+        assert f"DROP INDEX IF EXISTS {index}" in text, f"{index} must be droppable"
+
+    # Reverse order: the receipts go first, the POLICY last (losing a configured
+    # channel cannot be undone by re-running a scan).
+    assert text.index("DROP TABLE IF EXISTS drift_alert_deliveries") < text.index(
+        "DROP TABLE IF EXISTS drift_alert_settings"
+    )
+    assert text.index("DROP TABLE IF EXISTS drift_alert_settings") < text.index(
+        "DROP TABLE IF EXISTS notifications"
+    )
+
+
+def test_drift_notifications_references_stay_soft():
+    """House style (017/021/023/034/038): joins are analytical, never policed."""
+    upper = _notify_migration_text().upper()
+
+    assert "FOREIGN KEY (" not in upper
+    assert "REFERENCES" not in upper
+
+
+def test_notifier_vocabulary_matches_the_alerting_migration():
+    """Dispatcher, router and DDL must speak one vocabulary."""
+    from routers import notifications as notifications_router
+    from services.drift import notifier
+
+    text = _notify_migration_text()
+
+    for channel in (
+        notifier.CHANNEL_BELL,
+        notifier.CHANNEL_EMAIL,
+        notifier.CHANNEL_WEBHOOK,
+    ):
+        assert f"'{channel}'" in text, f"channel {channel!r} is undocumented in the DDL"
+    for status in (
+        notifier.DELIVERY_SENT,
+        notifier.DELIVERY_SKIPPED,
+        notifier.DELIVERY_FAILED,
+    ):
+        assert f"'{status}'" in text, f"delivery status {status!r} is undocumented in the DDL"
+    for severity, rank in notifier.SEVERITY_RANK.items():
+        assert severity in ("low", "medium", "high", "critical")
+        assert rank >= 0
+    assert notifications_router.ADMIN_ROLES == tuple(notifier.NOTIFY_ROLES)
+    assert "notifications_router" in APP_FACTORY_PATH.read_text(encoding="utf-8"), (
+        "the notifications router must be mounted beside the drift/remediation routers"
+    )
+
     """Producers, layer label and pseudo-address prefixes stay in one voice."""
     from services.drift import cm_events
 

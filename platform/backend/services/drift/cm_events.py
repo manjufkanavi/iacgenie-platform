@@ -1313,6 +1313,37 @@ async def normalize_completed_verify_run(
             entries=entries,
             source=source,
         )
+
+        # F2.8: same alarm as Layer A, aimed at the run's own subjects. The events
+        # were written under ``binding_id`` as their workspace (see the ledger write
+        # above), so the alert is scoped identically - an alert about a different
+        # scope than the findings it describes would be misleading. Contained in its
+        # OWN try/except: the outer handler RESETS ``outcome`` to zeros, so letting a
+        # notification fault escape here would discard the events-written count that
+        # already happened.
+        if outcome["events_written"]:
+            try:
+                from services.drift.notifier import (
+                    dispatch_drift_alerts,
+                    fetch_events_for_scan,
+                )
+
+                alert_outcome = await dispatch_drift_alerts(
+                    db,
+                    workspace_id=binding_id,
+                    project_id=project_id,
+                    events=await fetch_events_for_scan(db, run_id),
+                )
+                logger.info(
+                    "cm drift alerts for run %s: dispatched=%s reason=%s",
+                    record.get("id"),
+                    alert_outcome.get("dispatched"),
+                    alert_outcome.get("reason"),
+                )
+            except Exception as exc:  # noqa: BLE001 - the verdict outranks its alarm
+                logger.warning(
+                    "cm drift alert dispatch failed for run %s: %s", record.get("id"), exc
+                )
     except Exception as exc:  # noqa: BLE001 - the verdict outranks its bookkeeping
         logger.warning(
             "cm drift normalization failed for run %s: %s", record.get("id"), exc

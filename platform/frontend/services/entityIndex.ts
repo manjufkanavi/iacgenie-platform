@@ -92,6 +92,7 @@ export const STATIC_PAGES: EntityItem[] = [
   { id: 'page:billing', title: 'Billing', subtitle: 'Plans and invoices', keywords: ['pro'], href: '/billing' },
   { id: 'page:audit', title: 'Audit Log', subtitle: 'Who did what', keywords: ['compliance'], href: '/audit-log' },
   { id: 'page:review', title: 'Human Review', subtitle: 'Approval queue', keywords: ['approval'], href: '/human-review' },
+  { id: 'page:drift', title: 'Drift Inbox', subtitle: 'What actually differs', keywords: ['drift', 'terraform', 'tofu', 'config'], href: '/drift-inbox' },
   { id: 'page:team', title: 'Team Members', subtitle: 'Access and roles', keywords: ['rbac'], href: '/team-members' },
   { id: 'page:docs', title: 'Documentation', subtitle: 'Guides and glossary', keywords: ['help'], href: '/docs' },
   { id: 'page:apidocs', title: 'API Reference', subtitle: 'REST endpoints', keywords: ['swagger'], href: '/api-docs' },

@@ -1,0 +1,831 @@
+"""F2.8 drift alert dispatcher - thresholds, cooldown, channels, containment.
+
+Doubling strategy cloned from ``tests/unit/test_drift_api.py``: one fake adapter
+speaking POSITIONAL tuples (the harder of the two driver opinions) that RAISES on
+unexpected SQL, so a dispatcher that sprouts another query fails here instead of
+passing vacuously. External world - SMTP2GO and httpx - is swapped by monkeypatch;
+nothing in this file touches a socket, a broker or a database.
+
+What is being defended, in order of how badly it hurts when broken:
+
+  * the dispatcher NEVER RAISES. It runs inside a worker that has already spent six
+    minutes contacting the fleet; an exploding alarm must not fail the probe.
+  * the THRESHOLD is respected, and below-threshold batches write NOTHING (skip rows
+    for every quiet scan would bury the receipt book).
+  * the COOLDOWN suppresses repeats, and ``force=True`` defeats it - the settings
+    panel's test send depends on that.
+  * the SETTINGS FALLBACK chain prefers the project row over the workspace row and
+    ends at conservative defaults.
+  * webhook SIGNATURES are verifiable by a receiver that shares the secret.
+
+Run with::
+
+    cd platform/backend && python3 -m pytest tests/unit/test_drift_notifier.py -q
+"""
+
+import hashlib
+import hmac
+import json
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any, Dict, List, Optional
+
+import pytest
+
+BACKEND_ROOT = Path(__file__).resolve().parents[2]  # platform/backend
+sys.path.insert(0, str(BACKEND_ROOT))
+
+from services.drift import notifier  # noqa: E402
+from services.drift.notifier import (  # noqa: E402
+    CHANNEL_BELL,
+    CHANNEL_EMAIL,
+    CHANNEL_WEBHOOK,
+    DELIVERY_FAILED,
+    DELIVERY_SENT,
+    DELIVERY_SKIPPED,
+    _EVENT_ALERT_COLUMNS,
+    dispatch_drift_alerts,
+    fetch_events_for_scan,
+)
+
+BASE_TIME = datetime(2026, 3, 1, 12, 0, 0, tzinfo=timezone.utc)
+
+WORKSPACE = "ws-alpha-0001"
+
+
+# ---------------------------------------------------------------------------
+# Doubles
+# ---------------------------------------------------------------------------
+
+
+class ExplodingAdapter:
+    """Every verb blows up - the 'database is on fire' scenario."""
+
+    async def execute_query(self, sql: str, params: Optional[Dict[str, Any]] = None):
+        raise RuntimeError('relation "drift_alert_settings" does not exist')
+
+    async def execute_command(self, sql: str, params: Optional[Dict[str, Any]] = None):
+        raise RuntimeError("connection reset by peer")
+
+
+class FakeNotifierAdapter:
+    """Just enough SQL for the notifier and nothing else."""
+
+    def __init__(
+        self,
+        *,
+        settings: Optional[List[Dict[str, Any]]] = None,
+        users: Optional[List[tuple]] = None,
+        last_sent: Optional[datetime] = None,
+        events: Optional[Dict[str, List[Dict[str, Any]]]] = None,
+    ) -> None:
+        self.settings: List[Dict[str, Any]] = list(settings or [])
+        # (id, role, is_active) triples: the ROLE FILTER IS EMULATED, because the
+        # audience ("owners and admins only") is the thing under test and a fake
+        # that ignored it would prove nothing.
+        self.users: List[tuple] = list(
+            users
+            if users is not None
+            else [
+                ("usr-owner", "owner", True),
+                ("usr-admin", "admin", True),
+                ("usr-dev", "viewer", True),
+            ]
+        )
+        self.last_sent = last_sent
+        self.events: Dict[str, List[Dict[str, Any]]] = dict(events or {})
+        self.notifications: List[Dict[str, Any]] = []
+        self.deliveries: List[Dict[str, Any]] = []
+        self.calls: List[Dict[str, Any]] = []
+
+    # -- driver surface -----------------------------------------------------
+    async def execute_query(self, sql: str, params: Optional[Dict[str, Any]] = None):
+        return self._handle(sql, params or {})
+
+    async def execute_command(self, sql: str, params: Optional[Dict[str, Any]] = None):
+        return self._handle(sql, params or {})
+
+    def _handle(self, sql: str, params: Dict[str, Any]) -> List[Any]:
+        statement = " ".join(sql.split())
+        self.calls.append({"sql": statement, "params": dict(params)})
+
+        if statement.startswith("SELECT id, workspace_id, project_id, notify_bell") and (
+            "FROM drift_alert_settings" in statement
+        ):
+            wanted_workspace = str(params.get("workspace_id"))
+            wanted_project = str(params.get("project_id"))
+            return [
+                tuple(row.get(column) for column in _setting_columns(statement))
+                for row in self.settings
+                if str(row.get("workspace_id")) == wanted_workspace
+                and str(row.get("project_id") or "") == wanted_project
+            ]
+
+        if statement.startswith("SELECT MAX(created_at)"):
+            return [(self.last_sent,)]
+
+        if statement.startswith("SELECT id FROM users"):
+            return [
+                (user_id,)
+                for user_id, role, active in self.users
+                if str(role).lower() in {"owner", "admin"} and bool(active)
+            ]
+
+        if statement.startswith("INSERT INTO notifications"):
+            self.notifications.append(dict(params))
+            return []
+
+        if statement.startswith("INSERT INTO drift_alert_deliveries"):
+            self.deliveries.append(dict(params))
+            return []
+
+        if "FROM drift_events" in statement and "scan_id = %(scan_id)s" in statement:
+            rows = self.events.get(str(params.get("scan_id"))) or []
+            columns = _select_columns(statement)
+            return [tuple(row.get(column) for column in columns) for row in rows]
+
+        raise AssertionError(f"unexpected SQL: {statement}")
+
+    # -- seeding + inspection ----------------------------------------------
+    def statements(self) -> List[str]:
+        return [call["sql"] for call in self.calls]
+
+    def deliveries_for(self, channel: str) -> List[Dict[str, Any]]:
+        return [row for row in self.deliveries if row.get("channel") == channel]
+
+
+def _select_columns(statement: str) -> List[str]:
+    """Column list of a ``SELECT a, b, c FROM ...`` statement."""
+    body = statement[len("SELECT ") : statement.index(" FROM ")]
+    return [chunk.strip() for chunk in body.split(",")]
+
+
+def _setting_columns(statement: str) -> List[str]:
+    return _select_columns(statement)
+
+
+def make_event(**overrides: Any) -> Dict[str, Any]:
+    """One drift event shaped exactly like ``fetch_events_for_scan`` output."""
+    event: Dict[str, Any] = {
+        "id": "evt-1",
+        "workspace_id": WORKSPACE,
+        "project_id": "proj-alpha",
+        "source": "tofu",
+        "resource_address": "aws_instance.web",
+        "action": "update",
+        "severity": "critical",
+        "status": "open",
+        "detected_at": BASE_TIME,
+    }
+    event.update(overrides)
+    return event
+
+
+def stub_mail(configured: bool, *, success: bool = True):
+    """Stand-in for :func:`services.smtp2go_email_service.get_smtp2go_email_service`."""
+    sent: List[Dict[str, Any]] = []
+
+    class FakeMail:
+        def is_configured(self) -> bool:
+            return configured
+
+        async def send_email(self, to_email: str, subject: str, html_content: str):
+            sent.append(
+                {"to": to_email, "subject": subject, "html": html_content}
+            )
+            return SimpleNamespace(success=success, error_message=None)
+
+    async def factory() -> FakeMail:
+        return FakeMail()
+
+    factory.sent = sent  # type: ignore[attr-defined]
+    return factory
+
+
+class FakeHttpClient:
+    """Records POSTs and replies with a scripted sequence of status codes."""
+
+    instances: List["FakeHttpClient"] = []
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        self.kwargs = kwargs
+        self.posts: List[Dict[str, Any]] = []
+        FakeHttpClient.instances.append(self)
+
+    async def __aenter__(self) -> "FakeHttpClient":
+        return self
+
+    async def __aexit__(self, *_exc: Any) -> None:
+        return None
+
+    async def post(self, url: str, content: Any = None, headers: Any = None):
+        self.posts.append({"url": url, "content": content, "headers": dict(headers or {})})
+        code = RESPONSE_CODES.pop(0) if RESPONSE_CODES else 200
+        return SimpleNamespace(status_code=code)
+
+
+RESPONSE_CODES: List[int] = []
+
+
+@pytest.fixture(autouse=True)
+def _reset_http_double() -> None:
+    """Keep the recorded POSTs from leaking between tests."""
+    FakeHttpClient.instances.clear()
+    RESPONSE_CODES.clear()
+
+
+@pytest.fixture()
+def monkeypatch_http(monkeypatch: pytest.MonkeyPatch) -> pytest.MonkeyPatch:
+    """Swap httpx for the recorder (the notifier imports it lazily, per call)."""
+    import httpx
+
+    monkeypatch.setattr(httpx, "AsyncClient", FakeHttpClient)
+    return monkeypatch
+
+
+@pytest.fixture()
+def no_wait(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Zero out the webhook retry backoff so a retry test does not sleep."""
+    monkeypatch.setattr(notifier, "WEBHOOK_RETRY_BACKOFF_SECONDS", 0.0)
+
+
+# ---------------------------------------------------------------------------
+# Pure helpers
+# ---------------------------------------------------------------------------
+
+
+def test_unknown_severity_ranks_below_low():
+    """An unrecognized label must never outrank 'critical' by accident."""
+    assert notifier._rank("critical") > notifier._rank("high")
+    assert notifier._rank("HIGH") == notifier._rank("high")
+    assert notifier._rank(None) < notifier._rank("low")
+    assert notifier._rank("banana") < notifier._rank("low")
+
+
+def test_max_severity_is_the_loudest_present():
+    events = [make_event(severity="low"), make_event(severity="critical"), make_event(severity="high")]
+    assert notifier._max_severity(events) == "critical"
+    assert notifier._max_severity([]) == "medium", "an empty batch is the honest middle"
+
+
+def test_sample_addresses_cap_and_label_aggregates():
+    events = [make_event(resource_address=None, id=f"e{i}") for i in range(8)]
+    samples = notifier._sample_addresses(events)
+    assert samples == ["(aggregate)"], "distinct labels collapse, duplicates vanish"
+
+
+# ---------------------------------------------------------------------------
+# Threshold
+# ---------------------------------------------------------------------------
+
+
+async def test_below_threshold_batch_is_dropped_without_a_receipt_row():
+    """Routine drift must not page anybody - and must not litter the ledger."""
+    adapter = FakeNotifierAdapter()
+
+    outcome = await dispatch_drift_alerts(
+        adapter,
+        workspace_id=WORKSPACE,
+        project_id="proj-alpha",
+        events=[make_event(severity="low")],
+    )
+
+    assert outcome["dispatched"] is False
+    assert outcome["reason"] == "below_threshold"
+    assert outcome["channels"] == {}
+    assert adapter.notifications == []
+    assert adapter.deliveries == [], "quiet is intended behaviour, not a malfunction"
+
+
+async def test_default_policy_rings_the_bell_for_high_and_above():
+    """No settings row => conservative defaults: bell ON, min_severity HIGH."""
+    adapter = FakeNotifierAdapter()
+
+    outcome = await dispatch_drift_alerts(
+        adapter,
+        workspace_id=WORKSPACE,
+        project_id="proj-alpha",
+        events=[make_event(severity="high")],
+    )
+
+    assert outcome["reason"] is None
+    assert outcome["dispatched"] is True
+    assert outcome["channels"][CHANNEL_BELL]["status"] == DELIVERY_SENT
+    assert outcome["channels"][CHANNEL_EMAIL]["status"] == DELIVERY_SKIPPED
+    assert outcome["channels"][CHANNEL_WEBHOOK]["status"] == DELIVERY_SKIPPED
+
+
+async def test_medium_events_pass_when_lowered_threshold_demands_it():
+    adapter = FakeNotifierAdapter(
+        settings=[
+            {
+                "id": "set-1",
+                "workspace_id": WORKSPACE,
+                "project_id": "",
+                "notify_bell": True,
+                "email_enabled": False,
+                "email_recipients": None,
+                "webhook_enabled": False,
+                "webhook_url": None,
+                "webhook_secret": None,
+                "min_severity": "medium",
+                "cooldown_minutes": 60,
+            }
+        ]
+    )
+
+    outcome = await dispatch_drift_alerts(
+        adapter,
+        workspace_id=WORKSPACE,
+        project_id="proj-alpha",
+        events=[make_event(severity="medium")],
+    )
+
+    assert outcome["reason"] is None
+    assert outcome["dispatched"] is True
+
+
+async def test_mixed_batch_filters_individually_then_alerts_on_survivors():
+    adapter = FakeNotifierAdapter()
+
+    outcome = await dispatch_drift_alerts(
+        adapter,
+        workspace_id=WORKSPACE,
+        project_id="proj-alpha",
+        events=[make_event(id="evt-low", severity="low"), make_event(id="evt-high", severity="high")],
+    )
+
+    assert outcome["dispatched"] is True
+    bell = adapter.deliveries_for(CHANNEL_BELL)[0]
+    assert json.loads(bell["event_ids"]) == ["evt-high"], "only survivors are cited"
+
+
+async def test_blank_workspace_or_empty_batch_short_circuits():
+    adapter = FakeNotifierAdapter()
+
+    no_space = await dispatch_drift_alerts(
+        adapter, workspace_id="  ", project_id=None, events=[make_event()]
+    )
+    no_events = await dispatch_drift_alerts(
+        adapter, workspace_id=WORKSPACE, project_id=None, events=[]
+    )
+
+    assert no_space["reason"] == "no_workspace"
+    assert no_events["reason"] == "no_events"
+    assert adapter.calls == [], "nothing was even asked of the database"
+
+
+# ---------------------------------------------------------------------------
+# Settings fallback chain
+# ---------------------------------------------------------------------------
+
+
+def _settings_row(row_id: str, project_id: str, **overrides: Any) -> Dict[str, Any]:
+    row: Dict[str, Any] = {
+        "id": row_id,
+        "workspace_id": WORKSPACE,
+        "project_id": project_id,
+        "notify_bell": True,
+        "email_enabled": False,
+        "email_recipients": None,
+        "webhook_enabled": False,
+        "webhook_url": None,
+        "webhook_secret": None,
+        "min_severity": "high",
+        "cooldown_minutes": 60,
+    }
+    row.update(overrides)
+    return row
+
+
+async def test_project_row_beats_the_workspace_row():
+    """Precedence is the whole point of the two lookups."""
+    adapter = FakeNotifierAdapter(
+        settings=[
+            _settings_row("set-ws", "", min_severity="low"),
+            _settings_row("set-prj", "proj-alpha", min_severity="critical"),
+        ]
+    )
+
+    loaded = await notifier._load_settings(adapter, WORKSPACE, "proj-alpha")
+
+    assert loaded["min_severity"] == "critical"
+    assert loaded["id"] == "set-prj"
+
+
+async def test_workspace_row_is_the_fallback_when_the_project_has_none():
+    adapter = FakeNotifierAdapter(settings=[_settings_row("set-ws", "", min_severity="low")])
+
+    loaded = await notifier._load_settings(adapter, WORKSPACE, "proj-alpha")
+
+    assert loaded["min_severity"] == "low"
+    assert loaded["id"] == "set-ws"
+
+
+async def test_absent_rows_yield_conservative_defaults():
+    adapter = FakeNotifierAdapter()
+
+    loaded = await notifier._load_settings(adapter, WORKSPACE, "proj-alpha")
+
+    assert loaded["notify_bell"] is True
+    assert loaded["email_enabled"] is False
+    assert loaded["webhook_enabled"] is False
+    assert loaded["min_severity"] == notifier.DEFAULT_MIN_SEVERITY == "high"
+    assert loaded["cooldown_minutes"] == notifier.DEFAULT_COOLDOWN_MINUTES == 60
+
+
+# ---------------------------------------------------------------------------
+# Cooldown
+# ---------------------------------------------------------------------------
+
+
+async def test_recent_success_suppresses_the_next_alert():
+    adapter = FakeNotifierAdapter(
+        last_sent=datetime.now(timezone.utc) - timedelta(minutes=5)
+    )
+
+    outcome = await dispatch_drift_alerts(
+        adapter,
+        workspace_id=WORKSPACE,
+        project_id="proj-alpha",
+        events=[make_event()],
+    )
+
+    assert outcome["reason"] == "cooldown"
+    assert outcome["dispatched"] is False
+    assert adapter.notifications == []
+
+
+async def test_force_defeats_the_cooldown():
+    """The settings panel's test send must not be muted by its own throttle."""
+    adapter = FakeNotifierAdapter(
+        last_sent=datetime.now(timezone.utc) - timedelta(minutes=1)
+    )
+
+    outcome = await dispatch_drift_alerts(
+        adapter,
+        workspace_id=WORKSPACE,
+        project_id="proj-alpha",
+        events=[make_event()],
+        force=True,
+    )
+
+    assert outcome["reason"] is None
+    assert outcome["dispatched"] is True
+
+
+async def test_expired_cooldown_allows_the_alert_again():
+    adapter = FakeNotifierAdapter(
+        last_sent=datetime.now(timezone.utc) - timedelta(minutes=120),
+        settings=[_settings_row("set-ws", "", cooldown_minutes=60)],
+    )
+
+    outcome = await dispatch_drift_alerts(
+        adapter,
+        workspace_id=WORKSPACE,
+        project_id="proj-alpha",
+        events=[make_event()],
+    )
+
+    assert outcome["reason"] is None
+    assert outcome["dispatched"] is True
+
+
+async def test_zero_cooldown_never_suppresses():
+    adapter = FakeNotifierAdapter(
+        last_sent=datetime.now(timezone.utc),
+        settings=[_settings_row("set-ws", "", cooldown_minutes=0)],
+    )
+
+    outcome = await dispatch_drift_alerts(
+        adapter,
+        workspace_id=WORKSPACE,
+        project_id="proj-alpha",
+        events=[make_event()],
+    )
+
+    assert outcome["dispatched"] is True
+
+
+# ---------------------------------------------------------------------------
+# Channel: bell
+# ---------------------------------------------------------------------------
+
+
+async def test_bell_inserts_one_row_per_owner_and_admin():
+    """Owners and admins hear; viewers and inactive accounts do not."""
+    adapter = FakeNotifierAdapter()
+
+    outcome = await dispatch_drift_alerts(
+        adapter,
+        workspace_id=WORKSPACE,
+        project_id="proj-alpha",
+        events=[make_event(id="evt-first", resource_address="aws_s3_bucket.logs")],
+    )
+
+    assert outcome["channels"][CHANNEL_BELL]["status"] == DELIVERY_SENT
+    recipients = sorted(note["user_id"] for note in adapter.notifications)
+    assert recipients == ["usr-admin", "usr-owner"], "the NOTIFY_ROLES audience only"
+    for note in adapter.notifications:
+        assert note["kind"] == "drift_alert"
+        assert note["severity"] == "critical"
+        assert note["drift_event_id"] == "evt-first"
+        assert note["workspace_id"] == WORKSPACE
+        assert note["title"] == "Drift detected in ws-alpha…"
+        assert "aws_s3_bucket.logs" in note["body"]
+    assert adapter.deliveries_for(CHANNEL_BELL)[0]["status"] == DELIVERY_SENT
+
+
+async def test_bell_writes_nothing_when_switched_off():
+    adapter = FakeNotifierAdapter(settings=[_settings_row("set-ws", "", notify_bell=False)])
+
+    outcome = await dispatch_drift_alerts(
+        adapter,
+        workspace_id=WORKSPACE,
+        project_id="proj-alpha",
+        events=[make_event()],
+    )
+
+    assert outcome["channels"][CHANNEL_BELL]["status"] == DELIVERY_SKIPPED
+    assert outcome["channels"][CHANNEL_BELL]["detail"] == "bell_disabled"
+    assert adapter.notifications == []
+    assert adapter.deliveries_for(CHANNEL_BELL) == [], "opt-outs earn no receipt rows"
+
+
+async def test_bell_without_managers_records_an_honest_skip():
+    adapter = FakeNotifierAdapter(users=[("usr-dev", "viewer", True)])
+
+    outcome = await dispatch_drift_alerts(
+        adapter,
+        workspace_id=WORKSPACE,
+        project_id="proj-alpha",
+        events=[make_event()],
+    )
+
+    bell = outcome["channels"][CHANNEL_BELL]
+    assert bell["status"] == DELIVERY_SKIPPED
+    assert bell["detail"] == "no_active_managers"
+    assert adapter.deliveries_for(CHANNEL_BELL)[0]["detail"] == "no_active_managers"
+
+
+# ---------------------------------------------------------------------------
+# Channel: email
+# ---------------------------------------------------------------------------
+
+
+async def test_email_is_skipped_when_smtp2go_is_not_configured(monkeypatch: pytest.MonkeyPatch):
+    """Misconfiguration is a RECORDED skip, not silence."""
+    monkeypatch.setattr(
+        "services.smtp2go_email_service.get_smtp2go_email_service", stub_mail(False)
+    )
+    adapter = FakeNotifierAdapter(
+        settings=[
+            _settings_row(
+                "set-ws",
+                "",
+                email_enabled=True,
+                email_recipients="ops@example.com",
+            )
+        ]
+    )
+
+    outcome = await dispatch_drift_alerts(
+        adapter,
+        workspace_id=WORKSPACE,
+        project_id="proj-alpha",
+        events=[make_event()],
+    )
+
+    email = outcome["channels"][CHANNEL_EMAIL]
+    assert email["status"] == DELIVERY_SKIPPED
+    assert email["detail"] == "smtp2go_not_configured"
+    row = adapter.deliveries_for(CHANNEL_EMAIL)[0]
+    assert row["status"] == DELIVERY_SKIPPED
+    assert row["detail"] == "smtp2go_not_configured"
+
+
+async def test_email_fans_out_to_every_recipient(monkeypatch: pytest.MonkeyPatch):
+    factory = stub_mail(True)
+    monkeypatch.setattr("services.smtp2go_email_service.get_smtp2go_email_service", factory)
+    adapter = FakeNotifierAdapter(
+        settings=[
+            _settings_row(
+                "set-ws",
+                "",
+                email_enabled=True,
+                email_recipients="ops@example.com, sec@example.com",
+            )
+        ]
+    )
+
+    outcome = await dispatch_drift_alerts(
+        adapter,
+        workspace_id=WORKSPACE,
+        project_id="proj-alpha",
+        events=[make_event(resource_address="aws_instance.web")],
+    )
+
+    assert outcome["channels"][CHANNEL_EMAIL]["status"] == DELIVERY_SENT
+    delivered = sorted(call["to"] for call in factory.sent)  # type: ignore[attr-defined]
+    assert delivered == ["ops@example.com", "sec@example.com"]
+    subject = factory.sent[0]["subject"]  # type: ignore[attr-defined]
+    assert subject.startswith("[IaC Genie] Drift alert — 1 event(s)")
+    assert "aws_instance.web" in factory.sent[0]["html"]  # type: ignore[attr-defined]
+
+
+async def test_email_with_no_recipients_does_not_touch_the_provider(monkeypatch: pytest.MonkeyPatch):
+    factory = stub_mail(True)
+    monkeypatch.setattr("services.smtp2go_email_service.get_smtp2go_email_service", factory)
+    adapter = FakeNotifierAdapter(
+        settings=[_settings_row("set-ws", "", email_enabled=True, email_recipients=" , ")]
+    )
+
+    outcome = await dispatch_drift_alerts(
+        adapter,
+        workspace_id=WORKSPACE,
+        project_id="proj-alpha",
+        events=[make_event()],
+    )
+
+    assert outcome["channels"][CHANNEL_EMAIL]["detail"] == "email_recipients_empty"
+    assert factory.sent == []  # type: ignore[attr-defined]
+
+
+# ---------------------------------------------------------------------------
+# Channel: webhook
+# ---------------------------------------------------------------------------
+
+
+def _enable_webhook(adapter: FakeNotifierAdapter, **overrides: Any) -> None:
+    adapter.settings[:] = [
+        _settings_row(
+            "set-ws",
+            "",
+            webhook_enabled=True,
+            webhook_url="https://alerts.example.com/hook",
+            **overrides,
+        )
+    ]
+
+
+async def test_webhook_posts_a_signed_payload_a_receiver_can_verify(
+    monkeypatch_http: pytest.MonkeyPatch,
+):
+    adapter = FakeNotifierAdapter()
+    _enable_webhook(adapter, webhook_secret="s3cret")
+
+    outcome = await dispatch_drift_alerts(
+        adapter,
+        workspace_id=WORKSPACE,
+        project_id="proj-alpha",
+        events=[make_event(resource_address="aws_instance.web")],
+    )
+
+    assert outcome["channels"][CHANNEL_WEBHOOK]["status"] == DELIVERY_SENT
+    client = FakeHttpClient.instances[-1]
+    posted = client.posts[0]
+    body = posted["content"]
+    timestamp = posted["headers"]["X-IACGenie-Timestamp"]
+    expected = "sha256=" + hmac.new(
+        b"s3cret", f"{timestamp}.{body}".encode("utf-8"), hashlib.sha256
+    ).hexdigest()
+    assert posted["headers"]["X-IACGenie-Signature"] == expected
+
+    payload = json.loads(body)
+    assert payload["event"] == "drift.detected"
+    assert payload["workspace_id"] == WORKSPACE
+    assert payload["max_severity"] == "critical"
+    assert payload["event_count"] == 1
+    assert payload["events"][0]["resource_address"] == "aws_instance.web"
+
+
+async def test_unsigned_configuration_sends_no_signature_headers(
+    monkeypatch_http: pytest.MonkeyPatch,
+):
+    adapter = FakeNotifierAdapter()
+    _enable_webhook(adapter, webhook_secret=None)
+
+    await dispatch_drift_alerts(
+        adapter,
+        workspace_id=WORKSPACE,
+        project_id="proj-alpha",
+        events=[make_event()],
+    )
+
+    headers = FakeHttpClient.instances[-1].posts[0]["headers"]
+    assert "X-IACGenie-Signature" not in headers
+    assert "X-IACGenie-Timestamp" not in headers
+
+
+async def test_webhook_retries_once_on_five_xx(no_wait: None, monkeypatch_http: pytest.MonkeyPatch):
+    adapter = FakeNotifierAdapter()
+    _enable_webhook(adapter)
+    RESPONSE_CODES.extend([503, 204])
+
+    outcome = await dispatch_drift_alerts(
+        adapter,
+        workspace_id=WORKSPACE,
+        project_id="proj-alpha",
+        events=[make_event()],
+    )
+
+    assert outcome["channels"][CHANNEL_WEBHOOK]["status"] == DELIVERY_SENT
+    # Each attempt opens its OWN client, so the tally spans every instance.
+    assert sum(len(client.posts) for client in FakeHttpClient.instances) == 2
+
+
+async def test_webhook_does_not_retry_a_four_xx(no_wait: None, monkeypatch_http: pytest.MonkeyPatch):
+    """A 4xx is a permanent statement about OUR payload; repeating it is rude."""
+    adapter = FakeNotifierAdapter()
+    _enable_webhook(adapter)
+    RESPONSE_CODES.extend([400])
+
+    outcome = await dispatch_drift_alerts(
+        adapter,
+        workspace_id=WORKSPACE,
+        project_id="proj-alpha",
+        events=[make_event()],
+    )
+
+    assert outcome["channels"][CHANNEL_WEBHOOK]["status"] == DELIVERY_FAILED
+    assert sum(len(client.posts) for client in FakeHttpClient.instances) == 1
+    assert adapter.deliveries_for(CHANNEL_WEBHOOK)[0]["status"] == DELIVERY_FAILED
+
+
+# ---------------------------------------------------------------------------
+# Containment
+# ---------------------------------------------------------------------------
+
+
+async def test_dispatcher_never_raises_when_the_database_is_on_fire():
+    """The lane outranks its own alarm - always."""
+    outcome = await dispatch_drift_alerts(
+        ExplodingAdapter(),
+        workspace_id=WORKSPACE,
+        project_id="proj-alpha",
+        events=[make_event()],
+    )
+
+    assert outcome["dispatched"] is False
+    assert outcome["reason"] == "settings_unavailable"
+    assert outcome["channels"] == {}
+
+
+async def test_a_hostile_normalizer_cannot_abort_the_other_channels(
+    monkeypatch: pytest.MonkeyPatch, no_wait: None, monkeypatch_http: pytest.MonkeyPatch
+):
+    """Each channel is independently contained."""
+
+    async def explode(*_args: Any, **_kwargs: Any):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(notifier, "_deliver_bell", explode)
+    adapter = FakeNotifierAdapter()
+    _enable_webhook(adapter)
+
+    outcome = await dispatch_drift_alerts(
+        adapter,
+        workspace_id=WORKSPACE,
+        project_id="proj-alpha",
+        events=[make_event()],
+    )
+
+    assert outcome["channels"][CHANNEL_BELL]["status"] == DELIVERY_FAILED
+    assert outcome["channels"][CHANNEL_WEBHOOK]["status"] == DELIVERY_SENT
+    assert outcome["dispatched"] is True
+
+
+async def test_no_adapter_at_all_is_reported_not_raised():
+    outcome = await dispatch_drift_alerts(
+        object(), workspace_id=WORKSPACE, project_id=None, events=[make_event()]
+    )
+
+    assert outcome["dispatched"] is False
+    assert outcome["reason"] == "settings_unavailable"
+
+
+# ---------------------------------------------------------------------------
+# Scan -> events
+# ---------------------------------------------------------------------------
+
+
+async def test_fetch_events_for_scan_reads_positional_rows_in_order():
+    adapter = FakeNotifierAdapter(
+        events={"scan-1": [make_event(id="evt-a"), make_event(id="evt-b", severity="high")]}
+    )
+
+    rows = await fetch_events_for_scan(adapter, "scan-1")
+
+    assert [row["id"] for row in rows] == ["evt-a", "evt-b"]
+    assert rows[0]["resource_address"] == "aws_instance.web"
+    assert set(rows[0]) == set(_EVENT_ALERT_COLUMNS)
+
+
+async def test_fetch_events_for_scan_degrades_quietly():
+    adapter = FakeNotifierAdapter()
+
+    assert await fetch_events_for_scan(adapter, "") == []
+    assert await fetch_events_for_scan(adapter, "scan-missing") == []
+    assert await fetch_events_for_scan(ExplodingAdapter(), "scan-1") == []

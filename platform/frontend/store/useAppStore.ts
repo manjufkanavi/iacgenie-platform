@@ -367,6 +367,7 @@ export const useAppStore = create<AppState>((set, get) => ({
             'contact': '/contact',
             'aup': '/aup',
             'human-review': '/human-review',
+            'drift-inbox': '/drift-inbox',
             'usage-analytics': '/usage-analytics',
             'team-members': '/team-members',
             'pipeline-dashboard': '/pipelines',

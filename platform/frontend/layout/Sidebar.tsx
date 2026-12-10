@@ -6,7 +6,7 @@ import {
   SIDEBAR_ARIA_LABEL,
   SIDEBAR_SECTION_LABELS,
 } from '../constants/navigation';
-import { ChevronDown, ChevronRight, ChevronLeft, LayoutDashboard, Wrench, Rocket, BarChart3, Workflow, Settings, CreditCard, Code2, FileText, CheckCircle2, Book, FileCode, LogOut, Compass, PackageSearch } from 'lucide-react';
+import { ChevronDown, ChevronRight, ChevronLeft, LayoutDashboard, Wrench, Rocket, BarChart3, Workflow, Settings, CreditCard, Code2, FileText, CheckCircle2, Book, FileCode, LogOut, Compass, PackageSearch, Radar } from 'lucide-react';
 
 interface NavItemProps {
   icon: React.ReactNode;
@@ -173,6 +173,8 @@ const Sidebar: React.FC<SidebarProps> = ({
               <NavItem viewName="developer" icon={<Code2 className="h-4 w-4" />} label="Developer" isCollapsed={isSidebarCollapsed} isActive={currentView === 'developer'} onClick={() => navigate('developer')} />
               <NavItem viewName="audit-log" icon={<FileText className="h-4 w-4" />} label="Audit Log" isCollapsed={isSidebarCollapsed} isActive={currentView === 'audit-log'} onClick={() => navigate('audit-log')} />
               <NavItem viewName="human-review" icon={<CheckCircle2 className="h-4 w-4" />} label="Human Review" isCollapsed={isSidebarCollapsed} isActive={currentView === 'human-review'} onClick={() => navigate('human-review')} />
+              {/* F2.8 — Drift Inbox: what the fleet ACTUALLY looks like vs the code. */}
+              <NavItem viewName="drift-inbox" icon={<Radar className="h-4 w-4" />} label={NAV_ITEM_LABELS.driftInbox} isCollapsed={isSidebarCollapsed} isActive={currentView === 'drift-inbox'} onClick={() => navigate('drift-inbox')} />
             </nav>
           )}
 

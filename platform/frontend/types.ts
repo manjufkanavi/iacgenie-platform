@@ -58,7 +58,7 @@ export type View =
   | 'dashboard' | 'generator' | 'deployments' | 'settings'
   | 'developer' | 'billing' | 'audit-log'
   | 'docs' | 'api-docs' | 'about' | 'privacy' | 'terms' | 'contact' | 'aup'
-  | 'human-review' | 'usage-analytics'
+  | 'human-review' | 'usage-analytics' | 'drift-inbox'
   | 'team-members'
   // Pipeline agentic loop views
   | 'pipeline-dashboard' | 'pipeline-detail' | 'clarify-agent' | 'generator-agent'
