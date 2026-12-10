@@ -2,11 +2,13 @@
 
 Email Service for Iacgenie AI
 
-Handles transactional email sending via SendGrid with templates and delivery tracking
+Handles transactional email sending with templates and delivery tracking
 
 Features:
 
-- SendGrid integration for email delivery
+- Pluggable REST transports: SendGrid (historic) and SMTP2GO (F8.5), selected
+  by EMAIL_PROVIDER (auto|sendgrid|smtp2go); log-only "would send" degradation
+  when no provider key is configured
 
 - HTML email templates using Jinja2
 
@@ -16,15 +18,11 @@ Features:
 
 """
 
-import os
-
 import logging
-
-from typing import Dict, Any, Optional
-
-from datetime import datetime
-
+import os
 from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -33,20 +31,27 @@ logger = logging.getLogger(__name__)
 try:
     from sendgrid import SendGridAPIClient
     from sendgrid.helpers.mail import (
-        Mail,
         From,
-        To,
-        Subject,
-        PlainTextContent,
         HTMLContent,
+        Mail,
         MailSettings,
+        PlainTextContent,
         SandBoxMode,
+        Subject,
+        To,
     )
 
     SENDGRID_AVAILABLE = True
 except ImportError:
     logger.warning("SendGrid not installed. Install with: pip install sendgrid")
     SENDGRID_AVAILABLE = False
+try:
+    import httpx
+
+    HTTPX_AVAILABLE = True
+except ImportError:
+    logger.warning("httpx not installed. Install with: pip install httpx")
+    HTTPX_AVAILABLE = False
 try:
     from jinja2 import Template
 except ImportError:
@@ -60,8 +65,8 @@ class EmailDeliveryResult:
     """Result of email delivery attempt"""
 
     success: bool
-    message_id: Optional[str] = None
-    error_message: Optional[str] = None
+    message_id: str | None = None
+    error_message: str | None = None
     status_code: int = 0
     timestamp: datetime = field(default_factory=datetime.utcnow)
     retry_count: int = 0
@@ -69,29 +74,47 @@ class EmailDeliveryResult:
 
 class EmailService:
     """
-    Email service using SendGrid for transactional emails
+    Email service for transactional emails (SendGrid or SMTP2GO REST transport)
     Features:
+    - Provider selector (EMAIL_PROVIDER=auto|sendgrid|smtp2go, F8.5)
     - HTML email templates
     - Retry logic (max 3 retries with exponential backoff)
     - Sandboxing for development
     - Delivery tracking
+    - Log-only degradation when no provider key is configured (never raises
+      into callers just because mail is unconfigured)
     """
 
     def __init__(self) -> None:
-        self.api_key = os.getenv("SENDGRID_API_KEY", "")
+        from config.email import get_email_settings
+
+        email_cfg = get_email_settings()
+        self.api_key = os.getenv("SENDGRID_API_KEY", "") or email_cfg.SENDGRID_API_KEY
         self.from_email = os.getenv("EMAIL_FROM_ADDRESS", "noreply@iacgenie.ai")
+        # F8.5: SMTP2GO REST transport (alongside - never replacing - SendGrid).
+        self.provider_selector = (
+            os.getenv("EMAIL_PROVIDER", "") or email_cfg.EMAIL_PROVIDER or "auto"
+        ).strip().lower()
+        self.smtp2go_api_key = (
+            os.getenv("SMTP2GO_API_KEY", "") or email_cfg.SMTP2GO_API_KEY or ""
+        ).strip()
+        self.smtp2go_endpoint = (
+            (os.getenv("SMTP2GO_API_BASE_URL", "") or email_cfg.SMTP2GO_API_BASE_URL)
+            .rstrip("/")
+            + "/email/send"
+        )
         self.is_sandbox = os.getenv("SENDGRID_SANDBOX", "false").lower() == "true"
         self.max_retries = int(os.getenv("EMAIL_MAX_RETRIES", "3"))
         self.base_retry_delay = float(os.getenv("EMAIL_RETRY_DELAY", "1.0"))
-        self._client: Optional[SendGridAPIClient] = None
+        self._client: SendGridAPIClient | None = None
         if SENDGRID_AVAILABLE and self.api_key:
             try:
                 self._client = SendGridAPIClient(self.api_key)
                 logger.info(f"SendGrid initialized (sandbox={self.is_sandbox})")
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - init degrades quiet
                 logger.error(f"Failed to initialize SendGrid: {e}")
         # Email templates (will be loaded from files or fallback to inline)
-        self._templates: Dict[str, str] = {}
+        self._templates: dict[str, str] = {}
         self._load_templates()
 
     def _load_templates(self) -> None:
@@ -324,12 +347,12 @@ class EmailService:
                 logger.warning(
                     f"Template file not found: {template_path}. Using inline template."
                 )
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - inline fallback
                 logger.error(f"Failed to load template {template_path}: {e}")
         # Return inline template
         return self._inline_templates.get(template_name, "")
 
-    def _render_template(self, template_name: str, context: Dict[str, Any]) -> str:
+    def _render_template(self, template_name: str, context: dict[str, Any]) -> str:
         """Render email template with context"""
         if Template is None:
             logger.error("Jinja2 is not installed")
@@ -339,7 +362,104 @@ class EmailService:
         # nosemgrep: python.flask.security.xss.audit.direct-use-of-jinja2.direct-use-of-jinja2
         return template.render(**context)
 
+    def active_provider(self) -> str | None:
+        """Which transport would run RIGHT NOW (``None`` = log-only mode).
+
+        ``EMAIL_PROVIDER`` forces a choice; ``auto`` (default) keeps the
+        historic precedence - SendGrid when usable, then SMTP2GO - so existing
+        deployments see no behaviour change. A forced provider without its key
+        degrades to log-only instead of raising (F8.5 contract: issuing an
+        invitation must never 500 because mail is unconfigured).
+        """
+        selector = (self.provider_selector or "auto").strip().lower()
+        if selector == "sendgrid":
+            return "sendgrid" if self.api_key else None
+        if selector == "smtp2go":
+            return "smtp2go" if self.smtp2go_api_key else None
+        # auto: SendGrid first (historic behaviour), then SMTP2GO.
+        if self.api_key and SENDGRID_AVAILABLE and self._client:
+            return "sendgrid"
+        if self.smtp2go_api_key and HTTPX_AVAILABLE:
+            return "smtp2go"
+        return None
+
     async def _send_email_direct(
+        self, to_email: str, subject: str, html_content: str
+    ) -> EmailDeliveryResult:
+        """Dispatch to the active transport (F8.5: SendGrid OR SMTP2GO)."""
+        provider = self.active_provider()
+        if provider == "smtp2go":
+            return await self._send_email_via_smtp2go(to_email, subject, html_content)
+        return await self._send_email_via_sendgrid(to_email, subject, html_content)
+
+    async def _send_email_via_smtp2go(
+        self, to_email: str, subject: str, html_content: str
+    ) -> EmailDeliveryResult:
+        """Deliver via the SMTP2GO v3 REST endpoint (F8.5).
+
+        ``POST https://api.smtp2go.com/v3/email/send`` authenticated with the
+        ``X-Smtp2go-Api-Key`` header (credentials per
+        infra/docs/INFRA-CICD-PLAN.md - OpenBao-managed, never logged). The
+        API answers 200 with ``{"data": {"message_id": ...}}`` on success.
+        """
+        if not HTTPX_AVAILABLE:
+            return EmailDeliveryResult(
+                success=False, error_message="httpx not installed"
+            )
+        if not self.smtp2go_api_key:
+            return EmailDeliveryResult(
+                success=False, error_message="SMTP2GO API key not configured"
+            )
+        payload = {
+            "sender": self.from_email,
+            "to": [to_email],
+            "subject": subject,
+            "html_body": html_content,
+            "text_body": self._strip_html(html_content),
+        }
+        try:
+            async with httpx.AsyncClient(timeout=15.0) as client:
+                response = await client.post(
+                    self.smtp2go_endpoint,
+                    json=payload,
+                    headers={
+                        "Content-Type": "application/json",
+                        "X-Smtp2go-Api-Key": self.smtp2go_api_key,
+                    },
+                )
+            body: dict[str, Any] = {}
+            try:
+                parsed = response.json()
+                if isinstance(parsed, dict):
+                    body = parsed
+            except ValueError:
+                body = {}
+            data = body.get("data")
+            if not isinstance(data, dict):
+                data = {}
+            message_id = data.get("message_id")
+            succeeded = response.status_code == 200 and bool(
+                message_id or body.get("success", False)
+            )
+            if succeeded:
+                error_message: str | None = None
+            else:
+                error_message = (
+                    body.get("errors")
+                    or body.get("error")
+                    or f"HTTP {response.status_code}"
+                )
+            return EmailDeliveryResult(
+                success=succeeded,
+                message_id=message_id,
+                error_message=error_message,
+                status_code=response.status_code,
+            )
+        except Exception as e:  # noqa: BLE001 - fault => result
+            logger.error(f"Failed to send email via SMTP2GO: {e}")
+            return EmailDeliveryResult(success=False, error_message=str(e))
+
+    async def _send_email_via_sendgrid(
         self, to_email: str, subject: str, html_content: str
     ) -> EmailDeliveryResult:
         """Send email directly via SendGrid API"""
@@ -367,7 +487,7 @@ class EmailService:
                 message_id=response.headers.get("x-message-id"),
                 status_code=response.status_code,
             )
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - SDK fault => result
             logger.error(f"Failed to send email: {e}")
             return EmailDeliveryResult(success=False, error_message=str(e))
 
@@ -379,12 +499,12 @@ class EmailService:
         return re.sub(clean, "", html)
 
     async def send_verification_email(
-        self, to_email: str, verification_url: str, user_name: Optional[str] = None
+        self, to_email: str, verification_url: str, user_name: str | None = None
     ) -> EmailDeliveryResult:
         """Send email verification link"""
-        if not self.api_key:
+        if self.active_provider() is None:
             logger.warning(
-                f"SENDGRID_API_KEY not configured. "
+                f"No email provider configured. "
                 f"Would send verification to {to_email}"
             )
             return EmailDeliveryResult(
@@ -399,12 +519,12 @@ class EmailService:
         return await self._send_email_with_retry(to_email, subject, html_content)
 
     async def send_password_reset_email(
-        self, to_email: str, reset_url: str, user_name: Optional[str] = None
+        self, to_email: str, reset_url: str, user_name: str | None = None
     ) -> EmailDeliveryResult:
         """Send password reset link"""
-        if not self.api_key:
+        if self.active_provider() is None:
             logger.warning(
-                f"SENDGRID_API_KEY not configured. Would send reset email to {to_email}"
+                f"No email provider configured. Would send reset email to {to_email}"
             )
             return EmailDeliveryResult(
                 success=True,
@@ -420,14 +540,14 @@ class EmailService:
         self,
         to_email: str,
         invitation_url: str,
-        user_name: Optional[str] = None,
-        inviter_name: Optional[str] = None,
+        user_name: str | None = None,
+        inviter_name: str | None = None,
         role: str = "user",
     ) -> EmailDeliveryResult:
         """Send team invitation email"""
-        if not self.api_key:
+        if self.active_provider() is None:
             logger.warning(
-                f"SENDGRID_API_KEY not configured. Would send invitation to {to_email}"
+                f"No email provider configured. Would send invitation to {to_email}"
             )
             return EmailDeliveryResult(
                 success=True,
@@ -472,20 +592,25 @@ class EmailService:
         self, to_email: str, subject: str, html_content: str
     ) -> EmailDeliveryResult:
         """Generic email sending method"""
-        if not self.api_key:
-            logger.warning(f"SENDGRID_API_KEY not configured. Would send to {to_email}")
+        if self.active_provider() is None:
+            logger.warning(f"No email provider configured. Would send to {to_email}")
             return EmailDeliveryResult(
                 success=True, error_message="Email service not configured"
             )
         return await self._send_email_with_retry(to_email, subject, html_content)
 
     def is_configured(self) -> bool:
-        """Check if email service is properly configured"""
-        return bool(self.api_key and self._client)
+        """Check if a transport can actually deliver right now"""
+        return self.active_provider() is not None
 
     def get_provider_name(self) -> str:
-        """Get email provider name"""
-        return "SendGrid" if SENDGRID_AVAILABLE else "Not Configured"
+        """Get the email provider that would run (human spelling)"""
+        provider = self.active_provider()
+        if provider == "sendgrid":
+            return "SendGrid"
+        if provider == "smtp2go":
+            return "SMTP2GO"
+        return "Not Configured"
 
 
 # Global instance

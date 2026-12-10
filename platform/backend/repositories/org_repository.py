@@ -114,6 +114,16 @@ class OrgRepository:
     def __init__(self, engine: Any | None = None) -> None:
         self._engine = engine if engine is not None else _get_engine()
 
+    @property
+    def engine(self) -> Any:
+        """The underlying engine - for co-located writers sharing this schema.
+
+        Added for F8.5: ``routers/orgs.py`` writes inline ``audit_logs`` rows
+        (until F8.8 centralises auditing) through the SAME engine the
+        repository uses, instead of standing up a second pool.
+        """
+        return self._engine
+
     # ------------------------------------------------------------------
     # Internal helpers
     # ------------------------------------------------------------------
@@ -183,6 +193,21 @@ class OrgRepository:
     def get_default_organization(self) -> dict[str, Any] | None:
         """The backfilled pre-tenancy organisation (slug ``default``)."""
         return self.get_organization_by_slug("default")
+
+    def list_user_organizations(self, user_id: str) -> "list[dict[str, Any]]":
+        """Organisations ``user_id`` belongs to, each annotated with their role.
+
+        Added for F8.5 (``GET /api/orgs`` lists the caller's orgs for the
+        org-switcher); mirrors :meth:`list_user_overrides` in spirit.
+        """
+        sql = """
+            SELECT o.*, m.role AS member_role
+            FROM organizations o
+            JOIN org_memberships m ON m.org_id = o.id
+            WHERE m.user_id = :user_id
+            ORDER BY o.created_at
+        """
+        return self._query(sql, {"user_id": str(user_id)})
 
     # ------------------------------------------------------------------
     # Memberships
@@ -397,11 +422,18 @@ class OrgRepository:
                     ).mappings().first()
                     membership = dict(existing) if existing is not None else {}
 
+                # Conditional stamp (F8.5 hardening): even though the row is
+                # already locked FOR UPDATE and validated above, repeating the
+                # full single-use predicate HERE keeps the redemption race-safe
+                # by construction - a concurrent acceptor/revoke/expiry can
+                # never double-consume, whatever the lock regime evolves into.
                 connection.execute(
                     text("""
                         UPDATE invitations SET accepted_at = NOW()
                         WHERE id = CAST(:id AS uuid)
                           AND accepted_at IS NULL
+                          AND revoked_at IS NULL
+                          AND (expires_at IS NULL OR expires_at > NOW())
                     """),
                     {"id": str(row["id"])},
                 )
@@ -452,6 +484,38 @@ class OrgRepository:
             ORDER BY o.created_at
         """
         return self._query(sql, {"project_id": project_id})
+
+    def list_org_overrides(
+        self, org_id: str, project_id: str | None = None
+    ) -> "list[dict[str, Any]]":
+        """Overrides granted on projects OF THIS organisation (F8.5 admin view).
+
+        ``project_role_overrides`` has no org_id of its own - the owning org is
+        reached through ``projects.org_id`` (populated by migrations 041/042).
+        Optionally narrows to a single project.
+        """
+        clause = "AND o.project_id = :project_id" if project_id else ""
+        sql = f"""
+            SELECT o.*, u.email AS user_email, o.project_id AS override_project_id
+            FROM project_role_overrides o
+            JOIN users u ON u.id = o.user_id
+            JOIN projects p ON p.id = o.project_id
+            WHERE p.org_id = CAST(:org_id AS uuid) {clause}
+            ORDER BY o.created_at
+        """
+        params: dict[str, Any] = {"org_id": str(org_id)}
+        if project_id:
+            params["project_id"] = project_id
+        return self._query(sql, params)
+
+    def project_belongs_to_org(self, project_id: str, org_id: str) -> bool:
+        """True when the project exists and hangs off ``org_id`` (F8.5 guard:
+        overrides may only be granted inside the organisation being managed)."""
+        sql = """
+            SELECT 1 FROM projects
+            WHERE id = :project_id AND org_id = CAST(:org_id AS uuid)
+        """
+        return bool(self._query(sql, {"project_id": project_id, "org_id": str(org_id)}))
 
     def list_user_overrides(self, user_id: str) -> "list[dict[str, Any]]":
         sql = "SELECT * FROM project_role_overrides WHERE user_id = :user_id"

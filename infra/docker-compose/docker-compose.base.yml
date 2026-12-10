@@ -508,6 +508,16 @@ services:
       LICENSE_PUBLIC_KEY: ${LICENSE_PUBLIC_KEY:-./data/licenses/license-public.pem}
       LICENSE_READ_ONLY_UNTIL_ACTIVATED: ${LICENSE_READ_ONLY_UNTIL_ACTIVATED:-false}
       LICENSE_STATE_DIR: ${LICENSE_STATE_DIR:-/app/data/licenses}
+      # F8.5: transactional email (services/email_service.py). EMAIL_PROVIDER
+      # picks the transport (auto|sendgrid|smtp2go); with NEITHER key set the
+      # service degrades to log-only "would send" - invitations still ISSUE,
+      # they just do not leave the building. SMTP2GO creds are OpenBao-managed
+      # per infra/docs/INFRA-CICD-PLAN.md; INVITE_BASE_URL is where the emailed
+      # accept links point ({BASE}/invite/<token>).
+      EMAIL_PROVIDER: ${EMAIL_PROVIDER:-auto}
+      SENDGRID_API_KEY: ${SENDGRID_API_KEY:-}
+      SMTP2GO_API_KEY: ${SMTP2GO_API_KEY:-}
+      INVITE_BASE_URL: ${INVITE_BASE_URL:-}
     ports:
       - "127.0.0.1:${IACGENIE_BACKEND_PORT:-3003}:8010"
     networks:

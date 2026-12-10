@@ -515,6 +515,17 @@ ABILITIES: tuple[Ability, ...] = (
     # --- Organisation (routes land in F8.5; registry entries are contractual) -
     _ability("org", "member-remove", CANONICAL_ADMIN, destructive=True, description="Remove an org member."),
     _ability("org", "invite-revoke", CANONICAL_ADMIN, destructive=True, description="Revoke a pending invite."),
+    # Voluntary exit is NOT admin-gated: every role (viewer included) must be
+    # able to leave an organisation they belong to. F8.5's DELETE member route
+    # selects this action when the target uid equals the caller, and
+    # "org:member-remove" when removing somebody else. The last-owner guard
+    # (422 LAST_OWNER_PROTECTED) still applies inside the handler.
+    _ability(
+        "org",
+        "self-leave",
+        CANONICAL_VIEWER,
+        description="Leave an organisation voluntarily (own membership only).",
+    ),
     # --- Licensing -----------------------------------------------------------
     _ability("license", "activate", CANONICAL_ADMIN, description="Activate an uploaded licence grant."),
     _ability(

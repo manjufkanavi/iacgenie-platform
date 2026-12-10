@@ -356,6 +356,11 @@ For detailed webhook documentation, see the Webhooks section.
     # F8.4: CASL-style ability surface - GET /api/abilities/me feeds the
     # dashboard's hide/disable decisions (hooks/useAbilities.ts).
     from routers.abilities import router as abilities_router
+    # F8.5: organisations & invitations - the /api/orgs surface (members,
+    # invites, per-project role overrides) plus the session-authenticated
+    # /api/invitations/{token}/accept redemption route. First consumer of
+    # repositories/org_repository.py; authZ rides F8.4 require_ability.
+    from routers.orgs import invitations_router, orgs_router
 
     app.include_router(auth_router)
     app.include_router(team_members_router)
@@ -447,6 +452,13 @@ For detailed webhook documentation, see the Webhooks section.
     # F8.4: abilities - the FE's single source of truth for what THIS user
     # may do in THEIR org/project (role + overrides + can{} map).
     app.include_router(abilities_router)
+    # F8.5: org tenancy API - member CRUD with last-owner guards, the
+    # 7-day single-use invitation lifecycle (hash-at-rest, SMTP2GO/SendGrid
+    # delivery) and per-project role overrides. Two routers on distinct
+    # prefixes (/api/orgs, /api/invitations) so the public redemption path
+    # never nests under the admin surface.
+    app.include_router(orgs_router)
+    app.include_router(invitations_router)
 
     # Prometheus metrics endpoint
     @app.get("/api/metrics", tags=["metrics"])
