@@ -1,0 +1,877 @@
+"""F2.5 drift API - the full route matrix, with no DB, no broker, no LLM.
+
+Doubling strategy cloned from ``tests/unit/test_remediation_api.py``: build a
+MINIMAL FastAPI app containing only :mod:`routers.drift`, then neutralise its
+seams -
+
+  * authentication - ``app.dependency_overrides[verify_access_token]`` returns a
+    canned user, so no Keycloak/JWT machinery enters a unit test;
+  * the DB adapter - ``app.dependency_overrides[get_drift_adapter]`` decides
+    whether the process "has" a database; ``None`` exercises the honest 503s;
+  * Celery - ``drift_scan_workspace.delay`` / ``drift_scan_all.delay`` are
+    replaced by recorders, because a unit test that talks to Redis is testing
+    Redis rather than the router.
+
+The fake speaks POSITIONAL tuples with JSON columns held as TEXT - the harder of
+the two driver opinions - and raises on unexpected SQL, so a router that sprouts
+another query fails here instead of passing vacuously.
+
+Run with::
+
+    cd platform/backend && python3 -m pytest tests/unit/test_drift_api.py -q
+"""
+
+import json
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+BACKEND_ROOT = Path(__file__).resolve().parents[2]  # platform/backend
+sys.path.insert(0, str(BACKEND_ROOT))
+
+import celery_worker  # noqa: E402
+import routers.drift as drift  # noqa: E402
+from middleware.auth_middleware import verify_access_token  # noqa: E402
+from services.drift.scheduler import _as_utc  # noqa: E402
+
+OPERATOR = {"uid": "uid-operator", "email": "operator@example.com", "role": "admin"}
+
+BASE_TIME = datetime(2026, 3, 1, 12, 0, 0, tzinfo=timezone.utc)
+
+DIFF_JSON = json.dumps(
+    [
+        {"attribute": "instance_type", "before": "t3.small", "after": "t3.medium"},
+    ]
+)
+
+
+# ---------------------------------------------------------------------------
+# Double
+# ---------------------------------------------------------------------------
+
+
+class FakeDriftAdapter:
+    """Enough SQL for ``drift_events`` and nothing else.
+
+    Filtering is driven by the BOUND PARAMETERS rather than by parsing the WHERE
+    clause: the point of these tests is that user text travels as a parameter,
+    so reimplementing SQL evaluation here would prove nothing. Dedicated tests
+    assert the emitted SQL fragments instead.
+    """
+
+    def __init__(self, *, missing_table: bool = False) -> None:
+        #: Emulates a fresh database: migration 033 not applied.
+        self.missing_table = missing_table
+        self.events: Dict[str, Dict[str, Any]] = {}
+        self.calls: List[Dict[str, Any]] = []
+
+    # -- driver surface -----------------------------------------------------
+    async def execute_query(self, sql: str, params: Optional[Dict[str, Any]] = None):
+        return self._handle(sql, params or {})
+
+    async def execute_command(self, sql: str, params: Optional[Dict[str, Any]] = None):
+        return self._handle(sql, params or {})
+
+    def _handle(self, sql: str, params: Dict[str, Any]) -> List[Any]:
+        statement = " ".join(sql.split())
+        self.calls.append({"sql": statement, "params": dict(params)})
+        if self.missing_table and "drift_events" in statement:
+            raise RuntimeError('relation "drift_events" does not exist')
+
+        if statement.startswith("SELECT COUNT(*) FROM drift_events"):
+            return [(len(self._filtered(params)),)]
+
+        if statement.startswith("UPDATE drift_events"):
+            return self._update(statement, params)
+
+        if statement.startswith("SELECT ") and "FROM drift_events" in statement:
+            columns = self._columns_of(statement)
+            if "WHERE id = %(event_id)s" in statement:
+                row = self.events.get(str(params.get("event_id")))
+                return [] if row is None else [self._tuple(row, columns)]
+            return [self._tuple(row, columns) for row in self._paged(params)]
+
+        raise AssertionError(f"unexpected SQL: {statement}")
+
+    # -- helpers ------------------------------------------------------------
+    def _columns_of(self, statement: str) -> tuple:
+        return tuple(
+            chunk.strip()
+            for chunk in statement[len("SELECT ") : statement.index(" FROM ")].split(",")
+        )
+
+    def _tuple(self, row: Dict[str, Any], columns: tuple) -> tuple:
+        return tuple(row.get(column) for column in columns)
+
+    def _filtered(self, params: Dict[str, Any]) -> List[Dict[str, Any]]:
+        rows = list(self.events.values())
+        for key in ("workspace_id", "project_id", "source"):
+            wanted = params.get(key)
+            if wanted:
+                rows = [row for row in rows if str(row.get(key) or "") == str(wanted)]
+
+        statuses = [value for name, value in params.items() if name.startswith("status_")]
+        if statuses:
+            rows = [row for row in rows if str(row.get("status")) in set(statuses)]
+
+        severities = [value for name, value in params.items() if name.startswith("severity_")]
+        if severities:
+            rows = [row for row in rows if str(row.get("severity")) in set(severities)]
+
+        pattern = params.get("address_pattern")
+        if pattern:
+            needle = str(pattern)
+            if needle.startswith("%"):
+                needle = needle[1:]
+            if needle.endswith("%"):
+                needle = needle[:-1]
+            needle = (
+                needle.replace("\\%", "%").replace("\\_", "_").replace("\\\\", "\\")
+            )
+            rows = [
+                row
+                for row in rows
+                if needle.lower() in str(row.get("resource_address") or "").lower()
+            ]
+
+        since = _as_utc(params.get("since"))
+        if since is not None:
+            rows = [row for row in rows if _as_utc(row.get("detected_at")) and _as_utc(row["detected_at"]) >= since]
+        until = _as_utc(params.get("until"))
+        if until is not None:
+            rows = [row for row in rows if _as_utc(row.get("detected_at")) and _as_utc(row["detected_at"]) <= until]
+        return rows
+
+    def _paged(self, params: Dict[str, Any]) -> List[Dict[str, Any]]:
+        """Newest detection first, sliced by the bound limit/offset."""
+        rows = sorted(
+            self._filtered(params),
+            key=lambda row: (_as_utc(row.get("detected_at")) or BASE_TIME, str(row.get("id"))),
+            reverse=True,
+        )
+        offset = int(params.get("offset") or 0)
+        limit = int(params.get("limit") or 50)
+        return rows[offset : offset + limit]
+
+    def _update(self, statement: str, params: Dict[str, Any]) -> List[Any]:
+        """Honour each transition's status guard, then apply it.
+
+        Discriminating on the SET clause (not on literals appearing anywhere in
+        the statement) is what keeps the snooze guard - which mentions
+        ``'acknowledged'`` as an ALLOWED source - from being mistaken for an ack.
+        """
+        row = self.events.get(str(params.get("event_id")))
+        if row is None:
+            return []
+        status = str(row.get("status") or "")
+
+        if "SET status = 'acknowledged'" in statement:
+            if status not in ("open", "snoozed"):
+                return []
+            row["status"] = "acknowledged"
+            row["acknowledged_by"] = params.get("who")
+            row["acknowledged_at"] = params.get("now")
+        elif "SET status = 'snoozed'" in statement:
+            if status not in ("open", "acknowledged", "snoozed"):
+                return []
+            row["status"] = "snoozed"
+            row["snoozed_until"] = params.get("until")
+        elif "SET status = 'resolved'" in statement:
+            if status == "resolved":
+                return []
+            row["status"] = "resolved"
+            row["resolved_by"] = params.get("who")
+            row["resolved_at"] = params.get("now")
+            row["resolution_note"] = params.get("note")
+        else:  # pragma: no cover - an unknown transition must fail loudly
+            raise AssertionError(f"unrecognized UPDATE: {statement}")
+
+        row["updated_at"] = params.get("now")
+        return []
+
+    # -- inspection ---------------------------------------------------------
+    def statements(self) -> List[str]:
+        return [call["sql"] for call in self.calls]
+
+    def seed_event(
+        self,
+        *,
+        event_id: str = "evt-1",
+        workspace_id: str = "ws-alpha",
+        project_id: Optional[str] = "proj-alpha",
+        source: str = "tofu",
+        scan_id: Optional[str] = "scan-1",
+        resource_address: Optional[str] = "aws_instance.web",
+        action: Optional[str] = "update",
+        attribute_diff: Any = DIFF_JSON,
+        severity: str = "medium",
+        status: str = "open",
+        detected_at: Optional[datetime] = None,
+        snoozed_until: Optional[datetime] = None,
+    ) -> Dict[str, Any]:
+        """Plant a row WITHOUT going through HTTP (JSON stays TEXT)."""
+        row = {
+            "id": event_id,
+            "workspace_id": workspace_id,
+            "project_id": project_id,
+            "source": source,
+            "scan_id": scan_id,
+            "resource_address": resource_address,
+            "action": action,
+            "attribute_diff": attribute_diff,
+            "severity": severity,
+            "status": status,
+            "detected_at": detected_at or BASE_TIME,
+            "created_at": BASE_TIME,
+            "updated_at": BASE_TIME,
+            "acknowledged_by": None,
+            "acknowledged_at": None,
+            "snoozed_until": snoozed_until,
+            "resolved_by": None,
+            "resolved_at": None,
+            "resolution_note": None,
+        }
+        self.events[event_id] = row
+        return row
+
+
+# ---------------------------------------------------------------------------
+# App + fixtures
+# ---------------------------------------------------------------------------
+
+
+def _build_app(adapter: Any, user: Optional[Dict[str, Any]] = None) -> FastAPI:
+    app = FastAPI()
+    app.include_router(drift.router)
+    app.dependency_overrides[verify_access_token] = lambda: dict(user or OPERATOR)
+    app.dependency_overrides[drift.get_drift_adapter] = lambda: adapter
+    return app
+
+
+@pytest.fixture()
+def adapter() -> FakeDriftAdapter:
+    return FakeDriftAdapter()
+
+
+@pytest.fixture()
+def client(adapter: FakeDriftAdapter) -> TestClient:
+    return TestClient(_build_app(adapter))
+
+
+@pytest.fixture()
+def enqueues(monkeypatch: pytest.MonkeyPatch) -> Dict[str, List[Any]]:
+    """Record task publications instead of talking to a broker."""
+    recorded: Dict[str, List[Any]] = {"workspace": [], "all": []}
+    monkeypatch.setattr(
+        celery_worker.drift_scan_workspace,
+        "delay",
+        lambda payload: recorded["workspace"].append(payload),
+    )
+    monkeypatch.setattr(
+        celery_worker.drift_scan_all,
+        "delay",
+        lambda *args, **kwargs: recorded["all"].append(True),
+    )
+    return recorded
+
+
+# ---------------------------------------------------------------------------
+# POST /api/drift/scans
+# ---------------------------------------------------------------------------
+
+
+def test_trigger_publishes_one_workspace_scan(enqueues: Dict[str, List[Any]]):
+    client = TestClient(_build_app(None))
+
+    response = client.post("/api/drift/scans", json={"workspace_id": "ws-alpha"})
+
+    assert response.status_code == 202, response.text
+    assert response.json() == {"enqueued": 1, "queue": "drift"}
+    assert enqueues["workspace"] == [{"workspace_id": "ws-alpha", "project_id": ""}]
+    assert enqueues["all"] == []
+
+
+def test_trigger_forwards_the_optional_project_label(enqueues: Dict[str, List[Any]]):
+    client = TestClient(_build_app(None))
+
+    response = client.post(
+        "/api/drift/scans", json={"workspace_id": "ws_alpha.1", "project_id": "proj-alpha"}
+    )
+
+    assert response.status_code == 202
+    assert enqueues["workspace"] == [{"workspace_id": "ws_alpha.1", "project_id": "proj-alpha"}]
+
+
+def test_trigger_with_all_true_sweeps_the_whole_fleet(enqueues: Dict[str, List[Any]]):
+    client = TestClient(_build_app(None))
+
+    response = client.post("/api/drift/scans", json={"all": True})
+
+    assert response.status_code == 202
+    assert response.json()["enqueued"] == 1
+    assert enqueues["all"] == [True]
+    assert enqueues["workspace"] == []
+
+
+def test_trigger_accepting_both_names_both_subjects(enqueues: Dict[str, List[Any]]):
+    client = TestClient(_build_app(None))
+
+    response = client.post("/api/drift/scans", json={"workspace_id": "ws-alpha", "all": True})
+
+    assert response.status_code == 202
+    assert response.json()["enqueued"] == 2
+
+
+def test_trigger_refuses_an_unsafe_workspace_name_before_touching_the_broker(
+    enqueues: Dict[str, List[Any]],
+):
+    """Traversal defence at the EDGE: the scheduler would refuse it slower."""
+    client = TestClient(_build_app(None))
+
+    for hostile in ("../../etc/passwd", "../ws", "/abs/ws", ".", "ws;rm -rf /", "ws alpha"):
+        response = client.post("/api/drift/scans", json={"workspace_id": hostile})
+        assert response.status_code == 422, hostile
+        assert response.json()["detail"]["code"] == "UNSAFE_WORKSPACE_ID"
+
+    assert enqueues == {"workspace": [], "all": []}
+
+
+def test_trigger_without_a_subject_is_a_validation_error(enqueues: Dict[str, List[Any]]):
+    client = TestClient(_build_app(None))
+
+    response = client.post("/api/drift/scans", json={})
+
+    assert response.status_code == 422
+    assert response.json()["detail"]["code"] == "SCAN_TARGET_REQUIRED"
+    assert enqueues == {"workspace": [], "all": []}
+
+
+def test_trigger_reports_a_dead_broker_as_503(monkeypatch: pytest.MonkeyPatch):
+    def explode(payload: Any) -> None:
+        raise ConnectionError("broker unreachable")
+
+    monkeypatch.setattr(celery_worker.drift_scan_workspace, "delay", explode)
+    client = TestClient(_build_app(None))
+
+    response = client.post("/api/drift/scans", json={"workspace_id": "ws-alpha"})
+
+    assert response.status_code == 503
+    detail = response.json()["detail"]
+    assert detail["code"] == "DRIFT_ENQUEUE_FAILED"
+    assert detail["queue"] == "drift"
+
+
+def test_trigger_needs_no_database_at_all(enqueues: Dict[str, List[Any]]):
+    """Publishing to a queue is not a store operation; a DB-less control plane
+    must still be able to ask for a scan."""
+    client = TestClient(_build_app(None))
+
+    assert client.post("/api/drift/scans", json={"workspace_id": "ws-alpha"}).status_code == 202
+
+
+# ---------------------------------------------------------------------------
+# GET /api/drift/events
+# ---------------------------------------------------------------------------
+
+
+def test_list_is_honest_about_an_empty_inbox(adapter: FakeDriftAdapter, client: TestClient):
+    response = client.get("/api/drift/events")
+
+    assert response.status_code == 200
+    assert response.json() == {"items": [], "total": 0}
+
+
+def test_list_returns_items_newest_detection_first(adapter: FakeDriftAdapter, client: TestClient):
+    adapter.seed_event(event_id="old", detected_at=BASE_TIME)
+    adapter.seed_event(
+        event_id="new", detected_at=BASE_TIME + timedelta(days=2), resource_address="aws_eip.web"
+    )
+
+    body = client.get("/api/drift/events").json()
+
+    assert body["total"] == 2
+    assert [item["id"] for item in body["items"]] == ["new", "old"]
+    assert body["items"][0]["resource_address"] == "aws_eip.web"
+
+
+def test_item_shape_is_the_contract_the_ui_consumes(adapter: FakeDriftAdapter, client: TestClient):
+    adapter.seed_event()
+
+    item = client.get("/api/drift/events").json()["items"][0]
+
+    assert set(item) == {
+        "id",
+        "workspace_id",
+        "project_id",
+        "source",
+        "scan_id",
+        "resource_address",
+        "action",
+        "attribute_diff",
+        "severity",
+        "status",
+        "effective_status",
+        "detected_at",
+        "created_at",
+        "updated_at",
+        "acknowledged_by",
+        "acknowledged_at",
+        "snoozed_until",
+        "resolved_by",
+        "resolved_at",
+        "resolution_note",
+    }
+    assert item["attribute_diff"] == [
+        {"attribute": "instance_type", "before": "t3.small", "after": "t3.medium"}
+    ]
+    assert item["effective_status"] == "open"
+    assert item["detected_at"].startswith("2026-03-01T12:00:00")
+
+
+@pytest.mark.parametrize(
+    ("params", "expected_ids"),
+    [
+        ({"workspace_id": "ws-alpha"}, ["a"]),
+        ({"workspace_id": "ws-other"}, ["b"]),
+        ({"project_id": "proj-beta"}, ["b"]),
+        ({"source": "aws_config"}, ["b"]),
+        ({"severity": "high"}, ["b"]),
+        ({"status": "resolved"}, ["b"]),
+        ({"status": "open,resolved"}, ["a", "b"]),
+        ({"resource_address": "eip"}, ["b"]),
+        ({"resource_address": "WEB"}, ["a", "b"]),
+        ({"since": "2026-03-02T00:00:00+00:00"}, ["b"]),
+        ({"until": "2026-03-01T23:59:59+00:00"}, ["a"]),
+    ],
+)
+def test_each_documented_filter_narrows_the_inbox(
+    adapter: FakeDriftAdapter, client: TestClient, params: Dict[str, str], expected_ids: List[str]
+):
+    adapter.seed_event(
+        event_id="a", detected_at=BASE_TIME, resource_address="aws_instance.web"
+    )
+    adapter.seed_event(
+        event_id="b",
+        detected_at=BASE_TIME + timedelta(days=1),
+        workspace_id="ws-other",
+        project_id="proj-beta",
+        source="aws_config",
+        resource_address="aws_eip.web",
+        severity="high",
+        status="resolved",
+    )
+
+    body = client.get("/api/drift/events", params=params).json()
+
+    assert sorted(item["id"] for item in body["items"]) == sorted(expected_ids)
+    assert body["total"] == len(expected_ids), "total counts FILTERS, not the page"
+
+
+def test_status_filter_accepts_a_repeatable_parameter(
+    adapter: FakeDriftAdapter, client: TestClient
+):
+    adapter.seed_event(event_id="open-one")
+    adapter.seed_event(event_id="gone-two", status="resolved")
+
+    body = client.get("/api/drift/events", params=[("status", "open"), ("status", "resolved")]).json()
+
+    assert sorted(item["id"] for item in body["items"]) == ["gone-two", "open-one"]
+
+
+def test_pagination_slices_and_clamps(adapter: FakeDriftAdapter, client: TestClient):
+    for index in range(5):
+        adapter.seed_event(
+            event_id=f"evt-{index}", detected_at=BASE_TIME + timedelta(minutes=index)
+        )
+
+    first = client.get("/api/drift/events", params={"limit": 2}).json()
+    second = client.get("/api/drift/events", params={"limit": 2, "offset": 2}).json()
+    clamped = client.get("/api/drift/events", params={"limit": 5000}).json()
+    floored = client.get("/api/drift/events", params={"limit": 0}).json()
+
+    assert len(first["items"]) == 2 and first["total"] == 5
+    assert len(second["items"]) == 2
+    assert {item["id"] for item in first["items"]}.isdisjoint(
+        {item["id"] for item in second["items"]}
+    )
+    assert len(clamped["items"]) == 5, "an oversized page is CLAMPED, not rejected"
+    assert len(floored["items"]) == 1, "zero clamps up to the smallest legal page"
+
+
+def test_an_expired_snooze_reads_as_open_while_the_stored_row_sleeps(
+    adapter: FakeDriftAdapter, client: TestClient
+):
+    """Expiry is arithmetic at READ time; nothing rewrites the ledger."""
+    adapter.seed_event(
+        event_id="stale",
+        status="snoozed",
+        snoozed_until=datetime.now(timezone.utc) - timedelta(hours=1),
+    )
+    adapter.seed_event(
+        event_id="fresh",
+        status="snoozed",
+        snoozed_until=datetime.now(timezone.utc) + timedelta(hours=4),
+    )
+
+    items = {item["id"]: item for item in client.get("/api/drift/events").json()["items"]}
+
+    assert items["stale"]["effective_status"] == "open"
+    assert items["stale"]["status"] == "snoozed", "stored status is untouched by a GET"
+    assert items["fresh"]["effective_status"] == "snoozed"
+
+
+def test_a_snooze_with_no_expiry_stays_snoozed(adapter: FakeDriftAdapter, client: TestClient):
+    """Resurrecting on a guess would unmute something an operator muted."""
+    adapter.seed_event(event_id="forever", status="snoozed", snoozed_until=None)
+
+    item = client.get("/api/drift/events/forever").json()
+
+    assert item["effective_status"] == "snoozed"
+
+
+@pytest.mark.parametrize(
+    ("params", "code"),
+    [
+        ({"status": "exploded"}, "INVALID_STATUS"),
+        ({"severity": "apocalyptic"}, "INVALID_SEVERITY"),
+        ({"since": "last tuesday"}, "INVALID_TIMESTAMP"),
+        ({"until": "not-a-date"}, "INVALID_TIMESTAMP"),
+    ],
+)
+def test_unknown_enum_and_bad_dates_are_validated_not_swallowed(
+    adapter: FakeDriftAdapter, client: TestClient, params: Dict[str, str], code: str
+):
+    """An empty list would read as 'nothing drifted'; a 422 says 'ask again'."""
+    response = client.get("/api/drift/events", params=params)
+
+    assert response.status_code == 422
+    assert response.json()["detail"]["code"] == code
+
+
+def test_search_terms_are_bound_never_interpolated(adapter: FakeDriftAdapter, client: TestClient):
+    """The injection guard: user text must never appear inside the SQL string."""
+    hostile = "'; DROP TABLE drift_events; --"
+
+    client.get("/api/drift/events", params={"resource_address": hostile})
+
+    for call in adapter.calls:
+        assert hostile not in call["sql"]
+        assert "--" not in call["sql"]
+    assert "%" in str([call["params"] for call in adapter.calls][-1]["address_pattern"])
+
+
+def test_wildcards_in_a_search_term_are_escaped(adapter: FakeDriftAdapter, client: TestClient):
+    """Searching for a literal ``%`` must not suddenly match every row."""
+    adapter.seed_event(event_id="percent", resource_address="disk_usage%off")
+    adapter.seed_event(event_id="plain", resource_address="aws_instance.web")
+
+    body = client.get("/api/drift/events", params={"resource_address": "%"}).json()
+
+    assert [item["id"] for item in body["items"]] == ["percent"]
+
+
+def test_a_missing_table_surfaces_as_a_structured_500():
+    client = TestClient(_build_app(FakeDriftAdapter(missing_table=True)))
+
+    response = client.get("/api/drift/events")
+
+    assert response.status_code == 500
+    assert response.json()["detail"]["code"] == "DRIFT_QUERY_FAILED"
+
+
+# ---------------------------------------------------------------------------
+# GET /api/drift/events/{event_id} and /diff
+# ---------------------------------------------------------------------------
+
+
+def test_detail_returns_the_whole_row(adapter: FakeDriftAdapter, client: TestClient):
+    adapter.seed_event(event_id="evt-detail")
+
+    body = client.get("/api/drift/events/evt-detail").json()
+
+    assert body["id"] == "evt-detail"
+    assert body["scan_id"] == "scan-1"
+    assert body["action"] == "update"
+    assert body["attribute_diff"][0]["attribute"] == "instance_type"
+
+
+def test_detail_missing_row_is_a_structured_404(adapter: FakeDriftAdapter, client: TestClient):
+    response = client.get("/api/drift/events/nope")
+
+    assert response.status_code == 404
+    assert response.json()["detail"]["code"] == "DRIFT_EVENT_NOT_FOUND"
+
+
+def test_detail_tolerates_a_corrupt_json_cell(adapter: FakeDriftAdapter, client: TestClient):
+    """One bad cell degrades to 'undetailed'; it must not 500 the page."""
+    adapter.seed_event(event_id="evt-corrupt", attribute_diff="{not json")
+
+    body = client.get("/api/drift/events/evt-corrupt").json()
+
+    assert body["attribute_diff"] is None
+
+
+def test_diff_route_marks_a_parsed_event(adapter: FakeDriftAdapter, client: TestClient):
+    adapter.seed_event(event_id="evt-parsed")
+
+    body = client.get("/api/drift/events/evt-parsed/diff").json()
+
+    assert body == {
+        "event_id": "evt-parsed",
+        "resource_address": "aws_instance.web",
+        "action": "update",
+        "severity": "medium",
+        "attribute_diff": [
+            {"attribute": "instance_type", "before": "t3.small", "after": "t3.medium"}
+        ],
+        "parsed": True,
+    }
+
+
+def test_diff_route_flags_an_aggregate_event_as_unparsed(adapter: FakeDriftAdapter, client: TestClient):
+    """``parsed=False`` tells a client to re-scan, not to conclude 'no changes'."""
+    adapter.seed_event(
+        event_id="evt-aggregate",
+        resource_address=None,
+        action=None,
+        attribute_diff=None,
+        severity="medium",
+    )
+
+    body = client.get("/api/drift/events/evt-aggregate/diff").json()
+
+    assert body["parsed"] is False
+    assert body["attribute_diff"] is None
+    assert body["resource_address"] is None
+
+
+def test_diff_route_404s_on_an_unknown_id(adapter: FakeDriftAdapter, client: TestClient):
+    assert client.get("/api/drift/events/nope/diff").status_code == 404
+
+
+# ---------------------------------------------------------------------------
+# POST /api/drift/events/{event_id}/{ack,snooze,resolve}
+# ---------------------------------------------------------------------------
+
+
+def test_ack_stamps_who_looked(adapter: FakeDriftAdapter, client: TestClient):
+    adapter.seed_event(event_id="evt-ack")
+
+    response = client.post("/api/drift/events/evt-ack/ack")
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["status"] == "acknowledged"
+    assert body["effective_status"] == "acknowledged"
+    assert body["acknowledged_by"] == OPERATOR["uid"]
+    assert body["acknowledged_at"]
+    assert adapter.events["evt-ack"]["acknowledged_by"] == OPERATOR["uid"]
+
+
+def test_ack_from_a_live_snooze_overrides_the_mute(adapter: FakeDriftAdapter, client: TestClient):
+    """Looking at something beats deciding to look at it later."""
+    adapter.seed_event(
+        event_id="evt-muted",
+        status="snoozed",
+        snoozed_until=datetime.now(timezone.utc) + timedelta(hours=2),
+    )
+
+    body = client.post("/api/drift/events/evt-muted/ack").json()
+
+    assert body["status"] == "acknowledged"
+
+
+def test_ack_missing_event_is_404(adapter: FakeDriftAdapter, client: TestClient):
+    response = client.post("/api/drift/events/nope/ack")
+
+    assert response.status_code == 404
+    assert response.json()["detail"]["code"] == "DRIFT_EVENT_NOT_FOUND"
+
+
+def test_ack_refuses_to_reopen_a_resolved_event(adapter: FakeDriftAdapter, client: TestClient):
+    adapter.seed_event(event_id="evt-done", status="resolved")
+
+    response = client.post("/api/drift/events/evt-done/ack")
+
+    assert response.status_code == 409
+    detail = response.json()["detail"]
+    assert detail["code"] == "DRIFT_EVENT_ALREADY_RESOLVED"
+    assert detail["current_status"] == "resolved"
+
+
+def test_snooze_sets_an_expiry_from_the_request(adapter: FakeDriftAdapter, client: TestClient):
+    adapter.seed_event(event_id="evt-snooze")
+
+    before = datetime.now(timezone.utc)
+    response = client.post("/api/drift/events/evt-snooze/snooze", json={"hours": 4})
+    after = datetime.now(timezone.utc)
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["status"] == "snoozed"
+    assert body["effective_status"] == "snoozed"
+    until = _as_utc(body["snoozed_until"])
+    assert before + timedelta(hours=4) <= until <= after + timedelta(hours=4)
+
+
+def test_snooze_is_allowed_from_acknowledged(adapter: FakeDriftAdapter, client: TestClient):
+    adapter.seed_event(event_id="evt-seen", status="acknowledged")
+
+    assert client.post("/api/drift/events/evt-seen/snooze", json={"hours": 1}).status_code == 200
+
+
+@pytest.mark.parametrize("hours", [0, 0.1, -4, 721, 10_000])
+def test_snooze_bounds_are_enforced_not_clamped(
+    adapter: FakeDriftAdapter, client: TestClient, hours: float
+):
+    adapter.seed_event(event_id="evt-bound")
+
+    response = client.post("/api/drift/events/evt-bound/snooze", json={"hours": hours})
+
+    assert response.status_code == 422
+    assert response.json()["detail"]["code"] == "INVALID_SNOOZE_HOURS"
+
+
+def test_snooze_demands_a_number(adapter: FakeDriftAdapter, client: TestClient):
+    """Rejected at the model boundary (FastAPI shapes that as a list) or by the
+    route's own bounds check - either way it is a 422 and nothing is mutated."""
+    adapter.seed_event(event_id="evt-nan")
+
+    response = client.post("/api/drift/events/evt-nan/snooze", json={"hours": "soon"})
+
+    assert response.status_code == 422
+    assert adapter.events["evt-nan"]["status"] == "open"
+
+
+def test_snooze_refuses_a_resolved_event(adapter: FakeDriftAdapter, client: TestClient):
+    adapter.seed_event(event_id="evt-settled", status="resolved")
+
+    assert client.post("/api/drift/events/evt-settled/snooze", json={"hours": 2}).status_code == 409
+
+
+def test_resolve_closes_from_any_open_state_and_keeps_the_reason(
+    adapter: FakeDriftAdapter, client: TestClient
+):
+    adapter.seed_event(event_id="evt-fix", status="acknowledged")
+
+    response = client.post("/api/drift/events/evt-fix/resolve", json={"note": "recreated by hand"})
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["status"] == "resolved"
+    assert body["resolution_note"] == "recreated by hand"
+    assert body["resolved_by"] == OPERATOR["uid"]
+    assert body["resolved_at"]
+
+
+def test_resolve_without_a_note_is_legal(adapter: FakeDriftAdapter, client: TestClient):
+    adapter.seed_event(event_id="evt-quiet")
+
+    body = client.post("/api/drift/events/evt-quiet/resolve", json={}).json()
+
+    assert body["status"] == "resolved"
+    assert body["resolution_note"] is None
+
+
+def test_resolve_rejects_an_epic_note(adapter: FakeDriftAdapter, client: TestClient):
+    adapter.seed_event(event_id="evt-verbose")
+
+    response = client.post("/api/drift/events/evt-verbose/resolve", json={"note": "x" * 2001})
+
+    assert response.status_code == 422
+    assert response.json()["detail"]["code"] == "NOTE_TOO_LONG"
+
+
+def test_resolve_twice_is_a_conflict_not_a_silent_rewrite(
+    adapter: FakeDriftAdapter, client: TestClient
+):
+    """The first resolution is a human judgement; it is not editable by clicking."""
+    adapter.seed_event(event_id="evt-twice")
+    assert client.post("/api/drift/events/evt-twice/resolve", json={"note": "first"}).status_code == 200
+
+    response = client.post("/api/drift/events/evt-twice/resolve", json={"note": "second"})
+
+    assert response.status_code == 409
+    assert adapter.events["evt-twice"]["resolution_note"] == "first"
+
+
+def test_mutations_404_on_an_unknown_id(adapter: FakeDriftAdapter, client: TestClient):
+    assert client.post("/api/drift/events/nope/ack").status_code == 404
+    assert client.post("/api/drift/events/nope/snooze", json={"hours": 1}).status_code == 404
+    assert client.post("/api/drift/events/nope/resolve", json={}).status_code == 404
+
+
+def test_a_dead_store_breaks_every_read_route():
+    """Rule 1 of the house oath: no adapter => 503, on every route that reads."""
+    client = TestClient(_build_app(None))
+
+    assert client.get("/api/drift/events").status_code == 503
+    assert client.get("/api/drift/events/x").status_code == 503
+    assert client.get("/api/drift/events/x/diff").status_code == 503
+    assert client.post("/api/drift/events/x/ack").status_code == 503
+    assert client.post("/api/drift/events/x/snooze", json={"hours": 1}).status_code == 503
+    assert client.post("/api/drift/events/x/resolve", json={}).status_code == 503
+
+
+def test_the_503_names_the_problem_structurally():
+    client = TestClient(_build_app(None))
+
+    detail = client.get("/api/drift/events").json()["detail"]
+
+    assert detail["code"] == "DATABASE_UNAVAILABLE"
+    assert detail["error"] == "DATABASE_UNAVAILABLE"
+
+
+# ---------------------------------------------------------------------------
+# Wiring sanity
+# ---------------------------------------------------------------------------
+
+
+def test_app_factory_registers_the_drift_router():
+    """Mounting is a two-line contract; a forgotten include is an invisible API.
+
+    Checked STATICALLY because ``create_app()`` drags in the whole application
+    (and, in some environments, a broken telemetry install) - the wiring itself
+    is what needs guarding, not the lifespan.
+    """
+    source = (BACKEND_ROOT / "app_factory.py").read_text(encoding="utf-8")
+
+    assert "from routers.drift import router as drift_router" in source
+    assert "app.include_router(drift_router)" in source
+
+
+def test_router_mounts_under_the_drift_prefix_with_the_expected_paths():
+    paths = {route.path for route in drift.router.routes}
+
+    assert paths == {
+        "/api/drift/scans",
+        "/api/drift/events",
+        "/api/drift/events/{event_id}",
+        "/api/drift/events/{event_id}/diff",
+        "/api/drift/events/{event_id}/ack",
+        "/api/drift/events/{event_id}/snooze",
+        "/api/drift/events/{event_id}/resolve",
+    }
+    assert drift.router.tags == ["drift"]
+
+
+def test_every_column_the_router_selects_exists_in_the_migration():
+    """A rename in either file must fail here rather than at 3am in production.
+
+    The migration is located by NAME PATTERN, not by numeral: parallel workstreams
+    renumber freely (this card moved twice while being written), and the pairing
+    that matters is ``drift_events`` <-> ``routers/drift.py``.
+    """
+    candidates = sorted(
+        (BACKEND_ROOT / "migrations" / "versions").glob("*_drift_events.py")
+    )
+    assert len(candidates) == 1, f"expected exactly one *_drift_events.py, got {candidates}"
+    migration = " ".join(candidates[0].read_text(encoding="utf-8").split())
+
+    for column in drift._EVENT_COLUMNS:
+        assert f" {column} " in migration, f"{candidates[0].name} lacks column {column!r}"

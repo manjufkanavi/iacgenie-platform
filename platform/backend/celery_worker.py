@@ -1923,6 +1923,21 @@ def _get_drift_runner() -> Any:
     return TofuRunner()
 
 
+async def _persist_drift_events(**kwargs: Any) -> int:
+    """Normalizer hook handed to :func:`scan_one_workspace` (EVOLUTION-PLAN F2.5).
+
+    Thin by intention: the worker OWNS the event loop and the adapter, the
+    SERVICE owns the parsing and the SQL. Keeping this a named function rather
+    than a lambda is what lets a test swap the whole normalization step out, and
+    the LOCAL import keeps ``celery_worker`` import-light exactly like the
+    scheduler import above it (a broker-less lint run must not pay for the drift
+    parser it never calls).
+    """
+    from services.drift.events import record_events_for_scan
+
+    return await record_events_for_scan(**kwargs)
+
+
 @celery_app.task(name="celery_worker.drift_scan_workspace")
 def drift_scan_workspace(workspace_info: Dict[str, Any]) -> Dict[str, Any]:
     """Probe ONE sandbox for drift and record the verdict.
@@ -1940,6 +1955,12 @@ def drift_scan_workspace(workspace_info: Dict[str, Any]) -> Dict[str, Any]:
         logger.warning("drift scan skipped: payload carries no workspace_id")
         return {"status": "skipped", "error": "missing workspace_id"}
 
+    # Caller-owned sink for the plan text (F2.5): the probe harvests whatever the
+    # runner exposed and the normalizer consumes it immediately. Deliberately NOT
+    # returned in the task result - a plan is megabytes and the broker is not a
+    # log store.
+    plan_capture: List[str] = []
+
     try:
         summary = asyncio.run(
             scan_one_workspace(
@@ -1948,6 +1969,8 @@ def drift_scan_workspace(workspace_info: Dict[str, Any]) -> Dict[str, Any]:
                 runner=_get_drift_runner(),
                 db=_get_optional_adapter(),
                 now=datetime.now(timezone.utc),
+                plan_capture=plan_capture,
+                normalizer=_persist_drift_events,
             )
         )
     except Exception as exc:  # pragma: no cover - belt and braces
@@ -1955,11 +1978,12 @@ def drift_scan_workspace(workspace_info: Dict[str, Any]) -> Dict[str, Any]:
         return {"workspace_id": workspace_id, "status": "failed", "error": str(exc)}
 
     logger.info(
-        "drift scan %s -> %s (exit=%s persisted=%s)",
+        "drift scan %s -> %s (exit=%s persisted=%s scan=%s)",
         workspace_id,
         summary.get("classification"),
         summary.get("exit_code"),
         summary.get("persisted"),
+        summary.get("scan_id"),
     )
     return summary
 
@@ -2457,6 +2481,8 @@ def import_generate(session_id: str, max_iterations: Optional[int] = None) -> Di
     except Exception as exc:
         logger.warning("import generation crashed for %s: %s", session_id, exc)
         return {"session_id": session_id, "status": "failed", "error": str(exc)}
+
+
 try:
     from celery.signals import worker_shutdown, task_failure
 

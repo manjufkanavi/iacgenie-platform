@@ -48,7 +48,7 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 logger = logging.getLogger(__name__)
 
@@ -92,6 +92,12 @@ _DEFAULT_LAYERS_ENABLED: Dict[str, bool] = {
 #: no shell metacharacters, no leading dot).
 _SAFE_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 
+#: PUBLIC alias (F2.5). :mod:`services.drift.events` and :mod:`routers.drift`
+#: validate sandbox/workspace names against the SAME grammar; exporting it keeps
+#: one source of truth for the traversal defence instead of three copies that
+#: can disagree. The underscored original stays the internal spelling.
+SAFE_NAME_RE = _SAFE_NAME_RE
+
 #: Ledger/tool vocabulary for the rows this module writes.
 STATUS_COMPLETED = "completed"
 STATUS_FAILED = "failed"
@@ -100,6 +106,13 @@ CLASSIFICATION_DRIFT_DETECTED = "drift_detected"
 CLASSIFICATION_FAILED = "failed"
 SCAN_LAYER_A = "a"
 SCAN_TOOL_TOFU = "tofu"
+
+#: Attributes tried, in order, when harvesting the runner's TEXT output for
+#: normalization (F2.5). :class:`~services.tofu_runner.StageResult` exposes the
+#: last few KiB as ``stdout_tail`` (see ``TAIL_BYTES``), not a full ``stdout``;
+#: the wider tuple keeps this helper honest if a richer result shape ever lands,
+#: and costs nothing when the attribute simply is not there.
+RESULT_TEXT_ATTRIBUTES = ("stdout", "output", "stdout_tail", "text")
 
 
 # ---------------------------------------------------------------------------
@@ -604,6 +617,31 @@ def enumerate_due_workspaces(
 # ---------------------------------------------------------------------------
 
 
+def _captured_text(result: Any) -> str:
+    """Best-effort TEXT harvest from a runner result ("" when there is none).
+
+    F2.5 normalization wants the plan output, and the only carrier the runner
+    offers today is a truncated tail (``StageResult.stdout_tail``). Truncation
+    degrades PARSING QUALITY, never correctness: :mod:`services.drift.events`
+    falls back to one aggregate event when the text yields nothing attributable,
+    so a partial plan still records the verdict it proved.
+
+    Reads attributes off whatever object arrived - a doubled, a namespace or a
+    real ``StageResult`` all satisfy it - and decodes bytes rather than assuming
+    text, because subprocess pipes occasionally hand back raw buffers.
+    """
+    for attribute in RESULT_TEXT_ATTRIBUTES:
+        value = getattr(result, attribute, None)
+        if isinstance(value, (bytes, bytearray)):
+            value = value.decode("utf-8", "replace")
+        if value is None or isinstance(value, bool):
+            continue
+        harvested = str(value).strip()
+        if harvested:
+            return harvested
+    return ""
+
+
 async def _persist_scan(
     *,
     db: Any,
@@ -613,11 +651,17 @@ async def _persist_scan(
     exit_code: int,
     started_at: datetime,
     finished_at: datetime,
+    scan_id: Optional[str] = None,
 ) -> bool:
     """Append the verdict to the ledger. False whenever it could not be written.
 
     Losing a ledger row costs the fleet a slightly early next scan; making a scan
     FAILURE out of it would lose the verdict too. Hence: swallow, report, move on.
+
+    ``scan_id`` is SUPPLIED by the caller (F2.5) so the summary it returns can
+    name the row it just wrote - normalized events hang off that id. Omitting it
+    still works: the id is minted here exactly as before, which keeps every
+    pre-existing call site byte-for-byte equivalent.
     """
     if db is None:
         logger.debug("drift scan for %s not persisted: no database adapter", workspace_id)
@@ -627,7 +671,7 @@ async def _persist_scan(
             db,
             _INSERT_SCAN_SQL,
             {
-                "id": uuid.uuid4().hex,
+                "id": scan_id or uuid.uuid4().hex,
                 "workspace_id": workspace_id,
                 "project_id": project_id or None,
                 "layer": SCAN_LAYER_A,
@@ -652,6 +696,8 @@ async def scan_one_workspace(
     runner: Any,
     db: Any,
     now: datetime,
+    plan_capture: Optional[List[str]] = None,
+    normalizer: Optional[Callable[..., Any]] = None,
 ) -> Dict[str, Any]:
     """Refresh-only drift probe for ONE sandbox; the summary is the product.
 
@@ -666,11 +712,29 @@ async def scan_one_workspace(
     anything else - a missing binary, a locked state, a timeout - is a genuine
     failure whose exit code is preserved so an operator can tell them apart.
 
+    TWO OPT-IN HOOKS ARRIVE WITH F2.5, BOTH DEFAULT-PRESERVING:
+
+    * ``plan_capture`` - a CALLER-OWNED list the harvested plan text is appended
+      to. A plan is easily megabytes; shipping it back through the Celery result
+      would bloat the broker for a payload almost nobody reads, so the caller
+      that wants it brings the bucket.
+    * ``normalizer`` - an async (or plain) callable invoked AFTER a successful
+      ledger write whose classification is ``drift_detected``, called as
+      ``normalizer(db=..., scan=<summary incl. scan_id>, plan_output=...)``. Its
+      exceptions are swallowed: turning a VERIFIED drift finding into a task
+      failure because its bookkeeping exploded would invert the priority.
+
+    Passing NEITHER reproduces the pre-F2.5 behaviour exactly.
+
     NEVER RAISES: every branch returns a dict, because a single sick sandbox must
     not colour the health of the beat that fans out to dozens of them.
     """
     wid = str(workspace_id or "").strip()
     pid = str(project_id or "").strip()
+    # Minted HERE rather than inside _persist_scan so the summary can NAME the
+    # ledger row it wrote: F2.5's normalized events hang off this id, and a
+    # retry-safe normalizer needs it BEFORE the insert completes.
+    scan_id = uuid.uuid4().hex
 
     if not _SAFE_NAME_RE.fullmatch(wid):
         # Refuse BEFORE touching the filesystem: the name is the only thing tying
@@ -708,6 +772,14 @@ async def scan_one_workspace(
             "persisted": False,
         }
 
+    if plan_capture is not None:
+        harvested = _captured_text(result)
+        if harvested:
+            try:
+                plan_capture.append(harvested)
+            except Exception as exc:  # noqa: BLE001 - a hostile sink is not a fault
+                logger.debug("plan_capture sink refused text for %s: %s", wid, exc)
+
     raw_exit = getattr(result, "exit_code", -1)
     try:
         exit_code = int(raw_exit)
@@ -730,15 +802,36 @@ async def scan_one_workspace(
         exit_code=exit_code,
         started_at=started_at,
         finished_at=finished_at,
+        scan_id=scan_id,
     )
 
-    return {
+    summary: Dict[str, Any] = {
         "workspace_id": wid,
         "project_id": pid,
         "status": STATUS_COMPLETED,
         "classification": classification,
         "exit_code": exit_code,
         "persisted": persisted,
+        "scan_id": scan_id,
         "started_at": started_at.isoformat(),
         "finished_at": finished_at.isoformat(),
     }
+
+    if normalizer is not None and persisted and classification == CLASSIFICATION_DRIFT_DETECTED:
+        # Normalize the verdict the ledger JUST confirmed. Skipped when the row
+        # itself did not land: events pointing at a scan that does not exist are
+        # worse than no events, because they look like findings nobody can trace.
+        try:
+            produced = normalizer(
+                db=db,
+                scan=dict(summary),
+                plan_output="\n".join(plan_capture or ()) or None,
+            )
+            if hasattr(produced, "__await__"):
+                await produced
+        except Exception as exc:  # noqa: BLE001 - the verdict outranks its bookkeeping
+            logger.warning(
+                "drift normalization failed for %s (scan %s): %s", wid, scan_id, exc
+            )
+
+    return summary

@@ -318,6 +318,7 @@ For detailed webhook documentation, see the Webhooks section.
     from routers.monitoring import router as monitoring_router
     from routers.monitoring_webhooks import router as monitoring_webhooks_router
     from routers.remediation import router as remediation_router
+    from routers.drift import router as drift_router
     from routers.gates import router as gates_router
     from routers.import_ import router as import_router
     from routers.import_generate import router as import_generate_router
@@ -368,6 +369,10 @@ For detailed webhook documentation, see the Webhooks section.
     # (services/remediation/, agents/remediation_agent.py); approval and rollback
     # arrive with F7.8/F7.9 and are deliberately absent here.
     app.include_router(remediation_router)
+    # F2.5: normalized drift events - the human end of the drift lane (list,
+    # inspect, ack/snooze/resolve). Detection stays with services/drift/ and the
+    # worker; this router only displays and triages what they recorded.
+    app.include_router(drift_router)
     # F7.2: OPTIONAL AWS Config/EventBridge relay - HMAC-signed webhook
     # ingestion plus the operator status/template surfaces. Shares the
     # /api/monitoring prefix with the schedules router above; distinct paths.

@@ -1,0 +1,913 @@
+"""Drift event API (EVOLUTION-PLAN F2.5) - the human end of the drift lane.
+
+=========================================================================  ===========================
+``POST /api/drift/scans``                                                    Queue a probe (manager).
+``GET  /api/drift/events?...``                                               The drift inbox.
+``GET  /api/drift/events/{event_id}``                                        One event in full.
+``GET  /api/drift/events/{event_id}/diff``                                   Its attribute deltas.
+``POST /api/drift/events/{event_id}/ack``                                    "Seen, working on it."
+``POST /api/drift/events/{event_id}/snooze``                                 "Not for N hours."
+``POST /api/drift/events/{event_id}/resolve``                                "Handled.", with a note.
+=========================================================================  ===========================
+
+WHAT THIS ROUTER IS FOR
+-----------------------
+:mod:`services.drift.scheduler` answers *does this sandbox differ?* and
+:mod:`services.drift.events` turns that verdict into per-resource rows. Those
+rows are useless until somebody can SEE them and DECIDE about them. This module
+is that surface: list, inspect, triage. It writes nothing but the triage columns
+(``acknowledged_*``, ``snoozed_until``, ``resolved_*``) - detection stays owned by
+the worker, and an endpoint that could invent findings would hollow out the
+ledger it displays.
+
+AN ACKNOWLEDGE IS NOT A FIX
+---------------------------
+Nothing here remediates anything. Closing an event records that a HUMAN looked;
+repairing the infrastructure is the guarded remediation loop (F7.x), which cites
+these very ids through ``remediation_proposals.drift_event_id``. Exposing a
+"fix it" button from this router would be an unattended apply wearing a badge.
+
+STORED VERSUS EFFECTIVE STATUS
+-------------------------------
+A snooze expires by ARITHMETIC, not by a janitor: ``status`` stays ``'snoozed'``
+while ``snoozed_until`` ages past, and every response reports ``effective_status``
+computed at read time (expired snooze => ``'open'``). Mutating the stored row on
+read would make a GET impure and race the worker; reporting the derivation keeps
+the ledger boring and the UI honest. Clients that ignore ``effective_status``
+will show stale badges, which is why it is always present rather than conditional.
+
+FILTERS ARE VALIDATED, NEVER INTERPOLATED
+------------------------------------------
+Every predicate comes from a whitelisted clause map and every VALUE travels as a
+named-parameter binding; the only interpolated text is a column name this module
+declares itself. Enumerated filters (``status``, ``severity``) reject unknown
+members with a structured 422 instead of returning an empty list that reads as
+"nothing drifted" when the truth is "you asked for a state that does not exist".
+
+AUTHORIZATION AND ERRORS
+------------------------
+Mirrors :mod:`routers.remediation` oath for oath: no adapter => 503
+``DATABASE_UNAVAILABLE``; reads open to any authenticated caller (a drift inbox
+is not a secret); mutations stamp WHO acted, taken from the token payload the
+same way approvals stamps ``resolved_by``. Illegal transitions are 409s with the
+current status attached, never prose to be regex-ed.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from datetime import datetime, timedelta, timezone
+from typing import Any, Dict, List, Optional, Tuple
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
+
+from middleware.auth_middleware import verify_access_token
+from services.drift.events import (
+    EVENT_STATUSES,
+    SEVERITY_LEVELS,
+    SOURCE_TOFU,
+)
+from services.drift.scheduler import SAFE_NAME_RE, _as_utc
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/api/drift", tags=["drift"])
+
+
+#: Queue the trigger endpoint publishes to. Reported back to the caller because
+#: "accepted" is meaningless without knowing WHERE it landed - the ``drift``
+#: queue is served by dedicated consumers (see celery_worker.DRIFT_TASK_QUEUE).
+DRIFT_QUEUE = "drift"
+
+#: Listing bounds. Clamped rather than rejected: a dashboard paging through a
+#: year of drift wants "as many as you have", not a 422.
+DEFAULT_LIMIT = 50
+MIN_LIMIT = 1
+MAX_LIMIT = 200
+
+#: Snooze window bounds. Fifteen minutes is the smallest span worth calling a
+#: snooze (below it this is a poll interval); thirty days is longer than any
+#: incident anybody intends to forget about.
+MIN_SNOOZE_HOURS = 0.25
+MAX_SNOOZE_HOURS = 720.0
+
+#: Resolution notes are free text, not essays: bounded so one verbose operator
+#: cannot bloat the ledger, generous enough to explain a decision.
+MAX_NOTE_LENGTH = 2000
+
+#: Terminal state - the only one that refuses further transitions.
+STATUS_RESOLVED = "resolved"
+
+
+# ---------------------------------------------------------------------------
+# Adapter plumbing (lazy + duck-typed, exactly like routers.remediation)
+# ---------------------------------------------------------------------------
+
+
+def _current_adapter() -> Optional[Any]:
+    """Live DB adapter, or ``None`` when this process has no database."""
+    try:
+        from app_factory import db_provider
+    except Exception as exc:  # noqa: BLE001 - import-time failures are absence
+        logger.debug("drift: app_factory/db_provider unavailable: %s", exc)
+        return None
+
+    adapter = getattr(db_provider, "adapter", None)
+    if adapter is None:
+        return None
+    if not any(hasattr(adapter, verb) for verb in ("execute_query", "execute_command")):
+        return None
+    return adapter
+
+
+async def get_drift_adapter() -> Optional[Any]:
+    """Injectable DB seam (override in tests so nothing touches a socket)."""
+    return _current_adapter()
+
+
+# ---------------------------------------------------------------------------
+# Error helpers
+# ---------------------------------------------------------------------------
+
+
+def _rejected(message: str, code: str, extra: Optional[Dict[str, Any]] = None) -> HTTPException:
+    """Structured 422 - the shape every consumer of this API already parses."""
+    detail: Dict[str, Any] = {"error": "VALIDATION_ERROR", "message": message, "code": code}
+    if extra:
+        detail.update(extra)
+    return HTTPException(status_code=422, detail=detail)
+
+
+def _http(
+    status_code: int,
+    code: str,
+    message: str,
+    extra: Optional[Dict[str, Any]] = None,
+) -> HTTPException:
+    """Structured refusal. ``extra`` carries machine-readable context so clients
+    never have to scrape prose out of a message."""
+    detail: Dict[str, Any] = {"error": code, "message": message, "code": code}
+    if extra:
+        detail.update(extra)
+    return HTTPException(status_code=status_code, detail=detail)
+
+
+def _requires_database() -> HTTPException:
+    """Rule 1: without a store there is nothing to display - and nothing to trust."""
+    return _http(
+        503,
+        "DATABASE_UNAVAILABLE",
+        "No database adapter is connected; drift events cannot be listed or triaged.",
+    )
+
+
+def _user_id(user: Optional[Dict[str, Any]]) -> str:
+    """Who is acting, taken from the token the same way approvals reads it."""
+    return str((user or {}).get("uid") or (user or {}).get("sub") or "")
+
+
+def _utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+# ---------------------------------------------------------------------------
+# Statement shapes (column-explicit so positional driver rows stay readable)
+# ---------------------------------------------------------------------------
+
+#: Every column of ``drift_events`` (migration 033), in DDL order. Selected
+#: explicitly - never ``*`` - so adding a column to the table does not silently
+#: widen the API contract, and a positional driver row can be mapped honestly.
+_EVENT_COLUMNS: Tuple[str, ...] = (
+    "id",
+    "workspace_id",
+    "project_id",
+    "source",
+    "scan_id",
+    "resource_address",
+    "action",
+    "attribute_diff",
+    "severity",
+    "status",
+    "detected_at",
+    "created_at",
+    "updated_at",
+    "acknowledged_by",
+    "acknowledged_at",
+    "snoozed_until",
+    "resolved_by",
+    "resolved_at",
+    "resolution_note",
+)
+
+_SELECT_EVENT_COLUMNS_SQL = "SELECT " + ", ".join(_EVENT_COLUMNS) + " FROM drift_events"
+
+_FIND_EVENT_SQL = _SELECT_EVENT_COLUMNS_SQL + " WHERE id = %(event_id)s"
+
+_COUNT_EVENTS_SQL = "SELECT COUNT(*) FROM drift_events"
+
+#: Triage transitions. Each carries its own status guard so a concurrent worker
+#: write cannot be overwritten blindly; the row is re-SELECTed afterwards and the
+#: SERIALIZED state is whatever the database ended up holding.
+_ACK_EVENT_SQL = (
+    "UPDATE drift_events SET status = 'acknowledged', acknowledged_by = %(who)s, "
+    "acknowledged_at = %(now)s, updated_at = %(now)s "
+    "WHERE id = %(event_id)s AND status IN ('open', 'snoozed')"
+)
+
+_SNOOZE_EVENT_SQL = (
+    "UPDATE drift_events SET status = 'snoozed', snoozed_until = %(until)s, "
+    "updated_at = %(now)s WHERE id = %(event_id)s "
+    "AND status IN ('open', 'acknowledged', 'snoozed')"
+)
+
+_RESOLVE_EVENT_SQL = (
+    "UPDATE drift_events SET status = 'resolved', resolved_by = %(who)s, "
+    "resolved_at = %(now)s, resolution_note = %(note)s, updated_at = %(now)s "
+    "WHERE id = %(event_id)s AND status <> 'resolved'"
+)
+
+
+# ---------------------------------------------------------------------------
+# Filter grammar (whitelist of COLUMN NAMES; values always bind as parameters)
+# ---------------------------------------------------------------------------
+
+#: Equality filters, filter-name -> column. Static map on purpose: the only
+#: text this module interpolates into SQL is a key it declares here.
+_EQUALITY_FILTERS: Dict[str, str] = {
+    "workspace_id": "workspace_id",
+    "project_id": "project_id",
+    "source": "source",
+    "severity": "severity",
+}
+
+
+# ---------------------------------------------------------------------------
+# Row shaping (tolerant of every row type this platform meets)
+# ---------------------------------------------------------------------------
+
+
+def _row_as_dict(row: Any) -> Dict[str, Any]:
+    """Map one driver row onto :data:`_EVENT_COLUMNS`, whatever its shape.
+
+    Same tolerance as :func:`routers.remediation._row_as_dict`: mappings,
+    SQLAlchemy ``Row`` (``_mapping``), sqlite3 ``Row`` (``keys()``) and positional
+    tuples. A short row yields ``None`` cells rather than an IndexError.
+    """
+    blank = {column: None for column in _EVENT_COLUMNS}
+    if row is None:
+        return blank
+    if isinstance(row, dict):
+        return {column: row.get(column) for column in _EVENT_COLUMNS}
+    mapping = getattr(row, "_mapping", None)
+    if isinstance(mapping, dict):
+        return {column: mapping.get(column) for column in _EVENT_COLUMNS}
+    keys = getattr(row, "keys", None)
+    if callable(keys):
+        try:
+            as_dict = {str(key): row[key] for key in keys()}
+            return {column: as_dict.get(column) for column in _EVENT_COLUMNS}
+        except Exception:  # noqa: BLE001 - fall through to positional handling
+            pass
+    if isinstance(row, (list, tuple)):
+        return {
+            column: (row[position] if position < len(row) else None)
+            for position, column in enumerate(_EVENT_COLUMNS)
+        }
+    return blank
+
+
+def _iso(value: Any) -> Optional[str]:
+    """Timestamp -> ISO string, via the scheduler's coercion (naive == UTC)."""
+    coerced = _as_utc(value)
+    return coerced.isoformat() if coerced is not None else None
+
+
+def _decoded_diff(value: Any) -> Optional[List[Any]]:
+    """Parse the ``attribute_diff`` JSON column into a list, or ``None``.
+
+    ``None`` is MEANINGFUL, not a parse failure: it is the aggregate event's
+    "attributed, not detailed". Corrupt JSON also degrades to ``None`` (logged)
+    rather than 500-ing an inbox over one bad cell.
+    """
+    if value in (None, "", b"", bytearray()):
+        return None
+    if isinstance(value, (bytes, bytearray)):
+        value = value.decode("utf-8", "replace")
+    if isinstance(value, list):
+        return value
+    if isinstance(value, str):
+        try:
+            decoded = json.loads(value)
+        except (TypeError, ValueError):
+            logger.warning("drift event attribute_diff cell is not parsable")
+            return None
+        return decoded if isinstance(decoded, list) else None
+    return None
+
+
+def _event_view(row: Any, *, now: Optional[datetime] = None) -> Dict[str, Any]:
+    """One event as the API returns it, INCLUDING its effective status."""
+    record = _row_as_dict(row)
+    view: Dict[str, Any] = {
+        "id": str(record.get("id") or ""),
+        "workspace_id": str(record.get("workspace_id") or ""),
+        "project_id": record.get("project_id"),
+        "source": str(record.get("source") or SOURCE_TOFU),
+        "scan_id": record.get("scan_id"),
+        "resource_address": record.get("resource_address"),
+        "action": record.get("action"),
+        "attribute_diff": _decoded_diff(record.get("attribute_diff")),
+        "severity": str(record.get("severity") or "medium"),
+        "status": str(record.get("status") or "open"),
+        "detected_at": _iso(record.get("detected_at")),
+        "created_at": _iso(record.get("created_at")),
+        "updated_at": _iso(record.get("updated_at")),
+        "acknowledged_by": record.get("acknowledged_by"),
+        "acknowledged_at": _iso(record.get("acknowledged_at")),
+        "snoozed_until": _iso(record.get("snoozed_until")),
+        "resolved_by": record.get("resolved_by"),
+        "resolved_at": _iso(record.get("resolved_at")),
+        "resolution_note": record.get("resolution_note"),
+    }
+    view["effective_status"] = _effective_status(view, now or _utc_now())
+    return view
+
+
+def _effective_status(event: Dict[str, Any], now: datetime) -> str:
+    """Stored status corrected for elapsed snooze time (stored row untouched).
+
+    A snooze that has run out is, operationally, an open event again. Deriving
+    that at READ time means no cron is required to revive it and no write races
+    the worker - the expiry is a fact about the clock, not an action anybody took.
+    """
+    stored = str(event.get("status") or "")
+    if stored != "snoozed":
+        return stored or "open"
+    until = _as_utc(event.get("snoozed_until"))
+    if until is None:
+        # Snoozed with no expiry recorded: treat as still snoozed rather than
+        # resurrecting it on a guess - an unanswered snooze is a deliberate mute.
+        return stored
+    aware_now = now if now.tzinfo is not None else now.replace(tzinfo=timezone.utc)
+    return "open" if aware_now >= until else stored
+
+
+# ---------------------------------------------------------------------------
+# Data-access helpers
+# ---------------------------------------------------------------------------
+
+
+async def _query(adapter: Any, sql: str, params: Dict[str, Any], *, write: bool = False) -> Any:
+    runner = getattr(adapter, "execute_query", None) or getattr(adapter, "execute_command", None)
+    if write:
+        runner = getattr(adapter, "execute_command", None) or getattr(adapter, "execute_query", None)
+    if runner is None:
+        raise RuntimeError("adapter exposes neither execute_query nor execute_command")
+    result = runner(sql, params)
+    if hasattr(result, "__await__"):
+        result = await result
+    return result
+
+
+def _rows(result: Any) -> List[Any]:
+    if result is None:
+        return []
+    if isinstance(result, (list, tuple)):
+        return list(result)
+    fetch_all = getattr(result, "fetchall", None)
+    if callable(fetch_all):
+        try:
+            return list(fetch_all())
+        except TypeError:
+            return []
+    return [result]
+
+
+def _clamp_limit(value: Any) -> int:
+    """Clamp a requested page size into ``MIN_LIMIT..MAX_LIMIT`` (never 422)."""
+    try:
+        requested = int(value)
+    except (TypeError, ValueError):
+        return DEFAULT_LIMIT
+    return max(MIN_LIMIT, min(requested, MAX_LIMIT))
+
+
+def _coerce_offset(value: Any) -> int:
+    try:
+        return max(0, int(value))
+    except (TypeError, ValueError):
+        return 0
+
+
+def _expand_multi(values: Any) -> List[str]:
+    """Flatten a repeated query parameter OR a comma-separated one into tokens."""
+    if values is None:
+        return []
+    if isinstance(values, str):
+        values = [values]
+    tokens: List[str] = []
+    for value in values or []:
+        for chunk in str(value).split(","):
+            stripped = chunk.strip()
+            if stripped:
+                tokens.append(stripped)
+    return tokens
+
+
+def _int_cell(value: Any) -> int:
+    """Int coercion that treats junk as zero rather than raising."""
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _scalar_count(rows: List[Any]) -> int:
+    """Read a ``COUNT(*)`` result out of whatever shape the driver returned."""
+    if not rows:
+        return 0
+    row = rows[0]
+    if isinstance(row, dict):
+        return _int_cell(next(iter(row.values()), 0))
+    if isinstance(row, (list, tuple)):
+        return _int_cell(row[0] if row else 0)
+    return _int_cell(row)
+
+
+def _escape_like(term: str) -> str:
+    """Escape LIKE wildcards so a search for ``100%`` finds literal percent.
+
+    Without this, an operator searching for a tag containing ``%`` or ``_`` gets
+    every row instead of the one they typed - a bug that reads as "everything
+    drifted".
+    """
+    return str(term).replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _validate_enum(token: str, vocabulary: Tuple[str, ...], code: str) -> str:
+    """Reject an enum filter outside the closed vocabulary (structured 422)."""
+    if token in vocabulary:
+        return token
+    raise _rejected(
+        f"Unknown '{token}'. Known values: {', '.join(vocabulary)}.",
+        code,
+        {"value": token, "known_values": list(vocabulary)},
+    )
+
+
+def _build_where(filters: Dict[str, Any]) -> Tuple[str, Dict[str, Any]]:
+    """Translate validated filters into ``(WHERE-clause, bound-params)``.
+
+    Clause FRAGMENTS come from :data:`_EQUALITY_FILTERS` or from literals this
+    module owns; every USER VALUE is bound by name. Nothing the caller typed is
+    concatenated into SQL, which is what makes the dynamic assembly safe.
+    """
+    clauses: List[str] = []
+    params: Dict[str, Any] = {}
+
+    for name, column in _EQUALITY_FILTERS.items():
+        value = str(filters.get(name) or "").strip()
+        if not value:
+            continue
+        clauses.append(f"{column} = %({name})s")
+        params[name] = value
+
+    statuses = _expand_multi(filters.get("status"))
+    if statuses:
+        validated = [
+            _validate_enum(token, tuple(EVENT_STATUSES), "INVALID_STATUS") for token in statuses
+        ]
+        placeholders = ", ".join(f"%(status_{position})s" for position in range(len(validated)))
+        clauses.append(f"status IN ({placeholders})")
+        for position, token in enumerate(validated):
+            params[f"status_{position}"] = token
+
+    severities = _expand_multi(filters.get("severity"))
+    if severities:
+        validated = [
+            _validate_enum(token, tuple(SEVERITY_LEVELS), "INVALID_SEVERITY") for token in severities
+        ]
+        placeholders = ", ".join(
+            f"%(severity_{position})s" for position in range(len(validated))
+        )
+        clauses.append(f"severity IN ({placeholders})")
+        for position, token in enumerate(validated):
+            params[f"severity_{position}"] = token
+
+    address = str(filters.get("resource_address") or "").strip()
+    if address:
+        clauses.append("resource_address ILIKE %(address_pattern)s ESCAPE '\\'")
+        params["address_pattern"] = f"%{_escape_like(address)}%"
+
+    for name, comparator in (("since", ">="), ("until", "<=")):
+        raw = str(filters.get(name) or "").strip()
+        if not raw:
+            continue
+        moment = _as_utc(raw)
+        if moment is None:
+            raise _rejected(
+                f"'{raw}' is not an ISO-8601 timestamp.",
+                "INVALID_TIMESTAMP",
+                {"filter": name, "value": raw},
+            )
+        clauses.append(f"detected_at {comparator} %({name})s")
+        params[name] = moment
+
+    where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+    return where, params
+
+
+# ---------------------------------------------------------------------------
+# Request models
+# ---------------------------------------------------------------------------
+
+
+class TriggerScanRequest(BaseModel):
+    """Ask the fleet to go and look.
+
+    Exactly one of ``workspace_id`` or ``all`` must be truthy: a scan with no
+    subject is not a request, it is a wasted six-minute provider round trip.
+    """
+
+    workspace_id: Optional[str] = Field(
+        default=None, description="Sandbox to probe. Must satisfy the scheduler's name grammar."
+    )
+    project_id: Optional[str] = Field(
+        default=None, description="Optional project the sandbox belongs to (labels the scan)."
+    )
+    all: Optional[bool] = Field(
+        default=None, description="Truthy: sweep EVERY due workspace instead of one."
+    )
+
+
+class SnoozeEventRequest(BaseModel):
+    """Mute one event for a bounded stretch of hours."""
+
+    hours: float = Field(..., description=f"Snooze length in hours ({MIN_SNOOZE_HOURS}-{MAX_SNOOZE_HOURS:.0f}).")
+
+
+class ResolveEventRequest(BaseModel):
+    """Close one event, optionally explaining why."""
+
+    note: Optional[str] = Field(
+        default=None, description=f"Free-text justification (<= {MAX_NOTE_LENGTH} characters)."
+    )
+
+
+# ---------------------------------------------------------------------------
+# Triage guards (shared by the three mutation routes)
+# ---------------------------------------------------------------------------
+
+
+def _require_ident(event_id: str) -> str:
+    """Non-empty id or a structured 404 (an empty path segment is not a lookup)."""
+    ident = str(event_id or "").strip()
+    if not ident:
+        raise _http(404, "DRIFT_EVENT_NOT_FOUND", "A drift event id is required.")
+    return ident
+
+
+def _refuse_if_resolved(event_id: str, record: Dict[str, Any]) -> None:
+    """409 on the terminal state, carrying the status the caller missed."""
+    stored = str(record.get("status") or "")
+    if stored != STATUS_RESOLVED:
+        return
+    raise _http(
+        409,
+        "DRIFT_EVENT_ALREADY_RESOLVED",
+        f"Drift event '{event_id}' is already 'resolved'.",
+        {"event_id": event_id, "current_status": stored},
+    )
+
+
+# ---------------------------------------------------------------------------
+# Shared lookup (four routes need "this event, or a structured 404")
+# ---------------------------------------------------------------------------
+
+
+async def _load_event(adapter: Any, event_id: str) -> Dict[str, Any]:
+    """Fetch one row or raise a structured 404."""
+    rows = _rows(await _query(adapter, _FIND_EVENT_SQL, {"event_id": event_id}))
+    if not rows:
+        raise _http(404, "DRIFT_EVENT_NOT_FOUND", f"No drift event with id '{event_id}'.")
+    return _row_as_dict(rows[0])
+
+
+async def _transition(
+    adapter: Any,
+    *,
+    event_id: str,
+    sql: str,
+    params: Dict[str, Any],
+    action: str,
+    who: str,
+) -> Dict[str, Any]:
+    """Run a guarded UPDATE, then re-SELECT and serialize what actually landed.
+
+    The re-select is not ceremony: the UPDATE's status guard may have lost a
+    race, and answering with the REQUESTED state would let the API describe a
+    transition that never happened.
+    """
+    try:
+        await _query(adapter, sql, params, write=True)
+    except Exception as exc:  # noqa: BLE001 - a dead store is a 500, not a traceback
+        logger.error("failed to %s drift event %s: %s", action, event_id, exc)
+        raise _http(500, "DRIFT_UPDATE_FAILED", f"Could not {action} the drift event.") from exc
+
+    stored = _rows(await _query(adapter, _FIND_EVENT_SQL, {"event_id": event_id}))
+    view = _event_view(stored[0] if stored else None)
+    logger.info("drift event %s -> %s by %s", event_id, view.get("status") or "?", who or "anonymous")
+    return view
+
+
+# ---------------------------------------------------------------------------
+# Endpoints
+# ---------------------------------------------------------------------------
+
+
+@router.post("/scans", status_code=202)
+async def trigger_scan(
+    body: TriggerScanRequest,
+    user: Dict[str, Any] = Depends(verify_access_token),
+) -> Dict[str, Any]:
+    """Publish a drift probe and answer 202 with where it went.
+
+    202, never 201: the promise is "somebody will look", not "here is the
+    result". Six minutes of provider calls do not fit inside a request, and the
+    verdict lands in the ledger asynchronously.
+
+    Deliberately NEEDS NO DATABASE. Publishing to the queue is all this verb
+    does; the worker owns the adapter that writes. Demanding a store here would
+    make a DB-less control plane unable to ask for a scan it is perfectly able
+    to receive.
+
+    The tasks are imported LAZILY: mounting this router must not require a
+    broker at import time (same habit :mod:`routers.remediation` follows).
+    """
+    workspace_id = str(body.workspace_id or "").strip()
+    project_id = str(body.project_id or "").strip()
+    sweep_all = bool(body.all)
+
+    if workspace_id and not SAFE_NAME_RE.fullmatch(workspace_id):
+        # The scheduler refuses unsafe names too; refusing HERE means the caller
+        # hears about it immediately instead of via a silently-skipped task.
+        raise _rejected(
+            f"'{workspace_id}' is not a usable workspace id.",
+            "UNSAFE_WORKSPACE_ID",
+            {"workspace_id": workspace_id},
+        )
+    if not workspace_id and not sweep_all:
+        raise _rejected(
+            "Provide 'workspace_id' to probe one sandbox, or 'all': true to sweep.",
+            "SCAN_TARGET_REQUIRED",
+        )
+
+    try:
+        from celery_worker import drift_scan_all, drift_scan_workspace
+
+        enqueued = 0
+        if workspace_id:
+            drift_scan_workspace.delay({"workspace_id": workspace_id, "project_id": project_id})
+            enqueued += 1
+        if sweep_all:
+            drift_scan_all.delay()
+            enqueued += 1
+    except Exception as exc:  # noqa: BLE001 - a dead broker is a 503, not a lie
+        logger.error("drift scan could not be queued: %s", exc)
+        raise _http(
+            503,
+            "DRIFT_ENQUEUE_FAILED",
+            "The drift scan was NOT queued (broker unreachable: "
+            f"{type(exc).__name__}). Nothing was scheduled.",
+            {"queue": DRIFT_QUEUE},
+        ) from exc
+
+    logger.info(
+        "drift scan%s queued by %s (workspace=%s sweep=%s)",
+        "" if enqueued == 1 else "s",
+        _user_id(user) or "anonymous",
+        workspace_id or "-",
+        sweep_all,
+    )
+    return {"enqueued": enqueued, "queue": DRIFT_QUEUE}
+
+
+@router.get("/events")
+async def list_events(
+    workspace_id: Optional[str] = Query(default=None, description="Restrict to one sandbox."),
+    project_id: Optional[str] = Query(default=None, description="Restrict to one project."),
+    source: Optional[str] = Query(default=None, description="Producer, e.g. 'tofu'."),
+    severity: Optional[str] = Query(default=None, description="Repeatable/comma list of ranks."),
+    status: Optional[List[str]] = Query(default=None, description="Repeatable/comma list of states."),
+    resource_address: Optional[str] = Query(default=None, description="Substring match on the address."),
+    since: Optional[str] = Query(default=None, description="ISO-8601 lower bound on detected_at."),
+    until: Optional[str] = Query(default=None, description="ISO-8601 upper bound on detected_at."),
+    limit: int = Query(default=DEFAULT_LIMIT, description=f"Page size (clamped 1..{MAX_LIMIT})."),
+    offset: int = Query(default=0, description="Rows to skip before paging."),
+    user: Dict[str, Any] = Depends(verify_access_token),
+    adapter: Optional[Any] = Depends(get_drift_adapter),
+) -> Dict[str, Any]:
+    """The drift inbox: filtered, paginated, newest detection first.
+
+    ``total`` reflects the FILTERS, not the page, so a client can paginate
+    without a second counting query of its own. An unreadable store is a 500 with
+    a code - a missing table is a deployment problem to surface, not an empty
+    inbox to disguise.
+    """
+    if adapter is None:
+        raise _requires_database()
+
+    where, params = _build_where(
+        {
+            "workspace_id": workspace_id,
+            "project_id": project_id,
+            "source": source,
+            "severity": severity,
+            "status": _expand_multi(status),
+            "resource_address": resource_address,
+            "since": since,
+            "until": until,
+        }
+    )
+    params["limit"] = _clamp_limit(limit)
+    params["offset"] = _coerce_offset(offset)
+
+    try:
+        total_rows = _rows(await _query(adapter, f"{_COUNT_EVENTS_SQL}{where}", dict(params)))
+        rows = _rows(
+            await _query(
+                adapter,
+                f"{_SELECT_EVENT_COLUMNS_SQL}{where} "
+                "ORDER BY detected_at DESC, id LIMIT %(limit)s OFFSET %(offset)s",
+                params,
+            )
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:  # noqa: BLE001 - a missing table is not a 500 to hide
+        logger.error("failed to list drift events: %s", exc)
+        raise _http(500, "DRIFT_QUERY_FAILED", "Could not read drift events.") from exc
+
+    now = _utc_now()
+    return {"items": [_event_view(row, now=now) for row in rows], "total": _scalar_count(total_rows)}
+
+
+@router.get("/events/{event_id}")
+async def get_event(
+    event_id: str,
+    user: Dict[str, Any] = Depends(verify_access_token),
+    adapter: Optional[Any] = Depends(get_drift_adapter),
+) -> Dict[str, Any]:
+    """One event in full, including its decoded attribute diff."""
+    if adapter is None:
+        raise _requires_database()
+    ident = _require_ident(event_id)
+
+    record = await _load_event(adapter, ident)
+    return _event_view(record, now=_utc_now())
+
+
+@router.get("/events/{event_id}/diff")
+async def get_event_diff(
+    event_id: str,
+    user: Dict[str, Any] = Depends(verify_access_token),
+    adapter: Optional[Any] = Depends(get_drift_adapter),
+) -> Dict[str, Any]:
+    """Just the deltas - the payload a remediation drafter actually consumes.
+
+    ``parsed`` distinguishes the two honest kinds of null: ``False`` means the
+    scan produced an AGGREGATE event (something differed, attribution failed),
+    and the client should re-run a scan rather than conclude "no changes".
+    """
+    if adapter is None:
+        raise _requires_database()
+    ident = _require_ident(event_id)
+
+    record = await _load_event(adapter, ident)
+    diff = _decoded_diff(record.get("attribute_diff"))
+    return {
+        "event_id": str(record.get("id") or ident),
+        "resource_address": record.get("resource_address"),
+        "action": record.get("action"),
+        "severity": str(record.get("severity") or "medium"),
+        "attribute_diff": diff,
+        "parsed": diff is not None,
+    }
+
+
+@router.post("/events/{event_id}/ack")
+async def acknowledge_event(
+    event_id: str,
+    user: Dict[str, Any] = Depends(verify_access_token),
+    adapter: Optional[Any] = Depends(get_drift_adapter),
+) -> Dict[str, Any]:
+    """Mark an event seen (``open``/``snoozed`` -> ``acknowledged``).
+
+    Acknowledgement is the cheapest triage act there is and stays available from
+    a snooze: deciding to look at something overrides deciding to look later.
+    Resolving is the only refusal (409) - reopening a settled case through the
+    back door would erode the audit trail.
+    """
+    if adapter is None:
+        raise _requires_database()
+    ident = _require_ident(event_id)
+    record = await _load_event(adapter, ident)
+    _refuse_if_resolved(ident, record)
+
+    who = _user_id(user)
+    return await _transition(
+        adapter,
+        event_id=ident,
+        sql=_ACK_EVENT_SQL,
+        params={"event_id": ident, "who": who, "now": _utc_now()},
+        action="acknowledge",
+        who=who,
+    )
+
+
+@router.post("/events/{event_id}/snooze")
+async def snooze_event(
+    event_id: str,
+    body: SnoozeEventRequest,
+    user: Dict[str, Any] = Depends(verify_access_token),
+    adapter: Optional[Any] = Depends(get_drift_adapter),
+) -> Dict[str, Any]:
+    """Mute an event until ``now + hours`` (``resolved`` => 409).
+
+    Bounds are enforced rather than clamped: a snooze of zero seconds is a
+    no-op dressed as an action, and a thousand-year snooze is deletion with
+    extra steps.
+    """
+    if adapter is None:
+        raise _requires_database()
+    ident = _require_ident(event_id)
+
+    try:
+        hours = float(body.hours)
+    except (TypeError, ValueError):
+        raise _rejected("'hours' must be a number.", "INVALID_SNOOZE_HOURS") from None
+    if not (MIN_SNOOZE_HOURS <= hours <= MAX_SNOOZE_HOURS):
+        raise _rejected(
+            f"'hours' must be between {MIN_SNOOZE_HOURS} and {MAX_SNOOZE_HOURS:g}.",
+            "INVALID_SNOOZE_HOURS",
+            {"hours": hours, "min_hours": MIN_SNOOZE_HOURS, "max_hours": MAX_SNOOZE_HOURS},
+        )
+
+    record = await _load_event(adapter, ident)
+    _refuse_if_resolved(ident, record)
+
+    now = _utc_now()
+    who = _user_id(user)
+    return await _transition(
+        adapter,
+        event_id=ident,
+        sql=_SNOOZE_EVENT_SQL,
+        params={"event_id": ident, "until": now + timedelta(hours=hours), "now": now},
+        action="snooze",
+        who=who,
+    )
+
+
+@router.post("/events/{event_id}/resolve")
+async def resolve_event(
+    event_id: str,
+    body: ResolveEventRequest,
+    user: Dict[str, Any] = Depends(verify_access_token),
+    adapter: Optional[Any] = Depends(get_drift_adapter),
+) -> Dict[str, Any]:
+    """Close an event from ANY non-resolved state, keeping who and why.
+
+    Re-resolving an already-resolved event is a 409 rather than an overwrite:
+    the first resolution is the record of a human judgement, and quietly
+    replacing it - especially its note - would make the audit trail editable by
+    whoever clicked last.
+    """
+    if adapter is None:
+        raise _requires_database()
+    ident = _require_ident(event_id)
+
+    note = body.note
+    if note is not None:
+        note = str(note)
+        if len(note) > MAX_NOTE_LENGTH:
+            raise _rejected(
+                f"'note' must be at most {MAX_NOTE_LENGTH} characters.",
+                "NOTE_TOO_LONG",
+                {"length": len(note), "max_length": MAX_NOTE_LENGTH},
+            )
+
+    record = await _load_event(adapter, ident)
+    _refuse_if_resolved(ident, record)
+
+    who = _user_id(user)
+    return await _transition(
+        adapter,
+        event_id=ident,
+        sql=_RESOLVE_EVENT_SQL,
+        params={"event_id": ident, "who": who, "note": note, "now": _utc_now()},
+        action="resolve",
+        who=who,
+    )
+
