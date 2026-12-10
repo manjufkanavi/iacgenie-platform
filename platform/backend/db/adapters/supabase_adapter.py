@@ -337,6 +337,8 @@ class SupabaseAdapter(IDatabaseAdapter):
             logger.error(f"Failed to delete model config: {str(e)}")
             raise
 
+    # STUB ON PURPOSE: Supabase deployments keep delegating to ai_service; only
+    # postgres_adapter got the real services.model_connectivity probe.
     async def test_model_config(
         self, user_id: str, project_id: str, config_id: str
     ) -> Dict[str, Any]:

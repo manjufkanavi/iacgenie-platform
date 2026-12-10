@@ -34,6 +34,9 @@ from middleware.auth_middleware import get_user_id, require_admin, verify_token
 # and the scoped+paged query itself lives in services/audit.py.
 from middleware.org_context import current_org_id
 from services.audit import list_audit_page_async
+# Real gateway probe shared by /test-body (unsaved form) and the
+# adapter-level /test (stored row). Imported as a MODULE so tests can swap it.
+from services import model_connectivity
 from services.permissions import is_platform_operator
 # F8.4: ability floors (policy in services/permissions.py). NOTE the deliberate
 # exemptions documented in routers/abilities.py: team_members_router keeps its
@@ -193,6 +196,31 @@ async def create_model_config(
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
         logger.error(f"Failed to create model config: {str(e)}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@model_configs_router.post("/{project_id}/test-body")
+async def test_model_config_body(
+    project_id: str,
+    config: ModelConfigCreate,
+    current_user_id: str = Depends(get_current_user_id),
+    db: IDatabaseAdapter = Depends(get_db),
+) -> Any:
+    """Probe a model configuration that has not been saved yet.
+
+    The wizard holds a half-written form, so there is no row to load and no key
+    to decrypt: the submitted body is handed to the connectivity probe exactly
+    as typed. A refused handshake is a VERDICT (``result.success = False``) and
+    still answers 200 - only auth/ownership problems become HTTP errors.
+    """
+    try:
+        await check_admin_or_owner(project_id, current_user_id, db)
+        result = await model_connectivity.test_connection(config.model_dump())
+        return {"result": result}
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Failed to test model config body: {str(e)}")
         raise HTTPException(status_code=500, detail=str(e))
 
 

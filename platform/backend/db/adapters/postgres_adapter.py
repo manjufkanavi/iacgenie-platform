@@ -1074,11 +1074,44 @@ class PostgreSQLAdapter:
     async def test_model_config(
         self, user_id: str, project_id: str, config_id: str
     ) -> Dict[str, Any]:
-        """Test model configuration connectivity"""
-        return {
-            "success": True,
-            "message": "Model configuration validated successfully",
+        """Test model configuration connectivity (REAL outbound probe).
+
+        Reads the stored row back - ``get_model_config`` already hands over the
+        DECRYPTED key - rebuilds the config :mod:`services.model_connectivity`
+        understands and lets it interrogate the gateway. The model name is
+        folded into the message so the operator learns WHICH endpoint answered.
+        """
+        from llm.model_config import extract_base_url
+        from services import model_connectivity
+
+        config = await self.get_model_config(user_id, project_id, config_id)
+        if not config:
+            return {
+                "success": False,
+                "message": "Model configuration not found",
+                "response_time_ms": 0,
+                "status_code": None,
+                "suggestions": ["Re-create the model configuration for this project"],
+            }
+
+        cfg = {
+            # model_configs has no base_url column of its own: the shared
+            # normaliser digs it out flat / under config / metadata.config.
+            "base_url": extract_base_url(config) or "",
+            "api_key": config.get("api_key") or "",
+            "model_name": config.get("model") or config.get("model_name") or "",
+            "max_tokens": config.get("max_tokens"),
+            "temperature": config.get("temperature"),
+            "timeout": config.get("timeout"),
+            "headers": config.get("headers") or {},
+            "metadata": config.get("metadata") or {},
         }
+        result = await model_connectivity.test_connection(cfg)
+
+        model_name = cfg["model_name"]
+        if model_name:
+            result["message"] = f"{model_name}: {result.get('message', '')}".strip()
+        return result
 
     async def create_git_repository(
         self, user_id: str, project_id: str, repo: Dict[str, Any]

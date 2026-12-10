@@ -68,7 +68,13 @@ class IDatabaseAdapter(ABC):
     async def test_model_config(
         self, user_id: str, project_id: str, config_id: str
     ) -> Dict[str, Any]:
-        """Test a model configuration"""
+        """Probe a stored model configuration and report the real outcome.
+
+        Contract (unchanged signature): ``{success: bool, message: str,
+        response_time_ms: int, status_code: int | None, suggestions: list}`` -
+        see :mod:`services.model_connectivity`. An adapter that cannot reach the
+        gateway must ANSWER with ``success=False`` rather than claim victory.
+        """
         pass
 
     async def create_git_repository(

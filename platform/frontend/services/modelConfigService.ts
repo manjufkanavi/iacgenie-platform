@@ -1,6 +1,90 @@
 // SPDX-License-Identifier: MPL-2.0
-import { getAuthHeaders } from "./authHeaders";
+/**
+ * LIVE connectivity probe for the AI-model-config wizard.
+ *
+ * CONTRACT CONSUMED HERE (implemented server-side by
+ * `platform/backend/services/model_connectivity.py`, routed by
+ * `routers/crud.py::test_model_config_body`):
+ *   POST /api/model-configs/{project_id}/test-body -> { result: verdict }
+ *
+ * WHY IT EXISTS: "Test Connection" used to sleep 1.5s and invent a verdict.
+ * This call makes the SERVER talk to the gateway with the key exactly as typed,
+ * so a green tick means the generator will really be able to reach the model.
+ * The endpoint writes NOTHING - it probes an unsaved form.
+ *
+ * FETCH IDIOM: `services/teamMemberService.ts` (plain fetch + `getAuthHeaders`)
+ * hardened with `retryWithFreshToken()` and `API_BASE`, mirroring
+ * `services/driftService.ts`, so an expired token refreshes instead of dropping
+ * the operator out of the wizard mid-probe.
+ */
+import { API_BASE } from '../apiBase';
+import { getAuthHeaders, readApiError, retryWithFreshToken } from './authHeaders';
 import { ModelConfig } from './db/adapters/IDatabaseAdapter';
+
+/** Verdict shaped by `services.model_connectivity.test_connection`. */
+export interface ModelConnectivityResult {
+  success: boolean;
+  message: string;
+  response_time_ms?: number;
+  status_code?: number | null;
+  suggestions?: string[];
+}
+
+/** Unsaved-form payload == backend `schemas.crud_schemas.ModelConfigCreate`. */
+export interface ModelConfigTestPayload {
+  provider: string;
+  model_name: string;
+  base_url: string;
+  api_key: string;
+  max_tokens?: number;
+  temperature?: number;
+  timeout?: number;
+  retry_attempts?: number;
+  retry_delay?: number;
+  headers?: Record<string, string>;
+  metadata?: Record<string, unknown>;
+}
+
+/**
+ * Probe an unsaved configuration NOW.
+ *
+ * `projectId` is REQUIRED: the probe is project-scoped (ownership check lives
+ * server-side), and the wizard always knows it. Throws on transport/HTTP
+ * failure - a refused HANDSHAKE is not a throw, it arrives as `success:false`.
+ */
+export async function testModelConfigNow(
+  payload: ModelConfigTestPayload,
+  projectId: string
+): Promise<ModelConnectivityResult> {
+  if (!projectId) {
+    throw new Error('A project is required to test a model configuration');
+  }
+  const response = await retryWithFreshToken(
+    `${API_BASE ?? ''}/api/model-configs/${encodeURIComponent(projectId)}/test-body`,
+    {
+      method: 'POST',
+      headers: {
+        ...getAuthHeaders(),
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(payload),
+    },
+    () => getAuthHeaders()
+  );
+  if (!response.ok) throw await readApiError(response, 'Failed to test model configuration');
+
+  const parsed: unknown = await response.json();
+  const envelope = parsed as { result?: unknown } | null;
+  // The route answers {"result": {...}}; a bare verdict is tolerated so an
+  // envelope-unwrapping proxy cannot wedge the wizard.
+  const verdictSource =
+    envelope && typeof envelope === 'object' && envelope.result != null ? envelope.result : parsed;
+  const verdict = verdictSource as ModelConnectivityResult;
+  if (!verdict || typeof verdict.message !== 'string') {
+    throw new Error('The connectivity test returned an unreadable response');
+  }
+  return verdict;
+}
 
 export const modelConfigService = {
   async listModelConfigs(projectId: string): Promise<ModelConfig[]> {
@@ -85,4 +169,8 @@ export const modelConfigService = {
     });
     if (!response.ok) throw new Error(`Failed to delete model config: ${response.statusText}`);
   },
+
+  // Exposed both ways on purpose: the wizard imports the named function, older
+  // callers reach it off the object.
+  testModelConfigNow,
 };

@@ -17,6 +17,7 @@ import { StepIndicator, Step } from './model-config/StepIndicator';
 import { DEFAULT_LOCAL_LLM_BASE_URL } from './services/llmHealth';
 import { ModelConfigCard } from './model-config/ModelConfigCard';
 import { baseUrlErrorMessage, isCustomProvider } from './model-config/customProvider';
+import { ModelConnectivityResult, testModelConfigNow } from './services/modelConfigService';
 
 interface ModelConfigFormData {
   projectId: string;
@@ -25,6 +26,30 @@ interface ModelConfigFormData {
   base_url: string;
   api_key: string;
   advanced: AdvancedConfig;
+}
+
+/**
+ * Translate a backend verdict into the wizard's status + result-card shape.
+ *
+ * PURE and exported so it can be unit-tested without dragging React, zustand
+ * and a modal into the picture: the server decides success, this only decides
+ * which card gets painted. Suggestions survive verbatim - they are the only
+ * actionable thing on a red card.
+ */
+export function mapTestOutcome(verdict: ModelConnectivityResult): {
+  status: TestStatus;
+  result: TestResult;
+} {
+  return {
+    status: verdict.success ? 'success' : 'failure',
+    result: {
+      success: Boolean(verdict.success),
+      message: verdict.message,
+      response_time_ms: verdict.response_time_ms,
+      status_code: verdict.status_code ?? null,
+      suggestions: verdict.suggestions ?? [],
+    },
+  };
 }
 
 const STEPS: Step[] = [
@@ -161,27 +186,27 @@ const ModelConfigPanel: React.FC = () => {
   const handleTestConnection = async () => {
     setTestStatus('testing');
     try {
-      // In a real app we'd pass temp config to test endpoint
-      // For now we simulate
-      await new Promise(resolve => setTimeout(resolve, 1500));
-      
-      if (formData.api_key.length < 5 && PROVIDERS.find(p => p.id === formData.provider)?.supportsApiKey) {
-        setTestStatus('failure');
-        setCurrentTestResult({
-          success: false,
-          message: 'Invalid API key format.',
-          status_code: 401,
-          suggestions: ['Check your API key', 'Ensure key has correct permissions']
-        });
-      } else {
-        setTestStatus('success');
-        setCurrentTestResult({
-          success: true,
-          message: 'Connection verified',
-          response_time_ms: Math.floor(Math.random() * 500) + 200,
-          status_code: 200
-        });
-      }
+      // REAL probe: the SERVER contacts the gateway with exactly what is on the
+      // form (nothing is saved yet), and its verdict is rendered as-is.
+      const verdict = await testModelConfigNow(
+        {
+          provider: formData.provider,
+          model_name: formData.model_name,
+          base_url: formData.base_url,
+          api_key: formData.api_key,
+          max_tokens: formData.advanced.max_tokens,
+          temperature: formData.advanced.temperature,
+          timeout: formData.advanced.timeout,
+          retry_attempts: formData.advanced.retry_attempts,
+          retry_delay: formData.advanced.retry_delay,
+          headers: formData.advanced.headers,
+          metadata: formData.advanced.metadata,
+        },
+        formData.projectId
+      );
+      const outcome = mapTestOutcome(verdict);
+      setTestStatus(outcome.status);
+      setCurrentTestResult(outcome.result);
     } catch (e) {
       setTestStatus('network-error');
       setCurrentTestResult({
