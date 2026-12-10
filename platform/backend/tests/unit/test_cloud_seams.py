@@ -5,8 +5,8 @@ Three contracts are pinned here because each one has a nasty failure mode that
 only shows up in production:
 
 1. REGISTRY — an unknown cloud must be a loud, self-describing error, and a
-   known-but-unbuilt cloud (GCP/Azure) must say WHICH wave owns it instead of
-   returning half-working adapter.
+   known-but-unbuilt cloud (Azure since GCP went GA in P5.1) must say WHICH wave
+   owns it instead of returning a half-working adapter.
 2. PRICING — must FAIL CLOSED. A fabricated ``0.0`` is indistinguishable from
    "free" and silently defeats budget gates (EVOLUTION-PLAN F3.2), so the test
    asserts ``monthly_usd is None`` explicitly, not merely "< some threshold".
@@ -22,6 +22,7 @@ from pathlib import Path
 import pytest
 
 from services.cloud_adapters.aws import AwsCloudAdapter
+from services.cloud_adapters.gcp import GcpCloudAdapter
 from services.cloud_adapters.protocol import CloudAdapter
 from services.cloud_adapters.registry import (
     DEFAULT_CLOUD,
@@ -79,13 +80,22 @@ def test_unknown_cloud_raises_value_error_listing_supported_clouds():
         assert slug in message
 
 
-@pytest.mark.parametrize("slug", ["gcp", "azure"])
+@pytest.mark.parametrize("slug", ["azure"])
 def test_unbuilt_clouds_raise_feature_not_implemented(slug):
     with pytest.raises(CloudFeatureNotImplemented) as excinfo:
         get_cloud_adapter(slug)
 
     assert excinfo.value.feature_ref == "F5.6"
     assert excinfo.value.message
+
+
+def test_gcp_adapter_is_registered_and_conforms_to_the_protocol():
+    """P5.1: GCP slots in behind the seam — a new CLASS, never a router edit."""
+    adapter = get_cloud_adapter("gcp")
+
+    assert isinstance(adapter, GcpCloudAdapter)
+    assert isinstance(adapter, CloudAdapter)
+    assert adapter.cloud_name() is CloudName.GCP
 
 
 # ---------------------------------------------------------------------------
@@ -141,15 +151,22 @@ def test_capabilities_advertise_truth_about_each_verb():
     assert capabilities["drift"] is False
 
 
-def test_capability_advertisement_marks_unbuilt_clouds_unavailable():
+def test_capability_advertisement_marks_built_clouds_available():
     advertisements = adapter_capabilities()
 
     assert set(advertisements) == {cloud.value for cloud in SUPPORTED_CLOUDS}
     assert advertisements["aws"]["available"] is True
     assert advertisements["aws"]["capabilities"]["regions"] is True
-    for slug in ("gcp", "azure"):
-        assert advertisements[slug]["available"] is False
-        assert advertisements[slug]["feature_ref"] == "F5.6"
+    assert advertisements["gcp"]["available"] is True
+    assert advertisements["gcp"]["feature_ref"] is None
+    assert all(advertisements["gcp"]["capabilities"].values())
+
+
+def test_capability_advertisement_marks_unbuilt_clouds_unavailable():
+    advertisements = adapter_capabilities()
+
+    assert advertisements["azure"]["available"] is False
+    assert advertisements["azure"]["feature_ref"] == "F5.6"
 
 
 # ---------------------------------------------------------------------------

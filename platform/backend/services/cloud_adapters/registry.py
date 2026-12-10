@@ -9,6 +9,7 @@ constraints (migration 013) and the adapters can never drift apart.
 import logging
 
 from services.cloud_adapters.aws import AwsCloudAdapter
+from services.cloud_adapters.gcp import GcpCloudAdapter
 from services.cloud_adapters.protocol import CloudAdapter
 from services.cloud_adapters.types import CloudFeatureNotImplemented, CloudName
 
@@ -34,7 +35,7 @@ SUPPORTED_CREDENTIAL_KINDS: frozenset[str] = frozenset(
 DEFAULT_CREDENTIAL_KIND: str = "aws_access_key"
 
 #: Clouds the platform understands structurally, even where the adapter is a
-#: roadmap stub (GCP spike is Wave 4, Azure after it).
+#: roadmap stub (Azure is still one; GCP went GA in P5.1).
 SUPPORTED_CLOUDS: tuple[CloudName, ...] = (
     CloudName.AWS,
     CloudName.GCP,
@@ -58,18 +59,24 @@ def get_cloud_adapter(cloud: str) -> CloudAdapter:
         ValueError: Unknown slug — the message lists the supported clouds so the
             caller can self-correct without reading docs.
         CloudFeatureNotImplemented: Known cloud whose adapter is still a roadmap
-            item (GCP spike F5.6, Azure later).
+            item (Azure; GCP landed in P5.1).
     """
     slug = (cloud or "").strip().lower()
 
     if slug == CloudName.AWS.value:
         return AwsCloudAdapter()
 
-    if slug in {CloudName.GCP.value, CloudName.AZURE.value}:
+    if slug == CloudName.GCP.value:
+        # Unbound on purpose: the GCP project is deployment data, supplied by
+        # the caller (or GOOGLE_CLOUD_PROJECT) rather than baked into a
+        # process-wide singleton. Verbs that need it raise loudly.
+        return GcpCloudAdapter()
+
+    if slug == CloudName.AZURE.value:
         raise CloudFeatureNotImplemented(
             "F5.6",
-            "GCP adapter is the Wave-4 spike (pricing catalog + adapter only, no "
-            f"modules); Azure later. Requested cloud: {slug}.",
+            "Azure adapter is post-GCP roadmap work; GCP went GA in P5.1. "
+            f"Requested cloud: {slug}.",
         )
 
     supported = ", ".join(c.value for c in SUPPORTED_CLOUDS)

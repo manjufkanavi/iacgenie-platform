@@ -447,6 +447,12 @@ services:
       KEYCLOAK_URL: http://keycloak:8080
       KEYCLOAK_REALM: ${KEYCLOAK_REALM:-iacgenie}
       KEYCLOAK_CLIENT_ID: ${KEYCLOAK_CLIENT_ID:-iacgenie-platform}
+      # P5.1: GCP cloud adapter (services/cloud_adapters/gcp.py). Optional -
+      # only consulted when a project targets GCP. Standard Google SDK names;
+      # empty means "walk Application Default Credentials". Tenant credentials
+      # still live in the platform DB + OpenBao (F8.2 org scope), never here.
+      GOOGLE_CLOUD_PROJECT: ${GOOGLE_CLOUD_PROJECT:-}
+      GOOGLE_APPLICATION_CREDENTIALS: ${GOOGLE_APPLICATION_CREDENTIALS:-}
       # F8.7: IdP group -> role mapping (a login-time SUGGESTION; the app DB
       # stays the authorization source of truth). Passthrough so an operator can
       # retune the claim name / switch the lookup off without a rebuild.
@@ -674,6 +680,12 @@ services:
       IDP_GROUP_MAPPING_ENABLED: ${IDP_GROUP_MAPPING_ENABLED:-true}
       IDP_GROUP_CLAIMS: ${IDP_GROUP_CLAIMS:-realm_groups,groups}
       JWT_SECRET: ${IACGENIE_JWT_SECRET:?set IACGENIE_JWT_SECRET in environments/<env>/.env}
+      # P5.1: GCP cloud adapter (services/cloud_adapters/gcp.py). Optional -
+      # only consulted when a project targets GCP. Standard Google SDK names;
+      # empty means "walk Application Default Credentials". Tenant credentials
+      # still live in the platform DB + OpenBao (F8.2 org scope), never here.
+      GOOGLE_CLOUD_PROJECT: ${GOOGLE_CLOUD_PROJECT:-}
+      GOOGLE_APPLICATION_CREDENTIALS: ${GOOGLE_APPLICATION_CREDENTIALS:-}
       # VFY-0.2: persistent sandbox workspace + tofu plugin cache (named volumes)
       WORKSPACE_ROOT: /workspace/sandboxes
       TF_PLUGIN_CACHE_DIR: /tf-plugin-cache

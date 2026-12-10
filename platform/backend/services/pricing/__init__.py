@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: MPL-2.0
-"""Offline-first AWS pricing (EVOLUTION-PLAN F3.1a).
+"""Offline-first cloud pricing (EVOLUTION-PLAN F3.1a; GCP joins in P5.1).
 
 Package layout, and why each piece exists:
 
 ===============  =================================================================
 :mod:`bulk_urls`  Pure URL builders for the AWS Price List Bulk API.
 :mod:`levers`     Saving levers + the rate table they argue from (F3.4).
+:mod:`gcp`        GCP Cloud Billing catalogue -> the same normalised term shape.
 :mod:`parser`     Bulk JSON/CSV -> one normalised term shape. Pure, never raises.
 :mod:`resolver`   Deterministic, fail-closed matching + Decimal money maths.
 :mod:`seed`       Clearly-labelled bundled catalogue for air-gapped/demo installs.
@@ -31,6 +32,12 @@ from services.pricing.bulk_urls import (
     INDEX_URL,
     region_file_url,
     service_offers_url,
+)
+from services.pricing.gcp import (
+    GCP_PRICE_SOURCE,
+    ingest_gcp_skus,
+    normalise_gcp_sku,
+    parse_gcp_catalog,
 )
 from services.pricing.parser import (
     compute_attribute_hash,
@@ -82,6 +89,7 @@ __all__ = [
     "PRICE_SNAPSHOT_DOCUMENT_KIND",
     "PRICE_SNAPSHOT_SCHEMA_VERSION",
     "AirGapModeEnabled",
+    "GCP_PRICE_SOURCE",
     "PricingSyncError",
     "PriceSnapshotDocumentError",
     "airgap_enabled",
@@ -98,6 +106,7 @@ __all__ = [
     "canonical_service_code",
     "compute_attribute_hash",
     "ensure_seed_if_empty",
+    "ingest_gcp_skus",
     "estimate_from_specs",
     "fetch_and_ingest",
     "import_snapshot_document",
@@ -105,8 +114,10 @@ __all__ = [
     "ingest_terms",
     "load_terms",
     "read_snapshot_dataset",
+    "normalise_gcp_sku",
     "parse_bulk_csv",
     "parse_bulk_json",
+    "parse_gcp_catalog",
     "plan_json_estimate",
     "rate_table_report",
     "region_file_url",
