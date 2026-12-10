@@ -81,6 +81,29 @@ MAX_FILE_SIZE=10485760  # 10MB
 LOG_LEVEL=INFO
 ```
 
+### Layer-B shadow-infrastructure detection (optional, EVOLUTION-PLAN F2.9)
+
+Detects **shadow infrastructure** - resources that exist in the AWS account but
+were never declared in OpenTofu state - by pulling the AWS Config inventory and
+correlating it against `state_addresses`. Findings are filed as ordinary drift
+events (`source = 'aws_config'`, `severity = 'high'`) and appear in the Drift Inbox.
+
+```env
+# OFF until monitoring_schedules.layers_enabled.layer_b is enabled per project.
+# READ-ONLY credentials only; empty values degrade to "no inventory", never an error.
+AWS_ACCESS_KEY_ID=
+AWS_SECRET_ACCESS_KEY=
+AWS_DEFAULT_REGION=us-east-1
+SHADOW_INFRA_MAX_RESULTS_PER_PAGE=500   # Config page size (clamped 1..1000)
+SHADOW_INFRA_TIMEOUT_SECONDS=300        # whole-scan budget (clamped 5..3600)
+```
+
+Trigger a scan with `POST /api/drift/shadow-infra/scan` (`{"workspace_id": ...}`),
+review history with `GET /api/drift/shadow-infra/history`, or run
+`scripts/run_shadow_detection_demo.py --workspace-id <sandbox>` (dry run by
+default; `--persist` files the findings). Setup, IAM policy and troubleshooting:
+[`platform/docs/SHADOW-INFRA.md`](../docs/SHADOW-INFRA.md).
+
 ### Getting a Gemini API Key
 
 1. Go to [Google AI Studio](https://makersuite.google.com/app/apikey)

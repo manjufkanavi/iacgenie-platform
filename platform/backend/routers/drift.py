@@ -3,6 +3,8 @@
 =========================================================================  ===========================
 ``POST /api/drift/scans``                                                    Queue a probe (manager).
 ``POST /api/drift/scans/cm``                                                 Queue a CM (Layer B) probe.
+``POST /api/drift/shadow-infra/scan``                                         Queue a Layer-B shadow scan.
+``GET  /api/drift/shadow-infra/history``                                      Past shadow scans (trend/debug).
 ``GET  /api/drift/events?...``                                               The drift inbox.
 ``GET  /api/drift/events/{event_id}``                                        One event in full.
 ``GET  /api/drift/events/{event_id}/diff``                                   Its attribute deltas.
@@ -58,6 +60,7 @@ from __future__ import annotations
 
 import json
 import logging
+import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -86,6 +89,18 @@ DRIFT_QUEUE = "drift"
 #: purpose: a CM probe boots a runner image and talks to managed nodes, which is
 #: the workload the ``cm`` lane exists for.
 CM_DRIFT_QUEUE = "cm"
+
+#: Lane the F2.9 Layer-B SHADOW scan rides. DELIBERATELY the same ``drift`` queue as
+#: Layer A: both spend their wall-clock waiting on cloud APIs, so splitting them into
+#: two lanes would buy isolation neither benefits from and cost a second consumer pool.
+SHADOW_INFRA_QUEUE = DRIFT_QUEUE
+
+#: Bounds on one shadow-scan REQUEST. Regions and types are multiplied by pagination,
+#: so an unbounded list is a self-inflicted denial of service against the Config API;
+#: excess is refused (422) rather than silently truncated, because a caller who asked
+#: for twenty regions deserves to hear that they get twelve.
+MAX_SHADOW_REGIONS = 12
+MAX_SHADOW_RESOURCE_TYPES = 25
 
 #: Listing bounds. Clamped rather than rejected: a dashboard paging through a
 #: year of drift wants "as many as you have", not a 422.
@@ -250,6 +265,28 @@ _RESOLVE_EVENT_SQL = (
     "WHERE id = %(event_id)s AND status <> 'resolved'"
 )
 
+#: Every column of ``shadow_infra_snapshots`` (migration 040), in DDL order.
+#: Explicit for the same reason as :data:`_EVENT_COLUMNS`: adding a column must
+#: not silently widen the API contract, and a positional driver row stays mappable.
+_SNAPSHOT_COLUMNS: Tuple[str, ...] = (
+    "id",
+    "workspace_id",
+    "project_id",
+    "scan_started_at",
+    "scan_finished_at",
+    "total_resources",
+    "matched_resources",
+    "shadow_resources",
+    "status",
+    "error_detail",
+    "created_at",
+    "updated_at",
+)
+
+_SELECT_SNAPSHOTS_SQL = "SELECT " + ", ".join(_SNAPSHOT_COLUMNS) + " FROM shadow_infra_snapshots"
+
+_COUNT_SNAPSHOTS_SQL = "SELECT COUNT(*) FROM shadow_infra_snapshots"
+
 
 # ---------------------------------------------------------------------------
 # Filter grammar (whitelist of COLUMN NAMES; values always bind as parameters)
@@ -298,6 +335,60 @@ def _row_as_dict(row: Any) -> Dict[str, Any]:
             for position, column in enumerate(_EVENT_COLUMNS)
         }
     return blank
+
+
+def _row_as_snapshot(row: Any) -> Dict[str, Any]:
+    """Map one snapshot row onto :data:`_SNAPSHOT_COLUMNS`, whatever its shape.
+
+    Third member of the per-table mappers in this module (events, CM bindings,
+    snapshots): each table gets the column list IT selects, because a shared
+    mapper would have to guess which ordinals meant what.
+    """
+    blank = {column: None for column in _SNAPSHOT_COLUMNS}
+    if row is None:
+        return blank
+    if isinstance(row, dict):
+        return {column: row.get(column) for column in _SNAPSHOT_COLUMNS}
+    mapping = getattr(row, "_mapping", None)
+    if isinstance(mapping, dict):
+        return {column: mapping.get(column) for column in _SNAPSHOT_COLUMNS}
+    keys = getattr(row, "keys", None)
+    if callable(keys):
+        try:
+            as_dict = {str(key): row[key] for key in keys()}
+            return {column: as_dict.get(column) for column in _SNAPSHOT_COLUMNS}
+        except Exception:  # noqa: BLE001 - fall through to positional handling
+            pass
+    if isinstance(row, (list, tuple)):
+        return {
+            column: (row[position] if position < len(row) else None)
+            for position, column in enumerate(_SNAPSHOT_COLUMNS)
+        }
+    return blank
+
+
+def _snapshot_view(row: Any) -> Dict[str, Any]:
+    """One snapshot as the API returns it, with counters CAST to ints.
+
+    ``None`` survives as ``None``: a scan that died mid-pagination genuinely does
+    not know its totals, and coercing that to ``0`` would draw a trend line
+    claiming the estate emptied out.
+    """
+    record = _row_as_snapshot(row)
+    return {
+        "id": str(record.get("id") or ""),
+        "workspace_id": str(record.get("workspace_id") or ""),
+        "project_id": record.get("project_id"),
+        "scan_started_at": _iso(record.get("scan_started_at")),
+        "scan_finished_at": _iso(record.get("scan_finished_at")),
+        "total_resources": _optional_int(record.get("total_resources")),
+        "matched_resources": _optional_int(record.get("matched_resources")),
+        "shadow_resources": _optional_int(record.get("shadow_resources")),
+        "status": str(record.get("status") or ""),
+        "error_detail": record.get("error_detail"),
+        "created_at": _iso(record.get("created_at")),
+        "updated_at": _iso(record.get("updated_at")),
+    }
 
 
 #: Columns of the CM-binding lookup, in the order the statements select them.
@@ -483,6 +574,14 @@ def _int_cell(value: Any) -> int:
         return 0
 
 
+def _optional_int(value: Any) -> Optional[int]:
+    """Int coercion that PRESERVES the unknown as ``None`` (never zeroes it)."""
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
 def _scalar_count(rows: List[Any]) -> int:
     """Read a ``COUNT(*)`` result out of whatever shape the driver returned."""
     if not rows:
@@ -632,6 +731,49 @@ class ResolveEventRequest(BaseModel):
 
     note: Optional[str] = Field(
         default=None, description=f"Free-text justification (<= {MAX_NOTE_LENGTH} characters)."
+    )
+
+
+def _default_shadow_regions() -> List[str]:
+    """Single-element default pulled from the service (imported lazily).
+
+    Lazy on purpose: mounting this router must not drag the AWS-facing service -
+    and everything it imports - into process start for a value used by ONE field.
+    """
+    from services.shadow_infra_detector import DEFAULT_REGION
+
+    return [DEFAULT_REGION]
+
+
+def _default_shadow_resource_types() -> List[str]:
+    """The default quartet of Config types worth sweeping (see the service)."""
+    from services.shadow_infra_detector import DEFAULT_RESOURCE_TYPES
+
+    return list(DEFAULT_RESOURCE_TYPES)
+
+
+class ShadowInfraScanRequest(BaseModel):
+    """Ask the fleet to go and look for UNDECLARED infrastructure (F2.9).
+
+    ``workspace_id`` is mandatory and singular: shadow detection correlates one
+    sandbox's declared state against one account's inventory, and a scan with no
+    subject would report the whole estate as shadow.
+    """
+
+    workspace_id: str = Field(..., description="Sandbox to scan. Must satisfy the name grammar.")
+    project_id: Optional[str] = Field(
+        default=None, description="Optional project the sandbox belongs to (labels the scan)."
+    )
+    regions: Optional[List[str]] = Field(
+        default_factory=_default_shadow_regions,
+        description=f"AWS regions to pull (<= {MAX_SHADOW_REGIONS}). Empty = the default region.",
+    )
+    resource_types: Optional[List[str]] = Field(
+        default_factory=_default_shadow_resource_types,
+        description=(
+            f"Config resource types to sweep (<= {MAX_SHADOW_RESOURCE_TYPES}). "
+            "Empty = the default quartet."
+        ),
     )
 
 
@@ -877,6 +1019,157 @@ async def trigger_cm_scan(
         sweep_all,
     )
     return {"enqueued": enqueued, "queue": CM_DRIFT_QUEUE}
+
+
+@router.post("/shadow-infra/scan", status_code=202)
+async def trigger_shadow_scan(
+    body: ShadowInfraScanRequest,
+    user: Dict[str, Any] = Depends(verify_access_token),
+    adapter: Optional[Any] = Depends(get_drift_adapter),
+) -> Dict[str, Any]:
+    """Queue a Layer-B shadow-infrastructure scan (F2.9).
+
+    202 for the same reason ``POST /scans`` is: the promise is "somebody will
+    pull the inventory", and a paginated Config walk over a large estate does
+    not fit inside a request.
+
+    Like ``POST /scans`` this verb NEEDS NO DATABASE - publishing is all it does,
+    and the worker owns the adapter that writes the snapshot row. The injected
+    ``adapter`` exists for symmetry with the other triggers (and so tests can
+    supply one); demanding a store here would make a DB-less control plane unable
+    to ask for a scan it is perfectly able to receive.
+
+    ``snapshot_id`` is minted HERE and forwarded to the worker, which is why the
+    response can quote the id the scan will actually report under: an accepted
+    request you cannot follow is not much of an acceptance.
+
+    Tasks are imported LAZILY (same habit as :func:`trigger_scan`): mounting this
+    router must not require a broker at import time.
+    """
+    del adapter  # published work needs no store; see the docstring
+
+    workspace_id = str(body.workspace_id or "").strip()
+    if not workspace_id:
+        raise _rejected(
+            "Provide 'workspace_id': shadow detection correlates ONE sandbox's state.",
+            "SCAN_TARGET_REQUIRED",
+        )
+    if not SAFE_NAME_RE.fullmatch(workspace_id):
+        raise _rejected(
+            f"'{workspace_id}' is not a usable workspace id.",
+            "UNSAFE_WORKSPACE_ID",
+            {"workspace_id": workspace_id},
+        )
+
+    regions = _expand_multi(body.regions)
+    if not regions:
+        regions = _default_shadow_regions()
+    if len(regions) > MAX_SHADOW_REGIONS:
+        raise _rejected(
+            f"At most {MAX_SHADOW_REGIONS} regions per scan.",
+            "TOO_MANY_SHADOW_REGIONS",
+            {"requested": len(regions), "max_regions": MAX_SHADOW_REGIONS},
+        )
+
+    resource_types = _expand_multi(body.resource_types)
+    if not resource_types:
+        resource_types = _default_shadow_resource_types()
+    if len(resource_types) > MAX_SHADOW_RESOURCE_TYPES:
+        raise _rejected(
+            f"At most {MAX_SHADOW_RESOURCE_TYPES} resource types per scan.",
+            "TOO_MANY_SHADOW_RESOURCE_TYPES",
+            {"requested": len(resource_types), "max_types": MAX_SHADOW_RESOURCE_TYPES},
+        )
+
+    snapshot_id = uuid.uuid4().hex
+    payload: Dict[str, Any] = {
+        "workspace_id": workspace_id,
+        "project_id": str(body.project_id or "").strip() or None,
+        "regions": regions,
+        "resource_types": resource_types,
+        "snapshot_id": snapshot_id,
+    }
+
+    try:
+        from celery_worker import shadow_infra_detect
+
+        shadow_infra_detect.delay(payload)
+    except Exception as exc:  # noqa: BLE001 - a dead broker is a 503, not a lie
+        logger.error("shadow infra scan could not be queued: %s", exc)
+        raise _http(
+            503,
+            "SHADOW_INFRA_ENQUEUE_FAILED",
+            "The shadow infrastructure scan was NOT queued (broker unreachable: "
+            f"{type(exc).__name__}). Nothing was scheduled.",
+            {"queue": SHADOW_INFRA_QUEUE},
+        ) from exc
+
+    logger.info(
+        "shadow infra scan %s queued by %s (workspace=%s regions=%s)",
+        snapshot_id,
+        _user_id(user) or "anonymous",
+        workspace_id,
+        ",".join(regions),
+    )
+    return {"queued": True, "snapshot_id": snapshot_id, "queue": SHADOW_INFRA_QUEUE}
+
+
+@router.get("/shadow-infra/history")
+async def list_shadow_scan_history(
+    workspace_id: Optional[str] = Query(default=None, description="Restrict to one sandbox."),
+    limit: int = Query(default=DEFAULT_LIMIT, description=f"Page size (clamped 1..{MAX_LIMIT})."),
+    offset: int = Query(default=0, description="Rows to skip before paging."),
+    user: Dict[str, Any] = Depends(verify_access_token),
+    adapter: Optional[Any] = Depends(get_drift_adapter),
+) -> Dict[str, Any]:
+    """Past Layer-B scans, newest first - the trend line and the debugging aid.
+
+    ``total`` reflects the FILTERS, not the page, so a client can paginate
+    without a second counting query. Failed and abandoned (``running``) scans are
+    returned too: a scan that vanished is exactly the kind of row this endpoint
+    exists to reveal.
+    """
+    if adapter is None:
+        raise _requires_database()
+
+    clauses: List[str] = []
+    params: Dict[str, Any] = {}
+    scoped = str(workspace_id or "").strip()
+    if scoped:
+        if not SAFE_NAME_RE.fullmatch(scoped):
+            raise _rejected(
+                f"'{scoped}' is not a usable workspace id.",
+                "UNSAFE_WORKSPACE_ID",
+                {"workspace_id": scoped},
+            )
+        clauses.append("workspace_id = %(workspace_id)s")
+        params["workspace_id"] = scoped
+
+    where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+    params["limit"] = _clamp_limit(limit)
+    params["offset"] = _coerce_offset(offset)
+
+    try:
+        total_rows = _rows(await _query(adapter, f"{_COUNT_SNAPSHOTS_SQL}{where}", dict(params)))
+        rows = _rows(
+            await _query(
+                adapter,
+                f"{_SELECT_SNAPSHOTS_SQL}{where} "
+                "ORDER BY scan_started_at DESC, id LIMIT %(limit)s OFFSET %(offset)s",
+                params,
+            )
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:  # noqa: BLE001 - a missing table is not a 500 to hide
+        logger.error("failed to list shadow snapshots: %s", exc)
+        raise _http(
+            500,
+            "SHADOW_HISTORY_QUERY_FAILED",
+            "Could not read shadow scan history.",
+        ) from exc
+
+    return {"snapshots": [_snapshot_view(row) for row in rows], "total": _scalar_count(total_rows)}
 
 
 @router.get("/events")

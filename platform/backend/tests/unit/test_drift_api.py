@@ -1032,6 +1032,9 @@ def test_router_mounts_under_the_drift_prefix_with_the_expected_paths():
         "/api/drift/events/{event_id}/ack",
         "/api/drift/events/{event_id}/snooze",
         "/api/drift/events/{event_id}/resolve",
+        # F2.9 Layer-B shadow-infrastructure detection.
+        "/api/drift/shadow-infra/scan",
+        "/api/drift/shadow-infra/history",
     }
     assert drift.router.tags == ["drift"]
 

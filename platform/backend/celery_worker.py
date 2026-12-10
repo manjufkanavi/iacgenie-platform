@@ -13,7 +13,7 @@ import math
 import time
 import logging
 from datetime import datetime, timedelta, timezone
-from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Set, Tuple
 
 from dotenv import load_dotenv
 
@@ -2394,6 +2394,265 @@ def cm_drift_sweep_all() -> Dict[str, Any]:
         "enqueued": enqueued,
         "results": results,
     }
+
+
+# ══ Layer-B shadow infrastructure (EVOLUTION-PLAN F2.9) ════════════════════
+
+#: Minute of every hour the shadow sweep fires. Off the top of the hour ON
+#: PURPOSE (Layer A ticks every fifth minute, the CM sweep every tenth) so a
+#: paginated Config walk never competes with the launches it would otherwise
+#: coincide with, and hourly rather than Layer A's cadence because an inventory
+#: baseline ages slowly: nothing about a console-created bucket gets more shadowy
+#: by the minute.
+SHADOW_INFRA_SWEEP_MINUTE = 15
+
+#: Self-imposed lease on one sweep (same reasoning as DRIFT_SWEEP_LEASE_SECONDS,
+#: doubled: a multi-region inventory pull is slower than a refresh-only plan).
+SHADOW_INFRA_SWEEP_LEASE_SECONDS = 1800
+
+#: Countdown before a CRASHED shadow scan is retried. The service degrades
+#: internally, so reaching this path means something genuinely unexpected.
+SHADOW_INFRA_RETRY_SECONDS = 120
+
+#: Schedule rows, minimal projection. ``layers_enabled`` is decoded in PYTHON
+#: rather than with a JSON operator: the column is JSON on PostgreSQL and TEXT on
+#: the sqlite deployments used in development, and one portable read serves both.
+SHADOW_INFRA_SCHEDULES_SQL = (
+    "SELECT project_id, layers_enabled, enabled FROM monitoring_schedules"
+)
+
+#: Registered beat entries for the F2.9 Layer-B shadow sweep. Declared as DATA
+#: (same habit as DRIFT_BEAT_SCHEDULE / CM_DRIFT_BEAT_SCHEDULE) so the cadence is
+#: inspectable by tests and printable at startup.
+SHADOW_INFRA_BEAT_SCHEDULE: Dict[str, Dict[str, Any]] = {
+    "shadow-infra-hourly": {
+        "task": "celery_worker.shadow_infra_sweep_all",
+        "schedule": crontab(minute=SHADOW_INFRA_SWEEP_MINUTE),
+        "options": {"expires": SHADOW_INFRA_SWEEP_LEASE_SECONDS},
+    },
+}
+
+# MERGED, not reassigned - twice over: parallel workstreams register their own
+# beats/routes, and a plain assignment would silently unregister them.
+celery_app.conf.beat_schedule = {
+    **(celery_app.conf.beat_schedule or {}),
+    **SHADOW_INFRA_BEAT_SCHEDULE,
+}
+
+# Merged onto the drift routes for the same reason. BOTH tasks ride the ``drift``
+# lane: a shadow scan spends its wall clock waiting on cloud APIs exactly like a
+# refresh-only plan does, so sharing the lane isolates neither and saves a
+# consumer pool. Routing at DISPATCH time would be wrong for the same reason
+# ``drift_scan_all`` is routed here - the sweep is published BY BEAT.
+celery_app.conf.task_routes = {
+    **(celery_app.conf.task_routes or {}),
+    "celery_worker.shadow_infra_detect": {"queue": DRIFT_TASK_QUEUE},
+    "celery_worker.shadow_infra_sweep_all": {"queue": DRIFT_TASK_QUEUE},
+}
+
+
+def _shadow_infra_layer_b_projects(adapter: Any) -> Set[str]:
+    """Projects whose monitoring schedule turned Layer B ON (default: nobody).
+
+    ``monitoring_schedules.layers_enabled.layer_b`` defaults FALSE (migration
+    021), so an installation that never opted in contributes nothing and this
+    sweep enqueues nothing - the feature stays genuinely optional rather than
+    becoming ambient load on every deployment.
+
+    A schedule that is DISABLED suppresses its project outright, mirroring
+    :func:`services.drift.scheduler._load_schedules`: falling back to defaults
+    for a project that switched monitoring off would resurrect the work the
+    operator cancelled.
+    """
+    from services.drift.scheduler import _as_mapping, _row_mapper, _select
+
+    if adapter is None:
+        return set()
+
+    read_row = _row_mapper(("project_id", "layers_enabled", "enabled"))
+    participating: Set[str] = set()
+    for row in _select(adapter, SHADOW_INFRA_SCHEDULES_SQL):
+        record = read_row(row)
+        project_id = str(record.get("project_id") or "").strip()
+        if not project_id or not record.get("enabled"):
+            continue
+        if _as_mapping(record.get("layers_enabled")).get("layer_b"):
+            participating.add(project_id)
+    return participating
+
+
+def _shadow_infra_targets(adapter: Any) -> List[Dict[str, str]]:
+    """Sandboxes belonging to a Layer-B-enabled project.
+
+    Pairing comes from the SAME discovery Layer A uses (immediate child sandbox
+    directories, names vetted by the scheduler's grammar), so the two lanes can
+    never disagree about what a workspace is. Sandboxes with no attributed
+    project are skipped: shadow detection correlates against ``state_addresses``,
+    which is keyed per sandbox, and scanning one nobody owns would file findings
+    under a workspace no operator recognises.
+    """
+    from services.drift.scheduler import _discover_workspaces, _workspace_root
+
+    participating = _shadow_infra_layer_b_projects(adapter)
+    if not participating:
+        return []
+
+    targets: List[Dict[str, str]] = []
+    for workspace_id, project_id in _discover_workspaces(_workspace_root()):
+        if project_id and project_id in participating:
+            targets.append({"workspace_id": workspace_id, "project_id": project_id})
+    targets.sort(key=lambda entry: entry["workspace_id"])
+    return targets
+
+
+@celery_app.task(bind=True, name="celery_worker.shadow_infra_detect", max_retries=2)
+def shadow_infra_detect(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+    """Discover AND reconcile shadow infrastructure for one sandbox (F2.9).
+
+    Payload: ``{workspace_id, project_id?, regions?, resource_types?,
+    snapshot_id?}``. Flow is ``discover_shadow_resources()`` then
+    ``reconcile_shadow_findings()`` per region, emitting ``drift_events`` rows
+    with ``source = 'aws_config'`` for every resource AWS reports that
+    ``state_addresses`` does not know.
+
+    Two-phase inside ONE task on purpose: the two halves share an in-process
+    discovery buffer, and splitting them across messages would mean shipping a
+    full inventory through the broker.
+
+    The RESULT is summarised, never enumerated: discovered resources are already
+    durably represented as drift events, and stuffing hundreds of them into a
+    Celery result would bloat the backend for data nobody reads back.
+
+    Failure policy: CONTAINED. Missing credentials, a throttled paginator and an
+    unmigrated table all come back as a summary with ``status``/``error`` filled
+    in. Only an exception that escapes the service (a bug, not a condition)
+    reaches ``self.retry``.
+    """
+    payload = payload if isinstance(payload, dict) else {}
+    workspace_id = str(payload.get("workspace_id") or "").strip()
+    if not workspace_id:
+        logger.warning("shadow infra scan skipped: payload carries no workspace_id")
+        return {"status": "skipped", "error": "missing workspace_id"}
+
+    from services.shadow_infra_detector import (
+        DEFAULT_REGION,
+        discover_shadow_resources,
+        reconcile_shadow_findings,
+    )
+
+    regions = [
+        str(region).strip()
+        for region in (payload.get("regions") or ())
+        if str(region or "").strip()
+    ] or [DEFAULT_REGION]
+    resource_types = [
+        str(kind).strip()
+        for kind in (payload.get("resource_types") or ())
+        if str(kind or "").strip()
+    ] or None
+    project_id = str(payload.get("project_id") or "").strip() or None
+    # The API mints one so its 202 can quote it; only the FIRST region adopts it,
+    # because two snapshots sharing an id would collide in the audit table.
+    supplied_snapshot_id = str(payload.get("snapshot_id") or "").strip() or None
+
+    async def _run() -> Dict[str, Any]:
+        summaries: List[Dict[str, Any]] = []
+        shadow_total = 0
+        written_total = 0
+        for position, region in enumerate(regions):
+            result = await discover_shadow_resources(
+                workspace_id=workspace_id,
+                project_id=project_id,
+                region=region,
+                resource_types=resource_types,
+                snapshot_id=supplied_snapshot_id if position == 0 else None,
+            )
+            entry: Dict[str, Any] = {
+                "snapshot_id": result.get("snapshot_id"),
+                "region": result.get("region") or region,
+                "status": result.get("status"),
+                "error": result.get("error"),
+                "total_found": int(result.get("total_found") or 0),
+                "matched": int(result.get("matched") or 0),
+                "shadow_count": int(result.get("shadow_count") or 0),
+            }
+            shadow_total += entry["shadow_count"]
+            if entry["shadow_count"] > 0:
+                reconciliation = await reconcile_shadow_findings(
+                    snapshot_id=str(result.get("snapshot_id") or ""),
+                    workspace_id=workspace_id,
+                    persist_events=True,
+                )
+                entry["events_written"] = int(reconciliation.get("events_written") or 0)
+                entry["skipped_duplicates"] = int(reconciliation.get("skipped_duplicates") or 0)
+                written_total += entry["events_written"]
+            summaries.append(entry)
+
+        return {
+            "workspace_id": workspace_id,
+            "project_id": project_id,
+            "scans": len(summaries),
+            "shadow_count": shadow_total,
+            "events_written": written_total,
+            "snapshots": summaries,
+            "status": "completed" if summaries else "skipped",
+        }
+
+    try:
+        return asyncio.run(_run())
+    except Exception as exc:  # noqa: BLE001 - the beat survives its own surprises
+        if self.request.retries < self.max_retries:
+            logger.warning(
+                "shadow infra scan for %s crashed (%s); retrying in %ss",
+                workspace_id,
+                exc,
+                SHADOW_INFRA_RETRY_SECONDS,
+            )
+            raise self.retry(exc=exc, countdown=SHADOW_INFRA_RETRY_SECONDS) from exc
+        logger.error("shadow infra scan for %s failed permanently: %s", workspace_id, exc)
+        return {"workspace_id": workspace_id, "status": "failed", "error": str(exc)}
+
+
+@celery_app.task(name="celery_worker.shadow_infra_sweep_all")
+def shadow_infra_sweep_all() -> Dict[str, Any]:
+    """Hourly sweep: enqueue a shadow scan for every Layer-B-enabled sandbox.
+
+    Mirror of :func:`drift_scan_all` with the SUBJECT changed from "sandboxes
+    that are due" to "sandboxes whose project opted into Layer B". Two-phase for
+    the same reason: this task decides WHO, ``shadow_infra_detect`` does the
+    work, so a slow multi-region pull occupies one task slot instead of the beat
+    dispatcher.
+
+    Failure policy: LOG AND SWALLOW. An unreachable broker or database empties
+    this sweep and leaves the next tick to try again - the snapshot history stays
+    authoritative either way.
+    """
+    try:
+        adapter = _get_optional_adapter()
+        targets = _shadow_infra_targets(adapter)
+    except Exception as exc:  # noqa: BLE001 - a sweep is disposable, the beat is not
+        logger.warning("shadow infra sweep aborted, nothing enqueued: %s", exc)
+        return {"targets": 0, "enqueued": 0, "error": str(exc)}
+
+    if not targets:
+        logger.debug("shadow infra sweep: no Layer-B-enabled sandbox found")
+        return {"targets": 0, "enqueued": 0}
+
+    results: Dict[str, Any] = {}
+    enqueued = 0
+    for target in targets:
+        workspace_id = str(target.get("workspace_id") or "")
+        try:
+            shadow_infra_detect.delay(dict(target))
+        except Exception as exc:  # noqa: BLE001 - queue the rest regardless
+            logger.warning("could not queue shadow scan for %s: %s", workspace_id, exc)
+            results[workspace_id] = {"enqueued": False, "error": str(exc)}
+            continue
+        enqueued += 1
+        results[workspace_id] = {"enqueued": True}
+
+    logger.info("shadow infra sweep queued %s scan(s)", enqueued)
+    return {"targets": len(targets), "enqueued": enqueued, "results": results}
 
 
 # ── Guarded remediation drafting (EVOLUTION-PLAN F7.3) ───────────────────────
