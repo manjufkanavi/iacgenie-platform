@@ -1,0 +1,68 @@
+name: Isolation Gate - Two-Tenant (F8.3)
+
+# MERGE GATE for multi-tenant isolation (evolution-plan feature F8.3).
+#
+# Purpose: no change may land that weakens the separation between two tenants.
+# Four properties are asserted (mirrors the research test template):
+#   P1. cross-tenant read             => 0 rows
+#   P2. missing tenant                => 0 rows
+#   P3. 200 parallel pooled requests  => no leakage
+#   P4. cache-key isolation           => tenant-scoped keys
+#
+# IMPORTANT -- the xfail/skip entries in the tally are INTENTIONAL, TRACKED gaps:
+#   * 2 xfailed = GAP-1: middleware.multi_tenant.tenant_isolation_filter is
+#     fail-open when project_id is absent (the desired fail-closed contract is
+#     encoded as tracked xfails; a regression pin guards today's behaviour).
+#   * 2 skipped = P4: no org/tenant-prefixed cache-key builder exists yet; those
+#     tests AUTO-ACTIVATE once F8.2 lands it.
+# Expected healthy outcome: 21 passed, 2 xfailed, 2 skipped, 0 failed, 0 errors.
+# The gate FAILS on any REGRESSION of currently-enforced behaviour (P1 predicate/
+# filter/SQL/middleware layers, the 400 MISSING_PROJECT_ID boundary, P3 pool
+# hygiene) and equally on a gap closing without the documented marker flip.
+#
+# No .gitea/workflows mirror: no act_runner is deployed on this instance, so a
+# Gitea copy would never execute (same rationale as nightly-tofu-compat.yml).
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: isolation-gate-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  isolation-suite:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.11 (matches platform/backend/Dockerfile)
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: platform/backend/requirements.txt
+
+      - name: Install backend requirements
+        run: pip install -r platform/backend/requirements.txt
+
+      - name: Run two-tenant isolation suite (-ra prints xfail/skip reasons)
+        working-directory: platform/backend
+        env:
+          # Test-only values -- identical to platform/backend/.env.test.
+          ENVIRONMENT: test
+          LOG_LEVEL: DEBUG
+          DATABASE_URL: postgresql://test_user:***@localhost:5432/iacgenie_test
+          REDIS_URL: redis://localhost:6379/1
+          JWT_SECRET: test-jwt-secret-change-me
+        run: python -m pytest tests/isolation -v --tb=short -ra
