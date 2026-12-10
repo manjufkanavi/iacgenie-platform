@@ -14,9 +14,16 @@
 #   3 load        docker load every bundled image (delegates to bundle.sh)
 #   4 infra up    postgres / redis / minio / openbao first
 #   5 openbao     init + unseal; root token persisted under the data dir
-#   6 migrate     one-off iacgenie-migrator service runs `alembic upgrade head`
-#                 and GATES the backend (mirrors iacgenie-workspace-init in
-#                 docker-compose.base.yml)
+#   6 migrate     SAFE SCHEMA TRANSITION, in this order:
+#                   a) quiesce the app tier (backend / frontend / workers)
+#                   b) PRE-UPGRADE DUMP (F9.6) - a timestamped pg_dump plus an
+#                      env/config snapshot, taken automatically whenever an
+#                      existing install is detected. Migrations are FORWARD-ONLY,
+#                      so this dump IS the downgrade; a failed dump ABORTS the
+#                      upgrade rather than migrating unprotected.
+#                   c) one-off iacgenie-migrator service runs `alembic upgrade head`
+#                      and GATES the backend (mirrors iacgenie-workspace-init in
+#                      docker-compose.base.yml)
 #   7 admin       bootstrap admin created ONLY while `users` is empty, with a
 #                 forced-password-change flag recorded in users.metadata
 #   8 up + smoke  full stack, then `bundle.sh smoke`
@@ -27,6 +34,17 @@
 # upgraded instead of reinstalled (this is the path F9.6's upgrade runbook
 # builds on). Already-set secrets are PRESERVED — the installer never rotates
 # a credential it did not create.
+#
+# UPGRADE PATH (F9.6): when an existing install is detected, step 6 QUIESCES the
+# app tier and takes a PRE-UPGRADE DUMP before migrating, because the alembic
+# chain is forward-only — the dump is the only supported way back. Procedure,
+# restore-from-dump steps and the compatibility grid live in
+# docs/RUNBOOK-upgrades.md and docs/VERSION-COMPAT.md.
+#
+# There is deliberately NO separate './bundle.sh upgrade' verb: bundle.sh is a
+# bundle-local runtime driver (verify/load/up/smoke/info) that holds no host
+# state, whereas an upgrade needs host state, a dump and a migration gate. All
+# three belong here, so re-running install.sh IS the upgrade.
 #
 # SCOPE GUARD: this installer performs a FRESH install only. Hosts already
 # under configuration management stay on Ansible (SSOT) — never point this at
@@ -46,6 +64,10 @@
 #   --skip-load              do not docker load images (already loaded/mirrored)
 #   --skip-verify            do not run './bundle.sh verify' (NOT recommended)
 #   --skip-migrate           do not run the alembic migrator gate
+#   --no-pre-upgrade-dump    skip the pre-upgrade dump (NOT recommended: a failed
+#                            migration then has no local downgrade)
+#   --pre-upgrade-dump-dir DIR  where pre-upgrade dumps land
+#                            (default <data-dir>/backups/pre-upgrade)
 #   --skip-smoke             do not run './bundle.sh smoke'
 #   --no-bootstrap-admin     skip the bootstrap-admin step
 #   --allow-port-conflicts   continue despite busy host ports
@@ -67,6 +89,11 @@ EMBEDDED_TARGET="@@OS@@/@@ARCH@@"
 MIN_RAM_MB="${IACGENIE_MIN_RAM_MB:-4096}"          # control-plane guidance
 DISK_GROWTH_MB="${IACGENIE_DISK_GROWTH_MB:-5120}"  # data growth allowance
 MIGRATE_TIMEOUT="${IACGENIE_MIGRATE_TIMEOUT:-600}"
+
+# Pre-upgrade dump (F9.6) — how many timestamped dumps to keep, and the
+# pg_dump compression level handed to the dump command.
+PRE_UPGRADE_KEEP="${IACGENIE_PRE_UPGRADE_KEEP:-5}"
+PG_DUMP_COMPRESSION="${IACGENIE_PG_DUMP_COMPRESSION:-6}"
 SMOKE_TIMEOUT="${SMOKE_TIMEOUT:-180}"
 
 # Name of the compose fragment this installer contributes (migrator gate).
@@ -78,9 +105,11 @@ OVERRIDE_NAME="docker-compose.zz-iacgenie-install.yml"
 MODE="install"          # install | preflight | dryrun
 ASSUME_YES=0
 SKIP_LOAD=0 SKIP_VERIFY=0 SKIP_MIGRATE=0 SKIP_SMOKE=0
+SKIP_PREDUMP=0
 ALLOW_PORT_CONFLICTS=0 STRICT_RESOURCES=0
 BOOTSTRAP_ADMIN=1
 ADMIN_EMAIL="admin@localhost"
+PREDUMP_DIR_ARG=""
 LICENSE_SRC=""
 DATA_ARG="" CONFIG_ARG="" SECRETS_ARG="" ENV_FILE_ARG=""
 
@@ -94,7 +123,10 @@ section() { printf '\n=== %s ===\n' "$*"; }
 # drysay <text> — announce a mutation that --dry-run refuses to perform
 drysay() { printf '  [ DRY ] %s\n' "$*"; }
 
-usage() { sed -n '2,55p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+# Prints the header comment block: every "#" line up to (excluding)
+# the closing rule, so growing the header cannot truncate --help.
+usage() { awk 'NR==1{next} /^# =+$/{ if (opened) exit; opened=1; next } \
+                 opened { sub(/^# ?/, ""); print }' "${BASH_SOURCE[0]}"; }
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -110,6 +142,8 @@ while [[ $# -gt 0 ]]; do
     --skip-load)           SKIP_LOAD=1; shift ;;
     --skip-verify)         SKIP_VERIFY=1; shift ;;
     --skip-migrate)        SKIP_MIGRATE=1; shift ;;
+    --no-pre-upgrade-dump) SKIP_PREDUMP=1; shift ;;
+    --pre-upgrade-dump-dir) PREDUMP_DIR_ARG="${2:?--pre-upgrade-dump-dir needs a path}"; shift 2 ;;
     --skip-smoke)          SKIP_SMOKE=1; shift ;;
     --no-bootstrap-admin)  BOOTSTRAP_ADMIN=0; shift ;;
     --allow-port-conflicts) ALLOW_PORT_CONFLICTS=1; shift ;;
@@ -417,6 +451,8 @@ preflight() {
 
   if (( EXISTING )); then
     pf_ok "existing install detected (${EXISTING_WHY[*]}) — RESUME/UPGRADE path"
+    note "step 6 will quiesce the app tier and take a pre-upgrade dump under ${PREDUMP_DIR}"
+    note "(forward-only migrations: that dump is the downgrade — docs/RUNBOOK-upgrades.md)"
   else
     pf_ok "no existing install detected — FRESH install path"
   fi
@@ -456,6 +492,11 @@ DATA_DIR="$(resolve_dir "$DATA_ARG"   IACGENIE_DATA_DIR    "$RUNTIME_DEFAULT/dat
 CONFIG_DIR="$(resolve_dir "$CONFIG_ARG" IACGENIE_CONFIG_DIR "$RUNTIME_DEFAULT/config")"
 SECRETS_DIR="$(resolve_dir "$SECRETS_ARG" IACGENIE_SECRETS_DIR "$RUNTIME_DEFAULT/secrets")"
 STATE_FILE="$DATA_DIR/install-state.env"
+# Timestamped pre-upgrade dumps (F9.6). Deliberately INSIDE the data
+# dir: it is already backed up, already sized for growth, and already
+# treated as sensitive by the operator.
+PREDUMP_DIR="$(resolve_dir "$PREDUMP_DIR_ARG" IACGENIE_PRE_UPGRADE_DUMP_DIR \
+               "$DATA_DIR/backups/pre-upgrade")"
 
 # <env key>|<gen|const>|<constant value>|<secret file name or ->
 ENV_SPEC_TABLE=(
@@ -812,7 +853,233 @@ openbao_step() {
 }
 
 # ===========================================================================
-# Step 6 — MIGRATOR GATE: one-off compose service runs `alembic upgrade head`
+# Step 6 (a)+(b) — QUIESCE + PRE-UPGRADE DUMP (F9.6)
+#
+# Migrations here are FORWARD-ONLY: there is no supported `alembic downgrade`,
+# so the only way back from a botched upgrade is a RESTORE. That makes a dump a
+# PRECONDITION of migrating, not a courtesy — hence the automatic dump below
+# and the hard abort when it fails.
+#
+# Captured per run, in a timestamped directory (sortable, newest last):
+#   db/       pg_dump custom archive + .sha256 + .meta.json   — REQUIRED
+#   config/   REDACTED .env, the compose inputs, the previous install ledger
+#             and a `compose ps` snapshot of the pre-upgrade stack
+#   minio/    object mirror — only when the F9.7 toolkit is reachable
+#
+# REUSE POLICY: when the F9.7 toolkit (scripts/backup/) is reachable — dropped
+# beside this script as ./backup-scripts/, or pointed at with
+# IACGENIE_BACKUP_SCRIPT_DIR — pg_backup.sh / mc_mirror_minio.sh do the work
+# (their rotation, encryption and provenance metadata). A bare offline bundle
+# carries neither, so a built-in pg_dump with the SAME archive naming and
+# sidecar shape stands in.
+#
+# OpenBao is deliberately NOT snapshotted here: an upgrade does not touch KEKs,
+# and a raft snapshot per upgrade is disproportionate. Take one manually when
+# the same window also rotates secrets (docs/RUNBOOK-backup-dr.md §5).
+# ===========================================================================
+sha256_of() { # portable SHA-256 (coreutils on Linux, shasum on BSD/macOS)
+  local file="$1"
+  if have sha256sum; then
+    sha256sum "$file" | awk '{ print $1 }'
+  else
+    shasum -a 256 "$file" | awk '{ print $1 }'
+  fi
+}
+
+# Writers that must be quiet while the dump is taken. Names absent from the
+# composed project are skipped (a lite bundle may omit the workers entirely).
+APP_TIER_SERVICES=(iacgenie-backend iacgenie-frontend iacgenie-celery-worker
+                   iacgenie-celery-beat)
+
+running_container_for() { # running_container_for <service> -> container id ('' = none)
+  # `docker ps` lists RUNNING containers only, so this doubles as "is it up?".
+  docker ps -q \
+    --filter "label=com.docker.compose.project=$(compose_project)" \
+    --filter "label=com.docker.compose.service=$1" 2>/dev/null | head -1
+}
+
+quiesce_app_tier() { # stop the writers so the dump is a point-in-time snapshot
+  local defined svc cid
+  local -a stopped=() idle=()
+  defined="$(compose_cmd config --services 2>/dev/null || true)"
+  if [[ -z "$defined" ]]; then
+    warn "could not enumerate compose services — app tier NOT quiesced"
+    warn "the dump may miss in-flight writes; drain jobs before trusting it"
+    return 0
+  fi
+  for svc in "${APP_TIER_SERVICES[@]}"; do
+    grep -qx -- "$svc" <<<"$defined" || continue
+    cid="$(running_container_for "$svc")"
+    if [[ -z "$cid" ]]; then idle+=("$svc"); continue; fi
+    if compose_cmd stop "$svc" >/dev/null 2>&1; then stopped+=("$svc"); fi
+  done
+  if ((${#stopped[@]} > 0)); then
+    ok "app tier quiesced for the dump: ${stopped[*]}"
+  else
+    note "no app-tier container was running — nothing to quiesce"
+  fi
+  if ((${#idle[@]} > 0)); then
+    note "not running (already stopped or never started): ${idle[*]}"
+  fi
+}
+
+find_backup_scripts() { # echo the directory holding the F9.7 toolkit ('' = none)
+  local cand
+  for cand in "${IACGENIE_BACKUP_SCRIPT_DIR:-}" "$BUNDLE_DIR/backup-scripts"; do
+    if [[ -n "$cand" && -f "$cand/pg_backup.sh" ]]; then printf '%s' "$cand"; return 0; fi
+  done
+  printf ''
+}
+
+snapshot_config() { # snapshot_config <dest> <db> <head-before> <bundle-from>
+  local dest="$1" pdb="$2" head="$3" prev="$4" snap f
+  snap="$dest/config"
+  mkdir -p "$snap/compose"
+  # REDACTED env copy: the snapshot must tell a future operator WHICH knobs this
+  # install used without becoming a second plaintext credential store.
+  if [[ -f "$ENV_FILE" ]]; then
+    # Suffix-anchored on purpose: KEYCLOAK_URL / KEYCLOAK_ADMIN_USER /
+    # IACGENIE_SECRETS_DIR are NOT secrets and staying legible in the snapshot
+    # is the whole point of keeping it.
+    sed -E 's/^([A-Za-z0-9_]*_(PASSWORD|PASSWD|PWD|SECRET|SECRETS|TOKEN|KEY|CREDENTIALS|DSN))=.*/\1=__REDACTED__/' \
+      "$ENV_FILE" > "$snap/env.redacted"
+    chmod 600 "$snap/env.redacted" 2>/dev/null || true
+  fi
+  for f in "${COMPOSE_INPUTS[@]}"; do
+    if [[ -f "$f" ]]; then cp "$f" "$snap/compose/" 2>/dev/null || true; fi
+  done
+  if [[ -f "$STATE_FILE" ]]; then
+    cp "$STATE_FILE" "$snap/install-state.previous.env" 2>/dev/null || true
+  fi
+  {
+    printf '# Stack as it stood BEFORE the upgrade (captured %s UTC)\n' \
+      "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    printf '# database=%s alembic_head_before=%s bundle_from=%s bundle_to=%s\n' \
+      "$pdb" "$head" "$prev" "$EMBEDDED_VERSION"
+    compose_cmd ps 2>/dev/null || true
+  } > "$snap/stack-before.txt"
+  chmod -R go-rwx "$dest" 2>/dev/null || true
+}
+
+write_dump_meta() { # write_dump_meta <dest> <db> <head-before> <bundle-from> <archive> <sha> <bytes>
+  local dest="$1" pdb="$2" head="$3" prev="$4" arc="$5" sum="${6:-}" size="${7:-0}"
+  local meta="$dest/meta.json"
+  {
+    printf '{\n'
+    printf '  "kind": "pre-upgrade-dump",\n'
+    printf '  "taken_utc": "%s",\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    printf '  "bundle_from": "%s",\n' "$prev"
+    printf '  "bundle_to": "%s",\n' "$EMBEDDED_VERSION"
+    printf '  "alembic_head_before": "%s",\n' "$head"
+    printf '  "database": "%s",\n' "$pdb"
+    printf '  "archive": "%s",\n' "$(basename "${arc:-}")"
+    printf '  "archive_bytes": %s,\n' "$size"
+    printf '  "sha256": "%s",\n' "$sum"
+    printf '  "host": "%s"\n' "$(hostname 2>/dev/null || echo unknown)"
+    printf '}\n'
+  } > "$meta"
+  chmod 600 "$meta" 2>/dev/null || true
+}
+
+take_pre_upgrade_dump() {
+  # Explicit initialisers: `local x` leaves x UNSET on modern bash, and
+  # `set -u` would then abort the run halfway through an upgrade.
+  local pdb puser stamp dest part arc sum size head_before prev_ver bscript rc=0
+  local part="" arc="" sum="" size=0
+  local -a enc_args=()
+  pdb="$(env_val POSTGRES_DB iacgenie)"
+  puser="$(env_val POSTGRES_USER iacgenie)"
+  stamp="$(date -u +%Y%m%d_%H%M%S)"
+  dest="$PREDUMP_DIR/$stamp"
+
+  info "Pre-upgrade dump -> $dest"
+  mkdir -p "$dest" || err "cannot create $dest — refusing to migrate unprotected"
+  chmod 700 "$PREDUMP_DIR" 2>/dev/null || true
+
+  # Head BEFORE the migration is the datum a restore has to be judged against.
+  head_before="$(psql_q "SELECT COALESCE(string_agg(version_num, ',' ORDER BY version_num), '(none)') FROM alembic_version;" 2>/dev/null || true)"
+  prev_ver=""
+  if [[ -f "$STATE_FILE" ]]; then
+    prev_ver="$(sed -nE 's/^BUNDLE_VERSION=//p' "$STATE_FILE" | tail -1)"
+  fi
+
+  bscript="$(find_backup_scripts)"
+  if [[ -n "$bscript" ]]; then
+    if [[ -n "${AGE_RECIPIENT:-}" ]]; then enc_args=(--encrypt-to "$AGE_RECIPIENT"); fi
+    info "delegating to the F9.7 toolkit in $bscript"
+    bash "$bscript/pg_backup.sh" --database "$pdb" --user "$puser" \
+      --container iacgenie_postgres --outdir "$dest/db" --no-prune \
+      ${enc_args[@]+"${enc_args[@]}"} \
+      || err "pg_backup.sh FAILED — refusing to migrate without a pre-upgrade dump"
+    arc="$(find "$dest/db" -maxdepth 1 -type f \
+             \( -name '*.dump' -o -name '*.dump.age' -o -name '*.dump.gpg' \) 2>/dev/null | head -1)"
+    if [[ -f "$bscript/mc_mirror_minio.sh" ]]; then
+      bash "$bscript/mc_mirror_minio.sh" --dest "$dest/minio" \
+        || warn "object mirror failed — continuing (migrations do not rewrite objects)"
+    fi
+    if [[ -d "$dest/minio" ]]; then
+      note "object mirror captured under $dest/minio"
+    else
+      note "object mirror not captured (migrations do not rewrite objects)"
+    fi
+  else
+    part="$dest/pgdump_${pdb}_${stamp}.dump.part"
+    arc="${part%.part}"
+    compose_cmd exec -T postgres pg_dump \
+      -U "$puser" -d "$pdb" --format=custom --compress="$PG_DUMP_COMPRESSION" \
+      > "$part" || rc=$?
+    if (( rc != 0 )) || [[ ! -s "$part" ]]; then
+      rm -f "$part"
+      rmdir "$dest" 2>/dev/null || true   # leave no empty shell of a dump behind
+      err "pg_dump failed (rc=$rc) — refusing to migrate without a pre-upgrade dump"
+    fi
+    mv "$part" "$arc"
+    chmod 600 "$arc" 2>/dev/null || true
+    size="$(wc -c < "$arc" | tr -d ' ')"
+    if (( size < 1024 )); then
+      warn "dump is suspiciously small (${size} bytes) — is POSTGRES_DB the right database?"
+    fi
+    sum="$(sha256_of "$arc")"
+    printf '%s  %s\n' "$sum" "$(basename "$arc")" > "${arc}.sha256"
+    chmod 600 "${arc}.sha256" 2>/dev/null || true
+    ok "database dumped: $(basename "$arc") (${size} bytes, sha256 ${sum:0:12}…)"
+    note "no F9.7 toolkit found — object mirror skipped. Set IACGENIE_BACKUP_SCRIPT_DIR"
+    note "(or drop scripts/backup/ next to install.sh) to include it; migrations do"
+    note "not alter MinIO, so its absence does not weaken the downgrade path."
+  fi
+
+  # Stats are re-derived here so the delegated and built-in paths emit the same
+  # metadata shape (an empty archive_bytes would produce invalid JSON).
+  if [[ -n "${arc:-}" && -f "$arc" ]]; then
+    size="$(wc -c < "$arc" | tr -d ' ')"
+    if [[ -z "$sum" ]]; then sum="$(sha256_of "$arc")"; fi
+  else
+    size=0; sum=""
+  fi
+
+  snapshot_config "$dest" "$pdb" "${head_before:-unknown}" "${prev_ver:-unknown}"
+  write_dump_meta "$dest" "$pdb" "${head_before:-unknown}" "${prev_ver:-unknown}" "${arc:-}" "$sum" "$size"
+  ok "pre-upgrade dump complete: $dest"
+}
+
+prune_predumps() { # keep the newest $PRE_UPGRADE_KEEP timestamped dump dirs
+  local d
+  local -a dumps=() doomed=()
+  [[ -d "$PREDUMP_DIR" ]] || return 0
+  case "$PRE_UPGRADE_KEEP" in
+    ''|*[!0-9]*) warn "IACGENIE_PRE_UPGRADE_KEEP='${PRE_UPGRADE_KEEP}' is not numeric — rotation skipped"; return 0 ;;
+  esac
+  while IFS= read -r d; do
+    if [[ -n "$d" ]]; then dumps+=("$d"); fi
+  done < <(find "$PREDUMP_DIR" -mindepth 1 -maxdepth 1 -type d -name '[0-9]*' | sort)
+  if ((${#dumps[@]} <= PRE_UPGRADE_KEEP)); then return 0; fi
+  doomed=("${dumps[@]:0:$(( ${#dumps[@]} - PRE_UPGRADE_KEEP ))}")
+  rm -rf -- "${doomed[@]}"
+  note "rotated out ${#doomed[@]} older pre-upgrade dump(s) (keeping ${PRE_UPGRADE_KEEP})"
+}
+
+# ===========================================================================
+# Step 6 (c) — MIGRATOR GATE: one-off compose service runs `alembic upgrade head`
 #          and the backend waits for it (mirrors iacgenie-workspace-init in
 #          docker-compose.base.yml). Idempotent: alembic no-ops when current.
 # ===========================================================================
@@ -872,7 +1139,7 @@ YAML
 }
 
 migrate_step() {
-  section "6/9 MIGRATOR GATE (alembic upgrade head)"
+  section "6/9 SAFE SCHEMA TRANSITION (quiesce -> pre-upgrade dump -> migrate)"
   if (( SKIP_MIGRATE )); then
     if [[ -f "$COMPOSE_DIR/$OVERRIDE_NAME" ]]; then
       rm -f "$COMPOSE_DIR/$OVERRIDE_NAME"
@@ -883,11 +1150,32 @@ migrate_step() {
     return 0
   fi
   if is_dry; then
+    drysay "stop app tier (${APP_TIER_SERVICES[*]}) so the dump is point-in-time"
+    if (( SKIP_PREDUMP )); then
+      drysay "pre-upgrade dump SKIPPED (--no-pre-upgrade-dump)"
+    elif (( EXISTING )); then
+      drysay "pre-upgrade dump -> $PREDUMP_DIR/<utc-stamp>/ (pg_dump + config snapshot)"
+    else
+      drysay "pre-upgrade dump skipped (fresh install — nothing to dump yet)"
+    fi
     drysay "write $COMPOSE_DIR/$OVERRIDE_NAME (iacgenie-migrator + backend gate)"
     drysay "compose up -d iacgenie-migrator (wait for exit 0, <= ${MIGRATE_TIMEOUT}s)"
     return 0
   fi
   require_docker
+
+  # Ordering is the whole point: QUIESCE -> DUMP -> MIGRATE (then step 8 ups).
+  quiesce_app_tier
+  if (( SKIP_PREDUMP )); then
+    warn "pre-upgrade dump SKIPPED (--no-pre-upgrade-dump) — a failed migration will"
+    warn "leave you with NO local downgrade; migrations are forward-only."
+  elif (( EXISTING )); then
+    take_pre_upgrade_dump
+    prune_predumps
+  else
+    note "fresh install — no prior data to dump (the dump fires on re-runs/upgrades)"
+  fi
+
   write_migrator_override
   discover_layout          # the fragment did not exist during the first scan
   ok "migrator-gate fragment written"
@@ -1057,6 +1345,11 @@ handoff_step() {
   printf '\n'
   note "Operator references: docs/QUICKSTART.md (in this bundle), manifest.json,"
   note "re-running ./install.sh is safe and doubles as the upgrade path (F9.6)."
+  if (( EXISTING )); then
+    printf '\n'
+    note "Pre-upgrade dumps taken by this run live under: $PREDUMP_DIR"
+    note "Restore-or-forward policy and the restore procedure: docs/RUNBOOK-upgrades.md"
+  fi
 }
 
 # ===========================================================================
@@ -1074,6 +1367,7 @@ write_state() {
     printf 'DATA_DIR=%s\n'            "$DATA_DIR"
     printf 'CONFIG_DIR=%s\n'          "$CONFIG_DIR"
     printf 'SECRETS_DIR=%s\n'         "$SECRETS_DIR"
+    printf 'PRE_UPGRADE_DUMP_DIR=%s\n' "$PREDUMP_DIR"
     printf 'GENERATED_KEYS=%s\n'      "${GENERATED_KEYS[*]-}"
   } > "$STATE_FILE"
   chmod 600 "$STATE_FILE" 2>/dev/null || true
@@ -1092,7 +1386,7 @@ planned_keys() {
 }
 
 dryrun_plan() {
-  local verify_line load_line migrate_line admin_line up_line
+  local verify_line load_line migrate_line predump_line admin_line up_line
   if (( SKIP_VERIFY )); then
     verify_line="SKIPPED (--skip-verify)"
   elif [[ -f SHA256SUMS.sig && -f keys/signer-public.pem ]]; then
@@ -1105,6 +1399,13 @@ dryrun_plan() {
     migrate_line="SKIPPED (--skip-migrate)"
   else
     migrate_line="gate via $COMPOSE_DIR/$OVERRIDE_NAME (alembic upgrade head)"
+  fi
+  if (( SKIP_PREDUMP )); then
+    predump_line="pre-upgrade dump SKIPPED (--no-pre-upgrade-dump)"
+  elif (( EXISTING )); then
+    predump_line="pre-upgrade dump -> $PREDUMP_DIR/<utc-stamp>/"
+  else
+    predump_line="pre-upgrade dump not needed (fresh install)"
   fi
   if (( BOOTSTRAP_ADMIN )); then
     admin_line="create $ADMIN_EMAIL only while the users table is empty"
@@ -1122,7 +1423,8 @@ dryrun_plan() {
   printf '  3/9 load        : %s\n' "$load_line"
   printf '  4/9 data layer  : compose up -d %s\n' "${INFRA_SERVICES[*]}"
   printf '  5/9 openbao     : init + unseal, keys under %s/openbao-init\n' "$DATA_DIR"
-  printf '  6/9 migrate     : %s\n' "$migrate_line"
+  printf '  6/9 migrate     : quiesce app tier + %s\n' "$predump_line"
+  printf '                   then %s\n' "$migrate_line"
   printf '  7/9 admin       : %s\n' "$admin_line"
   printf '  8/9 up + smoke  : %s\n' "$up_line"
   printf '  9/9 handoff     : license activation URL + first-run wizard pointer\n'

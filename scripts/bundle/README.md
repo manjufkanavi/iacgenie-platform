@@ -74,7 +74,8 @@ host and is safe to re-run (it doubles as the upgrade path F9.6 documents):
 3 load        bundle.sh load
 4 data layer  postgres, redis, minio, openbao
 5 openbao     init + unseal (keys persisted under <data-dir>/openbao-init/)
-6 migrate     one-off iacgenie-migrator service: alembic upgrade head, gating backend
+6 migrate     quiesce app tier -> PRE-UPGRADE DUMP (F9.6) -> one-off
+              iacgenie-migrator: alembic upgrade head, gating backend
 7 admin       bootstrap admin only while `users` is empty (forced_password_change flag)
 8 up + smoke  full stack, then bundle.sh smoke
 9 handoff     licence activation URLs + first-run wizard pointer
@@ -86,6 +87,11 @@ Repo-side wrapper for dev trials (no release cut needed):
 scripts/install.sh --preflight-only          # synthesises a throwaway trial bundle
 scripts/install.sh --bundle dist/<bundle>/   # or point at a real bundle/tarball
 ```
+
+On an UPGRADE the dump under `<data-dir>/backups/pre-upgrade/<stamp>/` is the
+downgrade (migrations are forward-only): a failed dump aborts the run before
+the migrator starts. Procedure, restore steps and the compatibility grid:
+`docs/RUNBOOK-upgrades.md` and `docs/VERSION-COMPAT.md`.
 
 Never target hosts that are already under Ansible management — that estate
 keeps Ansible as its source of truth.

@@ -129,6 +129,10 @@ Overrides: `SMOKE_BACKEND_URL`, `SMOKE_FRONTEND_URL`, `SMOKE_TIMEOUT` (seconds).
 - **Migration gate failed** → the stack intentionally stays down. Read
   `docker compose logs iacgenie-migrator`; migrations are forward-only, so
   restore your pre-upgrade dump rather than editing schemas by hand.
+- **Upgrading** → unpack the new bundle and re-run `./install.sh`. It
+  detects the existing install, stops the app tier, dumps the database under
+  `<data-dir>/backups/pre-upgrade/<stamp>/`, then migrates. That dump is the
+  downgrade; procedure in `docs/RUNBOOK-upgrades.md`.
 - **First-run provisioning** (OpenBao init/unseal, `alembic upgrade head` behind
   the migrator gate, bootstrap admin) is performed by `install.sh`;
   `bundle.sh up` starts the containers mechanically and assumes `.env` is final.
