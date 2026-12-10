@@ -535,6 +535,18 @@ ABILITIES: tuple[Ability, ...] = (
         destructive=True,
         description="Remove the installed licence.",
     ),
+    # --- Identity federation (F8.7) -----------------------------------------
+    # NOT an `org:*` action: the IdP realm belongs to the INSTALLATION, so the
+    # mapping is platform-level configuration (migration 045 declines an org_id
+    # for exactly this reason). Writing it reshapes what the IdP may SUGGEST at
+    # login - never who is already admitted - hence the admin floor; reads are
+    # ungated (the registry carries no read actions, cf. routers/abilities).
+    _ability(
+        "identity",
+        "mapping-manage",
+        CANONICAL_ADMIN,
+        description="Configure IdP group -> role mappings.",
+    ),
 )
 
 ABILITY_INDEX: Mapping[tuple[str, str], Ability] = {

@@ -361,6 +361,10 @@ For detailed webhook documentation, see the Webhooks section.
     # /api/invitations/{token}/accept redemption route. First consumer of
     # repositories/org_repository.py; authZ rides F8.4 require_ability.
     from routers.orgs import invitations_router, orgs_router
+    # F8.7: admin-configurable IdP group -> role mapping (Settings -> SSO).
+    # Installation-level configuration living beside the org routers but on its
+    # OWN prefix: the realm belongs to the install, not to one organisation.
+    from routers.idp_mapping import idp_mapping_router
 
     app.include_router(auth_router)
     app.include_router(team_members_router)
@@ -459,6 +463,9 @@ For detailed webhook documentation, see the Webhooks section.
     # never nests under the admin surface.
     app.include_router(orgs_router)
     app.include_router(invitations_router)
+    # F8.7: the mapping vocabulary the JWT validator consults as a ROLE
+    # SUGGESTION at login (membership/overrides in the app DB still win).
+    app.include_router(idp_mapping_router)
 
     # Prometheus metrics endpoint
     @app.get("/api/metrics", tags=["metrics"])

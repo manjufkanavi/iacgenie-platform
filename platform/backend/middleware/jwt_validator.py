@@ -7,7 +7,9 @@ X-Project-ID / x-project-id header.  Validates audience (aud) against
 configured service IDs.
 
 Returns a decoded-claims dict with uid, email, role, project_id,
-groups, realm_access.roles.
+groups, realm_access.roles, plus the F8.7 ``suggested_role`` (the
+administrator-configured IdP group -> role mapping; a HINT that only fills a
+gap - org membership and project overrides in the app DB always win).
 
 OpenAPI schema tags: 401 (authentication errors), 403 (authorization errors).
 """
@@ -110,7 +112,7 @@ async def validate_keycloak_token(
 
     Returns:
         Decoded claims dict with extra keys: uid, email, role, project_id,
-        groups, realm_access.roles, resource_access.
+        groups, realm_access.roles, resource_access, suggested_role.
 
     Raises:
         JoseError / ExpiredSignatureError / JWTClaimsError on failure.
@@ -159,7 +161,21 @@ async def validate_keycloak_token(
     claims: Dict[str, Any] = dict(payload)
     claims.setdefault("uid", payload.get("sub", ""))
     claims.setdefault("email", payload.get("email", ""))
-    claims.setdefault("role", _extract_role(payload))
+    # F8.7: the admin-configured IdP group -> role mapping is evaluated ONCE per
+    # validated token and fed to _extract_role as a SUGGESTION (it only replaces
+    # the blanket 'member' default, never an explicit role claim). Published
+    # alongside so the UI can explain WHY a newcomer was greeted as an admin.
+    # Neither value is authoritative: org membership and project overrides in
+    # the app DB outrank both (services.permissions.resolve_effective_role).
+    suggestion = _mapped_group_suggestion(payload)
+    # TWO vocabularies, deliberately: ``suggested_role`` is the CANONICAL role
+    # as configured (what the dashboard displays), while ``role`` receives the
+    # BACKEND spelling - in a token-shaped claim a bare "admin" would be read
+    # back as the legacy PLATFORM admin (canonical ``owner``).
+    claims.setdefault("suggested_role", suggestion.role if suggestion else "")
+    claims.setdefault(
+        "role", _extract_role(payload, suggestion.backend_role if suggestion else None)
+    )
     claims.setdefault("groups", payload.get("groups", []))
     claims.setdefault(
         "realm_roles",
@@ -180,7 +196,25 @@ async def validate_keycloak_token(
 # ---------------------------------------------------------------------------
 
 
-def _extract_role(payload: Dict[str, Any]) -> str:
+def _mapped_group_suggestion(payload: Dict[str, Any]) -> Optional[Any]:
+    """F8.7: the :class:`~services.idp_group_mapping.MappedRole` a token hints at.
+
+    Returns ``None`` when nothing is configured, nothing matched, the subsystem
+    is switched off, or the mapping layer is BROKEN - the last one deliberately:
+    an unmigrated install or a dead pool must never turn a perfectly valid token
+    into a 500. Tokens carrying no group-like claim short-circuit before any
+    database work (see the service docstring).
+    """
+    try:
+        from services.idp_group_mapping import extract_suggested_role
+
+        return extract_suggested_role(payload)
+    except Exception:  # noqa: BLE001 - a broken mapping layer is not an auth failure
+        logger.debug("jwt_validator: IdP group mapping unavailable", exc_info=True)
+        return None
+
+
+def _extract_role(payload: Dict[str, Any], suggested_role: Optional[str] = None) -> str:
     """
     Extract the most specific role from a Keycloak payload.
 
@@ -188,7 +222,15 @@ def _extract_role(payload: Dict[str, Any]) -> str:
       1. realm_access.roles (first non-'offline_access')
       2. resource_access.<client>.roles
       3. Top-level 'role' custom claim
-      4. 'member' default
+      4. F8.7 mapped IdP group (``suggested_role``) - a SUGGESTION that fills
+         the gap only when the token asserted no role of its own
+      5. 'member' default
+
+    The suggestion is passed IN rather than looked up here so the database is
+    visited once per validated token. Whatever it returns is still the WEAKEST
+    signal on this ladder: ``services.permissions.resolve_effective_role`` puts
+    org membership and project overrides above anything derived from a token,
+    which is the app-DB-wins rule (§F8 design 1).
     """
     realm_roles: List[str] = payload.get("realm_access", {}).get("roles", [])
     # Filter out Kerberos pseudo-roles
@@ -208,6 +250,11 @@ def _extract_role(payload: Dict[str, Any]) -> str:
     # Top-level custom claim
     if "role" in payload:
         return payload["role"]
+
+    # F8.7: administrator-configured IdP group mapping (last resort before the
+    # blanket default - an explicit role claim always outranks a group hint).
+    if suggested_role:
+        return suggested_role
 
     return "member"
 

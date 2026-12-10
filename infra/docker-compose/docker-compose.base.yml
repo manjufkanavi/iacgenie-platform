@@ -447,6 +447,11 @@ services:
       KEYCLOAK_URL: http://keycloak:8080
       KEYCLOAK_REALM: ${KEYCLOAK_REALM:-iacgenie}
       KEYCLOAK_CLIENT_ID: ${KEYCLOAK_CLIENT_ID:-iacgenie-platform}
+      # F8.7: IdP group -> role mapping (a login-time SUGGESTION; the app DB
+      # stays the authorization source of truth). Passthrough so an operator can
+      # retune the claim name / switch the lookup off without a rebuild.
+      IDP_GROUP_MAPPING_ENABLED: ${IDP_GROUP_MAPPING_ENABLED:-true}
+      IDP_GROUP_CLAIMS: ${IDP_GROUP_CLAIMS:-realm_groups,groups}
       JWT_SECRET: ${IACGENIE_JWT_SECRET:?set IACGENIE_JWT_SECRET in environments/<env>/.env}
       # VFY-0.2: persistent sandbox workspace for generated code + tofu runs.
       # Backed by the named volume iacgenie_workspaces (bottom of this file).
@@ -655,6 +660,11 @@ services:
       KEYCLOAK_URL: http://keycloak:8080
       KEYCLOAK_REALM: ${KEYCLOAK_REALM:-iacgenie}
       KEYCLOAK_CLIENT_ID: ${KEYCLOAK_CLIENT_ID:-iacgenie-platform}
+      # F8.7: IdP group -> role mapping (a login-time SUGGESTION; the app DB
+      # stays the authorization source of truth). Passthrough so an operator can
+      # retune the claim name / switch the lookup off without a rebuild.
+      IDP_GROUP_MAPPING_ENABLED: ${IDP_GROUP_MAPPING_ENABLED:-true}
+      IDP_GROUP_CLAIMS: ${IDP_GROUP_CLAIMS:-realm_groups,groups}
       JWT_SECRET: ${IACGENIE_JWT_SECRET:?set IACGENIE_JWT_SECRET in environments/<env>/.env}
       # VFY-0.2: persistent sandbox workspace + tofu plugin cache (named volumes)
       WORKSPACE_ROOT: /workspace/sandboxes
@@ -802,6 +812,11 @@ services:
       KEYCLOAK_URL: http://keycloak:8080
       KEYCLOAK_REALM: ${KEYCLOAK_REALM:-iacgenie}
       KEYCLOAK_CLIENT_ID: ${KEYCLOAK_CLIENT_ID:-iacgenie-platform}
+      # F8.7: IdP group -> role mapping (a login-time SUGGESTION; the app DB
+      # stays the authorization source of truth). Passthrough so an operator can
+      # retune the claim name / switch the lookup off without a rebuild.
+      IDP_GROUP_MAPPING_ENABLED: ${IDP_GROUP_MAPPING_ENABLED:-true}
+      IDP_GROUP_CLAIMS: ${IDP_GROUP_CLAIMS:-realm_groups,groups}
       JWT_SECRET: ${IACGENIE_JWT_SECRET:?set IACGENIE_JWT_SECRET in environments/<env>/.env}
       # VFY-0.2: persistent sandbox workspace + tofu plugin cache (named volumes)
       WORKSPACE_ROOT: /workspace/sandboxes

@@ -15,6 +15,10 @@ export const SETTINGS_TAB_IDS = [
   'tuning',
   'cloud-credentials',
   'integrations',
+  // F8.7 - IdP group -> role mapping (SSO). Sits beside 'integrations': it is
+  // federation configuration, not project configuration. Contract kept:
+  // 'advanced' stays LAST and 'cm' stays immediately above it.
+  'sso',
   // F2.2 - remote state + OpenBao KEKs. Immediately above 'cm' (the two are
   // neighbours by subject matter: where state lives, then how it is sealed).
   'state',

@@ -9,7 +9,7 @@ import EditableProjectInfo from './EditableProjectInfo'
 import TeamMemberForm from '../forms/TeamMemberForm';
 import { projectService } from '../services/projectService';
 import { toast } from 'react-hot-toast';
-import { ShieldAlert, Sliders, Cloud, Puzzle, Settings, Brain, GitCommit, Users, FolderPlus, ServerCog, DatabaseBackup } from 'lucide-react';
+import { ShieldAlert, Sliders, Cloud, Puzzle, Settings, Brain, GitCommit, Users, FolderPlus, ServerCog, DatabaseBackup, Fingerprint } from 'lucide-react';
 import RepoConfigPanel from '../settings/RepoConfigPanel';
 import PageHeader from '../layout/PageHeader';
 import ModelConfigPanel from './ModelConfigPanel';
@@ -20,6 +20,7 @@ import IntegrationItem from '../list-items/IntegrationItem';
 import DangerZonePanel from '../settings/DangerZonePanel';
 import CmSettingsPanel from '../settings/CmSettingsPanel';
 import StateSettingsPanel from '../settings/StateSettingsPanel';
+import IdpGroupMappingPanel from '../settings/IdpGroupMappingPanel';
 import { DEFAULT_SETTINGS_TAB, isKnownSettingsTab, settingsTabPath } from '../settings/settingsTabs';
 
 const SettingsPage: React.FC = () => {
@@ -124,6 +125,8 @@ const SettingsPage: React.FC = () => {
         { id: 'tuning', label: 'Agent Tuning', icon: <Sliders className="w-5 h-5" /> },
         { id: 'cloud-credentials', label: 'Cloud Credentials', icon: <Cloud className="w-5 h-5" /> },
         { id: 'integrations', label: 'Integrations', icon: <Puzzle className="w-5 h-5" /> },
+        // F8.7 — IdP group → role mapping (federation configuration).
+        { id: 'sso', label: 'SSO', icon: <Fingerprint className="w-5 h-5" /> },
         // F2.2 — remote state + OpenBao KEKs (where state lives, how it is sealed).
         { id: 'state', label: 'State & Encryption', icon: <DatabaseBackup className="w-5 h-5" /> },
         // F1.5 — configuration management (tool choice + repository binding).
@@ -280,6 +283,10 @@ const SettingsPage: React.FC = () => {
             case 'cloud-credentials':
                 return <CloudCredentialsSettings />;
 
+            // F8.7 — SSO: the admin-configurable IdP group -> role mapping.
+            case 'sso':
+                return <IdpGroupMappingPanel />;
+
             case 'state':
                 return <StateSettingsPanel projectId={projectId} />;
 
@@ -333,6 +340,7 @@ const SettingsPage: React.FC = () => {
         'tuning': 'Agent Tuning parameters',
         'cloud-credentials': 'Cloud Credentials',
         'integrations': 'Integrations',
+        'sso': 'Single Sign-On',
         'state': 'State & Encryption',
         'cm': 'Configuration Management',
         'advanced': 'Advanced'
@@ -346,6 +354,7 @@ const SettingsPage: React.FC = () => {
         'tuning': 'Tune retry policy rates, LLM preferences, and model settings.',
         'cloud-credentials': currentProject ? 'Manage cloud provider credentials.' : 'Create a project first to manage cloud credentials.',
         'integrations': currentProject ? 'Connect external services and tools.' : 'Create a project first to manage integrations.',
+        'sso': 'Map identity-provider groups to suggested roles.',
         'state': currentProject ? 'Inspect where this project\'s state lives and whether it is encrypted.' : 'Create a project first to inspect its state.',
         'cm': currentProject ? 'Choose a configuration tool and bind its repository.' : 'Create a project first to configure management.',
         'advanced': 'Rarely-used and irreversible project actions.'

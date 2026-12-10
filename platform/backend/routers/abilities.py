@@ -83,6 +83,14 @@ routers/license.py (prefix /api/license)
                                                (already ``require_admin``; the
                                                 ability keeps ONE vocabulary)
 
+routers/idp_mapping.py (prefix /api/idp-mappings, F8.7)
+    POST   /api/idp-mappings                 -> identity:mapping-manage  admin
+    PUT    /api/idp-mappings/{mapping_id}    -> identity:mapping-manage  admin
+    DELETE /api/idp-mappings/{mapping_id}    -> identity:mapping-manage  admin
+                                               (READS stay undecorated: seeing
+                                                the mapping is how an operator
+                                                explains a role greeting)
+
 Registry entries with NO route yet (contractual, for F8.5/F8.8/F8.6):
 ``project:archive``, ``org:member-remove``, ``org:invite-revoke``.
 
