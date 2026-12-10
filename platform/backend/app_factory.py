@@ -324,6 +324,7 @@ For detailed webhook documentation, see the Webhooks section.
     from routers.import_ import router as import_router
     from routers.import_generate import router as import_generate_router
     from routers.import_adopt import router as import_adopt_router
+    from routers.repo_adopt import router as repo_adopt_router
 
     app.include_router(auth_router)
     app.include_router(team_members_router)
@@ -397,6 +398,11 @@ For detailed webhook documentation, see the Webhooks section.
     # F6.4: brownfield ADOPTION - commit generated code to the project's Gitea
     # migration branch, apply-import into project state, guards default ON.
     app.include_router(import_adopt_router)
+    # F6.5: code-adoption path ("bring your repo") - evaluate somebody's existing
+    # IaC repo (sandbox init/validate/plan + provider-version mismatch report +
+    # import-block offer). Third router on the /api/import prefix, distinct paths
+    # (/api/import/adopt-repo*), so F6.1/F6.3/F6.4 surfaces are untouched.
+    app.include_router(repo_adopt_router)
 
     # Prometheus metrics endpoint
     @app.get("/api/metrics", tags=["metrics"])

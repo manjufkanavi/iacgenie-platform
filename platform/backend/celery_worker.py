@@ -2483,6 +2483,38 @@ def import_generate(session_id: str, max_iterations: Optional[int] = None) -> Di
         return {"session_id": session_id, "status": "failed", "error": str(exc)}
 
 
+@celery_app.task(name="celery_worker.repo_adopt_evaluate")
+def repo_adopt_evaluate(evaluation_id: str) -> Dict[str, Any]:
+    """F6.5 code-adoption evaluation: fetch+sandbox+report for one evaluation.
+
+    Third of the contained-body trio alongside import_discover / import_generate
+    above: every fault persists status='failed' plus a self-explaining errors
+    ledger on the row (the service owns that ledger) and returns a SUMMARY - it
+    never propagates into the broker's retry machinery, because blindly
+    re-running a sandbox evaluation is expensive and rarely informative. The
+    heavy lifting lives in :mod:`services.repo_adopt`; this thunk only supplies
+    the worker's event loop and adapter.
+
+    No adapter => nothing to mark: the row simply stays 'pending' and the
+    router's dispatch-failure path (the reachable case) owns the apology. Claim
+    to have marked a row we cannot reach and we become the lie this family
+    exists to avoid.
+    """
+    import asyncio
+
+    from services import repo_adopt as svc
+
+    adapter = _get_optional_adapter()
+    if adapter is None:
+        return {"evaluation_id": evaluation_id, "status": "failed", "error": "database unavailable"}
+    try:
+        result = asyncio.run(svc.run_evaluation(adapter, evaluation_id))
+        return {"evaluation_id": evaluation_id, "status": result.get("status")}
+    except Exception as exc:
+        logger.warning("repo adoption evaluation crashed for %s: %s", evaluation_id, exc)
+        return {"evaluation_id": evaluation_id, "status": "failed", "error": str(exc)}
+
+
 try:
     from celery.signals import worker_shutdown, task_failure
 

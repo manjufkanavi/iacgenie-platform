@@ -51,7 +51,7 @@ from __future__ import annotations
 
 import logging
 import os
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 from urllib.parse import quote
 
 logger = logging.getLogger(__name__)
@@ -340,6 +340,32 @@ async def delete_file(
         payload["sha"] = sha
     result = await _request("DELETE", url, json_body=payload)
     return result is not None
+
+
+async def fetch_tree(repo: str, branch: str) -> Optional[List[Dict[str, Any]]]:
+    """List the repository tree at a ref (FLAT and recursive); ``None`` on any failure.
+
+    Added by F6.5 (code-adoption path): the evaluator has to decide WHICH files
+    under a directory are IaC before it can fetch a single byte of them. One
+    recursive listing beats N speculative raw reads -- the forge is asked once,
+    and an absent directory is answered by an empty tree rather than a pile of
+    404s. Degradation contract identical to :func:`fetch_raw`: ``None`` means
+    "the forge did not answer (or is not configured)", never "the repository is
+    empty" -- callers must not confuse the two.
+    """
+    if not configured():
+        logger.debug("gitea unconfigured - skipping tree listing of %s@%s", repo, branch)
+        return None
+    if not repo or not str(branch or "").strip():
+        logger.warning("gitea tree listing requested with incomplete coordinates")
+        return None
+    quoted = quote(str(branch).strip(), safe="")
+    url = f"{_base_url()}/api/{API_VERSION}/repos/{repo}/git/trees/{quoted}?recursive=1"
+    parsed = _json_of(await _request("GET", url))
+    if parsed is None:
+        return None
+    tree = parsed.get("tree")
+    return tree if isinstance(tree, list) else None
 
 
 async def _request(
