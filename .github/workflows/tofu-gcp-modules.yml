@@ -1,0 +1,98 @@
+name: GCP Terraform module validation
+
+# P5.2: keep the GA GCP module set honest. Every module and every
+# examples/minimal wiring must stay `tofu validate`-clean.
+#
+# Strictly validate-only: no cloud credentials, no backend, no state file and
+# therefore no apply path — this job physically cannot touch a GCP project.
+# The companion nightly-tofu-compat.yml covers the simulated-apply toolchain
+# (OpenTofu <-> AWS provider <-> Floci); this one covers the module SOURCE.
+
+on:
+  pull_request:
+    paths:
+      - 'platform/infra/modules/gcp-**'
+      - '.github/workflows/tofu-gcp-modules.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'platform/infra/modules/gcp-**'
+      - '.github/workflows/tofu-gcp-modules.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tofu-gcp-modules-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      TOFU_VERSION: "1.12.5" # keep in sync with nightly-tofu-compat.yml
+      # Shared plugin cache: without it every module directory re-downloads
+      # ~120 MB of hashicorp/google and the matrix blows past the job budget.
+      TF_PLUGIN_CACHE_DIR: ${{ github.workspace }}/.tofu-plugin-cache
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Restore provider plugin cache
+        uses: actions/cache@v4
+        with:
+          path: .tofu-plugin-cache
+          key: tofu-plugins-${{ runner.os }}-${{ hashFiles('platform/infra/modules/gcp-*/versions.tf') }}
+          restore-keys: |
+            tofu-plugins-${{ runner.os }}-
+
+      - name: Install OpenTofu (pinned, matches compat smoke)
+        run: |
+          curl -fsSL -o /tmp/tofu.zip \
+            "https://github.com/opentofu/opentofu/releases/download/v${TOFU_VERSION}/tofu_${TOFU_VERSION}_linux_amd64.zip"
+          mkdir -p "$RUNNER_TEMP/bin"
+          unzip -o /tmp/tofu.zip -d "$RUNNER_TEMP/bin" tofu
+          chmod +x "$RUNNER_TEMP/bin/tofu"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          # $GITHUB_PATH only applies to SUBSEQUENT steps — export inline so the
+          # validation loop below resolves `tofu` in this very step.
+          export PATH="$RUNNER_TEMP/bin:$PATH"
+          tofu version
+
+      - name: Init + validate every module and example
+        shell: bash
+        run: |
+          set -uo pipefail
+          mkdir -p "$TF_PLUGIN_CACHE_DIR"
+          failures=0
+          while IFS= read -r dir; do
+            echo "::group::${dir}"
+            if ! ( cd "$dir" && tofu init -backend=false -input=false -no-color \
+                                  && tofu validate -no-color ); then
+              echo "::error::tofu validate failed in ${dir}"
+              failures=$((failures + 1))
+            fi
+            echo "::endgroup::"
+          done < <(find platform/infra -path '*gcp*' -name '*.tf' -exec dirname {} \; | sort -u)
+
+          if [ "$failures" -gt 0 ]; then
+            echo "::error::${failures} director(y/ies) failed validation"
+            exit 1
+          fi
+          echo "TOFU_MODULE_VALIDATION_OK"
+
+      - name: Guard against apply-time escape hatches
+        shell: bash
+        run: |
+          set -uo pipefail
+          # The GA set stays declarative: no provisioners, no exec/external data
+          # sources, no local files. Anything matching here needs human review.
+          if grep -rnE 'provisioner +"|data +"external"|local-exec|local_file|null_resource' \
+               platform/infra/modules/gcp-* --include='*.tf'; then
+            echo "::error::apply-time escape hatch detected in the GCP module set"
+            exit 1
+          fi
+          echo "NO_APPLY_TIME_ESCAPES"
