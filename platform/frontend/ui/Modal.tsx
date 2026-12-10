@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 import React, { useCallback, useEffect, useId, useRef } from 'react';
+import { createPortal } from 'react-dom';
 
 /**
  * HOUSE MODAL PRIMITIVE — the single implementation of "overlay + dialog" in
@@ -183,7 +184,10 @@ const Modal: React.FC<ModalProps> = ({
   const TitleTag = titleAs;
   const stretch = fluid || size === 'full';
 
-  return (
+  // Portalled onto <body>: ANY ancestor that establishes a containing block
+  // (transform/filter/contain) or a stacking context would otherwise swallow
+  // this `fixed` overlay — the dialog must paint above all app chrome.
+  return createPortal(
     <div
       className="fixed inset-0 z-[var(--z-modal)] flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-sm"
       data-modal-backdrop="true"
@@ -255,7 +259,8 @@ const Modal: React.FC<ModalProps> = ({
           {children}
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 };
 
