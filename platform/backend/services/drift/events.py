@@ -49,9 +49,12 @@ WHAT IS DELIBERATELY NOT DONE
   answer to text scraping, but it needs a new runner command and a state round
   trip; the ``attribute_diff`` column already accepts that payload shape when it
   arrives (follow-up ticket, see the migration docstring).
-* No cross-source intelligence. ``source`` exists so F2.7 (AWS Config) and F2.9
-  (configuration management) can contribute rows later; Layer A is the only
-  producer today and is labelled ``tofu`` accordingly.
+* No cross-source intelligence. ``source`` exists so other producers can
+  contribute rows; F2.7 exercised that promise by wiring configuration
+  management in (:mod:`services.drift.cm_events` writes ``chef`` / ``puppet`` /
+  ``ansible`` rows through the SAME ``_event_params``/``_INSERT_EVENT_SQL``
+  pair, flagged ``advisory_only`` when the tool merely simulated). Layer A
+  stays the ``tofu`` producer and is unaffected by any of it.
 """
 
 from __future__ import annotations
@@ -80,9 +83,10 @@ logger = logging.getLogger(__name__)
 # Vocabulary (mirrored by migration 033 and routers/drift.py)
 # ---------------------------------------------------------------------------
 
-#: Producer label. Layer A is the only writer today; the column exists so the
-#: AWS Config (F2.7) and configuration-management (F2.9) layers can share the
-#: table without a migration.
+#: Producer label for THIS module's rows. Since F2.7 the column also carries
+#: ``chef`` / ``puppet`` / ``ansible`` (written by
+#: :mod:`services.drift.cm_events`) - one table, several producers, which is
+#: exactly what the column was created for.
 SOURCE_TOFU = "tofu"
 
 #: Ranked attention labels, LOWEST FIRST. Order matters: the volume bump walks
@@ -167,10 +171,10 @@ _COUNT_EVENTS_FOR_SCAN_SQL = (
 _INSERT_EVENT_SQL = (
     "INSERT INTO drift_events (id, workspace_id, project_id, source, scan_id, "
     "resource_address, action, attribute_diff, severity, status, detected_at, "
-    "created_at, updated_at) VALUES (%(id)s, %(workspace_id)s, %(project_id)s, "
-    "%(source)s, %(scan_id)s, %(resource_address)s, %(action)s, "
+    "created_at, updated_at, advisory_only) VALUES (%(id)s, %(workspace_id)s, "
+    "%(project_id)s, %(source)s, %(scan_id)s, %(resource_address)s, %(action)s, "
     "%(attribute_diff)s, %(severity)s, %(status)s, %(detected_at)s, "
-    "%(created_at)s, %(updated_at)s)"
+    "%(created_at)s, %(updated_at)s, %(advisory_only)s)"
 )
 
 
@@ -336,18 +340,26 @@ def _event_params(
     action: Optional[str],
     changes: Sequence[Mapping[str, Any]],
     severity: Optional[str] = None,
+    source: str = SOURCE_TOFU,
+    advisory_only: bool = False,
 ) -> Dict[str, Any]:
     """Assemble ONE ``drift_events`` insert payload.
 
     ``attribute_diff`` serialises to JSON only when there ARE deltas: an empty
     array would advertise "compared, nothing changed" about a resource that
     demonstrably did change, whereas NULL says "attributed, not detailed".
+
+    Both knobs default to the Layer-A posture so every pre-F2.7 call site stays
+    byte-for-byte identical: ``source`` is ``tofu`` and ``advisory_only`` is
+    FALSE (a plan output is EVIDENCE, not a simulation). Configuration-
+    management producers (:mod:`services.drift.cm_events`) pass the other half
+    of each vocabulary.
     """
     return {
         "id": uuid.uuid4().hex,
         "workspace_id": workspace_id,
         "project_id": project_id or None,
-        "source": SOURCE_TOFU,
+        "source": source or SOURCE_TOFU,
         "scan_id": scan_id or None,
         "resource_address": resource_address,
         "action": action,
@@ -358,6 +370,7 @@ def _event_params(
         "detected_at": detected_at,
         "created_at": created_at,
         "updated_at": created_at,
+        "advisory_only": bool(advisory_only),
     }
 
 

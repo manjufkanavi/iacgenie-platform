@@ -22,6 +22,7 @@ Run with::
 """
 
 import json
+import re
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -68,6 +69,8 @@ class FakeDriftAdapter:
         #: Emulates a fresh database: migration 033 not applied.
         self.missing_table = missing_table
         self.events: Dict[str, Dict[str, Any]] = {}
+        #: CM bindings (F2.7): only the four columns the trigger SELECTs.
+        self.bindings: Dict[str, Dict[str, Any]] = {}
         self.calls: List[Dict[str, Any]] = []
 
     # -- driver surface -----------------------------------------------------
@@ -89,6 +92,27 @@ class FakeDriftAdapter:
         if statement.startswith("UPDATE drift_events"):
             return self._update(statement, params)
 
+        if statement.startswith("SELECT id, project_id, cm_type, enabled FROM cm_bindings"):
+            binding = self.bindings.get(str(params.get("binding_id")))
+            if binding is None:
+                return []
+            return [
+                (
+                    binding.get("id"),
+                    binding.get("project_id"),
+                    binding.get("cm_type"),
+                    binding.get("enabled"),
+                )
+            ]
+
+        if statement.startswith("SELECT id FROM cm_bindings WHERE project_id"):
+            wanted = str(params.get("project_id"))
+            return [
+                (binding["id"],)
+                for binding in self.bindings.values()
+                if str(binding.get("project_id")) == wanted and binding.get("enabled")
+            ]
+
         if statement.startswith("SELECT ") and "FROM drift_events" in statement:
             columns = self._columns_of(statement)
             if "WHERE id = %(event_id)s" in statement:
@@ -97,6 +121,24 @@ class FakeDriftAdapter:
             return [self._tuple(row, columns) for row in self._paged(params)]
 
         raise AssertionError(f"unexpected SQL: {statement}")
+
+    def seed_binding(
+        self,
+        *,
+        binding_id: str = "bind-alpha",
+        project_id: str = "proj-alpha",
+        cm_type: str = "ansible",
+        enabled: bool = True,
+    ) -> Dict[str, Any]:
+        """Plant a CM binding row (F2.7 trigger target)."""
+        row = {
+            "id": binding_id,
+            "project_id": project_id,
+            "cm_type": cm_type,
+            "enabled": enabled,
+        }
+        self.bindings[binding_id] = row
+        return row
 
     # -- helpers ------------------------------------------------------------
     def _columns_of(self, statement: str) -> tuple:
@@ -213,6 +255,7 @@ class FakeDriftAdapter:
         status: str = "open",
         detected_at: Optional[datetime] = None,
         snoozed_until: Optional[datetime] = None,
+        advisory_only: bool = False,
     ) -> Dict[str, Any]:
         """Plant a row WITHOUT going through HTTP (JSON stays TEXT)."""
         row = {
@@ -235,6 +278,8 @@ class FakeDriftAdapter:
             "resolved_by": None,
             "resolved_at": None,
             "resolution_note": None,
+            # Migration 038. Seeded FALSE because every Layer-A row is EVIDENCE.
+            "advisory_only": advisory_only,
         }
         self.events[event_id] = row
         return row
@@ -276,6 +321,23 @@ def enqueues(monkeypatch: pytest.MonkeyPatch) -> Dict[str, List[Any]]:
         celery_worker.drift_scan_all,
         "delay",
         lambda *args, **kwargs: recorded["all"].append(True),
+    )
+    return recorded
+
+
+@pytest.fixture()
+def cm_enqueues(monkeypatch: pytest.MonkeyPatch) -> Dict[str, List[Any]]:
+    """Record CM drift task publications instead of talking to a broker."""
+    recorded: Dict[str, List[Any]] = {"probe": [], "sweep": []}
+    monkeypatch.setattr(
+        celery_worker.cm_drift_probe_binding,
+        "delay",
+        lambda binding_id: recorded["probe"].append(binding_id),
+    )
+    monkeypatch.setattr(
+        celery_worker.cm_drift_sweep_all,
+        "delay",
+        lambda *args, **kwargs: recorded["sweep"].append(True),
     )
     return recorded
 
@@ -375,6 +437,116 @@ def test_trigger_needs_no_database_at_all(enqueues: Dict[str, List[Any]]):
 
 
 # ---------------------------------------------------------------------------
+# POST /api/drift/scans/cm  (F2.7, Layer B)
+# ---------------------------------------------------------------------------
+
+
+def test_cm_trigger_probes_one_named_binding(adapter: FakeDriftAdapter, cm_enqueues):
+    adapter.seed_binding(binding_id="bind-alpha")
+
+    response = TestClient(_build_app(adapter)).post(
+        "/api/drift/scans/cm", json={"binding_id": "bind-alpha"}
+    )
+
+    assert response.status_code == 202, response.text
+    assert response.json() == {"enqueued": 1, "queue": "cm"}
+    assert cm_enqueues["probe"] == ["bind-alpha"]
+    assert cm_enqueues["sweep"] == []
+
+
+def test_cm_trigger_probes_every_enabled_binding_of_a_project(
+    adapter: FakeDriftAdapter, cm_enqueues
+):
+    adapter.seed_binding(binding_id="bind-one", project_id="proj-alpha")
+    adapter.seed_binding(binding_id="bind-two", project_id="proj-alpha")
+    adapter.seed_binding(binding_id="bind-off", project_id="proj-beta")
+
+    response = TestClient(_build_app(adapter)).post("/api/drift/scans/cm", json={"project_id": "proj-alpha"})
+
+    assert response.status_code == 202, response.text
+    assert response.json()["enqueued"] == 2
+    assert sorted(cm_enqueues["probe"]) == ["bind-one", "bind-two"]
+
+
+def test_cm_trigger_with_all_true_sweeps_the_fleet(adapter: FakeDriftAdapter, cm_enqueues):
+    response = TestClient(_build_app(adapter)).post("/api/drift/scans/cm", json={"all": True})
+
+    assert response.status_code == 202, response.text
+    assert response.json() == {"enqueued": 1, "queue": "cm"}
+    assert cm_enqueues["sweep"] == [True]
+
+
+def test_cm_trigger_refuses_an_unknown_binding(adapter: FakeDriftAdapter, cm_enqueues):
+    response = TestClient(_build_app(adapter)).post("/api/drift/scans/cm", json={"binding_id": "ghost"})
+
+    assert response.status_code == 404
+    assert response.json()["detail"]["code"] == "CM_BINDING_NOT_FOUND"
+    assert cm_enqueues["probe"] == []
+
+
+def test_cm_trigger_refuses_a_disabled_binding(adapter: FakeDriftAdapter, cm_enqueues):
+    """Probing what an operator switched off resurrects the work they stopped."""
+    adapter.seed_binding(binding_id="bind-off", enabled=False)
+
+    response = TestClient(_build_app(adapter)).post("/api/drift/scans/cm", json={"binding_id": "bind-off"})
+
+    assert response.status_code == 422
+    assert response.json()["detail"]["code"] == "CM_BINDING_DISABLED"
+    assert cm_enqueues["probe"] == []
+
+
+def test_cm_trigger_refuses_a_project_with_no_enabled_bindings(
+    adapter: FakeDriftAdapter, cm_enqueues
+):
+    response = TestClient(_build_app(adapter)).post("/api/drift/scans/cm", json={"project_id": "proj-none"})
+
+    assert response.status_code == 422
+    assert response.json()["detail"]["code"] == "CM_NO_ENABLED_BINDINGS"
+
+
+def test_cm_trigger_refuses_an_unsafe_binding_id(adapter: FakeDriftAdapter, cm_enqueues):
+    response = TestClient(_build_app(adapter)).post(
+        "/api/drift/scans/cm", json={"binding_id": "../../etc"}
+    )
+
+    assert response.status_code == 422
+    assert response.json()["detail"]["code"] == "UNSAFE_BINDING_ID"
+
+
+def test_cm_trigger_without_a_subject_is_a_validation_error(adapter: FakeDriftAdapter, cm_enqueues):
+    response = TestClient(_build_app(adapter)).post("/api/drift/scans/cm", json={})
+
+    assert response.status_code == 422
+    assert response.json()["detail"]["code"] == "SCAN_TARGET_REQUIRED"
+
+
+def test_cm_trigger_NEEDS_a_databaseUnlikeItsLayer_ATwin(cm_enqueues):
+    """Bindings live in the store: 202 for a target nobody can verify is a lie."""
+    response = TestClient(_build_app(None)).post("/api/drift/scans/cm", json={"all": True})
+
+    assert response.status_code == 503
+    assert response.json()["detail"]["code"] == "DATABASE_UNAVAILABLE"
+    assert cm_enqueues["sweep"] == []
+
+
+def test_cm_trigger_reports_a_dead_broker_as_503(adapter: FakeDriftAdapter, monkeypatch):
+    def explode(binding_id: str) -> None:
+        raise ConnectionError("broker unreachable")
+
+    adapter.seed_binding(binding_id="bind-alpha")
+    monkeypatch.setattr(celery_worker.cm_drift_probe_binding, "delay", explode)
+
+    response = TestClient(_build_app(adapter)).post(
+        "/api/drift/scans/cm", json={"binding_id": "bind-alpha"}
+    )
+
+    assert response.status_code == 503
+    detail = response.json()["detail"]
+    assert detail["code"] == "CM_DRIFT_ENQUEUE_FAILED"
+    assert detail["queue"] == "cm"
+
+
+# ---------------------------------------------------------------------------
 # GET /api/drift/events
 # ---------------------------------------------------------------------------
 
@@ -425,7 +597,10 @@ def test_item_shape_is_the_contract_the_ui_consumes(adapter: FakeDriftAdapter, c
         "resolved_by",
         "resolved_at",
         "resolution_note",
+        "advisory_only",
     }
+    # F2.7: EVIDENCE versus SIMULATION. A tofu plan is a measurement.
+    assert item["advisory_only"] is False
     assert item["attribute_diff"] == [
         {"attribute": "instance_type", "before": "t3.small", "after": "t3.medium"}
     ]
@@ -850,6 +1025,7 @@ def test_router_mounts_under_the_drift_prefix_with_the_expected_paths():
 
     assert paths == {
         "/api/drift/scans",
+        "/api/drift/scans/cm",
         "/api/drift/events",
         "/api/drift/events/{event_id}",
         "/api/drift/events/{event_id}/diff",
@@ -867,11 +1043,26 @@ def test_every_column_the_router_selects_exists_in_the_migration():
     renumber freely (this card moved twice while being written), and the pairing
     that matters is ``drift_events`` <-> ``routers/drift.py``.
     """
-    candidates = sorted(
-        (BACKEND_ROOT / "migrations" / "versions").glob("*_drift_events.py")
-    )
+    versions = BACKEND_ROOT / "migrations" / "versions"
+    candidates = sorted(versions.glob("*_drift_events.py"))
     assert len(candidates) == 1, f"expected exactly one *_drift_events.py, got {candidates}"
     migration = " ".join(candidates[0].read_text(encoding="utf-8").split())
 
+    # Columns added LATER by ``ALTER TABLE drift_events ADD COLUMN`` (F2.7's
+    # ``advisory_only``) live in their own revision, so the effective schema is
+    # the CREATE plus every ALTER since - stitched across Python string-literal
+    # continuations before matching.
+    widened = set()
+    alter = re.compile(
+        r"ALTER TABLE drift_events ADD COLUMN IF NOT EXISTS (\w+) "
+        r"(?:VARCHAR|CHAR|TEXT|TIMESTAMP|DATE|INTEGER|BIGINT|BOOLEAN|JSON|JSONB)",
+        re.IGNORECASE,
+    )
+    for path in sorted(versions.glob("[0-9]*.py")):
+        surface = " ".join(path.read_text(encoding="utf-8").replace('"', " ").split())
+        widened.update(alter.findall(surface))
+
     for column in drift._EVENT_COLUMNS:
-        assert f" {column} " in migration, f"{candidates[0].name} lacks column {column!r}"
+        assert (f" {column} " in migration) or (column in widened), (
+            f"{candidates[0].name} lacks column {column!r}"
+        )

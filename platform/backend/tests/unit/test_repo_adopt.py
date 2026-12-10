@@ -1499,7 +1499,11 @@ class TestMigration037:
     def test_graph_has_a_single_head_and_it_is_this_one(self):
         revisions, revises = _graph()
         heads = sorted(revision for revision in revisions if revision not in set(revises.values()))
-        assert heads == ["037"], f"expected a single head at 037, got {heads}"
+        # Successor migrations (e.g. F2.7's 038) legitimately extend the chain, so
+        # assert the INVARIANT (exactly one head) instead of pinning the numeral —
+        # house style per the drift chain tests ("the head is deliberately NOT pinned").
+        assert len(heads) == 1, f"expected exactly one head, got {heads}"
+        assert "037" in revisions, "037_repo_adoption must remain in the chain"
         assert revisions["037"] == MIGRATION_FILE.name
 
     def test_ddl_carries_the_table_indexes_and_checks(self):

@@ -2,6 +2,7 @@
 
 =========================================================================  ===========================
 ``POST /api/drift/scans``                                                    Queue a probe (manager).
+``POST /api/drift/scans/cm``                                                 Queue a CM (Layer B) probe.
 ``GET  /api/drift/events?...``                                               The drift inbox.
 ``GET  /api/drift/events/{event_id}``                                        One event in full.
 ``GET  /api/drift/events/{event_id}/diff``                                   Its attribute deltas.
@@ -80,6 +81,11 @@ router = APIRouter(prefix="/api/drift", tags=["drift"])
 #: "accepted" is meaningless without knowing WHERE it landed - the ``drift``
 #: queue is served by dedicated consumers (see celery_worker.DRIFT_TASK_QUEUE).
 DRIFT_QUEUE = "drift"
+
+#: Queue the CONFIGURATION-MANAGEMENT trigger publishes to (F2.7). Different on
+#: purpose: a CM probe boots a runner image and talks to managed nodes, which is
+#: the workload the ``cm`` lane exists for.
+CM_DRIFT_QUEUE = "cm"
 
 #: Listing bounds. Clamped rather than rejected: a dashboard paging through a
 #: year of drift wants "as many as you have", not a 422.
@@ -199,6 +205,11 @@ _EVENT_COLUMNS: Tuple[str, ...] = (
     "resolved_by",
     "resolved_at",
     "resolution_note",
+    # Migration 038: FALSE for EVIDENCE (a tofu plan, a puppet noop, an ansible
+    # diff measured against a live system), TRUE for SIMULATION (a chef why-run
+    # announcement). Listed LAST because ALTER TABLE ... ADD COLUMN appends, and
+    # positional driver rows are mapped by ordinal.
+    "advisory_only",
 )
 
 _SELECT_EVENT_COLUMNS_SQL = "SELECT " + ", ".join(_EVENT_COLUMNS) + " FROM drift_events"
@@ -220,6 +231,17 @@ _SNOOZE_EVENT_SQL = (
     "UPDATE drift_events SET status = 'snoozed', snoozed_until = %(until)s, "
     "updated_at = %(now)s WHERE id = %(event_id)s "
     "AND status IN ('open', 'acknowledged', 'snoozed')"
+)
+
+#: CM bindings, for the F2.7 on-demand probe. Read-only here: this router never
+#: creates or modifies a binding, it only checks that the thing being probed
+#: exists and is enabled before publishing work about it.
+_FIND_CM_BINDING_SQL = (
+    "SELECT id, project_id, cm_type, enabled FROM cm_bindings WHERE id = %(binding_id)s"
+)
+
+_LIST_ENABLED_CM_BINDINGS_SQL = (
+    "SELECT id FROM cm_bindings WHERE project_id = %(project_id)s AND enabled = TRUE ORDER BY id"
 )
 
 _RESOLVE_EVENT_SQL = (
@@ -278,6 +300,40 @@ def _row_as_dict(row: Any) -> Dict[str, Any]:
     return blank
 
 
+#: Columns of the CM-binding lookup, in the order the statements select them.
+_BINDING_COLUMNS: Tuple[str, ...] = ("id", "project_id", "cm_type", "enabled")
+
+
+def _row_as_binding(row: Any) -> Dict[str, Any]:
+    """Map one ``cm_bindings`` row onto :data:`_BINDING_COLUMNS`, any shape.
+
+    Positional fallback matters: a driver that returns tuples for a named-column
+    SELECT still has to be readable, and guessing an order would be worse than
+    reading the statement's own column list.
+    """
+    blank = {column: None for column in _BINDING_COLUMNS}
+    if row is None:
+        return blank
+    if isinstance(row, dict):
+        return {column: row.get(column) for column in _BINDING_COLUMNS}
+    mapping = getattr(row, "_mapping", None)
+    if isinstance(mapping, dict):
+        return {column: mapping.get(column) for column in _BINDING_COLUMNS}
+    keys = getattr(row, "keys", None)
+    if callable(keys):
+        try:
+            as_dict = {str(key): row[key] for key in keys()}
+            return {column: as_dict.get(column) for column in _BINDING_COLUMNS}
+        except Exception:  # noqa: BLE001 - fall through to positional handling
+            pass
+    if isinstance(row, (list, tuple)):
+        return {
+            column: (row[position] if position < len(row) else None)
+            for position, column in enumerate(_BINDING_COLUMNS)
+        }
+    return blank
+
+
 def _iso(value: Any) -> Optional[str]:
     """Timestamp -> ISO string, via the scheduler's coercion (naive == UTC)."""
     coerced = _as_utc(value)
@@ -330,6 +386,9 @@ def _event_view(row: Any, *, now: Optional[datetime] = None) -> Dict[str, Any]:
         "resolved_by": record.get("resolved_by"),
         "resolved_at": _iso(record.get("resolved_at")),
         "resolution_note": record.get("resolution_note"),
+        # Cast, never trusted: a pre-038 row (or a driver handing back the
+        # string "0") must read as FALSE rather than as truthy nonsense.
+        "advisory_only": bool(record.get("advisory_only")),
     }
     view["effective_status"] = _effective_status(view, now or _utc_now())
     return view
@@ -542,6 +601,26 @@ class TriggerScanRequest(BaseModel):
     )
 
 
+class TriggerCmScanRequest(BaseModel):
+    """Ask the configuration-management fleet to go and look (F2.7).
+
+    Targets are mutually inclusive rather than exclusive: ``all`` sweeps every
+    enabled binding, ``binding_id`` probes exactly one, ``project_id`` probes
+    every enabled binding of one project. Supplying several composes them, which
+    is what an operator refreshing one project's fleet after a change expects.
+    """
+
+    binding_id: Optional[str] = Field(
+        default=None, description="Single CM binding to probe (must exist and be enabled)."
+    )
+    project_id: Optional[str] = Field(
+        default=None, description="Probe every enabled binding belonging to this project."
+    )
+    all: bool = Field(
+        default=False, description="Truthy: sweep EVERY enabled binding instead of selecting."
+    )
+
+
 class SnoozeEventRequest(BaseModel):
     """Mute one event for a bounded stretch of hours."""
 
@@ -692,6 +771,112 @@ async def trigger_scan(
         sweep_all,
     )
     return {"enqueued": enqueued, "queue": DRIFT_QUEUE}
+
+
+@router.post("/scans/cm", status_code=202)
+async def trigger_cm_scan(
+    body: TriggerCmScanRequest,
+    user: Dict[str, Any] = Depends(verify_access_token),
+    adapter: Optional[Any] = Depends(get_drift_adapter),
+) -> Dict[str, Any]:
+    """Queue configuration-management drift probes (F2.7, Layer B).
+
+    202 for the same reason ``POST /scans`` is: the promise is "somebody will
+    verify", and a CM run boots a container and talks to managed nodes.
+
+    Unlike ``POST /scans`` this verb NEEDS a database - bindings live in it, so
+    "does this target exist and is it enabled?" cannot be answered from the
+    broker. Answering 202 for a binding that was deleted last Tuesday would be
+    a polite lie, so the lookup happens first and refusals are structured.
+
+    Tasks are imported LAZILY (same habit as :func:`trigger_scan`): mounting this
+    router must not require a broker at import time.
+    """
+    if adapter is None:
+        raise _requires_database()
+
+    binding_id = str(body.binding_id or "").strip()
+    project_id = str(body.project_id or "").strip()
+    sweep_all = bool(body.all)
+
+    if binding_id and not SAFE_NAME_RE.fullmatch(binding_id):
+        raise _rejected(
+            f"'{binding_id}' is not a usable binding id.",
+            "UNSAFE_BINDING_ID",
+            {"binding_id": binding_id},
+        )
+    if not binding_id and not project_id and not sweep_all:
+        raise _rejected(
+            "Provide 'binding_id', 'project_id', or 'all': true to sweep every binding.",
+            "SCAN_TARGET_REQUIRED",
+        )
+
+    enqueued = 0
+    try:
+        from celery_worker import cm_drift_probe_binding, cm_drift_sweep_all
+
+        if binding_id:
+            rows = _rows(await _query(adapter, _FIND_CM_BINDING_SQL, {"binding_id": binding_id}))
+            if not rows:
+                raise _http(
+                    404,
+                    "CM_BINDING_NOT_FOUND",
+                    f"No CM binding with id '{binding_id}'.",
+                    {"binding_id": binding_id},
+                )
+            record = _row_as_binding(rows[0])
+            if not record.get("enabled"):
+                # Probing a binding an operator DISABLED would resurrect exactly
+                # the work they switched off - the loudest betrayal of a setting.
+                raise _rejected(
+                    f"CM binding '{binding_id}' is disabled.",
+                    "CM_BINDING_DISABLED",
+                    {"binding_id": binding_id},
+                )
+            cm_drift_probe_binding.delay(binding_id)
+            enqueued += 1
+
+        if project_id:
+            rows = _rows(
+                await _query(adapter, _LIST_ENABLED_CM_BINDINGS_SQL, {"project_id": project_id})
+            )
+            if not rows:
+                raise _rejected(
+                    f"No enabled CM bindings for project '{project_id}'.",
+                    "CM_NO_ENABLED_BINDINGS",
+                    {"project_id": project_id},
+                )
+            for row in rows:
+                target = _row_as_binding(row)
+                candidate = str(target.get("id") or "").strip()
+                if candidate:
+                    cm_drift_probe_binding.delay(candidate)
+                    enqueued += 1
+
+        if sweep_all:
+            cm_drift_sweep_all.delay()
+            enqueued += 1
+    except HTTPException:
+        raise
+    except Exception as exc:  # noqa: BLE001 - a dead broker is a 503, not a lie
+        logger.error("cm drift scan could not be queued: %s", exc)
+        raise _http(
+            503,
+            "CM_DRIFT_ENQUEUE_FAILED",
+            "The CM drift scan was NOT queued (broker unreachable: "
+            f"{type(exc).__name__}). Nothing was scheduled.",
+            {"queue": CM_DRIFT_QUEUE},
+        ) from exc
+
+    logger.info(
+        "cm drift scan%s queued by %s (binding=%s project=%s sweep=%s)",
+        "" if enqueued == 1 else "s",
+        _user_id(user) or "anonymous",
+        binding_id or "-",
+        project_id or "-",
+        sweep_all,
+    )
+    return {"enqueued": enqueued, "queue": CM_DRIFT_QUEUE}
 
 
 @router.get("/events")

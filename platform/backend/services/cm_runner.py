@@ -65,6 +65,7 @@ import time
 import uuid
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
 from pathlib import Path
 from queue import Empty, Queue
 from typing import Any, Awaitable, Callable, Deque, Dict, Iterable, List, Mapping, Optional, Sequence
@@ -1458,6 +1459,45 @@ class _LogThrottle:
                 logger.debug("cm event observer failed: %s", exc)
 
 
+#: Errors that prove the PROBE ACTUALLY RAN. Only these justify a Layer-B
+#: drift ledger row: a verify run rejected before its container started
+#: (``binding_disabled``, ``cli_unavailable:*``, ``secret_unresolved``,
+#: ``runtime_unavailable``) learned nothing about the managed fleet, and a
+#: ledger row claiming an observation for it would be a fiction. Streaming
+#: failures - a non-zero exit or a timeout - DID contact the nodes.
+_STREAMED_FAILURE_PREFIXES = ("exit_",)
+_STREAMED_FAILURE_EXACT = frozenset({"timeout"})
+
+
+def _is_streamed_failure(error: Any) -> bool:
+    """True when a failed run's ``error`` came from the streaming phase."""
+    text = str(error or "")
+    return text.startswith(_STREAMED_FAILURE_PREFIXES) or text in _STREAMED_FAILURE_EXACT
+
+
+async def _normalize_verify_drift(
+    adapter: Any,
+    record: Mapping[str, Any],
+    terminal_fields: Mapping[str, Any],
+) -> None:
+    """Feed a COMPLETED verify run to the Layer-B drift adapters (EVOLUTION-PLAN F2.7).
+
+    Fire-and-forget BY CONTRACT: :func:`services.drift.cm_events.normalize_completed_verify_run`
+    already swallows every fault internally, and this wrapper catches the rest so
+    normalization can never sink a run whose verdict is already persisted. The
+    import is LAZY (exactly like the drift imports in :mod:`celery_worker`): a
+    converge-only deployment pays nothing for the CM parsers it never invokes.
+
+    Only ``kind == 'verify'`` qualifies. Converge mutates, dry-run and preview
+    simulate a DIFFERENT thing, and none of them produce the check-mode output
+    the adapters read.
+    """
+    from services.drift.cm_events import normalize_completed_verify_run  # lazy import
+
+    merged = {**dict(record or {}), **dict(terminal_fields or {})}
+    await normalize_completed_verify_run(db=adapter, run_row=merged)
+
+
 async def execute_cm_run(
     run_id: str,
     *,
@@ -1521,6 +1561,23 @@ async def execute_cm_run(
                 on_event(EVENT_FAILED, {"run_id": rid, "exit_code": exit_code, "error": error})
             except Exception as exc:  # noqa: BLE001
                 logger.debug("cm failure event dropped for %s: %s", rid, exc)
+        if kind == "verify" and _is_streamed_failure(error):
+            # The container STARTED and talked to the fleet before dying, so the
+            # observation is real even though the verdict is not: F2.7 ledges it
+            # (classification ``failed``) and writes no events from it.
+            try:
+                await _normalize_verify_drift(
+                    adapter,
+                    record,
+                    {
+                        "status": STATUS_FAILED,
+                        "exit_code": exit_code,
+                        "log_tail": "",
+                        "finished_at": datetime.now(timezone.utc),
+                    },
+                )
+            except Exception as exc:  # noqa: BLE001 - normalization must never sink a run
+                logger.warning("cm drift normalization failed for run %s: %s", rid, exc)
         return {"run_id": rid, "status": STATUS_FAILED, "exit_code": exit_code, "error": error}
 
     if not record.get("enabled", True):
@@ -1665,6 +1722,25 @@ async def execute_cm_run(
                 )
         except Exception as exc:  # noqa: BLE001
             logger.debug("cm terminal event dropped for %s: %s", rid, exc)
+
+    if kind == "verify":
+        # F2.7: a verify run is the platform's chance to learn what the managed
+        # fleet looks like. Normalization runs AFTER the completion event so the
+        # caller hears "done" promptly instead of waiting on bookkeeping, and it
+        # carries the SAME terminal fields that were just written.
+        try:
+            await _normalize_verify_drift(
+                adapter,
+                record,
+                {
+                    "status": STATUS_SUCCEEDED if succeeded else STATUS_FAILED,
+                    "exit_code": exit_code,
+                    "log_tail": _truncate_tail(str(result.get("output_tail") or "")),
+                    "finished_at": datetime.now(timezone.utc),
+                },
+            )
+        except Exception as exc:  # noqa: BLE001 - normalization must never sink a run
+            logger.warning("cm drift normalization failed for run %s: %s", rid, exc)
 
     logger.info(
         "cm run %s finished: status=%s exit_code=%s duration_ms=%s",

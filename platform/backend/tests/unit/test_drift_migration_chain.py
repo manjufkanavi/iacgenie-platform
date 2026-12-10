@@ -45,6 +45,43 @@ ROUTER_PATH = BACKEND_ROOT / "routers" / "drift.py"
 DRIFT_REVISION = "034"
 MIGRATION_FILE = f"{DRIFT_REVISION}_drift_events.py"
 
+#: The F2.7 Layer-B revision stacked ABOVE it: ``advisory_only``, the source
+#: index and ``cm_fact_snapshots``. Guards live here too rather than in a second
+#: chain file, because the graph is ONE graph and two files arguing about it is
+#: how a contradiction survives review. Planned as ``037``; ``037_repo_adoption``
+#: (F6.5) committed above it mid-authoring, so the numeral moved (links, not
+#: numerals - see that migration's NUMBERING NOTE).
+CM_REVISION = "038"
+CM_PARENT = "037"
+CM_MIGRATION_FILE = f"{CM_REVISION}_cm_drift_layer_b.py"
+
+#: ``ALTER TABLE ... ADD COLUMN`` statements widen a table OUTSIDE its original
+#: CREATE, so the router-vs-DDL agreement check has to fold them in or it would
+#: fail on every legitimately added column. Migration files split SQL across
+#: implicit Python string literals, so the raw source is stitched back together
+#: (continuations joined, quotes dropped) before matching.
+_ALTER_ADD_COLUMN_RE = re.compile(
+    r"ALTER\s+TABLE\s+drift_events\s+ADD\s+COLUMN\s+"
+    r"(?:IF\s+NOT\s+EXISTS\s+)?(?P<column>\w+)\s+"
+    r"(?P<type>VARCHAR|CHAR|TEXT|TIMESTAMP|DATE|INTEGER|BIGINT|BOOLEAN|JSON|JSONB)\b",
+    re.IGNORECASE,
+)
+
+
+def _sql_surface(text: str) -> str:
+    """A migration's SQL as ONE comparable string (literals stitched, quotes gone).
+
+    Statements are written across implicit Python string-literal continuations
+    (``"ALTER TABLE drift_events " "ADD COLUMN ..."``); collapsing whitespace
+    alone leaves the quotation marks in the middle of every statement, which
+    makes any substring assertion about the SQL false.
+    """
+    stitched = re.sub(r'"\s*\n\s*"', " ", text)
+    # Double quotes are PYTHON syntax and go; SINGLE quotes are SQL string
+    # literals and stay, so ``'{}'::jsonb`` remains the value it declares.
+    stitched = stitched.replace('"', " ")
+    return " ".join(stitched.split()).rstrip(";").replace("; ", " ")
+
 #: Reserved-for-drift-history gap. Never referenced, never reused.
 RESERVED_GAP = "018"
 
@@ -134,6 +171,33 @@ def _migration_text() -> str:
     path = MIGRATIONS_DIR / MIGRATION_FILE
     assert path.is_file(), f"migration {MIGRATION_FILE} must exist"
     return path.read_text(encoding="utf-8")
+
+
+def _cm_migration_text() -> str:
+    path = MIGRATIONS_DIR / CM_MIGRATION_FILE
+    assert path.is_file(), f"migration {CM_MIGRATION_FILE} must exist"
+    return path.read_text(encoding="utf-8")
+
+
+def _effective_ddl_columns() -> set:
+    """Columns ``drift_events`` REALLY has: the CREATE plus every ALTER since.
+
+    Migration 037 adds ``advisory_only`` with ``ALTER TABLE ... ADD COLUMN``, so
+    a check that only read 034's CREATE would report the router as lying about a
+    column the database does have.
+    """
+    columns = set(
+        re.findall(
+            r"^\s+(\w+)\s+(?:VARCHAR|CHAR|TEXT|TIMESTAMP|DATE|INTEGER|BIGINT|BOOLEAN|JSON|JSONB)\b",
+            _migration_text(),
+            re.MULTILINE,
+        )
+    )
+    for path in sorted(MIGRATIONS_DIR.glob("[0-9]*.py")):
+        raw = path.read_text(encoding="utf-8")
+        for match in _ALTER_ADD_COLUMN_RE.finditer(_sql_surface(raw)):
+            columns.add(match.group("column"))
+    return columns
 
 
 def _router_columns() -> Tuple[str, ...]:
@@ -295,14 +359,9 @@ def test_references_stay_soft():
 def test_router_and_ddl_agree_on_the_column_set():
     """A rename in EITHER file must fail here rather than at 3am in production."""
     # Column declarations live inside the op.execute() SQL literal, indented for
-    # readability; match "name TYPE" rather than betting on the indentation width.
-    ddl_columns = set(
-        re.findall(
-            r"^\s+(\w+)\s+(?:VARCHAR|CHAR|TEXT|TIMESTAMP|DATE|INTEGER|BIGINT|BOOLEAN|JSON|JSONB)\b",
-            _migration_text(),
-            re.MULTILINE,
-        )
-    )
+    # readability; match "name TYPE" rather than betting on the indentation
+    # width. Later ALTERs (037's ``advisory_only``) are folded in first.
+    ddl_columns = _effective_ddl_columns()
     router_columns = set(_router_columns())
 
     assert router_columns, "the router declares no event columns"
@@ -324,3 +383,112 @@ def test_service_vocabulary_matches_the_router_and_the_migration():
         assert f"'{severity}'" in text or severity in text
     assert events.SOURCE_TOFU in text
     assert '"open"' in ROUTER_PATH.read_text(encoding="utf-8")
+
+
+# ---------------------------------------------------------------------------
+# F2.7 Layer B (revision 037) - companion guards
+# ---------------------------------------------------------------------------
+
+
+def test_cm_drift_revision_exists_and_chains_onto_its_parent():
+    """037 revises 036 - links, not numerals, but the link must RESOLVE."""
+    revision, down_revision = _revision_literals(MIGRATIONS_DIR / CM_MIGRATION_FILE)
+
+    assert revision == CM_REVISION
+    assert down_revision == CM_PARENT
+    revisions, revises = _graph()
+    assert CM_REVISION in revisions, f"{CM_MIGRATION_FILE} must be discoverable by alembic"
+    assert revises[CM_REVISION] == CM_PARENT
+    assert CM_PARENT in revisions, f"{CM_REVISION} chains onto {CM_PARENT}, which does not exist"
+
+
+def test_cm_drift_revision_still_leaves_exactly_one_head():
+    """Stacking above 036 must not fork the graph beside somebody else's head."""
+    _, revises = _graph()
+    heads = _heads(revises)
+
+    assert len(heads) == 1, f"expected exactly one migration head, got {heads}"
+    walked = _walk_down(CM_REVISION, revises)
+    assert walked[0] == CM_REVISION
+    assert len(set(walked)) == len(walked), f"cycle in the migration chain: {walked}"
+    assert DRIFT_REVISION in walked, "the F2.5 spine must still sit beneath Layer B"
+
+
+def test_cm_drift_migration_adds_the_advisory_column_and_index():
+    text = _sql_surface(_cm_migration_text())
+
+    assert (
+        "ALTER TABLE drift_events ADD COLUMN IF NOT EXISTS advisory_only "
+        "BOOLEAN NOT NULL DEFAULT FALSE" in text
+    ), "drift_events.advisory_only must exist, NOT NULL, defaulting to EVIDENCE"
+    assert "CREATE INDEX IF NOT EXISTS idx_drift_events_source ON drift_events (source, detected_at)" in text
+
+
+def test_cm_drift_migration_creates_the_fact_snapshot_table():
+    text = _sql_surface(_cm_migration_text())
+
+    assert "CREATE TABLE IF NOT EXISTS cm_fact_snapshots" in text
+    for column in (
+        "id VARCHAR(64) PRIMARY KEY,",
+        "project_id VARCHAR(64) NOT NULL,",
+        "binding_id VARCHAR(64) NOT NULL,",
+        "cm_type VARCHAR(16) NOT NULL,",
+        "facts JSONB NOT NULL DEFAULT '{}'::jsonb,",
+        "captured_at TIMESTAMP NOT NULL,",
+        "created_at TIMESTAMP NOT NULL DEFAULT now()",
+    ):
+        assert " ".join(column.split()) in text, f"cm_fact_snapshots is missing {column!r}"
+    assert (
+        "CREATE INDEX IF NOT EXISTS ix_cm_fact_snapshots_binding "
+        "ON cm_fact_snapshots (binding_id, captured_at)" in text
+    )
+
+
+def test_cm_drift_downgrade_is_complete_and_reverse_ordered():
+    """A rollback that leaves debris breaks the next upgrade for everybody."""
+    text = _sql_surface(_cm_migration_text())
+
+    assert "DROP INDEX IF EXISTS ix_cm_fact_snapshots_binding" in text
+    assert "DROP TABLE IF EXISTS cm_fact_snapshots" in text
+    assert "DROP INDEX IF EXISTS idx_drift_events_source" in text
+    assert "ALTER TABLE drift_events DROP COLUMN IF EXISTS advisory_only" in text
+    # Reverse order: the index goes before the table it belongs to, and the
+    # column goes last (dropping it first would break the index drop above).
+    assert text.index("ix_cm_fact_snapshots_binding") < text.index("DROP TABLE IF EXISTS cm_fact_snapshots")
+    assert text.index("DROP TABLE IF EXISTS cm_fact_snapshots") < text.index(
+        "DROP COLUMN IF EXISTS advisory_only"
+    )
+
+
+def test_cm_drift_references_stay_soft():
+    """House style (017/021/023/034): joins are analytical, never policed."""
+    upper = _cm_migration_text().upper()
+
+    assert "FOREIGN KEY (" not in upper
+    assert "REFERENCES" not in upper
+
+
+def test_router_exposes_the_advisory_flag_and_the_cm_trigger():
+    """The API surface F2.7 added must actually be wired to the new column."""
+    router_text = ROUTER_PATH.read_text(encoding="utf-8")
+
+    assert "advisory_only" in _router_columns(), "the router must select advisory_only"
+    assert '"advisory_only"' in router_text
+    assert "@router.post(\"/scans/cm\"" in router_text
+    assert "CM_DRIFT_ENQUEUE_FAILED" in router_text
+
+
+def test_cm_service_vocabulary_matches_the_migration():
+    """Producers, layer label and pseudo-address prefixes stay in one voice."""
+    from services.drift import cm_events
+
+    text = _cm_migration_text()
+
+    for source in (
+        cm_events.SOURCE_CHEF,
+        cm_events.SOURCE_PUPPET,
+        cm_events.SOURCE_ANSIBLE,
+    ):
+        assert source in text or source.upper() in text.upper()
+    assert cm_events.SCAN_LAYER_B == "b"
+    assert "cm_fact_snapshots" in text

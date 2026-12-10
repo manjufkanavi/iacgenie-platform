@@ -78,8 +78,9 @@ MIN_STAGGER_WINDOW_SECONDS = 60.0
 MAX_STAGGER_WINDOW_SECONDS = 1800.0
 
 #: Layers/vocabulary a schedule may enable. Layer A is the refresh-only tofu
-#: probe implemented here; Layer B (AWS Config correlation) and the CM adapters
-#: arrive in F2.7/F2.9 and are therefore defaulted OFF rather than absent.
+#: probe implemented here; Layer B is the configuration-management lane whose
+#: ADAPTERS live in :mod:`services.drift.cm_events` (F2.7) and which is
+#: therefore defaulted OFF rather than absent.
 _DEFAULT_LAYERS_ENABLED: Dict[str, bool] = {
     "layer_a": True,
     "layer_b": False,
@@ -105,6 +106,7 @@ CLASSIFICATION_IN_SYNC = "in_sync"
 CLASSIFICATION_DRIFT_DETECTED = "drift_detected"
 CLASSIFICATION_FAILED = "failed"
 SCAN_LAYER_A = "a"
+SCAN_LAYER_B = "b"
 SCAN_TOOL_TOFU = "tofu"
 
 #: Attributes tried, in order, when harvesting the runner's TEXT output for
@@ -652,6 +654,8 @@ async def _persist_scan(
     started_at: datetime,
     finished_at: datetime,
     scan_id: Optional[str] = None,
+    layer: str = SCAN_LAYER_A,
+    tool: str = SCAN_TOOL_TOFU,
 ) -> bool:
     """Append the verdict to the ledger. False whenever it could not be written.
 
@@ -662,6 +666,12 @@ async def _persist_scan(
     name the row it just wrote - normalized events hang off that id. Omitting it
     still works: the id is minted here exactly as before, which keeps every
     pre-existing call site byte-for-byte equivalent.
+
+    ``layer``/``tool`` LABEL WHO PRODUCED the verdict (F2.7). They default to
+    Layer A / tofu so the sweeper's call site is unchanged; the CM adapters pass
+    ``layer=SCAN_LAYER_B, tool=<cm_type>`` and thereby share one ledger instead
+    of growing a second one. Both columns already exist in the DDL (021) and the
+    statement below already binds them - this only stops the values being frozen.
     """
     if db is None:
         logger.debug("drift scan for %s not persisted: no database adapter", workspace_id)
@@ -674,8 +684,8 @@ async def _persist_scan(
                 "id": scan_id or uuid.uuid4().hex,
                 "workspace_id": workspace_id,
                 "project_id": project_id or None,
-                "layer": SCAN_LAYER_A,
-                "tool": SCAN_TOOL_TOFU,
+                "layer": layer or SCAN_LAYER_A,
+                "tool": tool or SCAN_TOOL_TOFU,
                 "status": STATUS_COMPLETED,
                 "classification": classification,
                 "exit_code": exit_code,

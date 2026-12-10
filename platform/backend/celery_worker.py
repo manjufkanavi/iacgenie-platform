@@ -9,10 +9,11 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import math
 import time
 import logging
-from datetime import datetime, timezone
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from datetime import datetime, timedelta, timezone
+from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 
 from dotenv import load_dotenv
 
@@ -1849,9 +1850,47 @@ STATE_BEAT_SCHEDULE: Dict[str, Dict[str, Any]] = {
     },
 }
 
+#: Registered beat entries for the F2.7 configuration-management drift sweep
+#: (Layer B). Declared as DATA (same habit as DRIFT_BEAT_SCHEDULE) so the cadence
+#: is inspectable by tests and printable at startup.
+#:
+#: TEN minutes, coarser than Layer A's five: a CM verify boots a runner container
+#: and talks to real nodes, so the sweep only needs to notice lateness soon
+#: enough that a narrowing ``drift_interval_hours`` is honoured within minutes.
+CM_DRIFT_SWEEP_MINUTES = "*/10"
+
+#: Self-imposed lease on one CM sweep (same reasoning as DRIFT_SWEEP_LEASE_SECONDS).
+CM_DRIFT_SWEEP_LEASE_SECONDS = 600
+
+#: Master switch. Defaults ON: enabling drift detection is the product's premise,
+#: and an operator who wants it off says so explicitly. Accepted falsy spellings
+#: are the ones the rest of this repo's env parsing honours.
+CM_DRIFT_ENABLED_ENV = "CM_DRIFT_ENABLED"
+
+#: Fleet-wide default cadence, overridden per binding by
+#: ``cm_bindings.config.drift_interval_hours``. Matches Layer A's 24h.
+CM_DRIFT_INTERVAL_ENV = "CM_DRIFT_INTERVAL_HOURS"
+CM_DRIFT_DEFAULT_INTERVAL_HOURS = 24.0
+
+#: Deterministic per-binding spread (minutes), mirroring Layer A's jitter so a
+#: fleet provisioned together does not become due together forever.
+CM_DRIFT_JITTER_MINUTES = 30
+
+CM_DRIFT_BEAT_SCHEDULE: Dict[str, Dict[str, Any]] = {
+    "cm-drift-sweep": {
+        "task": "celery_worker.cm_drift_sweep_all",
+        "schedule": crontab(minute=CM_DRIFT_SWEEP_MINUTES),
+        "options": {"expires": CM_DRIFT_SWEEP_LEASE_SECONDS},
+    },
+}
+
 # MERGED, not reassigned: parallel workstreams register their own beats, and a
-# plain second assignment would silently unregister the drift sweep.
-celery_app.conf.beat_schedule = {**DRIFT_BEAT_SCHEDULE, **STATE_BEAT_SCHEDULE}
+# plain second assignment would silently unregister the drift sweeps.
+celery_app.conf.beat_schedule = {
+    **DRIFT_BEAT_SCHEDULE,
+    **STATE_BEAT_SCHEDULE,
+    **CM_DRIFT_BEAT_SCHEDULE,
+}
 
 
 #: Dedicated queue for drift probing. Kept separate from the generative queues
@@ -1875,6 +1914,13 @@ celery_app.conf.task_routes = {
     **(celery_app.conf.task_routes or {}),
     "celery_worker.drift_scan_all": {"queue": DRIFT_TASK_QUEUE},
     "celery_worker.drift_scan_workspace": {"queue": DRIFT_TASK_QUEUE},
+    # F2.7 Layer B rides the CM QUEUE, not the drift one: a CM probe boots a
+    # runner image and SSHes to managed nodes, which is exactly the workload the
+    # ``cm`` lane was carved out for. Sending it to ``drift`` would contend with
+    # provider API calls for slots and blur "is CM backing up?" into "is tofu
+    # backing up?".
+    "celery_worker.cm_drift_sweep_all": {"queue": "cm"},
+    "celery_worker.cm_drift_probe_binding": {"queue": "cm"},
 }
 
 
@@ -2048,6 +2094,306 @@ def drift_scan_all() -> Dict[str, Any]:
             window_seconds,
         )
     return results
+
+
+# ══ Configuration-management drift (EVOLUTION-PLAN F2.7, Layer B) ═══════════
+
+#: Enabled bindings, minimal projection. ``enabled`` is filtered in SQL rather
+#: than here: a disabled binding is not a cadence question, it is a prohibition,
+#: and pulling every row into the worker to re-refuse them wastes the sweep.
+CM_DRIFT_BINDINGS_SQL = (
+    "SELECT id, project_id, cm_type, config FROM cm_bindings WHERE enabled = TRUE"
+)
+
+#: Last Layer-B observation per binding. ``workspace_id`` is the BINDING id for
+#: Layer-B rows (see services/drift/cm_events.py), which is why this query names
+#: that column rather than a CM-specific one.
+CM_DRIFT_LAST_PROBE_SQL = (
+    "SELECT MAX(finished_at) AS last_finished FROM drift_scans "
+    "WHERE layer = 'b' AND workspace_id = %(binding_id)s"
+)
+
+#: The queued probe itself. Column list checked against migration 017 (plus the
+#: 020 ``mechanism`` addition, which is NULLable and therefore omitted):
+#: ``kind``/``status`` are CHECK-constrained vocabularies and both values used
+#: here ('verify', 'queued') are members. ``created_by`` says WHO asked so an
+#: operator reading run history can tell a machine-initiated probe from their own.
+CM_DRIFT_INSERT_RUN_SQL = (
+    "INSERT INTO cm_runs (id, project_id, binding_id, kind, status, created_by, "
+    "created_at) VALUES (%(id)s, %(project_id)s, %(binding_id)s, 'verify', "
+    "'queued', 'cm-drift', CURRENT_TIMESTAMP)"
+)
+
+
+def _cm_drift_truthy(raw: Any) -> bool:
+    """Env-var booleans, spelled the way this repo spells them everywhere else."""
+    text = str(raw if raw is not None else "").strip().lower()
+    if not text:
+        return True
+    return text not in {"0", "false", "no", "off"}
+
+
+def _cm_drift_positive_float(value: Any, fallback: float) -> float:
+    """Cadence coercion refusing zeros, negatives and noise (NaN/inf included)."""
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return fallback
+    if not math.isfinite(number) or number <= 0.0:
+        return fallback
+    return number
+
+
+def cm_drift_enabled() -> bool:
+    """Master switch for the whole Layer-B lane (default ON)."""
+    return _cm_drift_truthy(os.environ.get(CM_DRIFT_ENABLED_ENV))
+
+
+def cm_drift_default_interval_hours() -> float:
+    """Fleet-wide default cadence, or 24h when the env says something odd."""
+    return _cm_drift_positive_float(
+        os.environ.get(CM_DRIFT_INTERVAL_ENV), CM_DRIFT_DEFAULT_INTERVAL_HOURS
+    )
+
+
+def cm_drift_interval_hours(binding: Mapping[str, Any]) -> float:
+    """THIS binding's cadence: ``config.drift_interval_hours`` or the default.
+
+    A per-project/per-binding override is the difference between a sweep that
+    respects an operator's tuning and one that ignores it. Junk in the config
+    cell falls back to the default rather than disabling the binding: a
+    mistyped number should not silently switch monitoring off.
+    """
+    config = binding.get("config") if isinstance(binding, Mapping) else None
+    if isinstance(config, (bytes, bytearray)):
+        config = config.decode("utf-8", "replace")
+    if isinstance(config, str):
+        try:
+            config = json.loads(config)
+        except (TypeError, ValueError):
+            config = None
+    if not isinstance(config, Mapping):
+        return cm_drift_default_interval_hours()
+    return _cm_drift_positive_float(
+        config.get("drift_interval_hours"), cm_drift_default_interval_hours()
+    )
+
+
+def cm_drift_is_due(
+    binding: Mapping[str, Any],
+    last_finished: Any,
+    now: datetime,
+) -> Tuple[bool, str]:
+    """Is this binding due for a CM probe, and when does it next come due?
+
+    Derived from the LEDGER, never from a stored deadline (Layer A's third
+    doctrine): lose the schedule, restart the worker, widen the interval and the
+    answer stays correct, because ``drift_scans`` is the only memory. A binding
+    that has never been probed is due immediately, with no deadline to quote.
+
+    Jitter is HASH-DERIVED per binding id, so a fleet provisioned together does
+    not become due together forever, and the offset survives restarts.
+    """
+    from services.drift.scheduler import _as_utc, _deterministic_jitter_minutes
+
+    binding_id = str((binding or {}).get("id") or "").strip()
+    interval = cm_drift_interval_hours(binding)
+    finished = _as_utc(last_finished)
+    if finished is None:
+        return True, ""
+    jitter = _deterministic_jitter_minutes(binding_id, CM_DRIFT_JITTER_MINUTES)
+    next_due = finished + timedelta(hours=interval, minutes=jitter)
+    moment = _as_utc(now) or datetime.now(timezone.utc)
+    return moment >= next_due, next_due.isoformat()
+
+
+def _cm_drift_rows(result: Any) -> List[Any]:
+    """Driver-result -> rows, delegating to the schedulers' tolerant reader."""
+    from services.drift.scheduler import _rows
+
+    return _rows(result)
+
+
+def _cm_drift_read(adapter: Any, sql: str, params: Optional[Dict[str, Any]] = None) -> List[Any]:
+    """Synchronous read through whichever verb the adapter exposes."""
+    from services.drift.scheduler import _select
+
+    return _select(adapter, sql, params or {})
+
+
+async def _insert_cm_drift_run(
+    adapter: Any,
+    binding: Mapping[str, Any],
+    run_id: str,
+) -> Dict[str, Any]:
+    """Persist the queued verify run for one binding (audit row BEFORE dispatch)."""
+    from services.drift.scheduler import _execute_write
+
+    await _execute_write(
+        adapter,
+        CM_DRIFT_INSERT_RUN_SQL,
+        {
+            "id": run_id,
+            "project_id": str(binding.get("project_id") or "").strip() or None,
+            "binding_id": str(binding.get("id") or "").strip(),
+        },
+    )
+    return {
+        "id": run_id,
+        "project_id": binding.get("project_id"),
+        "binding_id": binding.get("id"),
+        "kind": "verify",
+        "status": "queued",
+    }
+
+
+def _enqueue_cm_probe(adapter: Any, binding: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
+    """Create ONE queued verify run for ``binding`` and hand it to ``cm_verify``.
+
+    The run row is written FIRST so a broker hiccup leaves auditable evidence of
+    the attempt instead of a mystery, and so the next sweep reconsiders the
+    binding (no Layer-B ledger row exists yet, therefore it is still due).
+
+    Returns the run descriptor, or ``None`` when the row could not be written -
+    callers count the shortfall rather than raising, because one stubborn
+    binding must not empty a sweep.
+    """
+    from services.cm_runner import new_run_id
+    from services.drift.scheduler import _complete
+
+    binding_id = str((binding or {}).get("id") or "").strip()
+    if not binding_id:
+        logger.debug("cm drift probe skipped: binding carries no id")
+        return None
+
+    try:
+        run = _complete(_insert_cm_drift_run(adapter, binding, new_run_id()))
+    except Exception as exc:  # noqa: BLE001 - a dead store degrades, never explodes
+        logger.warning("cm drift run for %s could not be recorded: %s", binding_id, exc)
+        return None
+
+    try:
+        cm_verify.delay(run["id"])
+    except Exception as exc:  # noqa: BLE001 - the row stands; the next tick retries
+        logger.warning("cm drift verify for %s could not be queued: %s", binding_id, exc)
+        return None
+    return run
+
+
+@celery_app.task(name="celery_worker.cm_drift_probe_binding")
+def cm_drift_probe_binding(binding_id: str) -> Dict[str, Any]:
+    """Probe ONE binding on demand, IGNORING its cadence (F2.7).
+
+    The API/on-demand path: an operator who pressed the button wants an answer
+    now, not when the sweep next notices. A ghost binding (deleted row, wrong
+    shard) answers ``{'status': 'skipped'}`` rather than raising - a retry storm
+    over a row that no longer exists helps nobody.
+    """
+    wanted = str(binding_id or "").strip()
+    if not wanted:
+        return {"status": "skipped", "reason": "binding_id_required"}
+
+    try:
+        adapter = _get_optional_adapter()
+        rows = _cm_drift_read(
+            adapter,
+            "SELECT id, project_id, cm_type, config FROM cm_bindings "
+            "WHERE id = %(binding_id)s AND enabled = TRUE",
+            {"binding_id": wanted},
+        )
+    except Exception as exc:  # noqa: BLE001 - the beat survives its own surprises
+        logger.warning("cm drift probe for %s aborted: %s", wanted, exc)
+        return {"status": "skipped", "reason": "lookup_failed", "binding_id": wanted}
+
+    if not rows:
+        logger.info("cm drift probe for %s skipped: no enabled binding", wanted)
+        return {"status": "skipped", "reason": "binding_not_found", "binding_id": wanted}
+
+    from services.drift.scheduler import _row_mapper
+
+    binding = _row_mapper(("id", "project_id", "cm_type", "config"))(rows[0])
+    run = _enqueue_cm_probe(adapter, binding)
+    if run is None:
+        return {"status": "skipped", "reason": "enqueue_failed", "binding_id": wanted}
+    logger.info("cm drift probe queued for %s (run %s)", wanted, run.get("id"))
+    return {"status": "queued", "binding_id": wanted, "run_id": run.get("id")}
+
+
+@celery_app.task(name="celery_worker.cm_drift_sweep_all")
+def cm_drift_sweep_all() -> Dict[str, Any]:
+    """Periodic sweep: which ENABLED bindings are due for a CM verify?
+
+    Mirror of :func:`drift_scan_all` with the subject changed from sandboxes to
+    configuration-management bindings. Two-phase for the same reason: this task
+    decides WHO is due, ``cm_drift_probe_binding`` does the work, so a slow
+    runner container occupies one task slot instead of the beat dispatcher.
+
+    Failure policy: LOG AND SWALLOW. An unreachable broker or database empties
+    this sweep and leaves the next tick to try again - the ledger stays
+    authoritative either way, and cadence is derived from it rather than stored.
+    """
+    if not cm_drift_enabled():
+        logger.debug("cm drift sweep skipped: %s is off", CM_DRIFT_ENABLED_ENV)
+        return {"skipped": "disabled"}
+
+    try:
+        adapter = _get_optional_adapter()
+        rows = _cm_drift_read(adapter, CM_DRIFT_BINDINGS_SQL)
+    except Exception as exc:  # noqa: BLE001 - a sweep is disposable, the beat is not
+        logger.warning("cm drift sweep aborted, nothing enqueued: %s", exc)
+        return {"bindings": 0, "due": 0, "enqueued": 0, "error": str(exc)}
+
+    from services.drift.scheduler import _row_mapper
+
+    read_row = _row_mapper(("id", "project_id", "cm_type", "config"))
+    # Named-column read: a driver may hand back a tuple for ``SELECT MAX(...)``,
+    # and indexing it by eye is how a timestamp turns into a list.
+    read_history = _row_mapper(("last_finished",))
+    moment = datetime.now(timezone.utc)
+    results: Dict[str, Any] = {}
+    due_count = 0
+
+    for row in _cm_drift_rows(rows):
+        binding = read_row(row)
+        binding_id = str(binding.get("id") or "").strip()
+        if not binding_id:
+            continue
+        try:
+            history = _cm_drift_read(
+                adapter, CM_DRIFT_LAST_PROBE_SQL, {"binding_id": binding_id}
+            )
+            last_finished = (
+                read_history(history[0])["last_finished"] if history else None
+            )
+            is_due, next_due = cm_drift_is_due(binding, last_finished, moment)
+        except Exception as exc:  # noqa: BLE001 - queue the rest regardless
+            logger.warning("cm drift cadence for %s could not be read: %s", binding_id, exc)
+            results[binding_id] = {"enqueued": False, "error": str(exc)}
+            continue
+
+        if not is_due:
+            results[binding_id] = {"enqueued": False, "next_due": next_due}
+            continue
+
+        due_count += 1
+        run = _enqueue_cm_probe(adapter, binding)
+        results[binding_id] = (
+            {"enqueued": True, "run_id": run.get("id")} if run else {"enqueued": False}
+        )
+
+    enqueued = sum(1 for entry in results.values() if entry.get("enqueued"))
+    logger.info(
+        "cm drift sweep inspected %s binding(s), %s due, %s queued",
+        len(results),
+        due_count,
+        enqueued,
+    )
+    return {
+        "bindings": len(results),
+        "due": due_count,
+        "enqueued": enqueued,
+        "results": results,
+    }
 
 
 # ── Guarded remediation drafting (EVOLUTION-PLAN F7.3) ───────────────────────
