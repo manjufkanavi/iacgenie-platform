@@ -1,0 +1,29 @@
+{{- /* One claim per shared volume (compose named volumes), unless the operator
+       pointed that key at an existing claim. */ -}}
+{{- /* Claims only exist for workloads that mount them. */ -}}
+{{- $mounters := or .Values.backend.enabled .Values.celeryWorker.enabled }}
+{{- if and .Values.persistence.enabled $mounters }}
+{{- $claims := .Values.persistence.existingClaims | default dict }}
+{{- range $name, $v := fromYaml (include "iacgenie.volumeList" .) }}
+{{- if not (get $claims $v.claimKey) }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "iacgenie.fullname" $ }}-{{ $name }}
+  labels:
+    {{- include "iacgenie.resourceLabels" $ | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  accessModes:
+    {{- toYaml $.Values.persistence.accessModes | nindent 4 }}
+  {{- with $.Values.persistence.storageClass }}
+  storageClassName: {{ . }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ $.Values.persistence.size }}
+{{- end }}
+{{- end }}
+{{- end }}

@@ -1,0 +1,179 @@
+# =============================================================================
+# LITE PRESET — one node, one replica everywhere, dependencies bundled.
+# =============================================================================
+# Target: a trial/dev cluster (kind, k3s, a small managed node) where you want
+# the stack UP, not tuned. Everything is single-replica; the bundled postgres /
+# redis / minio / openbao / keycloak are SIMPLIFIED workloads (no replication,
+# no TLS, dev-mode OpenBao) and are explicitly not production-grade.
+#
+#   helm install iacgenie ./charts/iacgenie -f charts/iacgenie/values-lite.yaml \
+#     --set postgresql.password=$(openssl rand -hex 16) \
+#     --set redis.password=$(openssl rand -hex 16) \
+#     --set minio.rootUser=iacgenie --set minio.rootPassword=$(openssl rand -hex 20) \
+#     --set keycloak.adminPassword=$(openssl rand -hex 16) \
+#     --set secrets.values.JWT_SECRET=$(openssl rand -hex 32)
+#
+# Out of the box this fits ~4 GB of node capacity plus the LLM host elsewhere.
+# Graduate to values-ha.yaml (or your own overrides) for anything real.
+# =============================================================================
+
+global:
+  imageRegistry: ""
+  imagePullPolicy: IfNotPresent
+
+backend:
+  replicaCount: 1
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      cpu: "1"
+      memory: 1Gi
+  service:
+    type: ClusterIP
+
+celeryWorker:
+  replicaCount: 1
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      cpu: "1"
+      memory: 1Gi
+
+celeryBeat:
+  replicaCount: 1
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      cpu: 250m
+      memory: 256Mi
+
+frontend:
+  replicaCount: 1
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      cpu: 250m
+      memory: 512Mi
+  # NodePort keeps a trial reachable without standing up an ingress controller;
+  # swap for ingress.enabled=true + ingress.className when you have one.
+  service:
+    type: NodePort
+    port: 80
+
+ingress:
+  enabled: false
+
+# Small, single-consumer volumes: ReadWriteOnce is fine while every app pod
+# lands on the one node.
+persistence:
+  enabled: true
+  size: 5Gi
+  accessModes:
+    - ReadWriteOnce
+
+podDisruptionBudget:
+  enabled: false
+
+postgresql:
+  enabled: true
+  database: iacgenie
+  username: iacgenie
+  password: ""               # CHANGE ME
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 1Gi
+  persistence:
+    enabled: true
+    size: 8Gi
+
+redis:
+  enabled: true
+  password: ""               # CHANGE ME
+  maxMemory: 256mb
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      cpu: 250m
+      memory: 512Mi
+  persistence:
+    enabled: true
+    size: 2Gi
+
+minio:
+  enabled: true
+  rootUser: ""               # CHANGE ME
+  rootPassword: ""           # CHANGE ME
+  resources:
+    requests:
+      cpu: 100m
+      memory: 512Mi
+    limits:
+      cpu: 500m
+      memory: 2Gi
+  persistence:
+    enabled: true
+    size: 10Gi
+
+openbao:
+  enabled: true              # DEV MODE — see the block comment in values.yaml
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      cpu: 250m
+      memory: 512Mi
+  persistence:
+    enabled: true
+    size: 2Gi
+
+keycloak:
+  enabled: true
+  adminUser: admin
+  adminPassword: ""          # CHANGE ME
+  database: keycloak
+  databaseUser: keycloak
+  databasePassword: ""       # CHANGE ME — and create the role/database first
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      cpu: "1"
+      memory: 1Gi
+  persistence:
+    enabled: false
+
+config:
+  # Keep in lockstep with <component>.port / <component>.service.port below.
+  PORT: "8010"
+  APP_ENV: production
+  LOG_LEVEL: info
+  WORKSPACE_ROOT: /workspace/sandboxes
+  TF_PLUGIN_CACHE_DIR: /tf-plugin-cache
+  TMPDIR: /workspace/sandboxes/_tmp
+  STATE_BACKEND_ENABLED: "true"
+  STATE_BACKEND_KEY_PREFIX: iacgenie/states
+  STORAGE_MINIO_STATE_BUCKET: state
+  STATE_ENCRYPTION_ENABLED: "false"
+  LICENSE_STATE_DIR: /app/data/licenses
+  LICENSE_PUBLIC_KEY: /app/data/licenses/license-public.pem
+  LICENSE_READ_ONLY_UNTIL_ACTIVATED: "false"
+  IDP_GROUP_MAPPING_ENABLED: "true"
+  IDP_GROUP_CLAIMS: realm_groups,groups
+  EMAIL_PROVIDER: auto
+  IACGENIE_RUNNER_VERSION: "1.0.0"

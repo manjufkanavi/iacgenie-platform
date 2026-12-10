@@ -1,0 +1,26 @@
+apiVersion: v2
+name: iacgenie
+description: |
+  IaCGenie platform on Kubernetes — the second distribution track next to the
+  offline compose bundle. Same container images as
+  infra/docker-compose/docker-compose.base.yml, re-pointable through
+  global.imageRegistry, with lite (single replica, bundled dependencies) and HA
+  (replicated app tier, external dependencies) presets.
+type: application
+# Chart version tracks chart-content changes; the IMAGE tags are owned by the
+# offline bundle manifest.json (see charts/README.md "Tag single-source") and
+# arrive as a generated values fragment, so appVersion here is informational.
+version: 0.1.0
+appVersion: "latest"
+keywords:
+  - iacgenie
+  - terraform
+  - opentofo
+  - self-hosted
+home: https://github.com/iacgenie/iacgenie-platform
+sources:
+  - https://github.com/iacgenie/iacgenie-platform
+maintainers:
+  - name: IaCGenie maintainers
+annotations:
+  artifacthub.io/category: infrastructure

@@ -1,0 +1,92 @@
+{{- if .Values.celeryBeat.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "iacgenie.fullname" . }}-celery-beat
+  labels:
+    {{- include "iacgenie.labels" (dict "root" . "component" "celeryBeat") | nindent 4 }}
+spec:
+  # Singleton by contract (values.yaml explains why); Recreate so the old beat
+  # is gone before the new one publishes the same ticks.
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "iacgenie.selectorLabels" (dict "root" . "component" "celeryBeat") | nindent 6 }}
+  template:
+    metadata:
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+        checksum/secret: {{ include (print $.Template.BasePath "/secret.yaml") . | sha256sum }}
+        {{- with .Values.celeryBeat.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      labels:
+        {{- include "iacgenie.labels" (dict "root" . "component" "celeryBeat") | nindent 8 }}
+        {{- with .Values.celeryBeat.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      {{- with .Values.global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: celery-beat
+          image: {{ include "iacgenie.image" (dict "root" . "component" "backend") }}
+          imagePullPolicy: {{ include "iacgenie.imagePullPolicy" (dict "root" . "component" "backend") }}
+          {{- with .Values.celeryBeat.command }}
+          command:
+            {{- toYaml . | nindent 12 }}
+          {{- else }}
+          command:
+            - celery
+            - -A
+            - celery_worker:celery_app
+            - beat
+            - -l
+            - {{ .Values.celeryBeat.logLevel | quote }}
+            # -s keeps the scheduler file off the (possibly read-only) workdir;
+            # the pidfile doubles as the liveness signal.
+            - -s
+            - /tmp/celerybeat-schedule
+            - --pidfile=/tmp/celerybeat.pid
+          {{- end }}
+          {{- include "iacgenie.envFrom" . | nindent 10 }}
+          livenessProbe:
+            exec:
+              command:
+                - /bin/sh
+                - -c
+                - kill -0 "$(cat /tmp/celerybeat.pid)" 2>/dev/null
+            initialDelaySeconds: 20
+            periodSeconds: 30
+            timeoutSeconds: 15
+          resources:
+            {{- toYaml .Values.celeryBeat.resources | nindent 12 }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
+      {{- with .Values.celeryBeat.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.celeryBeat.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      affinity:
+        {{- with .Values.celeryBeat.affinity }}
+        {{- toYaml . | nindent 8 }}
+        {{- else }}
+        {}
+        {{- end }}
+{{- end }}

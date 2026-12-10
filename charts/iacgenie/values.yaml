@@ -1,0 +1,330 @@
+# =============================================================================
+# IaCGenie chart — DEFAULT VALUES
+# =============================================================================
+# Mirrors infra/docker-compose/docker-compose.base.yml: same images, same env
+# contract, same persistent directories. Two presets ship beside this file:
+#   values-lite.yaml  single replica, bundled postgres/redis/minio/openbao/keycloak
+#   values-ha.yaml    replicated app tier, anti-affinity, PDBs, external deps
+#
+# SECRETS STORY (v1): plaintext values here or a pre-existing Secret
+# (secrets.existingSecret) populated out-of-band from OpenBao. There is NO
+# in-pod vault agent in this chart — see charts/README.md.
+#
+# IMAGE TAGS: the authoritative tags come from the offline bundle's
+# manifest.json (build-bundle.sh --helm emits helm/image-tags.yaml). The tags
+# below are development defaults only; do not hand-fork them per release.
+# =============================================================================
+
+nameOverride: ""
+fullnameOverride: ""
+
+# -----------------------------------------------------------------------------
+# Globals — every image reference is assembled as
+#   [<global.imageRegistry>|<repository's own registry>]/<path>:<tag>
+# Re-pointing the whole stack at a mirror is therefore ONE value:
+#   --set global.imageRegistry=registry.internal.svc/iacgenie
+# A repository that already carries a registry host (e.g. quay.io/keycloak/…)
+# has that host replaced by global.imageRegistry when it is set.
+# -----------------------------------------------------------------------------
+global:
+  imageRegistry: ""
+  # Non-empty OVERRIDES the tag of every image (escape hatch for "everything at
+  # one version"). Normally empty — per-image tags below win.
+  imageTag: ""
+  imagePullPolicy: IfNotPresent
+  imagePullSecrets: []
+
+# Per-image repository/tag, mirroring the compose ${*_IMAGE} variables.
+images:
+  backend:
+    repository: iacgenie-backend          # compose ${IACGENIE_BACKEND_IMAGE}
+    tag: latest
+    pullPolicy: ""                        # "" = global.imagePullPolicy
+  frontend:
+    repository: iacgenie-frontend         # compose ${IACGENIE_FRONTEND_IMAGE}
+    tag: latest
+  postgres:
+    repository: postgres                  # compose ${POSTGRES_IMAGE}
+    tag: 15-alpine
+  redis:
+    repository: redis                     # compose ${REDIS_IMAGE}
+    tag: 7-alpine
+  minio:
+    repository: pgsty/silo                # compose ${MINIO_IMAGE} (MinIO-API fork)
+    tag: latest
+  openbao:
+    repository: openbao/openbao           # compose ${OPENBAO_IMAGE}
+    tag: 2.6.0
+  keycloak:
+    repository: quay.io/keycloak/keycloak # compose ${KEYCLOAK_IMAGE}
+    tag: "26.0"
+
+# App containers run as the image's appuser (uid/gid 999, platform/backend/
+# Dockerfile). fsGroup lets Kubernetes chown the shared volumes, replacing the
+# compose iacgenie-workspace-init chown job.
+podSecurityContext:
+  runAsUser: 999
+  runAsGroup: 999
+  fsGroup: 999
+
+securityContext:
+  allowPrivilegeEscalation: false
+  capabilities:
+    drop: ["ALL"]
+
+# -----------------------------------------------------------------------------
+# Application tier — four components, all from the backend image except the
+# frontend. Every one is independently toggleable.
+# -----------------------------------------------------------------------------
+backend:
+  enabled: true
+  replicaCount: 1
+  port: 8010                 # the image bakes PORT=8010 (compose parity)
+  command: []                # [] = image default (python main.py)
+  args: []
+  resources: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  podAnnotations: {}
+  podLabels: {}
+  terminationGracePeriodSeconds: 30
+  service:
+    type: ClusterIP
+    port: 8010
+    annotations: {}
+
+celeryWorker:
+  enabled: true
+  replicaCount: 1
+  queues: "generations,pipeline_phases,cm,drift"
+  concurrency: "2"
+  logLevel: INFO
+  command: []                # [] = compose-parity celery worker argv
+  resources: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  podAnnotations: {}
+  podLabels: {}
+
+celeryBeat:
+  enabled: true
+  command: []                # [] = compose-parity celery beat argv
+  # EXACTLY ONE replica, ever — two beats double-publish every scheduled tick
+  # (compose forbids `scale:` here for the same reason). The preset values keep
+  # this at 1; raising it is refused at render time.
+  replicaCount: 1
+  logLevel: INFO
+  resources: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  podAnnotations: {}
+  podLabels: {}
+
+frontend:
+  enabled: true
+  replicaCount: 1
+  port: 80
+  # Browser-visible URLs handed to the SPA at runtime (NEXT_PUBLIC_*).
+  apiUrl: ""
+  platformUrl: ""
+  resources: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  podAnnotations: {}
+  podLabels: {}
+  service:
+    type: ClusterIP
+    port: 80
+    annotations: {}
+
+# -----------------------------------------------------------------------------
+# Persistent volumes shared by backend + worker (compose named volumes).
+# ReadWriteOnce only works while those pods co-schedule on one node; scale past
+# one node with an RWX-capable StorageClass (the HA preset asks for RWX).
+# -----------------------------------------------------------------------------
+persistence:
+  enabled: true
+  storageClass: ""
+  accessModes:
+    - ReadWriteOnce
+  size: 5Gi
+  # Bind pre-created claims instead of letting the chart make them:
+  #   existingClaims: {workspaces: my-rwx-claim, plugin-cache: ..., licenses: ...}
+  existingClaims: {}
+
+# -----------------------------------------------------------------------------
+# Env contract. Connectivity (DB/Redis/MinIO/OpenBao/Keycloak addresses) is
+# DERIVED from the dependency switches below and cannot be overridden here;
+# everything else is a plain map that lands verbatim in the ConfigMap. Copy the
+# knobs you need from docker-compose.base.yml's iacgenie-backend environment.
+# -----------------------------------------------------------------------------
+config:
+  # Keep in lockstep with <component>.port / <component>.service.port below.
+  PORT: "8010"
+  APP_ENV: production
+  LOG_LEVEL: info
+  WORKSPACE_ROOT: /workspace/sandboxes
+  TF_PLUGIN_CACHE_DIR: /tf-plugin-cache
+  TMPDIR: /workspace/sandboxes/_tmp
+  STATE_BACKEND_ENABLED: "true"
+  STATE_BACKEND_KEY_PREFIX: iacgenie/states
+  STORAGE_MINIO_STATE_BUCKET: state
+  STATE_ENCRYPTION_ENABLED: "false"
+  LICENSE_STATE_DIR: /app/data/licenses
+  LICENSE_PUBLIC_KEY: /app/data/licenses/license-public.pem
+  LICENSE_READ_ONLY_UNTIL_ACTIVATED: "false"
+  IDP_GROUP_MAPPING_ENABLED: "true"
+  IDP_GROUP_CLAIMS: realm_groups,groups
+  EMAIL_PROVIDER: auto
+  IACGENIE_RUNNER_VERSION: "1.0.0"
+
+# Secrets (story v1). `existingSecret` short-circuits chart-owned Secret
+# creation — point it at a Secret you populated from OpenBao and the chart only
+# references it. `values` are rendered into a chart-owned Secret; derived keys
+# (DATABASE_URL, REDIS_URL, dependency credentials) are added automatically and
+# anything you set here wins over the derived value.
+secrets:
+  existingSecret: ""
+  values: {}
+  # Example (fill from OpenBao, never commit real values):
+  #   JWT_SECRET: <openssl rand -hex 32>
+  #   SENDGRID_API_KEY: ""
+  #   SMTP2GO_API_KEY: ""
+  #   INVITE_BASE_URL: https://iacgenie.example.com
+
+# -----------------------------------------------------------------------------
+# Dependencies. `enabled: true` schedules a SIMPLIFIED in-chart workload (fine
+# for a trial/single-node install); `enabled: false` means "bring your own" —
+# the chart then requires the host/port fields and wires the app to them.
+# Bundled instances are NOT production-grade: no replication, no TLS, no backup.
+# -----------------------------------------------------------------------------
+postgresql:
+  enabled: true
+  host: ""                   # required when enabled=false
+  port: 5432
+  database: iacgenie
+  username: iacgenie
+  password: ""               # CHANGE ME (also feeds POSTGRES_PASSWORD)
+  sslMode: prefer
+  # postgres:*-alpine ships the `postgres` account at uid/gid 70; fsGroup lets
+  # the kubelet chown the claim so that user can write it.
+  podSecurityContext:
+    runAsUser: 70
+    runAsGroup: 70
+    fsGroup: 70
+  resources: {}
+  persistence:
+    enabled: true
+    size: 8Gi
+    storageClass: ""
+
+redis:
+  enabled: true
+  host: ""                   # required when enabled=false
+  port: 6379
+  db: 0
+  password: ""               # CHANGE ME
+  maxMemory: 512mb
+  # {} = image default (stock redis runs as root, as it does under compose).
+  podSecurityContext: {}
+  resources: {}
+  persistence:
+    enabled: true
+    size: 2Gi
+    storageClass: ""
+
+minio:
+  enabled: true
+  host: ""                   # required when enabled=false (host:port endpoint)
+  port: 9000
+  consolePort: 9001
+  rootUser: ""               # CHANGE ME (feeds MINIO_ACCESS_KEY)
+  rootPassword: ""           # CHANGE ME (feeds MINIO_SECRET_KEY)
+  region: ""
+  podSecurityContext: {}
+  resources: {}
+  persistence:
+    enabled: true
+    size: 10Gi
+    storageClass: ""
+
+openbao:
+  enabled: true
+  # Used when enabled=false (e.g. http://bao.internal:8200). Left empty the
+  # OpenBao env keys are simply omitted — fine while STATE_ENCRYPTION_ENABLED
+  # stays false; switching encryption on without an address fails the render.
+  port: 8200
+  # Bundled OpenBao runs in DEV MODE (arguments below): uninitialised, fixed
+  # root token, data lost with the pod. Anything durable initializes OpenBao
+  # itself, then sets enabled=false + addr at the real instance (the same
+  # init/unseal ceremony install.sh performs on the compose track).
+  args:
+    - server
+    - -dev
+    - -dev-listen-address=0.0.0.0:8200
+    - -dev-root-token-id=iacgenie-dev-root
+  podSecurityContext:
+    runAsUser: 100
+    runAsGroup: 1000
+    fsGroup: 1000
+  resources: {}
+  persistence:
+    enabled: true
+    size: 2Gi
+    storageClass: ""
+
+keycloak:
+  enabled: true
+  # Used when enabled=false (e.g. https://sso.internal). Empty + disabled means
+  # no Keycloak wiring at all — authentication will not work, so treat it as
+  # required in practice.
+  port: 8080
+  realm: iacgenie
+  clientId: iacgenie-platform
+  adminUser: admin
+  adminPassword: ""          # CHANGE ME
+  # Bundled Keycloak needs a database it owns; point it at postgres above and
+  # create the role/database first (charts/README.md "bundled dependencies").
+  database: keycloak
+  databaseUser: keycloak
+  databasePassword: ""       # CHANGE ME
+  realmImport: []            # ConfigMap names mounted at /opt/keycloak/data/import
+  args: []                   # [] = compose-parity `start …`; override wholesale
+  podSecurityContext:
+    runAsUser: 1000
+    runAsGroup: 1000
+    fsGroup: 1000
+  resources: {}
+  persistence:
+    enabled: false
+    size: 1Gi
+    storageClass: ""
+
+# -----------------------------------------------------------------------------
+# Availability
+# -----------------------------------------------------------------------------
+podDisruptionBudget:
+  enabled: false
+  # Exactly one of minAvailable / maxUnavailable is honoured (minAvailable wins).
+  minAvailable: 1
+  maxUnavailable: ""
+
+ingress:
+  enabled: false
+  className: nginx
+  annotations: {}
+  tls: []
+  #  - secretName: iacgenie-tls
+  #    hosts: [iacgenie.example.com, iacgenie-api.example.com]
+  frontend:
+    host: iacgenie.local
+    path: /
+    pathType: Prefix
+  api:
+    host: iacgenie-api.local
+    path: /
+    pathType: Prefix

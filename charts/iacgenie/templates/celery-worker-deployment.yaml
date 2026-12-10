@@ -1,0 +1,83 @@
+{{- if .Values.celeryWorker.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "iacgenie.fullname" . }}-celery-worker
+  labels:
+    {{- include "iacgenie.labels" (dict "root" . "component" "celeryWorker") | nindent 4 }}
+spec:
+  replicas: {{ .Values.celeryWorker.replicaCount }}
+  selector:
+    matchLabels:
+      {{- include "iacgenie.selectorLabels" (dict "root" . "component" "celeryWorker") | nindent 6 }}
+  template:
+    metadata:
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+        checksum/secret: {{ include (print $.Template.BasePath "/secret.yaml") . | sha256sum }}
+        {{- with .Values.celeryWorker.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      labels:
+        {{- include "iacgenie.labels" (dict "root" . "component" "celeryWorker") | nindent 8 }}
+        {{- with .Values.celeryWorker.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      {{- with .Values.global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: celery-worker
+          image: {{ include "iacgenie.image" (dict "root" . "component" "backend") }}
+          imagePullPolicy: {{ include "iacgenie.imagePullPolicy" (dict "root" . "component" "backend") }}
+          {{- with .Values.celeryWorker.command }}
+          command:
+            {{- toYaml . | nindent 12 }}
+          {{- else }}
+          command:
+            - celery
+            - -A
+            - celery_worker:celery_app
+            - worker
+            - -Q
+            - {{ .Values.celeryWorker.queues | quote }}
+            - -c
+            - {{ .Values.celeryWorker.concurrency | quote }}
+            - -l
+            - {{ .Values.celeryWorker.logLevel | quote }}
+          {{- end }}
+          {{- include "iacgenie.envFrom" . | nindent 10 }}
+          readinessProbe:
+            exec:
+              command:
+                - /bin/sh
+                - -c
+                - celery -A celery_worker:celery_app inspect ping --timeout 10 >/dev/null 2>&1
+            initialDelaySeconds: 45
+            periodSeconds: 30
+            timeoutSeconds: 15
+          resources:
+            {{- toYaml .Values.celeryWorker.resources | nindent 12 }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          {{- include "iacgenie.dataVolumeMounts" . | nindent 10 }}
+      {{- include "iacgenie.dataVolumes" . | nindent 6 }}
+      {{- with .Values.celeryWorker.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.celeryWorker.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      affinity:
+        {{- with .Values.celeryWorker.affinity }}
+        {{- toYaml . | nindent 8 }}
+        {{- else }}
+        {}
+        {{- end }}
+{{- end }}

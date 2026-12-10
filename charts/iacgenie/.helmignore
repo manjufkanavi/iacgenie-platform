@@ -1,0 +1,6 @@
+# Packaging noise — mirrors the usual chart exclusions.
+.git/
+.ci/
+*.tmproj_cache
+charts/*.tgz
+values-*.yaml.orig

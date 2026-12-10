@@ -17,6 +17,9 @@ public verification key, and a `bundle.sh` runtime driver
 | `assets/install.sh.in` | Template for the in-bundle `install.sh` (F9.2 one-script installer) |
 | `assets/QUICKSTART.md` | Operator quick-start shipped inside the bundle           |
 
+Optional companion track: `--helm` also packages `charts/iacgenie` into the
+bundle (see “Helm track” below).
+
 ## Building a release bundle
 
 Builder requirements: `docker`, `openssl` ≥ 3.0 (ed25519), `jq`; optional
@@ -40,6 +43,7 @@ Key flags (full list: `build-bundle.sh --help`):
 - `--no-compress` — plain `.tar` instead of `.tar.gz`
 - `--generate-test-key` — **DEMO ONLY**; ships a throwaway keypair into the bundle
 - `--skip-sbom`, `--no-pull`, `--keep-stage`, `--outdir`
+- `--helm` — package the Kubernetes chart into the bundle (`helm/`)
 
 Output: `dist/iacgenie-bundle-<version>-<os>-<arch>.tar.gz` plus a `.sha256`
 sidecar. Publish the tarball checksum and the signer fingerprint through an
@@ -95,6 +99,39 @@ the migrator starts. Procedure, restore steps and the compatibility grid:
 
 Never target hosts that are already under Ansible management — that estate
 keeps Ansible as its source of truth.
+
+## Helm track (`--helm`, F9.3)
+
+`charts/iacgenie` is the second distribution track: same images as the compose
+payload, re-pointable through `global.imageRegistry`, with `values-lite.yaml`
+(single replica + bundled dependencies) and `values-ha.yaml` (replicas,
+anti-affinity, PodDisruptionBudgets, external dependencies) presets. Details:
+[`charts/README.md`](../../charts/README.md).
+
+```sh
+scripts/bundle/build-bundle.sh --key /secure/release-ed25519.pem --helm
+```
+
+adds to the staged bundle (and therefore to `SHA256SUMS`):
+
+| Path | Content |
+|---|---|
+| `helm/iacgenie-<chartVer>.tgz` | the packaged chart |
+| `helm/image-tags.yaml` | values fragment whose repository/tag pairs are **generated from `manifest.json`** |
+| `helm/README.md` | copy of `charts/README.md` |
+
+`manifest.json` gains a `helm` block (`chart`, `chart_version`, `image_tags`)
+recording the pairing. **Tag single-source rule:** the chart's own tags are
+development defaults; the fragment derived from the manifest is what operators
+install with, so the two tracks cannot drift:
+
+```sh
+helm upgrade --install iacgenie helm/iacgenie-<chartVer>.tgz \
+  -f helm/image-tags.yaml --set global.imageRegistry=registry.internal.svc/iacgenie
+```
+
+Images that the manifest does not carry (e.g. a filtered `--only` build) are
+skipped with a warning and keep the chart default.
 
 ## Self-test
 

@@ -1,0 +1,198 @@
+# =============================================================================
+# HA PRESET — replicated app tier, spread placement, budgets, external deps.
+# =============================================================================
+# Assumes the data/control-plane services are MANAGED BY SOMEONE ELSE (managed
+# Postgres, Redis/Sentinel, S3-compatible object store, an initialised OpenBao,
+# a real Keycloak). The placeholders below are EXAMPLES — replace every one of
+# them, plus the secrets, before installing:
+#
+#   helm install iacgenie ./charts/iacgenie -f charts/iacgenie/values-ha.yaml \
+#     --set postgresql.host=db.internal --set postgresql.password=... \
+#     --set redis.host=cache.internal --set redis.password=... \
+#     --set minio.host=s3.internal:9000 --set minio.rootUser=... \
+#     --set openbao.addr=http://bao.internal:8200 \
+#     --set keycloak.url=https://sso.internal \
+#     --set secrets.existingSecret=iacgenie-secrets
+#
+# Anti-affinity selects on name+component only (values files are not templated,
+# so the release-specific instance label cannot appear here).
+# Minimum realistic footprint: 3 worker nodes, >= 2 CPU / 4 GiB per app replica.
+# =============================================================================
+
+global:
+  imageRegistry: ""
+  imagePullPolicy: IfNotPresent
+
+backend:
+  replicaCount: 3
+  resources:
+    requests:
+      cpu: 500m
+      memory: 1Gi
+    limits:
+      cpu: "2"
+      memory: 2Gi
+  # Spread API replicas across nodes/zones; tolerate a node drain mid-rollout.
+  affinity:
+    podAntiAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 100
+          podAffinityTerm:
+            topologyKey: kubernetes.io/hostname
+            labelSelector:
+              matchLabels:
+                app.kubernetes.io/name: iacgenie
+                app.kubernetes.io/component: backend
+  service:
+    type: ClusterIP
+
+celeryWorker:
+  replicaCount: 2
+  resources:
+    requests:
+      cpu: 500m
+      memory: 1Gi
+    limits:
+      cpu: "2"
+      memory: 2Gi
+  affinity:
+    podAntiAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 100
+          podAffinityTerm:
+            topologyKey: topology.kubernetes.io/zone
+            labelSelector:
+              matchLabels:
+                app.kubernetes.io/name: iacgenie
+                app.kubernetes.io/component: celery-worker
+
+celeryBeat:
+  # Singleton by contract — two beats double-publish every scheduled tick.
+  replicaCount: 1
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 256Mi
+
+frontend:
+  replicaCount: 2
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+  affinity:
+    podAntiAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 100
+          podAffinityTerm:
+            topologyKey: kubernetes.io/hostname
+            labelSelector:
+              matchLabels:
+                app.kubernetes.io/name: iacgenie
+                app.kubernetes.io/component: frontend
+  service:
+    type: ClusterIP
+
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+
+ingress:
+  enabled: true
+  className: nginx
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+    nginx.ingress.kubernetes.io/proxy-body-size: 32m
+  tls:
+    - secretName: iacgenie-tls
+      hosts:
+        - iacgenie.example.com
+        - iacgenie-api.example.com
+  frontend:
+    host: iacgenie.example.com
+    path: /
+    pathType: Prefix
+  api:
+    host: iacgenie-api.example.com
+    path: /
+    pathType: Prefix
+
+# Shared workspaces/provider cache/licence state must be reachable from every
+# replica: use an RWX class (EFS, FSx, CephFS, Azure Files) or point
+# persistence.existingClaims at pre-created RWX claims. Licences especially —
+# a regenerated instance id orphans every issued grant.
+persistence:
+  enabled: true
+  storageClass: ""           # <- set to your RWX-capable class
+  accessModes:
+    - ReadWriteMany
+  size: 20Gi
+
+# -----------------------------------------------------------------------------
+# External dependencies — every host below is a PLACEHOLDER.
+# -----------------------------------------------------------------------------
+postgresql:
+  enabled: false
+  host: postgres.internal.example.com
+  port: 5432
+  database: iacgenie
+  username: iacgenie
+  password: ""               # CHANGE ME (or use secrets.existingSecret)
+  sslMode: require
+
+redis:
+  enabled: false
+  host: redis.internal.example.com
+  port: 6379
+  db: 0
+  password: ""               # CHANGE ME
+
+minio:
+  enabled: false
+  host: s3.internal.example.com:9000
+  rootUser: ""               # CHANGE ME
+  rootPassword: ""           # CHANGE ME
+
+openbao:
+  enabled: false
+  addr: http://bao.internal.example.com:8200
+
+keycloak:
+  enabled: false
+  url: https://sso.internal.example.com
+  realm: iacgenie
+  clientId: iacgenie-platform
+
+# Secrets come from a Secret you provisioned from OpenBao (or fill `values`).
+secrets:
+  existingSecret: ""         # e.g. iacgenie-secrets
+  values: {}
+
+config:
+  # Keep in lockstep with <component>.port / <component>.service.port below.
+  PORT: "8010"
+  APP_ENV: production
+  LOG_LEVEL: info
+  WORKSPACE_ROOT: /workspace/sandboxes
+  TF_PLUGIN_CACHE_DIR: /tf-plugin-cache
+  TMPDIR: /workspace/sandboxes/_tmp
+  STATE_BACKEND_ENABLED: "true"
+  STATE_BACKEND_KEY_PREFIX: iacgenie/states
+  STORAGE_MINIO_STATE_BUCKET: state
+  # Flip to "true" only AFTER provisioning the transit keys
+  # (POST /api/state/backends/encryption/provision).
+  STATE_ENCRYPTION_ENABLED: "false"
+  LICENSE_STATE_DIR: /app/data/licenses
+  LICENSE_PUBLIC_KEY: /app/data/licenses/license-public.pem
+  LICENSE_READ_ONLY_UNTIL_ACTIVATED: "false"
+  IDP_GROUP_MAPPING_ENABLED: "true"
+  IDP_GROUP_CLAIMS: realm_groups,groups
+  EMAIL_PROVIDER: smtp2go
+  INVITE_BASE_URL: https://iacgenie.example.com
+  IACGENIE_RUNNER_VERSION: "1.0.0"

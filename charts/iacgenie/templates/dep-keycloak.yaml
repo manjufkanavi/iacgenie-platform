@@ -1,0 +1,140 @@
+{{- /* BUNDLED Keycloak — needs a database it owns (see charts/README.md
+       "bundled dependencies"): create the role/database before first start. */ -}}
+{{- if .Values.keycloak.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "iacgenie.fullname" . }}-keycloak
+  labels:
+    {{- include "iacgenie.labels" (dict "root" . "component" "keycloak") | nindent 4 }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "iacgenie.selectorLabels" (dict "root" . "component" "keycloak") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "iacgenie.labels" (dict "root" . "component" "keycloak") | nindent 8 }}
+    spec:
+      {{- with .Values.keycloak.podSecurityContext }}
+      securityContext:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: keycloak
+          image: {{ include "iacgenie.image" (dict "root" . "component" "keycloak") }}
+          imagePullPolicy: {{ include "iacgenie.imagePullPolicy" (dict "root" . "component" "keycloak") }}
+          {{- with .Values.keycloak.args }}
+          args:
+            {{- toYaml . | nindent 12 }}
+          {{- else }}
+          args:
+            - start
+            - --http-enabled=true
+            - --http-port={{ .Values.keycloak.port }}
+            - --db=postgres
+            - --hostname-strict=false
+            {{- if .Values.keycloak.realmImport }}
+            - --import-realm
+            {{- end }}
+          {{- end }}
+          env:
+            - name: KC_BOOTSTRAP_ADMIN_USERNAME
+              value: {{ .Values.keycloak.adminUser | quote }}
+            - name: KC_BOOTSTRAP_ADMIN_PASSWORD
+              {{- include "iacgenie.secretKeyRef" (dict "root" . "key" "KC_BOOTSTRAP_ADMIN_PASSWORD") | nindent 14 }}
+            - name: KC_DB
+              value: postgres
+            - name: KC_DB_URL_HOST
+              value: {{ include "iacgenie.postgresHost" . | quote }}
+            - name: KC_DB_URL_PORT
+              value: {{ .Values.postgresql.port | quote }}
+            - name: KC_DB_URL_DATABASE
+              value: {{ .Values.keycloak.database | quote }}
+            - name: KC_DB_USERNAME
+              value: {{ .Values.keycloak.databaseUser | quote }}
+            - name: KC_DB_PASSWORD
+              {{- include "iacgenie.secretKeyRef" (dict "root" . "key" "KC_DB_PASSWORD") | nindent 14 }}
+            - name: KC_HEALTH_ENABLED
+              value: "true"
+          ports:
+            - name: http
+              containerPort: {{ .Values.keycloak.port }}
+          readinessProbe:
+            tcpSocket:
+              port: http
+            initialDelaySeconds: 60
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 20
+          resources:
+            {{- toYaml .Values.keycloak.resources | nindent 12 }}
+          {{- if or .Values.keycloak.persistence.enabled .Values.keycloak.realmImport }}
+          volumeMounts:
+            {{- if .Values.keycloak.persistence.enabled }}
+            - name: data
+              mountPath: /opt/keycloak/data
+            {{- end }}
+            {{- range $name := .Values.keycloak.realmImport }}
+            - name: import-{{ $name | lower | trunc 20 }}
+              mountPath: /opt/keycloak/data/import
+              readOnly: true
+            {{- end }}
+          {{- end }}
+      {{- if or .Values.keycloak.persistence.enabled .Values.keycloak.realmImport }}
+      volumes:
+        {{- if .Values.keycloak.persistence.enabled }}
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ include "iacgenie.fullname" . }}-keycloak
+        {{- end }}
+        {{- range $name := .Values.keycloak.realmImport }}
+        - name: import-{{ $name | lower | trunc 20 }}
+          configMap:
+            name: {{ $name }}
+        {{- end }}
+      {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "iacgenie.fullname" . }}-keycloak
+  labels:
+    {{- include "iacgenie.labels" (dict "root" . "component" "keycloak") | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "iacgenie.selectorLabels" (dict "root" . "component" "keycloak") | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ .Values.keycloak.port }}
+      targetPort: http
+      protocol: TCP
+{{- if .Values.keycloak.persistence.enabled }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "iacgenie.fullname" . }}-keycloak
+  labels:
+    {{- include "iacgenie.resourceLabels" . | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  accessModes:
+    - ReadWriteOnce
+  {{- with .Values.keycloak.persistence.storageClass }}
+  storageClassName: {{ . }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.keycloak.persistence.size }}
+{{- end }}
+{{- end }}

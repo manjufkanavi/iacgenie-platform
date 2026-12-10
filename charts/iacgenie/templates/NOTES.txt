@@ -1,0 +1,40 @@
+IaCGenie {{ .Chart.Name }} — release "{{ .Release.Name }}" in namespace {{ .Release.Namespace }}
+
+Images (authoritative tags come from the bundle manifest.json fragment):
+{{- range $c := list "backend" "frontend" "postgres" "redis" "minio" "openbao" "keycloak" }}
+  {{ printf "%-9s" $c }} {{ include "iacgenie.image" (dict "root" $ "component" $c) }}
+{{- end }}
+
+Reach the platform:
+{{- if .Values.ingress.enabled }}
+  ingress  {{ .Values.ingress.frontend.host }} (UI) · {{ .Values.ingress.api.host }} (API)
+{{- else }}
+  port-forward svc/{{ include "iacgenie.fullname" . }}-frontend {{ .Values.frontend.service.port }}
+  port-forward svc/{{ include "iacgenie.fullname" . }}-backend  {{ .Values.backend.service.port }}
+{{- end }}
+
+Schema: the chart does NOT migrate. Run it once against this release before
+trusting the API (migrations are forward-only, see docs/RUNBOOK-upgrades.md):
+  kubectl -n {{ .Release.Namespace }} exec deploy/{{ include "iacgenie.fullname" . }}-backend -- alembic upgrade head
+
+{{- if not .Values.secrets.existingSecret }}
+{{- $sv := $.Values.secrets.values | default dict }}
+{{- $empty := list }}
+{{- range $k := list "JWT_SECRET" }}{{ if not (index $sv $k) }}{{ $empty = append $empty $k }}{{ end }}{{ end }}
+
+SECRET WARNING: {{ join ", " $empty }} is not set in secrets.values. Populate the
+Secret from OpenBao (or set secrets.existingSecret) before users hit the API.
+{{- end }}
+{{- if not .Values.postgresql.enabled }}
+External postgresql: {{ include "iacgenie.postgresHost" . }}:{{ .Values.postgresql.port }}
+{{- end }}
+{{- if .Values.openbao.enabled }}
+NOTE: bundled OpenBao runs in DEV MODE — initialize/enable a real instance for
+anything durable (openbao.enabled=false + openbao.addr=<your KMS>).
+{{- end }}
+{{- if not .Values.keycloak.enabled }}
+{{- if not .Values.keycloak.url }}
+WARNING: keycloak is disabled and no url given — authentication will not work.
+{{- end }}
+{{- end }}
+Full guidance: charts/README.md

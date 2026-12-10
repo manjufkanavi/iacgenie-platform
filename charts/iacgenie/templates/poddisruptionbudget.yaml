@@ -1,0 +1,28 @@
+{{- /* One budget per replicated component. celery-beat is deliberately
+       absent: a PDB around a designed singleton only stalls node drains. */ -}}
+{{- if .Values.podDisruptionBudget.enabled }}
+{{- $budgets := list -}}
+{{- range $name := list "backend" "celeryWorker" "frontend" -}}
+{{- if (index $.Values $name).enabled -}}
+{{- $budgets = append $budgets (dict "component" $name) -}}
+{{- end -}}
+{{- end }}
+{{- range $b := $budgets }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "iacgenie.fullname" $ }}-{{ include "iacgenie.slug" $b.component }}
+  labels:
+    {{- include "iacgenie.labels" (dict "root" $ "component" $b.component) | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "iacgenie.selectorLabels" (dict "root" $ "component" $b.component) | nindent 6 }}
+  {{- if $.Values.podDisruptionBudget.minAvailable }}
+  minAvailable: {{ $.Values.podDisruptionBudget.minAvailable }}
+  {{- else }}
+  maxUnavailable: {{ $.Values.podDisruptionBudget.maxUnavailable }}
+  {{- end }}
+{{- end }}
+{{- end }}

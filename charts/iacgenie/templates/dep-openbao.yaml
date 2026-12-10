@@ -1,0 +1,103 @@
+{{- /* BUNDLED OpenBao — DEV MODE ONLY: uninitialised, root token fixed, data
+       evaporates with the pod. Enough to exercise the wiring on a trial
+       cluster; anything durable initializes OpenBao itself and sets
+       openbao.enabled=false + openbao.addr (same ceremony install.sh performs
+       on the compose track). */ -}}
+{{- if .Values.openbao.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "iacgenie.fullname" . }}-openbao
+  labels:
+    {{- include "iacgenie.labels" (dict "root" . "component" "openbao") | nindent 4 }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "iacgenie.selectorLabels" (dict "root" . "component" "openbao") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "iacgenie.labels" (dict "root" . "component" "openbao") | nindent 8 }}
+    spec:
+      {{- with .Values.openbao.podSecurityContext }}
+      securityContext:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: openbao
+          image: {{ include "iacgenie.image" (dict "root" . "component" "openbao") }}
+          imagePullPolicy: {{ include "iacgenie.imagePullPolicy" (dict "root" . "component" "openbao") }}
+          {{- with .Values.openbao.args }}
+          args:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          env:
+            - name: BAO_ADDR
+              value: {{ printf "http://127.0.0.1:%d" (.Values.openbao.port | int) | quote }}
+            - name: OPENBAO_ADDR
+              value: {{ printf "http://127.0.0.1:%d" (.Values.openbao.port | int) | quote }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.openbao.port }}
+          readinessProbe:
+            tcpSocket:
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          resources:
+            {{- toYaml .Values.openbao.resources | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /openbao/storage
+      volumes:
+        - name: data
+          {{- if .Values.openbao.persistence.enabled }}
+          persistentVolumeClaim:
+            claimName: {{ include "iacgenie.fullname" . }}-openbao
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "iacgenie.fullname" . }}-openbao
+  labels:
+    {{- include "iacgenie.labels" (dict "root" . "component" "openbao") | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "iacgenie.selectorLabels" (dict "root" . "component" "openbao") | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ .Values.openbao.port }}
+      targetPort: http
+      protocol: TCP
+{{- if .Values.openbao.persistence.enabled }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "iacgenie.fullname" . }}-openbao
+  labels:
+    {{- include "iacgenie.resourceLabels" . | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  accessModes:
+    - ReadWriteOnce
+  {{- with .Values.openbao.persistence.storageClass }}
+  storageClassName: {{ . }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.openbao.persistence.size }}
+{{- end }}
+{{- end }}

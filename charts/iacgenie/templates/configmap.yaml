@@ -1,0 +1,15 @@
+{{- /* Validation travels with the ConfigMap: it renders for every release. */ -}}
+{{- include "iacgenie.requirements" . -}}
+{{- $env := merge (fromYaml (include "iacgenie.connectivityEnv" .) | default dict) (.Values.config | default dict) -}}
+{{- if not (empty $env) }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "iacgenie.fullname" . }}-config
+  labels:
+    {{- include "iacgenie.resourceLabels" . | nindent 4 }}
+data:
+  {{- range $key, $value := $env }}
+  {{ $key }}: {{ $value | toString | quote }}
+  {{- end }}
+{{- end }}

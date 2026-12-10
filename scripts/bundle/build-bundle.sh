@@ -18,6 +18,9 @@
 #                       init/unseal → migrator gate → bootstrap admin → smoke
 #                       → license/wizard handoff (idempotent, re-runnable)
 #   QUICKSTART.md       operator quick-start
+#   helm/               (only with --helm) packaged chart + image-tags.yaml
+#                       fragment GENERATED FROM manifest.json — the single
+#                       source of image tags for the Kubernetes track
 #
 # Usage:
 #   scripts/bundle/build-bundle.sh [options]
@@ -39,6 +42,9 @@
 #   --skip-sbom           do not run syft even if installed
 #   --no-pull             never docker pull; fail if an image is missing
 #   --outdir DIR          output dir (default: <repo>/dist)
+#   --helm                also package charts/iacgenie into the bundle (helm/
+#                         <chart>.tgz + helm/image-tags.yaml derived from
+#                         manifest.json + the chart README)
 #   --keep-stage          keep the staging directory (prints its path)
 #   --dry-run             print the plan (images, drivers, signing mode) and exit;
 #                         needs no signing key (writes nothing)
@@ -60,9 +66,10 @@ DEFAULT_COMPOSE="$REPO_ROOT/infra/docker-compose/docker-compose.base.yml"
 # ---------------------------------------------------------------- defaults --
 VERSION="" COMMIT="" ARCH="" OSTARGET="linux"
 ONLY="" EXCLUDE="" KEY_PATH="" GEN_TEST_KEY=0
-COMPRESS=1 SKIP_SBOM=0 NO_PULL=0 KEEP_STAGE=0 DRY_RUN=0
+COMPRESS=1 SKIP_SBOM=0 NO_PULL=0 KEEP_STAGE=0 DRY_RUN=0 WITH_HELM=0
 OUTDIR="$REPO_ROOT/dist"
 COMPOSE_FILES=()
+CHART_DIR="$REPO_ROOT/charts/iacgenie"
 
 err()  { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 warn() { printf 'WARN: %s\n' "$*" >&2; }
@@ -83,9 +90,10 @@ while [[ $# -gt 0 ]]; do
     --skip-sbom)        SKIP_SBOM=1; shift ;;
     --no-pull)          NO_PULL=1; shift ;;
     --outdir)           OUTDIR="$2"; shift 2 ;;
+    --helm)             WITH_HELM=1; shift ;;
     --keep-stage)       KEEP_STAGE=1; shift ;;
     --dry-run)          DRY_RUN=1; shift ;;
-    -h|--help)          sed -n '2,49p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help)          sed -n '2,55p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *)                  err "unknown argument: $1 (see --help)" ;;
   esac
 done
@@ -96,6 +104,10 @@ command -v openssl >/dev/null || err "openssl is required on the builder host"
 command -v jq      >/dev/null || err "jq is required on the builder host"
 [[ -f "$TEMPLATE" ]] || err "missing template: $TEMPLATE"
 [[ -f "$INSTALL_TEMPLATE" ]] || err "missing template: $INSTALL_TEMPLATE"
+if [[ $WITH_HELM -eq 1 ]]; then
+  command -v helm >/dev/null || err "--helm needs helm on the builder host"
+  [[ -f "$CHART_DIR/Chart.yaml" ]] || err "--helm chart not found: $CHART_DIR"
+fi
 
 if [[ ${#COMPOSE_FILES[@]} -eq 0 ]]; then
   [[ -f "$DEFAULT_COMPOSE" ]] || err "no --compose given and default missing: $DEFAULT_COMPOSE"
@@ -198,6 +210,11 @@ if [[ $DRY_RUN -eq 1 ]]; then
   printf 'signing:  %s\n' "$SIGN_PLAN"
   printf 'syft:     %s\n' "$([[ $HAVE_SYFT -eq 1 ]] && echo yes || echo "no (SBOMs skipped)")"
   printf 'drivers:  bundle.sh + install.sh (rendered from assets/*.sh.in)\n'
+  if [[ $WITH_HELM -eq 1 ]]; then
+    printf 'helm:     %s -> helm/<chart>.tgz + helm/image-tags.yaml (tags FROM manifest.json)\n' "$CHART_DIR"
+  else
+    printf 'helm:     no (pass --helm to ship the Kubernetes track)\n'
+  fi
   printf 'outdir:   %s\n\nimages (%d):\n' "$OUTDIR" "${#IMAGES[@]}"
   for ref in "${IMAGES[@]}"; do printf '  - %s\n' "$ref"; done
   exit 0
@@ -208,6 +225,7 @@ STAGE="$(mktemp -d "${TMPDIR:-/tmp}/iacgenie-bundle.XXXXXX")"
 cleanup_stage() { [[ $KEEP_STAGE -eq 0 ]] && rm -rf "$STAGE"; }
 trap cleanup_stage EXIT
 mkdir -p "$STAGE"/{compose,images,sbom,keys,docs}
+[[ $WITH_HELM -eq 1 ]] && mkdir -p "$STAGE/helm"
 
 BUNDLE_NAME="iacgenie-bundle-${VERSION}-${OSTARGET}-${ARCH}"
 info "building $BUNDLE_NAME (stage: $STAGE)"
@@ -338,7 +356,66 @@ jq -n \
     }
   }' > "$STAGE/manifest.json"
 
-# 8) bundle.sh + install.sh from templates ---------------------------------------
+# 8) helm chart (optional --helm) ------------------------------------------------
+# The Kubernetes track must NOT fork image tags: the chart carries development
+# defaults only, and the AUTHORITATIVE tags are written here straight out of
+# manifest.json as a values fragment operators layer on top (`-f`). One source,
+# two distribution tracks, no drift.
+if [[ $WITH_HELM -eq 1 ]]; then
+  info "packaging helm chart ($CHART_DIR)"
+  CHART_VERSION="$(helm show chart "$CHART_DIR" | awk '$1 == "version:" {print $2}')"
+  [[ -n "$CHART_VERSION" ]] || err "could not read chart version from $CHART_DIR/Chart.yaml"
+  helm package "$CHART_DIR" --destination "$STAGE/helm" >/dev/null || err "helm package failed"
+  CHART_TGZ="$(basename "$(find "$STAGE/helm" -maxdepth 1 -name '*.tgz' -print -quit)")"
+  [[ -n "$CHART_TGZ" ]] || err "helm package produced no tarball"
+
+  FRAGMENT="$STAGE/helm/image-tags.yaml"
+  {
+    echo "# GENERATED by build-bundle.sh --helm FROM manifest.json — DO NOT EDIT."
+    echo "# Single source of image tags for the Helm track; charts/iacgenie/values.yaml"
+    echo "# holds development defaults only. Layer it on every install/upgrade:"
+    echo "#"
+    echo "#   helm upgrade --install iacgenie helm/$CHART_TGZ \\"
+    echo "#     -f helm/image-tags.yaml --set global.imageRegistry=<mirror>"
+    echo "global:"
+    echo "  imageRegistry: \"\"   # your mirror/host, e.g. registry.internal.svc/iacgenie"
+    echo "images:"
+  } > "$FRAGMENT"
+
+  # chart image key <-> manifest ref matcher (mirrors compose ${*_IMAGE} vars)
+  append_image_tag() { # <values key> <ref regex>
+    local key="$1" pat="$2" ref repo tag
+    ref="$(jq -r --arg p "$pat" '[.images[]?.ref | select(test($p))] | first // empty' "$STAGE/manifest.json")"
+    if [[ -z "$ref" ]]; then
+      warn "no manifest image matching '$pat' — chart default kept for '$key'"
+      return 0
+    fi
+    ref="${ref%@*}"                                  # drop any @sha256 digest
+    if [[ "$ref" == *:* ]]; then repo="${ref%:*}"; tag="${ref##*:}"; else repo="$ref"; tag="latest"; fi
+    # QUOTED on purpose: an unquoted `tag: 26.0` parses as a FLOAT and would
+    # render as `keycloak:26` — the exact tag drift this fragment exists to prevent.
+    printf '  %s:\n    repository: "%s"\n    tag: "%s"\n' "$key" "$repo" "$tag" >> "$FRAGMENT"
+  }
+  append_image_tag backend   '(^|/)iacgenie-backend(:|@|$)'
+  append_image_tag frontend  '(^|/)iacgenie-frontend(:|@|$)'
+  append_image_tag postgres  '(^|/)postgres(:|@|$)'
+  append_image_tag redis     '(^|/)redis(:|@|$)'
+  append_image_tag minio     '(^|/)(minio|silo)(:|@|$)'
+  append_image_tag openbao   '(^|/)openbao(:|@|$)'
+  append_image_tag keycloak  '(^|/)keycloak(:|@|$)'
+
+  [[ -f "$REPO_ROOT/charts/README.md" ]] && cp "$REPO_ROOT/charts/README.md" "$STAGE/helm/README.md"
+
+  jq --arg chart "helm/$CHART_TGZ" --arg frag "helm/image-tags.yaml" --arg ver "$CHART_VERSION" \
+     '. + {helm: {chart: $chart, chart_version: $ver, image_tags: $frag,
+                  note: "image_tags is generated FROM this manifest — the single source"}}' \
+     "$STAGE/manifest.json" > "$STAGE/manifest.json.tmp" \
+     && mv "$STAGE/manifest.json.tmp" "$STAGE/manifest.json" \
+     || err "could not attach the helm block to manifest.json"
+  info "helm: $CHART_TGZ + image-tags.yaml ($(grep -c 'repository:' "$FRAGMENT") images pinned)"
+fi
+
+# 9) bundle.sh + install.sh from templates ---------------------------------------
 render_template() { # render_template <template> <destination>
   sed -e "s|@@VERSION@@|$VERSION|g" \
       -e "s|@@COMMIT@@|$COMMIT|g" \
@@ -353,7 +430,7 @@ render_template() { # render_template <template> <destination>
 render_template "$TEMPLATE"         "$STAGE/bundle.sh"
 render_template "$INSTALL_TEMPLATE" "$STAGE/install.sh"
 
-# 9) SHA256SUMS + signature (sums cover EVERYTHING except themselves/the sig) ---
+# 10) SHA256SUMS + signature (sums cover EVERYTHING except themselves/the sig) ---
 (
   cd "$STAGE"
   find . -type f ! -name 'SHA256SUMS' ! -name 'SHA256SUMS.sig' | sed 's|^\./||' | LC_ALL=C sort > /tmp/_bundle_sumlist.$$
@@ -372,7 +449,7 @@ openssl pkeyutl -verify -pubin -inkey "$STAGE/keys/signer-public.pem" -rawin \
   -in "$STAGE/SHA256SUMS" -sigfile "$STAGE/SHA256SUMS.sig" >/dev/null 2>&1 \
   || err "internal sanity check failed: freshly created signature does not verify"
 
-# 10) tarball --------------------------------------------------------------------
+# 11) tarball --------------------------------------------------------------------
 mkdir -p "$OUTDIR"
 TARBALL="$OUTDIR/${BUNDLE_NAME}.tar.gz"
 info "packing $TARBALL"
@@ -388,5 +465,6 @@ printf '  bundle:   %s (%s)\n' "$TARBALL" "$(wc -c < "$TARBALL" | tr -d ' ') byt
 printf '  images:   %d\n' "${#IMAGES[@]}"
 printf '  sboms:    %s\n' "$([[ $HAVE_SYFT -eq 1 ]] && echo "$(ls "$STAGE/sbom" 2>/dev/null | wc -l | tr -d ' ') generated" || echo "SKIPPED (no syft)")"
 printf '  signer:   %s (%s)\n' "$FP_COLON" "$SIGMODE"
+[[ $WITH_HELM -eq 1 ]] && printf '  helm:     helm/%s + helm/image-tags.yaml\n' "$CHART_TGZ"
 [[ $KEEP_STAGE -eq 1 ]] && printf '  stage:    %s\n' "$STAGE"
 exit 0

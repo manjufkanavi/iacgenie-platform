@@ -18,6 +18,7 @@ host with **no internet access**.
 | `images.list` | One image reference per line |
 | `SHA256SUMS` / `SHA256SUMS.sig` | Checksums + ed25519 detached signature |
 | `keys/signer-public.pem` | Public key used to verify the signature |
+| `helm/` | *(only when built with `--helm`)* packaged chart + `image-tags.yaml` derived from `manifest.json` — see `helm/README.md` |
 
 ## 0. Preferred path: `./install.sh`
 
