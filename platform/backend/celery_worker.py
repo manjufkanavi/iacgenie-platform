@@ -2431,6 +2431,32 @@ def import_discover(session_id: str) -> Dict[str, Any]:
         logger.warning("import discovery crashed for %s: %s", session_id, exc)
         return {"session_id": session_id, "status": "failed", "error": str(exc)}
 
+
+@celery_app.task(name="celery_worker.import_generate")
+def import_generate(session_id: str, max_iterations: Optional[int] = None) -> Dict[str, Any]:
+    """F6.3 brownfield generation: run the generate-config-out loop for one session.
+
+    Same contained-body posture as import_discover above: every failure
+    persists status='failed' on the session (the service owns that ledger)
+    and returns a summary — never propagates. The heavy lifting lives in
+    :mod:`services.import_generate`; this thunk only supplies the worker's
+    event loop and adapter.
+    """
+    import asyncio
+
+    from services import import_generate as svc
+
+    adapter = _get_optional_adapter()
+    if adapter is None:
+        return {"session_id": session_id, "status": "failed", "error": "database unavailable"}
+    try:
+        result = asyncio.run(
+            svc.run_generate(adapter, session_id, max_iterations=max_iterations)
+        )
+        return {"session_id": session_id, "status": result.get("status")}
+    except Exception as exc:
+        logger.warning("import generation crashed for %s: %s", session_id, exc)
+        return {"session_id": session_id, "status": "failed", "error": str(exc)}
 try:
     from celery.signals import worker_shutdown, task_failure
 
