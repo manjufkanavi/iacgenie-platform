@@ -322,6 +322,7 @@ For detailed webhook documentation, see the Webhooks section.
     from routers.gates import router as gates_router
     from routers.import_ import router as import_router
     from routers.import_generate import router as import_generate_router
+    from routers.import_adopt import router as import_adopt_router
 
     app.include_router(auth_router)
     app.include_router(team_members_router)
@@ -387,6 +388,9 @@ For detailed webhook documentation, see the Webhooks section.
     # (kick-off, artifacts, classified residual report). Second router on the
     # /api/import prefix — distinct paths, so F6.1's surface is untouched.
     app.include_router(import_generate_router)
+    # F6.4: brownfield ADOPTION - commit generated code to the project's Gitea
+    # migration branch, apply-import into project state, guards default ON.
+    app.include_router(import_adopt_router)
 
     # Prometheus metrics endpoint
     @app.get("/api/metrics", tags=["metrics"])
