@@ -24,6 +24,10 @@ load_dotenv()
 
 from llm.model_config import normalize_db_model_config, resolve_fallback_base_url
 
+# Container-loopback translation + Host-header shim for host-run inference
+# servers (Splash/Ollama/vLLM). See utils/gateway_host.py for the full story.
+from utils.gateway_host import effective_base_url, gateway_host_override
+
 logger = logging.getLogger(__name__)
 
 # Celery configuration
@@ -194,7 +198,14 @@ def _make_direct_executor():
         }
         # Coder deadline floors at CODER_TIMEOUT_FLOOR (see _coder_timeout).
         timeout = _coder_timeout(mcfg)
-        headers = {"Authorization": f"Bearer {api_key or 'local-no-key'}"}
+        # Same container-loopback trap as _resolve_coder_llm_target: httpx
+        # derives Host from the URL it dials, and a loopback-binding host
+        # daemon answers an unfamiliar Host with 403 (or refuses outright).
+        # Shim laid UNDER our own headers so nothing we say is overwritten.
+        headers = {
+            **gateway_host_override(endpoint, None),
+            "Authorization": f"Bearer {api_key or 'local-no-key'}",
+        }
         try:
             async with httpx.AsyncClient(headers=headers) as client:
                 resp = await client.post(endpoint, json=payload, timeout=timeout)
@@ -323,6 +334,13 @@ def _resolve_coder_llm_target(
     """
     mcfg = model_config or {}
     base_url = (mcfg.get("base_url") or "").strip().rstrip("/")
+    # GEN-BUG (container-loopback): operators type the URL they use ON THEIR
+    # HOST (http://127.0.0.1:8000/v1). Inside the backend container that
+    # address is the CONTAINER, so the coder POST died with "connection
+    # refused" / a bare 403 against a perfectly healthy host-run daemon.
+    # Translate to Docker's host-gateway alias BEFORE building the endpoint;
+    # the coder POST (_make_direct_executor) folds in the matching Host.
+    base_url = effective_base_url(base_url)
     model_name = mcfg.get("model_name") or mcfg.get("model") or ""
     api_key = mcfg.get("api_key") or ""
     if base_url:

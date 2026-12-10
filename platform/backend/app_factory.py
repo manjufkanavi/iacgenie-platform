@@ -355,6 +355,11 @@ For detailed webhook documentation, see the Webhooks section.
     from routers.import_generate import router as import_generate_router
     from routers.import_adopt import router as import_adopt_router
     from routers.repo_adopt import router as repo_adopt_router
+    # U1.2 follow-up: provider health probe RELAYED through the backend. The
+    # browser cannot dial a host-run inference server (loopback + CORS), so the
+    # reachability pill / wizard / generator pre-flight ask US to probe and let
+    # utils/gateway_host.py do the Docker host-gateway dance for them.
+    from routers.llm_health import router as llm_health_router
     # F8.4: CASL-style ability surface - GET /api/abilities/me feeds the
     # dashboard's hide/disable decisions (hooks/useAbilities.ts).
     from routers.abilities import router as abilities_router
@@ -463,6 +468,9 @@ For detailed webhook documentation, see the Webhooks section.
     # import-block offer). Third router on the /api/import prefix, distinct paths
     # (/api/import/adopt-repo*), so F6.1/F6.3/F6.4 surfaces are untouched.
     app.include_router(repo_adopt_router)
+    # Read-only, authenticated, no project id: the reachability verdict the
+    # dashboard consumes in place of a browser-side fetch of <baseUrl>/models.
+    app.include_router(llm_health_router)
     # F9.4: offline licensing - status (any authenticated user, drives the UI
     # expiry banner), binding-request + activate + deactivate (admins only).
     # Entirely local: the grant is verified against LICENSE_PUBLIC_KEY, never
