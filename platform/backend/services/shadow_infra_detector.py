@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Layer-B shadow-infrastructure detection: AWS Config inventory vs tofu state (F2.9).
 
 WHAT THIS MODULE OWNS

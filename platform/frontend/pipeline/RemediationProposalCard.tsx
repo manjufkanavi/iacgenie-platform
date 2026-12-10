@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * RemediationProposalCard — the human decision surface of the Guarded Remediation
  * Loop (EVOLUTION-PLAN §F7, action item F7.11).

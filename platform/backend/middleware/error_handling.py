@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """
 
 Error handling middleware for consistent API responses

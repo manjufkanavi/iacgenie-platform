@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * Typed client for the pricing / cost-assumption endpoints (EVOLUTION-PLAN F3.5).
  *

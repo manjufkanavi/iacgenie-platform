@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 import React, { useState } from 'react';
 
 interface InputProps extends Omit<React.InputHTMLAttributes<HTMLInputElement>, 'onChange'> {

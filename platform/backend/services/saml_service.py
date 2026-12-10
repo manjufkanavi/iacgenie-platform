@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """
 
 SAML Authentication Service for Iacgenie AI

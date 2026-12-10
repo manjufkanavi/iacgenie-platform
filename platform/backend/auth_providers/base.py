@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """
 Abstract Authentication Provider Base Class
 

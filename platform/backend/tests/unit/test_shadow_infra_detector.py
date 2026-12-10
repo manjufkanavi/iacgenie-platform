@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """F2.9 Layer-B shadow infrastructure - detectors, correlation, API and wiring.
 
 Four legs, none of which touches a network, a broker or a real database:

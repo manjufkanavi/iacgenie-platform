@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * U1.6 — one spelling of the "add a model configuration" CTA, and the
  * "Custom (OpenAI-compatible)" provider is a real, validated choice.

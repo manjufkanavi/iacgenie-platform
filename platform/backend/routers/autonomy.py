@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Autonomy ladder + whitelist administration (EVOLUTION-PLAN F7.10).
 
 Five verbs, all mounted UNDER ``routers.remediation`` (one ``include_router``

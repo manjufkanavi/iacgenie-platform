@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Inventory building: tofu OUTPUTS -> configuration-management host list (F1.3).
 
 WHY THIS MODULE EXISTS

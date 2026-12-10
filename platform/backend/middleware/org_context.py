@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Org-context middleware - where ``request.state.org_id`` is born (F8.2 Phase C).
 
 EVERYTHING DOWNSTREAM BELIEVES THIS VALUE

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * Pre-flight gate for the generator submit path (EVOLUTION-PLAN §5 U1.2).
  *

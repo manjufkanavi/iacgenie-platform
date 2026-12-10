@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 import React from 'react';
 
 type CardPadding = 'sm' | 'md' | 'lg' | 'none';

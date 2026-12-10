@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Regression tests for GEN-BUG (kanban t_6ac180d0) fixes."""
 
 import inspect

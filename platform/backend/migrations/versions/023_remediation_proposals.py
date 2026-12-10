@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Remediation proposals: the artefact the Guarded Remediation Loop argues over
 (EVOLUTION-PLAN F7.3, design steps 2-3).
 

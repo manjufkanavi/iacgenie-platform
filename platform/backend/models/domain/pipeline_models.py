@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """SQLAlchemy ORM models for pipeline state management tables."""
 
 import uuid

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * RemediationProposalCard — the honesty + authority contract of F7.11.
  *

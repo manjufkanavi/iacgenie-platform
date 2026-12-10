@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * F1.5 — the pipeline rail grows two OPTIONAL groups (Configuration,
  * Verification) for CM-enabled projects.

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Per-project OpenTofu state version ledger: capture, retain, restore, unlock, export (F2.3).
 
 WHAT this module owns

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """F8.7 IdP group -> role mapping: resolver, matcher, DAO guards, migration chain.
 
 Three properties are pinned here, in the order they matter:

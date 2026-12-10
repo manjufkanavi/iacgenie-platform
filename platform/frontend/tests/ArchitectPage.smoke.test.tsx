@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * Smoke test for the `/architect` page wrapper (F3.5): it must refuse to propose
  * against an unnamed project, then delegate to the stage once one is chosen.

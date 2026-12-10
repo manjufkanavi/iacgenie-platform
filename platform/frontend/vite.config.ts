@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 import path from 'path';
 import fs from 'fs';
 import { defineConfig, loadEnv } from 'vite';

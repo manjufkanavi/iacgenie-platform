@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Configuration-management drift (Layer B): advisory flag, source index, fact snapshots (F2.7).
 
 Revision ID: 038

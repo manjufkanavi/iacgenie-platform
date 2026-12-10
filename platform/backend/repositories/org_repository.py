@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Text-SQL repository for the F8.1 org tenancy schema.
 
 Owns access to ``organizations``, ``org_memberships``, ``invitations`` and

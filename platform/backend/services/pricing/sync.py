@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Getting prices INTO the platform: parse, fingerprint, snapshot (F3.1a).
 
 THREE ENTRY POINTS, ONE RULE

@@ -211,7 +211,8 @@ that fetches cloud price lists. It is not a firewall and does not disable:
 * container image pulls (the bundle carries them; use `--pull never` / a mirror),
 * Keycloak/OIDC, SMTP relays, OpenBao, MinIO — all internal services,
 * LLM endpoints (point `model_configs.base_url` at your local vLLM/Ollama —
-  the LLM hosting guide lands with F9.9),
+  see `platform/docs/LLM-HOSTING.md`; weights travel by your own transfer process
+  and `scripts/download_models.sh --verify-only` proves them offline),
 * cloud-provider API calls made by OpenTofu runs against real accounts.
 
 Those are network-policy decisions for your egress proxy/firewall, and the

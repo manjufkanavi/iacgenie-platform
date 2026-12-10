@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Stub AuditLogger with all methods needed by routers."""
 import logging
 from typing import Optional

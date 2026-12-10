@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """CI agent for triggering and monitoring CI pipelines."""
 
 import httpx

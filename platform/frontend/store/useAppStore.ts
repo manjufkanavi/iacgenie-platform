@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 import { create } from 'zustand';
 import { CloudProvider, View, DeploymentMode } from './types';
 import { AVAILABLE_MODELS } from './constants.ts';

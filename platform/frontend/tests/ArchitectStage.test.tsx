@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * Behavioural tests for the Architect stage (F3.5).
  *

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 import React from 'react';
 import type { StreamConnectionState } from '../store/usePipelineStore';
 import { Wifi, WifiOff, RefreshCw, AlertCircle } from 'lucide-react';

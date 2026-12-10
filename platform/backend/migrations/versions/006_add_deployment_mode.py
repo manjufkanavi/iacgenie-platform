@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """add deployment_mode to pipelines
 
 Revision ID: 006

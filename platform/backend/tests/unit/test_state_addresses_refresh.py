@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """F2.6 persistence leg - refresh upserts, manual overrides and degradation.
 
 The parser half is pure and lives in ``test_state_addresses_parser.py``. This

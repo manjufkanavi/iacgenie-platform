@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Text-SQL repository for OpenTofu stage run persistence.
 
 Backing store for the VFY-1.1 repair node: every OpenTofu stage invocation

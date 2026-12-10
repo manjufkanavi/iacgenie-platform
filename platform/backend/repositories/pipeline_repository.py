@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """SQLAlchemy-based repository for pipeline CRUD operations."""
 
 import uuid

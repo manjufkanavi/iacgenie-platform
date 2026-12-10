@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * PermissionDenied — the honest "you may not do this" state (F8.4, §U0.4).
  *

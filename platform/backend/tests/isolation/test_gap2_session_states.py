@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """GAP-2 DISPOSITION COVERAGE -- ``session_states`` has no ``project_id``.
 
 Every other tenant table is attributed by joining ``projects.org_id``. ``session_states``

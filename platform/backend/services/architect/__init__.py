@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Curated architecture recipe catalog (EVOLUTION-PLAN F3.2).
 
 PUBLIC SURFACE

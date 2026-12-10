@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * F8.7 — Settings ▸ SSO: the IdP group → role mapping editor.
  *

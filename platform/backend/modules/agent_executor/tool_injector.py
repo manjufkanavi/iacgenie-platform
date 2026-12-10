@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Tool injection for Agent Executor."""
 
 import os

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 import tseslint from "/root/.npm-global/lib/node_modules/@typescript-eslint/eslint-plugin/dist/index.js";
 import tsParser from "/root/.npm-global/lib/node_modules/@typescript-eslint/parser/dist/index.js";
 

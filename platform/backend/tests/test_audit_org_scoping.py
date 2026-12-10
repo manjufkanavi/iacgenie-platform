@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """F8.8 audit org-scoping + admin-action sweep tests.
 
 Strategy (doubling cloned from ``tests/test_orgs_api.py``, real SQL where it

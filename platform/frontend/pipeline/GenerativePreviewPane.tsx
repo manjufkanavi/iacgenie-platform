@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 import React, { useState, useEffect } from 'react';
 import { GeneratedFile } from '../types';
 import { FileCode2, Terminal, Code2 } from 'lucide-react';

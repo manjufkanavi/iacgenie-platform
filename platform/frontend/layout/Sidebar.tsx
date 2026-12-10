@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 import React, { useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useAppStore } from '../store/useAppStore';

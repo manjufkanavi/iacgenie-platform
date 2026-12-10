@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """F2.5 drift-event PARSER - pure functions, no I/O of any kind.
 
 ``services/drift/events.py`` splits into a PURE half (plan text -> resources and

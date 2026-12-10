@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """PROPERTY P1 -- cross-tenant read => 0 rows.
 
 Four layers of APPLICATION-layer isolation, sitting underneath the engine-level

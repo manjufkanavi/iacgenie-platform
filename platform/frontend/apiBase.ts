@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * Shared API base URL resolution for all browser-facing clients.
  *

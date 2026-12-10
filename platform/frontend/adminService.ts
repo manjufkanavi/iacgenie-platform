@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * @deprecated Admin service deprecated. AdminDashboardPage removed per business decision.
  * This file is kept for reference and can be deleted after confirming no rollback needed.

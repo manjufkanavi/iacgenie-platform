@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """F6.4 — the ADOPT step's HTTP face (EVOLUTION-PLAN F6, design step 5).
 
 One verb joins the F6.1/F6.3 surface under the SAME ``/api/import`` prefix (a

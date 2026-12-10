@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """F6.3 — the generate step's HTTP face (EVOLUTION-PLAN F6, design step 3).
 
 Three verbs join the F6.1 surface under the SAME ``/api/import`` prefix (a

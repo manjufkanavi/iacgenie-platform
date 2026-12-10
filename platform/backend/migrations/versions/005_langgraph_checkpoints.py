@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Add LangGraph checkpointing tables
 
 Revision ID: 005

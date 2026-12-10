@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 import React, { useState, useRef, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { ValidationStepLog } from '../types';

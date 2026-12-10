@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * Human-review queue helpers — EVOLUTION-PLAN §5 U1.9.
  *

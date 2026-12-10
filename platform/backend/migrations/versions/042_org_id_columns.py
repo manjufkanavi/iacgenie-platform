@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Org-scoping columns for every TENANT table (F8.2 Phase A).
 
 Revision ID: 042

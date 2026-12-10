@@ -276,6 +276,21 @@ LLM server. Compose maps `127.0.0.1:3003 → container:8010`, and the frontend
 nginx proxies `/api/` to `iacgenie-backend:8010`. **Do not** move the backend
 onto 8000 — it will collide with Splash.
 
+### Local LLM endpoints
+
+The dev stack ships **no** model server and passes no LLM environment through
+compose: which model answers a generation is per-project database state edited
+under Settings → **AI Models** (`/settings/model-config`). Day-to-day on a
+workstation that means Splash on `:8000` (relay it for containers with
+`scripts/dev/splash_relay.py`, see above) or an LM Studio / Ollama server on
+`:1234` / `:11434`.
+
+Production-grade hosting — vLLM on Linux+CUDA, Ollama, sizing, VRAM tiers,
+weight downloads with checksum verification and the browser-side health probe —
+is documented in **[`platform/docs/LLM-HOSTING.md`](LLM-HOSTING.md)**. Nothing
+there changes this dev stack; it is the same OpenAI-compatible contract, reached
+at a different `base_url`.
+
 ## Building the backend image
 
 The backend image must be built with **`platform/backend/` as the build
@@ -349,6 +364,10 @@ workstation, edit your local `.env` to match (e.g.
   `COMPOSE_PROFILES=dev`), and that a plan is approved for the current plan sha256.
 - **Providers re-download constantly** — the `iacgenie_plugin_cache` volume is missing or
   not shared; backend, worker and sidecar must all mount it at `TF_PLUGIN_CACHE_DIR`.
+- **Model pill red / “Cannot reach …”** — the probe runs in the *browser* against
+  `GET <base_url>/models`; confirm the endpoint answers from your machine
+  (`curl -sS <base_url>/models`) and that the address is not a loopback belonging
+  to another host. Details: `platform/docs/LLM-HOSTING.md` §7.
 - **Metrics look empty** — `GET /api/metrics` only reflects activity since process start;
   trigger a stage run and re-scrape. Tracing spans are opt-in
   (`OTEL_EXPORTER_OTLP_ENDPOINT` unset ⇒ none exported — that is intended, not a fault).

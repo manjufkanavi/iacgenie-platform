@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Per-transaction tenant scoping - the bridge between authZ and Postgres RLS.
 
 Revision pairing: columns land in ``042_org_id_columns``, policies in

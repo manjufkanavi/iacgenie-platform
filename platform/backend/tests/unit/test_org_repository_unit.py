@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Unit tests for the pure helpers of repositories.org_repository (F8.1).
 
 These cover the invitation-token crypto helpers and role vocabulary WITHOUT

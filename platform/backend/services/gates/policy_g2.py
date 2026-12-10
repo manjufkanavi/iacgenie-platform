@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """G2 — Policy gate: Conftest/OPA + Checkov/Trivy cross-check (F7.4).
 
 Judgement sources, in order of authority:

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Static hygiene for the F8.2 RLS revision (043) and its shadow-read comparator.
 
 The policies themselves can only be OBSERVED by a live PostgreSQL (see

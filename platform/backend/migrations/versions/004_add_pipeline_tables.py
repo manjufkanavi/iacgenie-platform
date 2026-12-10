@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Add pipeline state management tables
 
 Revision ID: 004

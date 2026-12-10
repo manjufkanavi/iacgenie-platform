@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 import React, { useState, useEffect } from 'react';
 import toast from 'react-hot-toast';
 import { AlertCircle, CheckCircle2, Loader2, Plus } from 'lucide-react';

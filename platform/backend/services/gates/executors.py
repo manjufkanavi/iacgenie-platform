@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Command execution backends for the G1/G2 gate engine (EVOLUTION-PLAN F7.4).
 
 Two interchangeable backends behind one tiny contract (:meth:`CommandRunner.run`):

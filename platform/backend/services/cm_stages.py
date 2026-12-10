@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Reusable CONFIGURE / VERIFY stage orchestration (EVOLUTION-PLAN F1.3).
 
 WHAT THIS MODULE OWNS

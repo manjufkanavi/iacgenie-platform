@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """CONFIGURE / VERIFY pipeline stages (EVOLUTION-PLAN F1.3).
 
 WHAT THIS AGENT DOES

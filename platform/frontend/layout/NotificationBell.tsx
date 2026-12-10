@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * Notification bell (EVOLUTION-PLAN F2.8) — the dashboard's front door for alerts.
  *

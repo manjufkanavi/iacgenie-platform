@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * "Custom (OpenAI-compatible)" provider rules — EVOLUTION-PLAN §5 U1.6.
  *

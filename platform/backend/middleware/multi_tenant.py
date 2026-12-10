@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """
 Multi-Tenant Middleware — Project-Level Tenant Isolation
 

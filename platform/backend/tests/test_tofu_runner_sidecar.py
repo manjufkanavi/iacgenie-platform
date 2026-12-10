@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Interface tests for the TofuRunner sidecar transport (VFY-2.1 acceptance).
 
 Points ``mode="sidecar"`` at a stub HTTP server and asserts:

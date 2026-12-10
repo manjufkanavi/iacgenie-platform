@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Bidirectional conversion between WorkflowState and IaCState."""
 
 from typing import Dict, Any

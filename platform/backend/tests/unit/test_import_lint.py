@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """F6.7 static-analysis lint tests — PURE, deterministic, no I/O whatsoever.
 
 The lint runs at the WORST moment in the wizard (after infrastructure has been

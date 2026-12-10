@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 import React, { useCallback, useId, useState } from 'react';
 import { cn } from '@/lib/utils';
 import { roleBlurb, type Role } from '../constants/roles';

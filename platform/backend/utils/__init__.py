@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """
 
 Utilities package for Iacgenie AI backend

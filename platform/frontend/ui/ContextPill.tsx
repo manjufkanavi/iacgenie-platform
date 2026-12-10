@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 import React, { useState, useRef, useEffect } from 'react';
 import { LucideIcon, ChevronDown } from 'lucide-react';
 

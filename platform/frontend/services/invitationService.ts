@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * invitationService — the invite lifecycle client (F8.5 API, F8.6 surface).
  *

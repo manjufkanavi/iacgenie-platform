@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 import React, { useMemo } from 'react';
 import { motion } from 'framer-motion';
 import { Check, X, HelpCircle, Circle, Loader2 } from 'lucide-react';

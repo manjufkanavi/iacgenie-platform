@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Shared WebSocket authentication helper (VFY-4.1 security review).
 
 Verifies the local HS256 JWT presented via the ``token`` query parameter or

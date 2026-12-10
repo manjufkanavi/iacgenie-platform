@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Consolidate generation_jobs and ai_generations tables
 
 Revision ID: 008

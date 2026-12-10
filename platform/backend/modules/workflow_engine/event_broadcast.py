@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Real-time event broadcasting via Redis pub/sub for workflow state changes."""
 
 import json

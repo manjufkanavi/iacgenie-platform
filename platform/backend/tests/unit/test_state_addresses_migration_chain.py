@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Graph + schema hygiene for the F2.6 ``state_addresses`` table (revision 036).
 
 Companion to ``test_drift_migration_chain.py`` / ``test_state_versions_migration_chain.py``:

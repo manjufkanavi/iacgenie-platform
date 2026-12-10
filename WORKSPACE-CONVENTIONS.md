@@ -72,3 +72,26 @@ iacgenie-platform/
 - NEVER assume the next number: run `alembic heads` (or read the highest committed migration) and chain `down_revision` to THAT head. Parallel workstreams land out of numeral order; the chain is defined by ID linkage, not filename order.
 - Uncommitted drafts in the tree that reuse `020` (`020_monitoring_schedules.py`, `020_aws_config_events.py`) MUST be renumbered (021, 022, ...) and re-chained (`down_revision` pointing at the preceding LANDED revision) before committing — duplicate revision IDs or branched chains break `alembic upgrade head` for everyone.
 - Before committing a migration: verify single head with `alembic heads` (or the graph-walk check used in tests/unit/test_budget_gate.py).
+
+## License headers (added 2026-12-10, card F9.5 open-core split)
+
+- The core tree is **MPL-2.0** (root `LICENSE`); `ee/` is **BUSL-1.1** (`ee/LICENSE`).
+  Positioning and contribution terms: `docs/OPEN-CORE.md`, `CONTRIBUTING.md`.
+- Every Python source file carries `# SPDX-License-Identifier: MPL-2.0`; TypeScript /
+  JavaScript sources carry `// SPDX-License-Identifier: MPL-2.0`. Placement is
+  mechanical: **after** a shebang, **after** a PEP 263 `coding:` cookie (Python only
+  honours it on lines 1-2), otherwise at the very top — which keeps the tag above a
+  module docstring, so `__doc__` survives.
+- Sweep and verify with the repo tooling; never hand-edit headers en masse:
+
+  ```bash
+  make license-headers         # stamp what is missing (idempotent)
+  make license-headers-check   # CI-shaped: writes nothing, exits 1 if anything is bare
+  ```
+
+- Derived artefacts must be regenerated after a sweep-touching edit. Example: the
+  embedded Lambda blob in `platform/backend/templates/cfn/aws_config_relay.yaml` is
+  generated from `templates/cfn/lambda_forwarder.py` — after changing the latter run
+  `cd platform/backend && .venv/bin/python scripts/gen_cfn_lambda_zip.py`, or
+  `tests/unit/test_monitoring_aws_relay.py` fails by design.
+- New files: add the header in the same commit as the file.

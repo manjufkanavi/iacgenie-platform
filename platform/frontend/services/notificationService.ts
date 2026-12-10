@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * Typed client for the notification inbox and the drift alert channels
  * (EVOLUTION-PLAN §F2.8, backed by `routers/notifications.py`).

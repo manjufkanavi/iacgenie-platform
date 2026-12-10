@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * U1.9 — the review queue never confuses "broken" with "quiet", ages its rows,
  * admits when nobody owns one, and jumps to the artifact it belongs to.

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Configuration for Git & CI/CD Integration."""
 
 from pydantic_settings import SettingsConfigDict, BaseSettings

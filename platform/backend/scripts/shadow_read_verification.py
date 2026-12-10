@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MPL-2.0
 """Shadow-read comparator: app-layer expectations vs RLS-visible rows (F8.2 Phase B).
 
 WHY THIS SCRIPT EXISTS

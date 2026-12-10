@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 import re
 
 MAX_PROMPT_LENGTH = 10000

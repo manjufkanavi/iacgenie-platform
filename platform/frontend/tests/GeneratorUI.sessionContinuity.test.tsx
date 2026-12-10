@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * Reload-continuity pin — GeneratorUI must RE-ATTACH to the session that
  * outlived the tab instead of stranding the user on the intro screen.

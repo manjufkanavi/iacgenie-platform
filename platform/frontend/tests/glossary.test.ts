@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * U1.3 — vocabulary governance.
  * The glossary is only worth anything if the copy actually obeys it, so these

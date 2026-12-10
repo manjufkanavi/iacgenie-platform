@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * THE single shared SIMULATED watermark token (VFY-3.4 §7).
  *

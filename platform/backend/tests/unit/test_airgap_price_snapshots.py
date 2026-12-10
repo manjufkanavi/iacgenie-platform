@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """F9.8 air-gap price snapshots - export/import round trip + air-gap refusal.
 
 Three contracts are pinned here, all of them cheap to break and expensive to

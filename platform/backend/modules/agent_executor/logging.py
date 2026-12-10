@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Logging configuration for Agent Executor."""
 
 import logging

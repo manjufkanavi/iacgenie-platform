@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MPL-2.0
 """Run ONE Layer-B shadow-infrastructure scan and print what it found (F2.9 demo).
 
 PURPOSE

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Org-prefixed cache keys - one function so every tenant-scoped key agrees.
 
 WHY THIS MODULE EXISTS

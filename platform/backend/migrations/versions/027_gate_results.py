@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Gate results: the verdict ledger the Guarded Remediation Loop argues over
 (EVOLUTION-PLAN F7.6, design §DB: ``gate_results(proposal_id, gate, verdict, reasons_json, ran_at)``).
 

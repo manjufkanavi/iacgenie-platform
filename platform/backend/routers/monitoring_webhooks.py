@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Monitoring intake: the OPTIONAL AWS Config/EventBridge relay (EVOLUTION-PLAN F7.2).
 
 =========================================================  ===============================

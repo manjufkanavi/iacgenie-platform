@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 import Button from './Button';
 import { cn } from '@/lib/utils';
 import type { ComponentType, SVGProps } from 'react';

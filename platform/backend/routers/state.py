@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 import asyncio
 
 from fastapi import APIRouter, HTTPException, Depends, Path, Body, Query

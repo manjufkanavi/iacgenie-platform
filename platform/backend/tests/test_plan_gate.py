@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """VFY-2.2 router-level tests: plan pipeline hook + the human apply gate.
 
 Mirrors tests/test_tofu_router.py's double pattern (FakeRunner / StubLimiter /

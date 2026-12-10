@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * Change-window evaluation for remediation proposals (EVOLUTION-PLAN §F7.8).
  *

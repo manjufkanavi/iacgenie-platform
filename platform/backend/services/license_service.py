@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """F9.4 — License service: Instance-ID-bound signed grants, offline activation.
 
 Implements the Plane/Callman-inspired licensing pattern described in

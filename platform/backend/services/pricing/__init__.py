@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Offline-first AWS pricing (EVOLUTION-PLAN F3.1a).
 
 Package layout, and why each piece exists:

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * Alert channels panel (EVOLUTION-PLAN F2.8) — who hears about drift, and how.
  *

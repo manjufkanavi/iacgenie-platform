@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Integration tests for repositories.org_repository + migration 041 (F8.1).
 
 Runs against a REAL PostgreSQL that has already been brought to head by

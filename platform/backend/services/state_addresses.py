@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Inventory-from-state: tofu ADDRESSES <-> cloud identities <-> CM nodes (F2.6).
 
 WHAT THIS MODULE OWNS

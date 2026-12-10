@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Normalized drift events: what a probe MEANT, not merely what it reported
 (EVOLUTION-PLAN F2.5).
 

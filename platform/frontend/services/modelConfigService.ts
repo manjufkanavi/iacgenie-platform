@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 import { getAuthHeaders } from "./authHeaders";
 import { ModelConfig } from './db/adapters/IDatabaseAdapter';
 

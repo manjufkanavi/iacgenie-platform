@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * Typed readers for the OpenTofu plan-preview + human-gate endpoints (VFY-2.3).
  *

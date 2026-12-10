@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Iacgenie API — entry point.
 
 App construction lives in app_factory.py to break circular imports

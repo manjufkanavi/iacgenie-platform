@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Guarded remediation: context assembly and grounding corpora (EVOLUTION-PLAN F7.3).
 
 Package layout, and why each piece exists:

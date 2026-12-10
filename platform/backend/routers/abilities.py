@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Abilities surface + the ``require_ability`` enforcement decorator (F8.4).
 
 POLICY LIVES IN :mod:`services.permissions`; THIS MODULE IS THE HTTP GLUE:

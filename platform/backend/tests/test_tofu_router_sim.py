@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Router-level tests for the VFY-3.2 simulated-apply gate (routers/tofu.py).
 
 Doubling strategy mirrors tests/test_tofu_router.py: no database, no Redis, no real

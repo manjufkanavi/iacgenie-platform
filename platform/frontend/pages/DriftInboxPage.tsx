@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * Drift Inbox (EVOLUTION-PLAN F2.8) — the human end of the drift lane.
  *

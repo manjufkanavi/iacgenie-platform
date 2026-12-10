@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Cloud seams: ``projects.cloud`` + ``cloud_credentials.kind`` (EVOLUTION-PLAN F5.1).
 
 Revision ID: 013

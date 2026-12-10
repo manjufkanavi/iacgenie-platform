@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 import React from 'react';
 import { cn } from '@/lib/utils';
 import { Lock, CheckCircle2, AlertTriangle } from 'lucide-react';

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * U1.12 — Usage Analytics tells the truth.
  *

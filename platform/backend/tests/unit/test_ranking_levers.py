@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """F3.4 - cost ranking and saving levers: deterministic, snapshot-derived, never guessed.
 
 Everything here runs OFFLINE: no database, no network, no ``tofu``, no model.

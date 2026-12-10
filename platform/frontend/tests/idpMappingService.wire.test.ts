@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * F8.7 — wire contract of `services/idpMappingService.ts`.
  *

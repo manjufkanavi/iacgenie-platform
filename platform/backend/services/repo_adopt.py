@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """F6.5 — code-adoption path: bring YOUR OWN IaC repository under governance.
 
 Design step 2 of EVOLUTION-PLAN F6. F6.1/F6.3 walk one direction: discover live

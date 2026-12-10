@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Org-context middleware + fail-closed tenant filter (F8.2 Phase C).
 
 What is defended here:

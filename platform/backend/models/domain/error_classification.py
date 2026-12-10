@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Enhanced error classification models for pipeline errors."""
 
 import uuid

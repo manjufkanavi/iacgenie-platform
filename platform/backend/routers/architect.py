@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Architect API (EVOLUTION-PLAN F3.2 read half, EXTENDED by F3.3).
 
 The F3.2 verbs below are read-only: "show me the menu and show me what it would

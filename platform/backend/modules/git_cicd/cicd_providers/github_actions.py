@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """GitHub Actions provider for CI/CD operations."""
 
 import logging

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * F1.5 — Settings ▸ Configuration Management panel.
  *

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """F1.2 configuration-management API — router + worker-side tests (no DB, no docker).
 
 Strategy cloned from ``tests/unit/test_cost_api.py``: build a MINIMAL FastAPI app

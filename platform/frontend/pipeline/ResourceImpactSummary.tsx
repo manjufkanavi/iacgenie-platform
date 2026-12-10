@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 import React, { useState, useMemo } from 'react';
 import { PERMISSION_HINTS, ROLE_LABELS } from '../constants/roles';
 import { PlusCircle, Pencil, Trash2, ChevronDown, ChevronRight, AlertTriangle } from 'lucide-react';

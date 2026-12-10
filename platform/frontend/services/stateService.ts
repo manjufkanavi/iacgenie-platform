@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * Remote-state + encryption + version-ledger service (EVOLUTION-PLAN F2.1/F2.2/F2.3).
  *

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """ApprovalService — stub approvals plus the VFY-2.2 plan gate.
 
 The historical stub methods (:meth:`ApprovalService.request_approval` and

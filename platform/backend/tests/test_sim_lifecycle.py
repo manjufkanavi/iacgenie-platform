@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Unit tests for services/sim_lifecycle.py (VFY-3.3 simulated lifecycle).
 
 Offline by construction: temporary directories, fake collaborators and a FROZEN clock

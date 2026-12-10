@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Minimal Gitea client: read (and optionally write) playbook content (F1.3).
 
 WHY THIS IS SMALL ON PURPOSE

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Digger agent service for running plan/apply operations."""
 
 import asyncio

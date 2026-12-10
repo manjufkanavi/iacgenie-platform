@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * U1.7 — the dashboard stops lying: a missing billing setup is an empty state
  * (not a permanent red chip), every stat tile is a doorway, and the recent

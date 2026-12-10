@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 import React from 'react';
 import Input from './Input';
 import Textarea from './Textarea';

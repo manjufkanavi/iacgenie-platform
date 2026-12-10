@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 from fastapi import APIRouter, HTTPException, Depends, Path, Query
 
 from typing import Dict, Any, Optional

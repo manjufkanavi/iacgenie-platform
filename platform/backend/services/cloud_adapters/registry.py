@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Single source of truth for the cloud dimension (EVOLUTION-PLAN F5.1).
 
 Routers, validators and the ``GET /api/clouds`` discovery endpoint all read the

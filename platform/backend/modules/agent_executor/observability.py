@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Observability for Agent Executor."""
 
 import os

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Versioned rollback artifact triads: ``rollback_artifacts`` (EVOLUTION-PLAN F7.9).
 
 Revision ID: 031

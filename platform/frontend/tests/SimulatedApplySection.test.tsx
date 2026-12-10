@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * VFY-3.4 (C6) — cover for the SHARED simulated-apply components.
  *

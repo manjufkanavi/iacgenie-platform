@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Locate, validate and version the SEPARATE ``iacgenie-policies`` bundle.
 
 Governance (EVOLUTION-PLAN F7 design §2/§4-G2, action item F7.12): the policy

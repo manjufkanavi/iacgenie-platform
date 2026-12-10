@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Autonomy ladder + whitelist engine (F7.10).
 
 Revision ID: 030

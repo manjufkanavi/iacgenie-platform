@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Transactional-email configuration (EVOLUTION-PLAN F8.5).
 
 Two REST transports share :mod:`services.email_service`:

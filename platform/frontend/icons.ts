@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * Icon mapping for frontend components.
  * Replaces placeholder `from ''` imports with actual lucide-react components.

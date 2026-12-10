@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertCircle, GitPullRequestArrow, PanelLeftClose, PanelLeftOpen, RefreshCw, ChevronDown, ChevronUp, Loader2, ShieldCheck, Inbox, X } from 'lucide-react';
 import toast from 'react-hot-toast';

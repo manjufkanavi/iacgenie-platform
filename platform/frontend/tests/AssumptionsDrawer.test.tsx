@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * Assumptions-drawer tests (F3.5). The drawer is where a reviewer steers every dollar
  * the estimator prints, so the tests pin the three behaviours that protect them:

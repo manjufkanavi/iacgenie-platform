@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MPL-2.0
 """VFY-3.3 — MANUAL live acceptance driver for the floci-native template pack lifecycle.
 
 NOT collected by pytest (no ``test_`` prefix). Stdlib only on the host: it drives the REAL

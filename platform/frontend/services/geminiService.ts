@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 import { CloudProvider, ClarifyAnswerResponse, GenerationStartResponse, GenerationStatusResponse } from './types';
 
 const getToken = () => localStorage.getItem('iacgenie_token');

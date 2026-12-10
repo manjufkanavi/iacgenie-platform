@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * LLM reachability probe — EVOLUTION-PLAN §5 U1.2.
  *

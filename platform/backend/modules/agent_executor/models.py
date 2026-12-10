@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Data models for Agent Executor."""
 
 from enum import Enum

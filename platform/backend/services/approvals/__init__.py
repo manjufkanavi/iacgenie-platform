@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Approval-flow services for the guarded remediation loop (EVOLUTION-PLAN F7.8).
 
 Submodules:

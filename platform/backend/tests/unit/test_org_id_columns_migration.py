@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Migration-graph + classification hygiene for the F8.2 Phase A revision (042).
 
 Companion to ``test_state_versions_migration_chain.py`` / ``test_drift_migration_chain.py``:

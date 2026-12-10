@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Ollama provider for local LLM inference on port 1234."""
 
 from datetime import datetime

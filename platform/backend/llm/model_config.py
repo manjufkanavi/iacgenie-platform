@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Shared normalisation of ``model_configs`` rows coming from the DB providers.
 
 ``db_provider`` adapters do not agree on shape:

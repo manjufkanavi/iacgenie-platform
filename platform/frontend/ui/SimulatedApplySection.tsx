@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * Simulated apply — the entire Floci-backed apply story in ONE reusable component
  * (VFY-3.4 RUN B / B3).

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Migration-graph hygiene for the remediation wave (EVOLUTION-PLAN F7.3).
 
 Alembic walks LINKS, not integers, so a duplicate revision id or a branched

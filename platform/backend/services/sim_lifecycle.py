@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """VFY-3.3: the simulated-infrastructure lifecycle — apply → verify → retain → destroy → prove emptiness.
 
 WHAT this module does

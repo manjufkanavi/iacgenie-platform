@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Persisting gate verdicts onto remediation proposals (EVOLUTION-PLAN F7.6).
 
 The gates themselves stay STATELESS (routers/gates.py says so out loud); this

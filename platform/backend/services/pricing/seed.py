@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Bundled OFFLINE DEMO price snapshot (EVOLUTION-PLAN F3.1a).
 
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!

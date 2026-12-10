@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """F2.2 state-encryption API surface - router tests (no DB, no OpenBao, no tokens).
 
 Harness cloned from ``tests/unit/test_state_router_backends.py``: build a MINIMAL

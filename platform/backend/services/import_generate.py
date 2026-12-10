@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """F6.3 — generate-config-out loop orchestration + residual-diff classifier.
 
 Step 3 of the brownfield-migration wizard (EVOLUTION-PLAN F6): turn a scanned

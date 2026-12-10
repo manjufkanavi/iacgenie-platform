@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Persist OpenTofu stage runs and artifacts
 
 Revision ID: 009

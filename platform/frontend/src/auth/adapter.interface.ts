@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 export interface AuthProvider {
   signup(email: string, password: string, displayName?: string): Promise<any>;
   login(email: string, password: string): Promise<any>;

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Contract tests for the org-prefixed key scheme (F8.2 Phase C).
 
 The scheme is the isolation mechanism for everything that is NOT a table - Redis

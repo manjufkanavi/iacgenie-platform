@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Stub PipelineMonitor with all methods needed by routers."""
 
 

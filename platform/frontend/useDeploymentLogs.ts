@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 import { useState, useEffect } from 'react';
 
 export function useDeploymentLogs(deploymentId: string) {

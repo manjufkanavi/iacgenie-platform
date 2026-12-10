@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Deterministic verdict vocabulary for the G1/G2 gates (EVOLUTION-PLAN F7.4).
 
 Shared by :mod:`services.gates.gate_runner`, the routers layer and the Celery

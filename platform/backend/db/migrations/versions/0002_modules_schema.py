@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Add module tables for workflow engine, artifacts, secrets, and git operations
 
 Revision ID: 0002

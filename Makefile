@@ -74,3 +74,18 @@ build-runners: ## Build iacgenie runner images (base + cm-ansible/chef/puppet/sc
 
 runner-smoke: ## Smoke-test built runner images (versions + labels)
 	bash scripts/build-runner-images.sh --smoke
+
+# --- Open-core licensing (card F9.5) ----------------------------------------
+# SPDX header sweep across the core tree (platform/backend + platform/frontend).
+# Idempotent by construction: any file already carrying an SPDX-License-Identifier
+# tag is left byte-for-byte alone, so a re-run produces an empty diff. `ee/` is
+# BUSL-1.1, not MPL-2.0, and is stamped separately via
+#   python3 scripts/licensing/add_headers.py --identifier BUSL-1.1 ee
+# Positioning and contribution terms: docs/OPEN-CORE.md, CONTRIBUTING.md.
+.PHONY: license-headers license-headers-check
+
+license-headers: ## Stamp missing SPDX/MPL-2.0 headers onto core sources
+	python3 scripts/licensing/add_headers.py
+
+license-headers-check: ## Verify every core source carries an SPDX header (writes nothing)
+	python3 scripts/licensing/add_headers.py --check

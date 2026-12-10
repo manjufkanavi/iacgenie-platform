@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MPL-2.0
 """VFY-1.6 — Phase-1 end-to-end verification against the LIVE dev stack.
 
 Proves, on the running containers (backend :3003, frontend :3002):

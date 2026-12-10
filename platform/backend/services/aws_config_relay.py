@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """HMAC-signed ingestion for the OPTIONAL AWS Config/EventBridge relay (F7.2).
 
 PRODUCT STANCE FIRST

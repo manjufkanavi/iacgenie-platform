@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Argv-only configuration-management execution engine (EVOLUTION-PLAN F1.2).
 
 The brain behind :mod:`routers.cm` and the ``celery_worker.cm_converge`` /

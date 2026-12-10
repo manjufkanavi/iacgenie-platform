@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * Diagnostics normalisation — the bridge between the OpenTofu/backend problem
  * payloads and Monaco squiggly markers (VFY-1.4).

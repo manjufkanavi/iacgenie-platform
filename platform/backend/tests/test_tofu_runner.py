@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Unit + integration tests for services.tofu_runner (argv-only OpenTofu runner).
 
 Mock based tests patch ``asyncio.create_subprocess_exec`` so no real binary is

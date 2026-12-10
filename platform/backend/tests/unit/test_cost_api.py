@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """F3.1b cost API surface — router-level tests (no DB, no network, no boto3).
 
 Strategy cloned from ``tests/test_sim_policy_endpoint.py``: build a MINIMAL FastAPI

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * U1.6/F8.7 — `/settings/sso` is an address, and it renders the IdP group
  * mapping panel. Sibling panels are stubbed exactly as

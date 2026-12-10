@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """F9.4 licensing service — signature, Instance-ID binding, expiry arithmetic.
 
 The licence is the ONE artefact whose forgery buys an attacker a paid edition,

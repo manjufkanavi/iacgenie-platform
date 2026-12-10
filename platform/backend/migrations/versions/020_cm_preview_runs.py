@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Preview runs join the ledger: ``cm_runs.kind='preview'`` + ``mechanism`` (EVOLUTION-PLAN F1.4).
 
 Revision ID: 020

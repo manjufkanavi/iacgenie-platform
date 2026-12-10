@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Root conftest - shared mocks for all tests."""
 
 import sys

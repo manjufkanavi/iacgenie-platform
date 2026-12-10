@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """F2.6 address parser - PURE leg: state ``resources[]`` -> address records.
 
 The counterpart to ``test_drift_events_parser.py``: no database, no filesystem

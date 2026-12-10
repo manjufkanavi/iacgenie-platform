@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """F7.4 G1/G2 gates — REAL docker integration (marked slow; opt-in).
 
 These tests exercise the FULL engine path — ToolLauncher → ``docker run``

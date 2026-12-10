@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """F7.3 RAG context assembly - offline, no DB, no cloud, no LLM.
 
 The section that matters most in this suite is the one that is NOT available: a

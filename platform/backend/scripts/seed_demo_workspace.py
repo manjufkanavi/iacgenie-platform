@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MPL-2.0
 """Seed a manual-demo OpenTofu workspace (developer utility — VFY-0.4).
 
 Copies the newest completed ``generation_jobs`` code blob (or a built-in

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Plan approval gate (VFY-2.2): one approved-plan record per tofu session,
 binding the approval to the semantic sha256 of the reviewed `tofu show -json` plan.
 

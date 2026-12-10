@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """AWS implementation of the :class:`CloudAdapter` seam (EVOLUTION-PLAN F5.2).
 
 Depth-first sequencing per the evolution plan: AWS first, GCP/Azure slot in

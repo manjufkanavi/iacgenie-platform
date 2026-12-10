@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """F1.3 Gitea leg - mocked HTTP, no forge, no sockets.
 
 :httpx.AsyncClient is swapped for a double that records the request it was handed

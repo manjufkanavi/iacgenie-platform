@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Brownfield ADOPTION ledger: what one adopt attempt DID (EVOLUTION-PLAN F6.4).
 
 Revision ID: 035

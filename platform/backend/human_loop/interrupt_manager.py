@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Stub InterruptManager."""
 import logging
 from typing import Optional

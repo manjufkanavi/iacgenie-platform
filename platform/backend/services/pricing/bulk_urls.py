@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """URL builders for the AWS Price List **Bulk API** (EVOLUTION-PLAN F3.1a).
 
 Pure functions, ZERO I/O. Deliberately trivial so the two things that make bulk

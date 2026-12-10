@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 import React, { useEffect, useState } from 'react';
 import toast from 'react-hot-toast';
 import Card from '../ui/Card';

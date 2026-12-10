@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 import { apiClient } from './apiClient';
 import type {
   CreatePipelineConfig,

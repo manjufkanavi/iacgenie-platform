@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 import React, { useState } from 'react';
 import { Cloud, Server, MonitorOff, Loader2 } from 'lucide-react';
 import { DeploymentMode } from '../types';

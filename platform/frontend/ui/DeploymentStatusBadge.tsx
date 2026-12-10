@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 import React from 'react';
 import { CheckCircle2, XCircle, Clock, AlertCircle } from 'lucide-react';
 

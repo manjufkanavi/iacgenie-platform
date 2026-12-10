@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 from typing import Dict, Any, Optional
 
 from pydantic import ConfigDict, BaseModel, Field

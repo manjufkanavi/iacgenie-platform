@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 import React from 'react';
 import { useAppStore } from '../store/useAppStore';
 import { View } from '../types';

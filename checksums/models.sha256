@@ -1,0 +1,56 @@
+# =============================================================================
+# SHA256 digests for the SELF-HOSTED LLM weights described in
+# platform/docs/LLM-HOSTING.md (EVOLUTION-PLAN F9.9)
+# =============================================================================
+# WHAT THIS FILE IS
+#   An INTEGRITY MANIFEST, not a weight mirror. IaCGenie never redistributes
+#   model weights: every entry POINTS AT the upstream hub that publishes them
+#   (Hugging Face, Ollama library, or your own intranet mirror) and records the
+#   digest of the bytes you are expected to receive there. Same stance as the
+#   Chef/Puppet runner images (infra/runner-images/README.md): we ship pointers
+#   and licences belong to their authors.
+#
+# HOW IT IS USED
+#   scripts/download_models.sh refuses to keep a file whose digest is absent
+#   (fail-closed) or does not match (the suspect bytes are parked aside as
+#   "<name>.mismatch" for inspection). Nothing here is fetched implicitly —
+#   you name the entry or the repo/file explicitly.
+#
+# ENTRY SYNTAX (annotations attach to the NEXT data line)
+#   #src <https-url>     absolute URL the downloader resumes from. Required.
+#                        Hugging Face shorthand: https://huggingface.co/<repo>
+#                        /resolve/<rev>/<filename>
+#   #size <bytes>        optional; only feeds the free-disk pre-flight warning
+#   #note <text>         optional; provenance/quantisation remarks for humans
+#   <64 hex>  <filename> the digest line itself, EXACTLY sha256sum format
+#                        ("<sha256><two spaces><basename>"). Comment lines are
+#                        ignored by scripts/download_models.sh; for stock tools
+#                        use: grep -v '^#' checksums/models.sha256 | sha256sum -c -
+#
+# POPULATING IT (there are deliberately NO entries shipped)
+#   Publishing a digest nobody measured would be theatre, so the file starts
+#   empty and each site records what ITS download produced:
+#
+#     scripts/download_models.sh --repo <hub-org>/<repo> --file <name>.gguf \
+#         --record --yes
+#
+#   Review the appended lines (does the size look right? is the repo the one the
+#   licence names?), then commit the file. Pinning a REV (<rev> = commit sha,
+#   not "main") is strongly preferred for reproducible estates: a moving branch
+#   can legitimately change underneath a previously verified digest.
+#
+# EXAMPLE — illustrative shape ONLY, indented so no line parses as an entry.
+# The digest below is invented; never paste a placeholder into the live area.
+#
+#   #note Qwen-family coder checkpoint, 4-bit GGUF, K-quants medium
+#   #size 19851161600
+#   #src https://huggingface.co/Qwen/Qwen2.5-Coder-32B-Instruct-GGUF/resolve/main/qwen2_5-coder-32b-instruct-q4_k_m.gguf
+#   0000000000000000000000000000000000000000000000000000000000000000  qwen2_5-coder-32b-instruct-q4_k_m.gguf
+#
+# WHERE THE MODELS COME FROM (links only — fetch under THEIR licence terms)
+#   Hugging Face hub ......... https://huggingface.co/models
+#   Ollama library ........... https://ollama.com/library  (weights managed by
+#                              `ollama pull`; digests come from the registry
+#                              manifest, this file does not cover them)
+#   Intranet mirror .......... set --hub-base in scripts/download_models.sh
+# =============================================================================

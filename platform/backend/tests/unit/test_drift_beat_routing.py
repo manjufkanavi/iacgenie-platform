@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """F2.4 drift scheduler WIRING - the schedule must be published AND consumable.
 
 ``test_drift_scheduler.py`` proves the scheduler's LOGIC: due-arithmetic,

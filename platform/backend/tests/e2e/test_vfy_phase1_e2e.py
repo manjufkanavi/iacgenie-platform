@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Opt-in pytest wrapper for the VFY-1.6 Phase-1 live-stack E2E.
 
 Skipped unless IAGENIE_E2E=1 (the suite needs the running dev stack and

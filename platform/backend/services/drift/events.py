@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Turning a drift VERDICT into drift EVENTS (EVOLUTION-PLAN F2.5).
 
 Migration 021 promised this division of labour in writing: ``drift_scans`` keeps

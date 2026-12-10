@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Shared value objects for the cloud seams (EVOLUTION-PLAN F5.1 / F5.2).
 
 Every verb of the ``CloudAdapter`` protocol speaks in these types, so a future

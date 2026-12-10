@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Brownfield discovery scanner for import sessions (EVOLUTION-PLAN F6.1).
 
 WHAT THIS MODULE DOES

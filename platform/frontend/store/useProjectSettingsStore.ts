@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 import type { Role } from '../constants/roles';
 import { create } from 'zustand';
 

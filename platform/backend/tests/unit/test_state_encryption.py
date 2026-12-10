@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """F2.2 OpenBao KEKs + OpenTofu state encryption - pure-unit tests.
 
 Strategy cloned from ``tests/unit/test_state_backend.py``: everything runs

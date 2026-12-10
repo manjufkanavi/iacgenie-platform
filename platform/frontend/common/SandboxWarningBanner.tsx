@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 import React, { useState, useEffect } from 'react';
 import { TriangleAlert, MonitorOff, X } from 'lucide-react';
 import { DeploymentMode } from '../types';

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * GT-3 PART 3/3 — the two Generator-side contracts that parts 1-2 shipped, pinned
  * against the REAL root `GeneratorUI.tsx` (NOT the dead `components/GeneratorUI.tsx`

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Optional AWS Config/EventBridge relay: ``aws_config_events`` (EVOLUTION-PLAN F7.2).
 
 Revision ID: 022

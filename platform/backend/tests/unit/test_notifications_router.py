@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """F2.8 notifications router - scoping, idempotency, admin gating, test send.
 
 Doubling strategy cloned from ``tests/unit/test_drift_api.py``: a MINIMAL FastAPI

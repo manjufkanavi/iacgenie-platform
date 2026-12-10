@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 import { API_BASE } from '../apiBase';
 import { useEffect, useRef, useCallback, useState } from 'react';
 import { usePipelineStore } from './store/usePipelineStore';

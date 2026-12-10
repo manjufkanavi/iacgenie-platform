@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Unit tests for services/sim_templates.py (VFY-3.3 curated template pack).
 
 Offline by construction: temporary directories only, no network, no boto3, no database and

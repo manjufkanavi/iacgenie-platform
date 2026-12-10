@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Admin-configurable IdP group -> canonical role mapping (EVOLUTION-PLAN §F8.7).
 
 WHAT THIS MODULE IS

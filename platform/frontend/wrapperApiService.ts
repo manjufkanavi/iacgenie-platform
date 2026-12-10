@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * Wrapper API Service
  * Handles all API calls through the wrapper endpoints using /token authentication

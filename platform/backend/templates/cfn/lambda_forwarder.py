@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Customer-side EventBridge -> IaCGenie forwarder (EVOLUTION-PLAN F7.2).
 
 THIS FILE SHIPS INSIDE THE CUSTOMER'S AWS ACCOUNT. It is the source of truth for

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Turning CONFIGURATION-MANAGEMENT verify output into drift EVENTS (F2.7).
 
 Migration 034 created ``drift_events.source`` so producers other than the

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """
 
 Serialization utilities for handling datetime objects and other non-JSON-serializable types

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """F3.6 budget policy gate — pure-rule, router and apply-wiring tests.
 
 NO DATABASE, NO NETWORK, NO OPA BINARY. Three layers are covered:

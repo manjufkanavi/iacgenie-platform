@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """G3 — Semantic plan check (EVOLUTION-PLAN F7.5, design §4-G3).
 
 G1 asks "does this compile?", G2 asks "is this allowed?". G3 asks the question

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """VFY-3.3: curated Floci-ready template pack loader + session-scoped materializer.
 
 WHY this module exists

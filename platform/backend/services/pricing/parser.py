@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Normalising readers for AWS bulk price-list payloads (EVOLUTION-PLAN F3.1a).
 
 WHY THIS MODULE EXISTS

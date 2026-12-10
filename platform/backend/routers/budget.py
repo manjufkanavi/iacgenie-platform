@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Budget policy surfaces (EVOLUTION-PLAN F3.6).
 
 Three thin HTTP verbs over :mod:`services.policy.budget_gate` - the same evaluator

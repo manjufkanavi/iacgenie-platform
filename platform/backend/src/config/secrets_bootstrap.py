@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """
 Secrets Bootstrap — Load all required secrets from OpenBao at startup.
 

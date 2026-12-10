@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Configuration management for Agent Executor."""
 
 from pydantic_settings import SettingsConfigDict, BaseSettings

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """IdP group -> canonical role mapping table (F8.7).
 
 Revision ID: 045

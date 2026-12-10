@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Remediation drafting agent (EVOLUTION-PLAN F7.3, design step 3).
 
 One job: turn an assembled RAG context into a PROPOSED unified diff plus the

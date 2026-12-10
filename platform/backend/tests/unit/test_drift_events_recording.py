@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """F2.5 drift-event RECORDER - containment, idempotence and the two hooks.
 
 The parser half is pure and lives in ``test_drift_events_parser.py``. This file

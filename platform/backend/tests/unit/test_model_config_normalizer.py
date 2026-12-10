@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """QA VFY-1.7 FINDING B - one shared DB model-config normaliser.
 
 Covers ``llm.model_config.normalize_db_model_config``, the helper now shared by

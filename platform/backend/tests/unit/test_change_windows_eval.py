@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Pure change-window evaluation tests (EVOLUTION-PLAN F7.8).
 
 No database, no HTTP, no wall clock: :mod:`services.approvals.windows` is pure

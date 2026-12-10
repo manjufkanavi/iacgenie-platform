@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 import { API_BASE } from '../apiBase';
 import type { PipelineUpdate } from './types';
 import { localAuthService } from './localAuthService';

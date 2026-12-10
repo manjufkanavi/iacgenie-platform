@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Deterministic, fail-closed price resolution over normalised terms (F3.1a).
 
 THE CONTRACT

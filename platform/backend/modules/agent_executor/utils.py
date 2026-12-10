@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Utility functions for Agent Executor."""
 
 import os

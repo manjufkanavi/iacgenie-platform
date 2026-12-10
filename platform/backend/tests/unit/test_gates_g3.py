@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """F7.5 G3 semantic plan check — hermetic unit tests (no docker, no network, no DB).
 
 Mirrors ``tests/unit/test_gates.py``: a scripted fake launcher stands in for

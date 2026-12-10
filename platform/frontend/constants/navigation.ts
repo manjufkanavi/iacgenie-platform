@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * Navigation LABELS (copy) — EVOLUTION-PLAN §5 U1.3.
  *

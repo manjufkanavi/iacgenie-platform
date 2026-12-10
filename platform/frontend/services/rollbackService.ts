@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * Typed client for the F7.9 rollback endpoints (one-click "go back" for a tofu session).
  *

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * RepairDiffModal — human decision point for an AI self-repair cycle (VFY-1.4).
  *

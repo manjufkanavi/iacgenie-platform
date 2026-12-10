@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * Single source of truth for USER-FACING vocabulary (EVOLUTION-PLAN §5 U1.3).
  *

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """F9.4 — Read-only-until-activated guard (Callman pattern).
 
 When ``LICENSE_READ_ONLY_UNTIL_ACTIVATED`` is enabled and the installation

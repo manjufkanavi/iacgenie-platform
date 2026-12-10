@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """F2.3 state versions - pure-unit tests (no MinIO, no DB, no network).
 
 Strategy cloned from ``tests/unit/test_state_backend.py`` and

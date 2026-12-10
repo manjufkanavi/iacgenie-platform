@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * E2E-flow regression pins (generator MONACO starvation + review-gate fragility).
  *

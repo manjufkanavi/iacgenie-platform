@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Per-project remote OpenTofu state: ``project_state_backends`` (EVOLUTION-PLAN F2.1).
 
 Revision ID: 025

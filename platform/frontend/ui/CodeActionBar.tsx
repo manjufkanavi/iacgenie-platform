@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 import React, { useState, useCallback } from 'react';
 import { Loader2, FileCheck, Copy, Check } from 'lucide-react';
 import { CodeActionState, ValidationIssue } from '../types';

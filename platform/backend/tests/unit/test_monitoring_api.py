@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """F7.1 monitoring-schedules API - router tests with no DB, no docker, no network.
 
 Strategy cloned from ``tests/unit/test_cm_api.py``: build a MINIMAL FastAPI app

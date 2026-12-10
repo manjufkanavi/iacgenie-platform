@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Router-level tests for the F7.9 rollback surface in ``routers/tofu.py``.
 
 Companion to ``tests/test_tofu_router.py`` (whose doubles + fixture pattern are

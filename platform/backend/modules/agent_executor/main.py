@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Main entry point for Agent Executor."""
 
 import asyncio

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Approval flow: change windows, escalation ledger, requester lineage (F7.8).
 
 Revision ID: 029

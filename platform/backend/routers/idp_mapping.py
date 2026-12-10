@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Admin-configurable IdP group -> role mapping surface (EVOLUTION-PLAN §F8.7).
 
 ``idp_mapping_router`` (``/api/idp-mappings``)::

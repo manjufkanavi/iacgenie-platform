@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * U1.8 — run labelling is a PURE function, so it gets pure tests.
  * Contract: "<first 40 chars of prompt/name> — <status> <DD Mon>", never a slash.

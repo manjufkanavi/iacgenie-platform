@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Text-SQL repository for the VFY-2.2 plan approval gate.
 
 Backs the human gate described in docs/TOFU_VERIFY_LOOP_PLAN.md §4.1.1: exactly one

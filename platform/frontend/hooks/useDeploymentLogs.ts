@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 import { useState, useEffect } from 'react';
 import { localAuthService } from '../services/localAuthService';
 

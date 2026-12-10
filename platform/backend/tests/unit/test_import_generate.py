@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """F6.3 generate-config-out loop + residual-diff classifier tests.
 
 NO docker, NO tofu, NO DB, NO broker. Doubling strategy cloned from

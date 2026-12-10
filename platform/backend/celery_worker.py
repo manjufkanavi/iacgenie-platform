@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 from celery import Celery
 from celery.exceptions import Retry
 from celery.schedules import crontab

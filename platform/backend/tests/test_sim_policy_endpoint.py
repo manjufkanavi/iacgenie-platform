@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Router-level tests for VFY-3.4 ``POST /api/tofu/{session_id}/sim-policy``.
 
 Doubling strategy cloned from tests/test_tofu_router_sim.py: no database, no Redis, no

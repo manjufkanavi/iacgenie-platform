@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Repo-binding coordinates ride on ``cm_bindings`` (EVOLUTION-PLAN F1.5).
 
 Revision ID: 024

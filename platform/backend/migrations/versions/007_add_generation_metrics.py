@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Add generation metrics table
 
 Revision ID: 007

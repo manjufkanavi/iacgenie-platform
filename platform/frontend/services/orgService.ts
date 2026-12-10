@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * orgService — the dashboard's client for the F8.5 organisation surface.
  *

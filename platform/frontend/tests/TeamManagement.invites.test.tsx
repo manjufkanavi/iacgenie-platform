@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * F8.6 — the Members page grows an ORGANIZATION half.
  *

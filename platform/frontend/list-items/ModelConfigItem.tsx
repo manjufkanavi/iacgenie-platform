@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 import React from 'react';
 import { CheckCircle, Settings, Trash2 } from 'lucide-react';
 import { ModelConfig } from '../store/useAppStore';

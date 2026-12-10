@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """WebSocket endpoint for real-time pipeline updates."""
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect, Query

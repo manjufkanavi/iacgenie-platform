@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 from typing import List, Optional, Dict, Any
 
 import uuid

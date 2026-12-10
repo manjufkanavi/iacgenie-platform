@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 import * as monaco from 'monaco-editor';
 import { GeneratedFile } from './types';
 

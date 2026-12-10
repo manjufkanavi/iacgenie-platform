@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """F2.7 CM drift WIRING - the sweep must be published, routed and CADENCE-AWARE.
 
 ``test_drift_cm_parsers.py`` proves the adapters READ tool output and

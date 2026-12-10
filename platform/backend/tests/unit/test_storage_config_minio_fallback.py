@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """VFY-1.7f - ``StorageConfig`` must honour BARE ``MINIO_*`` env vars.
 
 Live incident (2026-12-08, ``iacgenie_celery_worker``): every supplier of MinIO

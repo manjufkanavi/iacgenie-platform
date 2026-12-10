@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """F3.2 recipe catalog - catalog integrity, validation, rendering and the read API.
 
 Everything here runs OFFLINE and WITHOUT a database: the catalog is a directory of

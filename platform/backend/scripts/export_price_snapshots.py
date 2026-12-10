@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MPL-2.0
 """Export price snapshots into a versioned, air-gap-shippable JSON document.
 
 WHY THIS SCRIPT EXISTS (EVOLUTION-PLAN F9.8)

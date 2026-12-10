@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """OpenTofu plan JSON pipeline (VFY-2.2): parse ``tofu show -json``, derive a reviewable
 resource summary, persist plan artifacts to MinIO + ``tofu_artifacts`` rows, cache the latest
 parsed plan per session, and emit ``plan_ready``.

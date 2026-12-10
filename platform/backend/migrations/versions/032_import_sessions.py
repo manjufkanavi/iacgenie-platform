@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Brownfield import sessions + discovered-resource inventory (EVOLUTION-PLAN F6.1).
 
 Revision ID: 032

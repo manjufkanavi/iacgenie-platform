@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """F3.3 Architect agent - intent, shortlist, constrained render, options, router.
 
 EVERYTHING HERE RUNS OFFLINE. No database, no network, no ``tofu`` binary, no

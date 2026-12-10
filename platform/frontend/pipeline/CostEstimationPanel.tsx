@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 import React, { useState, useEffect, useMemo } from 'react';
 import { Cpu, HardDrive, Database, Key, RefreshCw, ChevronDown, ChevronUp, Tag, Receipt, TriangleAlert, X } from 'lucide-react';
 import { CostEstimationData } from '../types';

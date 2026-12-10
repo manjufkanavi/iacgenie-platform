@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * Danger-zone copy — EVOLUTION-PLAN §5 U1.5.
  *

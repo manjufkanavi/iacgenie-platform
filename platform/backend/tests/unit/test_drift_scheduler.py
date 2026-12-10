@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """F2.4/F7.1 drift scheduler - pure maths, temp-filesystem enumeration, fake runner.
 
 No docker, no network, no database: the scheduler is deliberately built out of

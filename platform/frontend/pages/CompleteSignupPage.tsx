@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 // Ensure you have: npm install react-router-dom
 import { API_BASE } from '../apiBase';
 import React, { useEffect, useState } from 'react';

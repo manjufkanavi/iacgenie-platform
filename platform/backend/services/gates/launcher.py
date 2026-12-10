@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Tool launching for gate checks: container-first, honest local fallback.
 
 A gate check describes WHAT to run (tool name, pinned image, argv template)

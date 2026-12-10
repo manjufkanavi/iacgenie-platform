@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """REST surface for the deterministic gates (EVOLUTION-PLAN F7.4 + F7.5).
 
 Endpoints (all authenticated — gates burn runner compute and their verdicts

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """F2.5 drift API - the full route matrix, with no DB, no broker, no LLM.
 
 Doubling strategy cloned from ``tests/unit/test_remediation_api.py``: build a

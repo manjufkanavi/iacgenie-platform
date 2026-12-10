@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Migration-graph hygiene for the F2.3 state-version ledger (revision 028).
 
 Companion to ``tests/unit/test_remediation_migration_chain.py``: alembic walks

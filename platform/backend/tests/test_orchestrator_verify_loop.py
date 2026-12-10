@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """VFY-1.1 regression tests: LangGraph verify/repair loop wiring and behaviour.
 
 Offline by design: every external collaborator (Redis, OpenTofu, LLM coder)

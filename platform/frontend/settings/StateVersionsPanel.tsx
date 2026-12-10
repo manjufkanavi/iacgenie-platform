@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Archive, Camera, Download, History, Lock, RefreshCw, Undo2, Unlock } from 'lucide-react';
 import Card from '../ui/Card';

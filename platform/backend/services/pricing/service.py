@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Estimation façade: specs (or a tofu plan) in, an honest cost document out (F3.1a).
 
 This is the module the REST router and the Celery beat will call in F3.1b; it is

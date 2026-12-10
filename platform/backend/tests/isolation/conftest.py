@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """F8.3 two-tenant isolation suite -- shared fixtures and helpers.
 
 Design notes

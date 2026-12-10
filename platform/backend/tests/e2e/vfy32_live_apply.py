@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MPL-2.0
 """VFY-3.2 — MANUAL live acceptance script for simulated apply against Floci.
 
 NOT collected by pytest (no ``test_`` prefix). This is the acceptance-evidence

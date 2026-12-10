@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Pipeline domain models package."""
 
 from .pipeline_models import (

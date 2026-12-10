@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """VFY-1.7e - complete the approve -> resume wiring (finishes QA FINDING A).
 
 Live defect: ``POST /api/workflow/{id}/human-review/approve`` replayed the

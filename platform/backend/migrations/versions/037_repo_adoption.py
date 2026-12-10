@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Repo-adoption evaluations: bring YOUR OWN IaC code under governance (F6.5).
 
 Revision ID: 037

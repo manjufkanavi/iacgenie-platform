@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """ENGINE-LEVEL PROOF -- PostgreSQL ROW LEVEL SECURITY (F8.2, revisions 042/043).
 
 The sibling modules prove the APPLICATION layer on SQLite. This one proves the

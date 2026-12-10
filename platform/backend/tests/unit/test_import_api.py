@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """F6.1 brownfield import API + discovery-service tests — no DB, no broker, no boto.
 
 Doubling strategy cloned from ``tests/unit/test_autonomy_api.py``: a MINIMAL

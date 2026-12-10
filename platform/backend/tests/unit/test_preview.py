@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """F1.4 uniform preview service + fidelity badges — router/service tests (no DB, no docker).
 
 Strategy cloned from ``tests/unit/test_cm_api.py``:

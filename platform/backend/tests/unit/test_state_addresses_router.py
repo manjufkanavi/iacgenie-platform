@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """F2.6 address API - the full route matrix, with no DB and no filesystem.
 
 Doubling strategy cloned from ``tests/unit/test_drift_api.py``: build a MINIMAL

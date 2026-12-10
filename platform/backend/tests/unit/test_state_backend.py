@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """F2.1 remote OpenTofu state - pure-unit tests (no MinIO, no DB, no tofu).
 
 Strategy cloned from ``tests/unit/test_cm_runner.py``: everything is exercised

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Per-project OpenBao KEKs: ``project_state_encryption`` (EVOLUTION-PLAN F2.2).
 
 Revision ID: 026

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 import React from 'react';
 import { PlayCircle, ShieldCheck, X, Loader2, Check } from 'lucide-react';
 import Card from '../ui/Card';

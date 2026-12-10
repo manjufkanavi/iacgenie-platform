@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """
 
 Air-gap Mode Configuration (EVOLUTION-PLAN F9.8)

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 import React, { useRef, useEffect } from 'react';
 
 interface OTPInputProps {

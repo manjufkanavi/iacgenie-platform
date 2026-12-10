@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Cloud seams: one vendor-neutral contract, one adapter per cloud (F5.1/F5.2).
 
 Import surface kept tiny and dependency-free — callers reach for

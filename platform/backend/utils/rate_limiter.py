@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Rate limiting primitives.
 
 Two key functions live here and the difference matters for tenancy (F8.2):

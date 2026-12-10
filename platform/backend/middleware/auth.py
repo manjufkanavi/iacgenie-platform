@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """JWT verification and RBAC middleware for pipeline endpoints."""
 
 from fastapi import Depends, HTTPException, status

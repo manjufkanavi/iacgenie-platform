@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """GT-2: session ownership meta written at workflow start (fix 403 on generated sessions).
 
 Defect under test

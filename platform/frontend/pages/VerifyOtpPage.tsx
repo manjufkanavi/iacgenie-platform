@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 import { API_BASE } from '../apiBase';
 import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';

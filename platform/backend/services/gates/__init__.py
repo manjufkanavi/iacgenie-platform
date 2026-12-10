@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Deterministic G1/G2 gates for the Guarded Remediation Loop (F7.4).
 
 Public surface:

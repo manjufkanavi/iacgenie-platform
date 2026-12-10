@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MPL-2.0
 """VFY-1.6 E2E — in-container orchestrator verify/repair walker.
 
 Runs INSIDE the backend container against the LIVE stack components:

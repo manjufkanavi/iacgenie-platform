@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 import React, { useEffect } from 'react';
 import { CheckCircle, Info, AlertTriangle, X } from 'lucide-react';
 

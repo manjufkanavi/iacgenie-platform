@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * Configuration-management service (EVOLUTION-PLAN F1.5).
  *

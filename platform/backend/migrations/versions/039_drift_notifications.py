@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Drift alerts made ADDRESSABLE: a notification inbox, per-workspace channels
 and a delivery ledger (EVOLUTION-PLAN F2.8).
 

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """VFY-2.2 orchestrator tests: the applying-node human gate + best-effort planning.
 
 Same offline discipline as tests/test_orchestrator_verify_loop.py: no Redis, no OpenTofu,

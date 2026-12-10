@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Change-window evaluation for the guarded remediation loop (EVOLUTION-PLAN F7.8).
 
 Pure functions only: no database, no clock reads, no framework imports. The

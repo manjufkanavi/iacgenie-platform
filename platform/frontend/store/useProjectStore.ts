@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 import { create } from 'zustand';
 import { projectService } from '../services/projectService';
 import toast from 'react-hot-toast';

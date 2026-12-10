@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * `/architect` — thin page wrapper around {@link ArchitectStage} (EVOLUTION-PLAN F3.5).
  *

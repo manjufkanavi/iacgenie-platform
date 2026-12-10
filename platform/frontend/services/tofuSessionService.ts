@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * Typed readers for the OpenTofu session endpoints added by VFY-1.4 (VFY-1.4).
  *

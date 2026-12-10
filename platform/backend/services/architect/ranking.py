@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Cost ranking and lever annotation for architect options (EVOLUTION-PLAN F3.4).
 
 WHAT THIS MODULE DOES

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """F5.1 cloud seams — pure-unit guard rails (no DB, no network, no boto3).
 
 Three contracts are pinned here because each one has a nasty failure mode that

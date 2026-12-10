@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Budget policy gate: ``projects.max_monthly_cost`` + ``budget_decisions``
 (EVOLUTION-PLAN F3.6).
 

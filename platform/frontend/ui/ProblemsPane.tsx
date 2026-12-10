@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * ProblemsPane — collapsible "Problems" strip for the workspace panel (VFY-1.4).
  *

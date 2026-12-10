@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """CASL-style ability map - ONE table that says who may do what (EVOLUTION-PLAN §F8.4).
 
 WHY THIS MODULE EXISTS

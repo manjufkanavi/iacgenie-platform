@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Centralised audit-trail writes and org-scoped reads (F8.8).
 
 THE CHOKE POINT

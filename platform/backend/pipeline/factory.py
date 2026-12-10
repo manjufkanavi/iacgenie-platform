@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 from typing import Optional, Dict, Any
 
 from .pipeline_engine import AgenticPipeline

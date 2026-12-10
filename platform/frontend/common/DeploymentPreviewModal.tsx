@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 import React from 'react';
 import Modal from '../ui/Modal';
 import Card from '../ui/Card';

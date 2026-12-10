@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """SQLAlchemy ORM model for generation metrics."""
 
 import uuid

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Materialize the revoked_tokens table
 
 Revision ID: 010

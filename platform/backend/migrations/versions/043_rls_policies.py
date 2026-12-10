@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """ROW LEVEL SECURITY for every tenant table (F8.2 Phases B + C).
 
 Revision ID: 043

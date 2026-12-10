@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Git agent for performing git operations in sandboxes."""
 
 import logging

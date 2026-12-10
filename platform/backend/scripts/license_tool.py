@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MPL-2.0
 """F9.4 — Vendor-side license tooling (signing/inspection).
 
 Runs OUTSIDE the platform (release engineering machine). Generates the

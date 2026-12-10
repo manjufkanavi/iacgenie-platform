@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 import path from 'node:path';
 import fs from 'node:fs';
 import { defineConfig } from 'vitest/config'

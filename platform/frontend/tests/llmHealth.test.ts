@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * U1.2 — provider reachability probe.
  * Pins the honesty contract: healthy answers are green, transport failures are

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Uniform preview specifications + fidelity badges (EVOLUTION-PLAN F1.4).
 
 ANSWERING "WHAT CAN I SEE BEFORE I LEAP?" IN ONE PLACE

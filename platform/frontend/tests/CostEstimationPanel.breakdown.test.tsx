@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * Plan-level breakdown tests for CostEstimationPanel (F3.5).
  *

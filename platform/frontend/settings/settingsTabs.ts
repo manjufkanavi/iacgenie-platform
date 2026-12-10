@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * Settings tab registry — EVOLUTION-PLAN §5 U1.6.
  *

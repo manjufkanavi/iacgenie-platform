@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Pure-python policy evaluation (EVOLUTION-PLAN F3.6).
 
 This package hosts the platform's OPA-SHAPED POLICY RULES implemented as ordinary

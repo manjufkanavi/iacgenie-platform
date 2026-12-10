@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """F1.3 CONFIGURE / VERIFY stages - agent, service and bridge, without docker.
 
 Three seams are doubled, in the spirit of ``tests/unit/test_cm_api.py``:

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """F1.2 configuration-management runner — pure-unit tests (no docker, no DB).
 
 Everything here is exercised WITHOUT a container runtime: ``subprocess.Popen``

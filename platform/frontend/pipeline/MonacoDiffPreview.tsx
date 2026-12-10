@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * MonacoDiffPreview — controlled diff editor for the repair review modal (VFY-1.4).
  *

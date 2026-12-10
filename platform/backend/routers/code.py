@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Editor-facing code workspace endpoints (legacy Monaco surface).
 
 VFY-0.4 notes:

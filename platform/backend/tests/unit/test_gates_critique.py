@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """F7.7 dual-model critique - stubbed transport, no network, no model, no broker.
 
 The critique's contract is behavioural like the drafter's: PARSE, VALIDATE,

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 import { API_BASE } from '../apiBase';
 import React, { useState, useEffect } from 'react';
 import { View } from '../types';

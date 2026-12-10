@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * GateChecklist — the "silence is not a pass" contract (F7.11).
  *

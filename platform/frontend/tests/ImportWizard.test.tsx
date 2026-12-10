@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * F6.6 — the brownfield import wizard's honesty contract.
  *

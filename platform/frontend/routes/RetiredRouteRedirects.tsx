@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * 301-style redirects for retired / deleted routes.
  *

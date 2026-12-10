@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * useAbilities — the dashboard's single source of truth for "may I do this?" (F8.4).
  *

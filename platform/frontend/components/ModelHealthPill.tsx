@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * Shell "model pill" with a live health dot (EVOLUTION-PLAN §5 U1.2).
  * Green = provider answered, red = unreachable, grey = never probed yet.

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """F2.1 state-backend API surface - router tests (no DB, no MinIO, no tokens).
 
 Harness cloned from ``tests/unit/test_cm_api.py``: build a MINIMAL FastAPI app

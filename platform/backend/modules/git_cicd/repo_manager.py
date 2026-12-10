@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Repository manager for Git operations."""
 
 import logging

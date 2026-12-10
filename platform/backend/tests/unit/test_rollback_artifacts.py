@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """F7.9 rollback artifacts - pure-unit tests (no MinIO, no DB, no tofu binary).
 
 Strategy cloned from ``tests/unit/test_state_backend.py`` and

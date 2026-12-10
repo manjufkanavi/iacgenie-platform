@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """F9.4 — License router: status, offline activation, deactivation.
 
 All endpoints live under /api/license. Activation and deactivation require

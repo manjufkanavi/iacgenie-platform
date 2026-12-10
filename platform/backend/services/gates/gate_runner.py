@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """G1/G2 gate orchestration (EVOLUTION-PLAN F7.4).
 
 One entry point — :func:`run_gates` — folds the syntax (G1) and policy (G2)

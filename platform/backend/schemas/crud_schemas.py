@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """
 
 Strict Pydantic request and response schemas for all dynamic CRUD entities.

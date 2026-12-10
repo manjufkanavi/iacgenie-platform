@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 import React from 'react';
 import { ProviderConfig } from '../../constants/providers';
 import Badge from '../ui/Badge';

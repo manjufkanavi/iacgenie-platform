@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * F2.8 — Drift Inbox page behaviour.
  *

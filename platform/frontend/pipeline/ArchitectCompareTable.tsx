@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * Side-by-side comparison grid for the Architect's options (EVOLUTION-PLAN F3.5).
  *

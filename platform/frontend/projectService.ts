@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 import { getAuthHeaders, retryWithFreshToken } from "./authHeaders";
 import { Project } from './db/adapters/IDatabaseAdapter';
 

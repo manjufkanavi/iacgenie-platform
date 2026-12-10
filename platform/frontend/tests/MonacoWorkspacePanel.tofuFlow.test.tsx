@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * GT-3 PART 2/3 — mocked-API integration for the Generator workspace panel.
  *

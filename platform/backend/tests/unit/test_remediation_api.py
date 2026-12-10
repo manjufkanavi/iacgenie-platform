@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """F7.3 remediation-proposal API - router tests with no DB, no broker, no LLM.
 
 Doubling strategy cloned from ``tests/unit/test_monitoring_api.py``: build a

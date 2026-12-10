@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Regression pins for the 2026-12-09 E2E micro-fixes (three proven-live bugs).
 
 M1 - deterministic LLM calls must not burn their budget *thinking*: the inline

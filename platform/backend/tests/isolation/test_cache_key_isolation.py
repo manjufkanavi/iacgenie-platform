@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """PROPERTY P4 -- cache-key isolation. Discovery-based, AUTO-ACTIVATED -- ACTIVE SINCE F8.2.
 
 F8.2 landed ``utils/cache_keys.cache_key(org_id, namespace, *parts)``, so the

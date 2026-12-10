@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Monitoring-schedule API surface (EVOLUTION-PLAN F7.1).
 
 Two verbs describing WHEN the platform looks at a project's infrastructure, and

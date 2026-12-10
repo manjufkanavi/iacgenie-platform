@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * F9.4 — licenseService wire contract + §U0.4 honesty.
  *

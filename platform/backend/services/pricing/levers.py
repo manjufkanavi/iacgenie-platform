@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Cost-saving LEVERS: concrete, numbered knobs a reviewer can turn (F3.4).
 
 WHAT A LEVER IS

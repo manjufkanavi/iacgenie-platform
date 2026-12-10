@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 # config/cors.py
 
 import os

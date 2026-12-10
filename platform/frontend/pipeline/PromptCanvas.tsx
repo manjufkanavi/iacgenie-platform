@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 import React, { useRef, useEffect } from 'react';
 import ContextPill from '../ui/ContextPill';
 import { Cloud, Cpu, ArrowRight } from 'lucide-react';

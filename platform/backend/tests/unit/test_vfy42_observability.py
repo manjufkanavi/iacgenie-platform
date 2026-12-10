@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """VFY-4.2 observability regression tests.
 
 Covers the verify-loop instrumentation added for VFY-4.2: the four new

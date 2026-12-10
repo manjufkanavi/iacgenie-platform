@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * F2.2 — Settings ▸ State & Encryption panel.
  *

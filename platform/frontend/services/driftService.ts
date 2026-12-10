@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * Typed client for the drift lane (EVOLUTION-PLAN §F2.5–F2.8).
  *

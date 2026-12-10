@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * Typed client for the guarded-remediation-loop endpoints (EVOLUTION-PLAN §F7,
  * "Backend/API" + "DB").

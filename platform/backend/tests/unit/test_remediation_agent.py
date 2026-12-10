@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """F7.3 drafting agent - stubbed transport, no network, no model.
 
 The agent's contract is unusually behavioural: it must PARSE, VALIDATE, RETRY

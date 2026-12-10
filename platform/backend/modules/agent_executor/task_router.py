@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Task routing component for Agent Executor."""
 
 import json

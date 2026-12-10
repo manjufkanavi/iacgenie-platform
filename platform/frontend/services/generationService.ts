@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * @deprecated Generation service deprecated. GenerationHistoryPage removed per business decision.
  * Generations are now surfaced through the unified PipelineDashboard with type filter.

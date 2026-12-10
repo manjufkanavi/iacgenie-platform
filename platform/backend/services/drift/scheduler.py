@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Which sandboxes are due for a drift probe, and how one probe behaves.
 
 Public surface (imported verbatim by :mod:`celery_worker`, which is why the

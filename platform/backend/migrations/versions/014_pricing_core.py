@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Cost-gate foundations: versioned price snapshots, parsed terms, cost
 assumptions and persisted cost estimates (EVOLUTION-PLAN F3.1a).
 

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """F6.5 code-adoption path tests: selection, provider report, sandbox, router.
 
 NO docker, NO tofu, NO forge, NO DB, NO broker. Doubling strategy cloned from

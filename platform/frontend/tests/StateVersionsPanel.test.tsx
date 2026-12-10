@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * F2.3 — Settings ▸ State ▸ Backups panel.
  *

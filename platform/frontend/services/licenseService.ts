@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * Typed client for offline licensing (EVOLUTION-PLAN §F9.4).
  *

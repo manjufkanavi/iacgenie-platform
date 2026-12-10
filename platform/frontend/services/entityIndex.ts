@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * Entity index backing the ⌘K command palette — EVOLUTION-PLAN §5 U1.4.
  *

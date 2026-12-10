@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * U1.5 — the danger zone moved to its own "Advanced" tab, gated by typed
  * confirmation, and it tells the truth about deletion (hard delete ⇒ no

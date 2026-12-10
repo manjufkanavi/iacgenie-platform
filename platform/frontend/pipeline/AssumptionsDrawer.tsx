@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * Right-hand slide-over for a project's USAGE ASSUMPTIONS (EVOLUTION-PLAN F3.5).
  *

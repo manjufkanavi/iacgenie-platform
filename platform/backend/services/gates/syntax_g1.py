@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """G1 — Syntax & format gate (EVOLUTION-PLAN F7.4, design §4).
 
 Deterministic, ordered, explainable:

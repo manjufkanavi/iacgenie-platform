@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """OpenBao KEK provisioning + OpenTofu state/plan encryption (F2.2).
 
 WHAT this module owns

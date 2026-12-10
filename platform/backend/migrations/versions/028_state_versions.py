@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Per-project OpenTofu state version ledger: ``state_versions`` (EVOLUTION-PLAN F2.3).
 
 Revision ID: 028

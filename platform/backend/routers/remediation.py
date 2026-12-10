@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Remediation proposal API (EVOLUTION-PLAN F7.3 - design steps 2-3 only).
 
 Three verbs, and pointedly NOT the rest of the loop:

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * F1.5 — the Configure/Verify stage panel.
  *

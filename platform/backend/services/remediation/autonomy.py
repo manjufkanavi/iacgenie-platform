@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Autonomy ladder + whitelist engine (EVOLUTION-PLAN F7.10).
 
 The ladder, verbatim from design step 7 ("opt-in per project + severity"),

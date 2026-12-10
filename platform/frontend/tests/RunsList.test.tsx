@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * U1.8 — the Runs board speaks human, navigates for real, and only promises a
  * retry it can actually perform.

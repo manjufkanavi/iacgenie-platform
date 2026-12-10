@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Drop hand-rolled LangGraph checkpoint tables (conflict with library-managed schema)
 
 Revision ID: 011

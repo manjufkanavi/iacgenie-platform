@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * Usage-analytics data access (EVOLUTION-PLAN §5 U1.12).
  *

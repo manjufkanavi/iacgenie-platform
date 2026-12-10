@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """F8.4 ability map + enforcement tests - policy AND plumbing.
 
 Three layers are pinned here, because a bug in any one of them leaks privilege:

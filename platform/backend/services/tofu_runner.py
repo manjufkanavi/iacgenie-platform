@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Argv-only OpenTofu execution service.
 
 SECURITY POLICY (hard requirement, do not weaken):

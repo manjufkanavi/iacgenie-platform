@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """F6.4 adoption-flow tests — no forge, no tofu, no DB, no MinIO.
 
 Doubling strategy CLONED from ``tests/unit/test_import_generate.py``: a STRICT

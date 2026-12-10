@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * One Architect proposal, drawn as a priced card (EVOLUTION-PLAN F3.5).
  *

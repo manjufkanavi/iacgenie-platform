@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * `/import` — F6.6 brownfield import wizard: Connect -> Discover -> Generate -> Review -> Adopt.
  *

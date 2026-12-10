@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * F8.4 — the honest denied state (§U0.4).
  *

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Internal API for Git & CI/CD integration."""
 
 import logging

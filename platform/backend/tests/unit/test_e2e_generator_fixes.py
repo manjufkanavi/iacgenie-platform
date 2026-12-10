@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Regression pins for the generator E2E flow fixes (persist / sentinel / budget).
 
 Offline discipline borrowed from tests/test_orchestrator_plan_gate.py: no Redis,

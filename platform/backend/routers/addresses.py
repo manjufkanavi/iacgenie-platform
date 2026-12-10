@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Address-correlation API (EVOLUTION-PLAN F2.6) - tofu address <-> cloud <-> CM.
 
 =================================================================================  ==============================

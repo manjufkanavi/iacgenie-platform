@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """F2.7 Layer-B PARSERS - pure functions over CM tool output, no I/O whatsoever.
 
 ``services/drift/cm_events.py`` splits the same way :mod:`services.drift.events`

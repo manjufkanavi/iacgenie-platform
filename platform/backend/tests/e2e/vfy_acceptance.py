@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MPL-2.0
 """VFY-3.5 — MASTER ACCEPTANCE E2E driver (docs/TOFU_VERIFY_LOOP_PLAN.md §1 scenario).
 
 Executes the full acceptance scenario against the live dev stack THROUGH THE

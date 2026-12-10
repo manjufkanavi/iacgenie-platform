@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Self-contained tests for routers/tofu.py (VFY-0.4).
 
 No database, no redis, no container runtime and no real ``tofu`` binary are

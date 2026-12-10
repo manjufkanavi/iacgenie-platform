@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * F7.9 — RollbackControl: the operator-facing half of "go back to before the apply".
  *

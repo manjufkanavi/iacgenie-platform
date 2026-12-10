@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """GT-2: session ownership meta for workflow-generated sessions.
 
 Writing <WORKSPACE_ROOT>/<sid>/.iacgenie-tofu.json at workflow start lets

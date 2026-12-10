@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """PROPERTY P2 -- missing tenant => 0 rows. ENFORCED SINCE F8.2.
 
 Both halves of P2 now hold:

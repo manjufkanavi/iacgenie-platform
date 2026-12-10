@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Org partitioning of OBJECT STORAGE paths and of the notification feed (F8.2 C).
 
 Two "last mile" surfaces where a tenant identifier has to be baked in at the

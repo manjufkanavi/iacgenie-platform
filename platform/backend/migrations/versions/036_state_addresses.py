@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """``state_addresses``: tofu address <-> cloud identity <-> CM node (F2.6).
 
 Revision ID: 035

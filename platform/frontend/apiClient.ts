@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * Centralized API Client for Iacgenie AI
  * Handles authentication, token management, and API requests

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """F7.3 ``remediation_draft`` Celery task - containment, offline.
 
 The worker's promise is narrow and absolute: it NEVER raises. A vanished row, a

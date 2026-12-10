@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MPL-2.0
 """VFY-2.1: Tofu runner sidecar HTTP server.
 
 Exposes the TofuRunner interface over HTTP so the backend can delegate tofu

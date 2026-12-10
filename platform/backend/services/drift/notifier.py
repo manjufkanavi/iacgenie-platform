@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Turning drift EVENTS into drift ALERTS (EVOLUTION-PLAN F2.8).
 
 =========================================================================  ==========================================================

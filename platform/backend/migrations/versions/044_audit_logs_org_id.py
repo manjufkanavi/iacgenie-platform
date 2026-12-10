@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Org-scoping column for ``audit_logs`` (F8.8).
 
 Revision ID: 044

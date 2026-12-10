@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * U1.6 — settings tabs are addresses: /settings/<tab> loads that tab, clicking a
  * tab rewrites the URL, and anything unknown bounces to the first tab.

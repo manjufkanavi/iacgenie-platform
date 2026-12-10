@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """F7.2 optional AWS Config relay - crypto, router and artifact tests (no DB, no AWS).
 
 Strategy cloned from ``tests/unit/test_cm_api.py`` (minimal FastAPI app containing

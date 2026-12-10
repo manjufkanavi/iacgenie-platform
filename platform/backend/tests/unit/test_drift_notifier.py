@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """F2.8 drift alert dispatcher - thresholds, cooldown, channels, containment.
 
 Doubling strategy cloned from ``tests/unit/test_drift_api.py``: one fake adapter

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """F6.4 — the ADOPT step: commit generated config, import into project state.
 
 Step 5 of the brownfield-migration wizard (EVOLUTION-PLAN F6) and the first

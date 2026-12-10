@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """RAG context assembly for the guarded remediation loop (EVOLUTION-PLAN F7.3).
 
 Step 2 of the loop is CONTEXT; step 3 (the diff) is only as trustworthy as step 2.

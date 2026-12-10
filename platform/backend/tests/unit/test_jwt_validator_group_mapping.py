@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """F8.7 on the token path: ``_extract_role`` and a SYNTHETIC validated token.
 
 The claims here are forged locally (HS256 + an in-test JWKS) so the whole

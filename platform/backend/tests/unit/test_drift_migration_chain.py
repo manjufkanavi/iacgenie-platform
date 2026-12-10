@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Migration-graph hygiene for the F2.5 drift-event table (revision 034).
 
 Companion to ``test_remediation_migration_chain.py`` and

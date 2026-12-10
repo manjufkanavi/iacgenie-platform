@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Webhook handler for Git & CI/CD integration."""
 
 import hmac

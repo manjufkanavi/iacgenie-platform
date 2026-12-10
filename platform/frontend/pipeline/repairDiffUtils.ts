@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * Pure diff helpers for the AI-repair review modal (VFY-1.4).
  *

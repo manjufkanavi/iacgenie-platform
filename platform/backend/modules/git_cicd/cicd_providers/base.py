@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Base class for CI/CD providers."""
 
 from abc import ABC, abstractmethod

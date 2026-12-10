@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 import React, { useState, useRef, useEffect } from 'react';
 import { ModelConfig } from '../store/useAppStore';
 import { TestResult } from './ConnectionTestButton';

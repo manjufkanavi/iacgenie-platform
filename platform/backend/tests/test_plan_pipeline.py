@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """VFY-2.2 unit tests for services/plan_pipeline.py.
 
 Pure-parser tests need no collaborators at all; the persistence tests drive

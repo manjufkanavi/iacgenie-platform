@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * Change-window semantics (F7.8/F7.11) pinned as pure-function tests.
  *

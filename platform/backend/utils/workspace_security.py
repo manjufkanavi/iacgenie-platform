@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Shared workspace security helpers (lifted from routers/code.py — VFY-0.4).
 
 ``validate_path`` blocks path traversal for user supplied relative paths.

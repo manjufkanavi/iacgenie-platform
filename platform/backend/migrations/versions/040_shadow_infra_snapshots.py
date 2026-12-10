@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """``shadow_infra_snapshots``: the audit trail for Layer-B AWS Config pulls (F2.9).
 
 Revision ID: 040

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Brownfield import sessions + discovery (EVOLUTION-PLAN F6.1).
 
 Step 1-2 of the brownfield-migration wizard, exposed as five verbs under a

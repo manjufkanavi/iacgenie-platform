@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Configuration Management: ``cm_bindings`` + ``cm_runs`` (EVOLUTION-PLAN F1.2).
 
 Revision ID: 017

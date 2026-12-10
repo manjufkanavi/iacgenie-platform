@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """G4 — Sandbox apply + smoke + auto-teardown (EVOLUTION-PLAN F7.6, design §4-G4).
 
 G1 asks "does this compile?", G2 "is this allowed?", G3 "what would this change

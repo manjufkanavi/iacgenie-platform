@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Versioned rollback artifact triads: state + code + plan, one clickable undo (F7.9).
 
 WHAT this module owns

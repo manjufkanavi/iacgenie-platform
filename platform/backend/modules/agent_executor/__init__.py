@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Agent Executor package initialization."""
 
 from .config import AgentExecutorConfig, config

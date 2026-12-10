@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Custom exceptions for Agent Executor."""
 
 import logging

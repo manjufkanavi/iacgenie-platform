@@ -1,0 +1,102 @@
+name: DCO Sign-off
+
+# Lightweight contributor-provenance gate introduced with the open-core split
+# (card F9.5). IaCGenie uses the Developer Certificate of Origin rather than a
+# CLA: every commit in a pull request must carry a
+#
+#     Signed-off-by: Real Name <email@example.com>
+#
+# trailer certifying the contributor has the right to submit it. See
+# CONTRIBUTING.md for the certificate text and the `git commit -s` incantation.
+#
+# Deliberately implemented with stock git plumbing instead of a third-party
+# action: the check is trivial, it introduces no supply-chain surface, and it
+# gives contributors the exact list of SHAs that need fixing.
+#
+# Scope: commits ADDED by the pull request (base..head). Merge commits are
+# exempt -- they carry no authored content of their own. Push events are not
+# checked; the enforceable moment for a contributor is the PR.
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dco-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  dco:
+    name: Verify Signed-off-by trailers
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Checkout (full history so base..head resolves)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check every added commit is signed off
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+
+          if ! git rev-parse --verify --quiet "${BASE_SHA}^{commit}" >/dev/null; then
+            echo "::error::Cannot resolve base SHA ${BASE_SHA} -- is fetch-depth: 0 still set?"
+            exit 1
+          fi
+          if ! git rev-parse --verify --quiet "${HEAD_SHA}^{commit}" >/dev/null; then
+            echo "::error::Cannot resolve head SHA ${HEAD_SHA}."
+            exit 1
+          fi
+
+          # --no-merges: merge commits legitimately have no authorship claim.
+          mapfile -t commits < <(git rev-list --no-merges "${BASE_SHA}..${HEAD_SHA}")
+          if [ "${#commits[@]}" -eq 0 ]; then
+            echo "No new commits in this pull request -- nothing to check."
+            exit 0
+          fi
+
+          unsigned=()
+          for sha in "${commits[@]}"; do
+            body="$(git log -1 --pretty=%B "$sha")"
+            if ! printf '%s\n' "$body" | grep -qiE '^[[:space:]]*signed-off-by:'; then
+              unsigned+=("$sha")
+            fi
+          done
+
+          echo "Checked ${#commits[@]} commit(s)."
+          if [ "${#unsigned[@]}" -eq 0 ]; then
+            echo "All commits carry a Signed-off-by trailer. Thank you!"
+            exit 0
+          fi
+
+          {
+            echo "## Missing DCO sign-off (${#unsigned[@]})"
+            echo
+            echo "| Commit | Subject |"
+            echo "| ------ | ------- |"
+            for sha in "${unsigned[@]}"; do
+              printf '| `%s` | %s |\n' "$(git rev-parse --short "$sha")" \
+                "$(git log -1 --pretty=%s "$sha" | tr '|' '/')"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          echo "::error::${#unsigned[@]} commit(s) are missing a 'Signed-off-by:' trailer."
+          echo
+          echo "Unsigned commits:"
+          for sha in "${unsigned[@]}"; do
+            echo "  $(git rev-parse --short "$sha")  $(git log -1 --pretty=%s "$sha")"
+          done
+          echo
+          echo "How to fix:"
+          echo "  git rebase --signoff ${BASE_SHA}          # signs every commit in the branch"
+          echo "  git push --force-with-lease               # re-run this check"
+          echo "Single commit? 'git commit --amend --signoff --no-edit' is enough."
+          exit 1

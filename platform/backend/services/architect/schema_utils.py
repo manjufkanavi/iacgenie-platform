@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Dependency-free JSON-Schema SUBSET validator for recipe parameters (F3.2).
 
 WHY HAND-ROLLED INSTEAD OF ``jsonschema``

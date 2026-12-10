@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * OrgSwitcher — which TENANT am I working in? (EVOLUTION-PLAN §F8.6)
  *

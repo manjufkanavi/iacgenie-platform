@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Remote OpenTofu state on MinIO - generated backend blocks + native locking (F2.1).
 
 WHAT this module owns

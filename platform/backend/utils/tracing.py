@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """OpenTelemetry tracing integration for pipeline execution."""
 
 from typing import Dict, Any

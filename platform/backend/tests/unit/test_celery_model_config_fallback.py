@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """VFY-1.7d - the Celery worker must never hand litellm an empty base_url.
 
 Live incident (2026-12-08): ``routers/workflow.approve_review`` replays the

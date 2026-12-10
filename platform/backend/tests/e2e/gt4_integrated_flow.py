@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MPL-2.0
 """GT-4 QA E2E driver — integrated tofu flow (Generator Monaco surface, no manual meta seeding).
 
 Sections (task t_231780bf):

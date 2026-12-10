@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 import React, { useMemo } from 'react';
 import ResourceImpactSummary from './ResourceImpactSummary';
 import type { DiffResource } from './DiffPanel';

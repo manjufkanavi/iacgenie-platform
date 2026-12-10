@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * Blocking-but-skippable provider warning shown before a generation starts
  * (EVOLUTION-PLAN §5 U1.2). The user keeps agency: "Continue anyway" always

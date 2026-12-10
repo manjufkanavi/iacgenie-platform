@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """VFY-3.2: simulation profiles + deterministic provider-overrides transformer for honest
 simulated apply against Floci. Unsupported resources are reported as skipped, never faked.
 

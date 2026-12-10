@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * REGRESSION COVER — `pages/PipelineDetailView` undefined-collection crash sweep.
  *

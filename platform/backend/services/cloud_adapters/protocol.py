@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """The ``CloudAdapter`` contract (EVOLUTION-PLAN F5.2).
 
 HashiCorp's own guidance is that Terraform deliberately does NOT abstract

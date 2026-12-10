@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * First-run onboarding state — EVOLUTION-PLAN §5 U1.1.
  *

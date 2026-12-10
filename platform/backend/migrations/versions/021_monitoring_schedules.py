@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Monitoring schedules + the drift scan ledger (EVOLUTION-PLAN F7.1 / F2.4).
 
 Revision ID: 021

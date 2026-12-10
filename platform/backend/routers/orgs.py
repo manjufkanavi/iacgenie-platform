@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Organisations, members, invitations and role overrides (EVOLUTION-PLAN F8.5).
 
 THE SURFACE

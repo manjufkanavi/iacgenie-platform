@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 import React, { useState } from 'react';
 import { ArrowRight, MessageSquarePlus } from 'lucide-react';
 

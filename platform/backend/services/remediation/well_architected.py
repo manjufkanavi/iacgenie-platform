@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Retrieval over a Well-Architected excerpt corpus (EVOLUTION-PLAN F7.3).
 
 WHY RETRIEVAL RATHER THAN "JUST PROMPT IT"

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Budget policy gate: the monthly-cost ceiling for a project (EVOLUTION-PLAN F3.6).
 
 An env0-style budget rule, reduced to its honest essentials: a project MAY carry

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 import React, { useState, useEffect, useRef } from 'react';
 import Modal from './Modal';
 

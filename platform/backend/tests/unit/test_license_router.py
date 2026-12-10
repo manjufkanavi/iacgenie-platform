@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """F9.4 licensing HTTP surface — status, offline activation, read-only guard.
 
 Two halves, because F9.4 ships two behaviours that must not be confused:

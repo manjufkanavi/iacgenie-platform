@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """F8.7 admin surface: ``routers/idp_mapping.py``.
 
 Doubling strategy cloned from ``tests/unit/test_orgs_api.py`` /

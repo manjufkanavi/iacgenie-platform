@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Architect agent: prompt -> shortlist -> constrained render -> validated options.
 
 EVOLUTION-PLAN F3.3 (the WRITE half of the architect surface).

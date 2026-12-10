@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 import React, { useState } from 'react';
 import { CheckCircle2, Loader2, AlertTriangle, XCircle, RefreshCw, Github, Gitlab, Calendar, Clock, Terminal, ChevronDown, ChevronUp, FileCode, Play, BarChart2 } from 'lucide-react';
 import Button from '../ui/Button';

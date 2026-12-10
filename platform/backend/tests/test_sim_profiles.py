@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Pure unit tests for services/sim_profiles.py (VFY-3.2).
 
 Offline by construction: temporary directories only, no database, no network and no

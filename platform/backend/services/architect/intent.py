@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Intent classification for the Architect agent (EVOLUTION-PLAN F3.3).
 
 WHAT THIS MODULE DECIDES

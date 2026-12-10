@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """F7.6 G4 sandbox apply + smoke gate — hermetic unit tests (no docker, no network, no DB).
 
 Mirrors ``tests/unit/test_gates_g3.py``: a scripted fake :class:`TofuRunner`

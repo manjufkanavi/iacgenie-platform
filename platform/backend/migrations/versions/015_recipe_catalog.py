@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Architect recipe catalog: curated recipes, proposal sessions and options
 (EVOLUTION-PLAN F3.2).
 

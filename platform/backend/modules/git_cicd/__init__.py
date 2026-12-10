@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Git & CI/CD Integration Module."""
 
 from .config import GitCicdConfig, get_config

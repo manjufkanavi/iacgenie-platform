@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Self-contained tests for the VFY-1.4 tofu snapshot / revert / history surface.
 
 Covers routers/tofu.py features added on top of the VFY-0.4 stage runner:

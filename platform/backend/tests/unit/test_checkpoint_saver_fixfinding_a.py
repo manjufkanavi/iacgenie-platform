@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """QA VFY-1.7 FINDING A - persistent (Postgres) LangGraph checkpointer.
 
 Regression coverage for ``modules/workflow_engine/checkpoint_saver.py``:

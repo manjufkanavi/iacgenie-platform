@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MPL-2.0
 """Regenerate the embedded Lambda blob inside the customer CFN template (F7.2).
 
 WHY THIS SCRIPT EXISTS

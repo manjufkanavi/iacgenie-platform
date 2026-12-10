@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 import React, { useState, useEffect, useCallback } from 'react';
 import toast from 'react-hot-toast';
 import { Cloud, LayoutList, LayoutGrid, Trash2, RotateCw, X } from 'lucide-react';

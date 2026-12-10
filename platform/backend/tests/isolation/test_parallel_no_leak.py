@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """PROPERTY P3 -- 200 parallel requests through the pool => no leakage.
 
 SQLite QueuePool stands in for PgBouncer+Postgres. F8.2 added engine-level RLS

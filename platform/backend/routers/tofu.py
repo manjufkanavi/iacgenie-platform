@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Real OpenTofu stage endpoints (VFY-0.4, repaired-loop extensions VFY-1.4).
 
 POST /api/tofu/{session_id}/{fmt|init|validate|plan|apply|destroy}

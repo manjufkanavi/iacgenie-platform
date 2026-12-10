@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * Typed client for the simulated-apply lifecycle endpoints (VFY-3.4).
  *

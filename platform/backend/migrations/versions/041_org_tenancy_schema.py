@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Org tenancy schema (F8.1): organizations, memberships, invitations,
 project role overrides, and ``projects.org_id`` with a default-org backfill.
 

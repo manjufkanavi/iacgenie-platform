@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * The Architect stage: describe what you want, get priced designs, pick one
  * (EVOLUTION-PLAN F3.5).

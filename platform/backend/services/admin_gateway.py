@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """
 Admin Gateway — Lightweight API Gateway with RBAC
 

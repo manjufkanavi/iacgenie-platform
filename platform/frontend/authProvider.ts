@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 import { LocalAuthProvider } from './localAuthProvider';
 
 export interface IAuthProvider {

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Dual-model critique pass (EVOLUTION-PLAN F7.7, design step 4).
 
 The fourth step of the Guarded Remediation Loop: AFTER the drafting agent has

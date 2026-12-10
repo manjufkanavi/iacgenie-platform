@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Import-generation artifacts + widened session-status vocabulary (EVOLUTION-PLAN F6.3).
 
 Revision ID: 033

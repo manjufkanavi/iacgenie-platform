@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Application factory for the Iacgenie FastAPI application.
 
 Extracts app construction (middleware, routers, lifecycle) from main.py

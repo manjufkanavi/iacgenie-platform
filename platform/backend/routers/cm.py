@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Configuration-Management API surface (EVOLUTION-PLAN F1.2).
 
 Twelve verbs over the pinned runner images shipped by F1.1

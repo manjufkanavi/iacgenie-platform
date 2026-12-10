@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * U1.2 — pre-flight gate in front of the generator.
  * The contract: healthy provider = invisible; unreachable provider = blocking

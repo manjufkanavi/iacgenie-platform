@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """F6.7 static-analysis lint for the ADOPTION lane (EVOLUTION-PLAN F6, step 5).
 
 PURE MODULE: no filesystem, no database, no network, no clock. Every function

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 import json
 
 from typing import Any, Callable, Dict, Optional, Union

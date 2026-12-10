@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 import { localAuthService } from './localAuthService';
 
 // Shared helper for all API services

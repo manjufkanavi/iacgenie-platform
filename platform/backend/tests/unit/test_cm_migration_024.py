@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """F1.5 migration 024 - repository coordinates on ``cm_bindings`` (no database).
 
 The assertion strategy mirrors ``test_cm_api.test_migration_017_...`` but goes one

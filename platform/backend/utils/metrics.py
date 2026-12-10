@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Prometheus metrics for pipeline execution."""
 
 from prometheus_client import Counter, Histogram, Gauge, generate_latest, REGISTRY

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Projects pick a configuration manager: ``projects.cm_tool`` (EVOLUTION-PLAN F1.3).
 
 Revision ID: 019

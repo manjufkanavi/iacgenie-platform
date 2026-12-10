@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * GateChecklist — the deterministic-gate scoreboard for a remediation proposal
  * (EVOLUTION-PLAN §F7.11, gate runners F7.4-F7.7).

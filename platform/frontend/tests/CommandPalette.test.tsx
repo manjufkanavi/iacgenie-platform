@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * U1.4 — ⌘K command palette.
  * Every entity source is mocked; the palette must stay usable (pages + actions)

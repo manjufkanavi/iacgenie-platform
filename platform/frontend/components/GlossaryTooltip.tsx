@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * Dotted-underline term -> one-line definition popover (EVOLUTION-PLAN §5 U1.3).
  * Hover, focus and tap all reveal it; Escape hides it again. Definitions come

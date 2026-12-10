@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MPL-2.0
 """Send ONE synthetic AWS Config event at the IaCGenie relay (F7.2 operator tool).
 
 PURPOSE

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * Typed client for the Architect stage endpoints (EVOLUTION-PLAN F3.5).
  *

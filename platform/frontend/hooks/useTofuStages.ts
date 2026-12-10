@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * useTofuStages — real OpenTofu stage driving for the workspace panel (VFY-1.3).
  *

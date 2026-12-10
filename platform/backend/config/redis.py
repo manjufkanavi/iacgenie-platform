@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Redis connection management for pipeline task queue and pub/sub.
 
 TENANT SCOPING (F8.2)

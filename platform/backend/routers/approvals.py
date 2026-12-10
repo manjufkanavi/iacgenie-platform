@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Approval flow for the guarded remediation loop (EVOLUTION-PLAN F7.8).
 
 The four verbs the loop was missing, and the ledger its disputes live in:

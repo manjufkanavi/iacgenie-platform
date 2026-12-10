@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 import React from 'react';
 import Button from '../ui/Button';
 import { ICONS } from '../constants.ts';

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * Comparison-grid tests (F3.5). The ordering rule is the point of this table:
  * priced designs ascend by monthly cost, and a design the catalogue cannot price

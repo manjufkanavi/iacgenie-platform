@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Unit tests for :mod:`db.tenant_scope` - the RLS pinning bridge (F8.2 Phase B).
 
 No PostgreSQL is required: the interesting contracts here are the INPUT GUARDS

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Data models for Git & CI/CD integration."""
 
 from dataclasses import dataclass, field

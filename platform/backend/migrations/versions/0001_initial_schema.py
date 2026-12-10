@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Initial database schema
 
 Revision ID: 0001

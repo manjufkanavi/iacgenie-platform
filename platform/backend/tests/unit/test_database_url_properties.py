@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Regression guard for the PostgreSQL DSN properties (F9.2 migrator gate).
 
 ``alembic upgrade head`` runs behind the offline-bundle installer's one-off

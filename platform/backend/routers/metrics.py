@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 import logging
 from typing import Any
 from datetime import datetime, timedelta

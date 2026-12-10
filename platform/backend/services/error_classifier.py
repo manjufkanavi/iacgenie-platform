@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Error classification service for pipeline errors."""
 
 import re

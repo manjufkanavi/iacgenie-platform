@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """F8.5 orgs router + invitation-lifecycle tests - no DB, no broker, no mail.
 
 Doubling strategy cloned from ``tests/unit/test_approvals_api.py``: a MINIMAL

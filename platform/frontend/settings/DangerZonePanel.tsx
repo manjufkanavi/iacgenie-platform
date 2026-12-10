@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 import React, { useState } from 'react';
 import { Archive, ShieldAlert, Trash2 } from 'lucide-react';
 import Card from '../ui/Card';

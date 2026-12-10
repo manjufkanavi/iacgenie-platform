@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """GitHub provider implementation."""
 
 import logging

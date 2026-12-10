@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """F7.10 autonomy-ladder PURE-core tests — no DB, no adapter, no clock games.
 
 The decision battery in :mod:`services.remediation.autonomy` is the safety

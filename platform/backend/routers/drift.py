@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Drift event API (EVOLUTION-PLAN F2.5) - the human end of the drift lane.
 
 =========================================================================  ===========================

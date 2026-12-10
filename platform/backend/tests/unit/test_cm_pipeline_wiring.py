@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """F1.3 wiring - the CONFIGURE/VERIFY phases hooked into the real machinery.
 
 These are GLUE tests: each asserts that a piece F1.3 added is actually reachable

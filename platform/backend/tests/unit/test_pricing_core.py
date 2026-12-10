@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """F3.1a pricing core - pure-unit guard rails (no DB, no network, no fixtures).
 
 These tests pin the behaviours that are expensive to get wrong in production:

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """F1.3 inventory building - tofu outputs -> configuration-management hosts.
 
 Pure filesystem tests: a ``terraform.tfstate`` fixture is written into

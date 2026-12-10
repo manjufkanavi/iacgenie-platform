@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Add missing columns to users table
 
 Revision ID: 0002

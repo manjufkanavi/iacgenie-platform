@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * U1.1 — first-run wizard + dashboard primary CTA.
  * Covers step order, inline project creation, honest model-probe copy,

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Cost API surface (EVOLUTION-PLAN F3.1b).
 
 HTTP skin over the offline-first pricing core built in F3.1a

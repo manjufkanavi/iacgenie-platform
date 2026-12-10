@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 import React, { useState, useEffect } from 'react';
 import { Cloud, CloudRain, CloudLightning } from 'lucide-react';
 import Button from '../ui/Button';

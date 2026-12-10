@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 export type ModelCapability = 'vision' | 'code' | 'reasoning' | 'function-calling' | 'embedding';
 
 export interface ModelDefinition {

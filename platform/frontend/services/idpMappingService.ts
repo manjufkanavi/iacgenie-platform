@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 /**
  * idpMappingService — client for the F8.7 IdP group → role mapping surface.
  *

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """F7.4 G1/G2 gates — hermetic unit tests (no docker, no network, no DB).
 
 Strategy mirrors ``tests/unit/test_cm_api.py``: build a minimal FastAPI app

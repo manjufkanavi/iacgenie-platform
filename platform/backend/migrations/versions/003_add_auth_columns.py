@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Add authentication columns to users table and create new tables
 
 Revision ID: 003

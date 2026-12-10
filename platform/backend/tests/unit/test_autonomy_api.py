@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """F7.10 autonomy API + engine-service tests — no DB, no broker, no wall clock.
 
 Doubling strategy cloned from ``tests/unit/test_approvals_api.py``: a MINIMAL

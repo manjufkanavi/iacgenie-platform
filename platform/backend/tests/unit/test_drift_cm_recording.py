@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """F2.7 Layer-B RECORDER + ORCHESTRATOR - containment, idempotence, ledger labels.
 
 The parser half is pure and lives in ``test_drift_cm_parsers.py``. This file
