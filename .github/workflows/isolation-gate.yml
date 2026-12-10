@@ -9,13 +9,16 @@ name: Isolation Gate - Two-Tenant (F8.3)
 #   P3. 200 parallel pooled requests  => no leakage
 #   P4. cache-key isolation           => tenant-scoped keys
 #
-# IMPORTANT -- the xfail/skip entries in the tally are INTENTIONAL, TRACKED gaps:
-#   * 2 xfailed = GAP-1: middleware.multi_tenant.tenant_isolation_filter is
-#     fail-open when project_id is absent (the desired fail-closed contract is
-#     encoded as tracked xfails; a regression pin guards today's behaviour).
-#   * 2 skipped = P4: no org/tenant-prefixed cache-key builder exists yet; those
-#     tests AUTO-ACTIVATE once F8.2 lands it.
-# Expected healthy outcome: 21 passed, 2 xfailed, 2 skipped, 0 failed, 0 errors.
+# TALLY UPDATED BY F8.2 -- every formerly tracked gap is now an ASSERTION:
+#   * GAP-1 CLOSED: middleware.multi_tenant.tenant_isolation_filter pins a
+#     zero-match sentinel for non-admins with no tenant (the xfail pair had its
+#     markers removed and the regression pin was deleted per the README procedure).
+#   * P4 AWAKE: utils/cache_keys.cache_key exists, so the two discovery-based
+#     cache-isolation tests now run instead of skipping.
+#   * GAP-2 dispositioned: session_states is IN the tenant set (org derived from
+#     the session owner's membership, migration 042); the adapter-level floor for
+#     list_sessions(user_id=None) stays pinned until it is threaded.
+# Expected healthy outcome: 24 passed, 0 xfailed, 0 skipped, 0 failed, 0 errors.
 # The gate FAILS on any REGRESSION of currently-enforced behaviour (P1 predicate/
 # filter/SQL/middleware layers, the 400 MISSING_PROJECT_ID boundary, P3 pool
 # hygiene) and equally on a gap closing without the documented marker flip.

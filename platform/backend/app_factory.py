@@ -285,6 +285,16 @@ For detailed webhook documentation, see the Webhooks section.
 
         app.add_middleware(ReadOnlyUntilActivatedMiddleware)
 
+    # F8.2: ORG CONTEXT. Registered FIRST among the HTTP middlewares, which -
+    # because Starlette wraps in registration order - puts it INNERMOST, i.e. it
+    # runs AFTER auth/tenant resolution and closest to the router. That placement
+    # is the requirement, not a stylistic choice: the middleware reads the identity
+    # the auth layer settled on and publishes request.state.org_id for every
+    # tenant-scoped consumer (RLS pinning, cache keys, object paths, feeds).
+    from middleware.org_context import org_context_middleware
+
+    app.middleware("http")(org_context_middleware)
+
     # HTTP-level middleware (order: logging, tenant, error, rate limit)
     app.middleware("http")(logging_middleware)
     app.middleware("http")(tenant_middleware)

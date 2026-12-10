@@ -1,7 +1,7 @@
 """PROPERTY P1 -- cross-tenant read => 0 rows.
 
-Four layers of the APPLICATION-LAYER isolation that exists today (no Postgres
-RLS yet -- F8.1/F8.2 outstanding):
+Four layers of APPLICATION-layer isolation, sitting underneath the engine-level
+ROW LEVEL SECURITY that F8.2 added (migrations 042/043 + db/tenant_scope.py):
 
   Group 1  predicate  : middleware.multi_tenant.check_project_access
   Group 2  filter     : middleware.multi_tenant.tenant_isolation_filter
@@ -150,18 +150,30 @@ def test_both_tenants_disjoint_cover_all(adapter, tenants, seeded_deployments, s
     assert alpha & beta == set()
 
 
-def test_unscoped_control_returns_everything(adapter, tenants, seeded_deployments, scoped_reader):
-    """P1 positive CONTROL: with no filter at all the table yields all 10 rows.
+def test_raw_table_control_and_fail_closed_sentinel(
+    adapter, tenants, seeded_deployments, scoped_reader
+):
+    """P1 positive CONTROL, paired with the P2 consequence of closing GAP-1.
 
-    This proves the FILTER is what enforces isolation -- hence every production
-    query path MUST route through ``tenant_isolation_filter`` (until F8.2 adds
-    database-enforced RLS underneath it; see GAP notes in README.md).
+    Half one proves the FILTER is what enforces isolation: the table genuinely
+    holds all 10 rows, so a raw select sees both tenants. Half two records what
+    happens to that same read once a caller supplies NO tenant: since F8.2 the
+    filter pins ``NO_TENANT_SENTINEL`` and the result is EMPTY. Together they say
+    exactly what the isolation rests on -- the data is there, the narrowing is
+    what protects it, and a missing narrowing now protects by ABSENCE of rows
+    rather than by leaking them (the engine repeats the rule via the RLS policies
+    of migration 043).
     """
-    rows = scoped_reader(adapter.deployments_table, {}, tenants["a"]["claims"], "")
-    assert len(rows) == 10
-    assert {r["id"] for r in rows} == set(seeded_deployments["alpha_ids"]) | set(
-        seeded_deployments["beta_ids"]
-    )
+    table = adapter.deployments_table
+    with adapter.session_factory() as session:
+        unfiltered = session.execute(table.select()).fetchall()
+    assert len(unfiltered) == 10
+    assert {row._mapping["id"] for row in unfiltered} == set(
+        seeded_deployments["alpha_ids"]
+    ) | set(seeded_deployments["beta_ids"])
+
+    tenant_less = scoped_reader(table, {}, tenants["a"]["claims"], "")
+    assert tenant_less == []
 
 
 def test_admin_sees_all_by_design_exemption(adapter, tenants, seeded_deployments, scoped_reader):

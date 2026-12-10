@@ -219,21 +219,58 @@ def lock_key_for(state_key: str) -> str:
     return key + LOCK_SUFFIX
 
 
+def _org_folder(org_id: Any) -> str:
+    """``org/<id>`` folder for F8.2 tenant partitioning (empty when unnamed).
+
+    Delegates to the CENTRAL builder in :mod:`services.state_backend` so snapshot
+    keys and live state keys agree on the shape - two builders disagreeing about
+    where a tenant's folders live is how a restore ends up reading another
+    tenant's file.
+    """
+    return state_backend.org_path_segment(org_id)
+
+
 def version_object_key(
-    *, prefix: str, namespace: str, stamp: str, sid: str, uniquifier: str = ""
+    *,
+    prefix: str,
+    namespace: str,
+    stamp: str,
+    sid: str,
+    uniquifier: str = "",
+    org_id: Any = None,
 ) -> str:
-    """Flat, dated key of one snapshot copy: ``<prefix>/_versions/<ns>/<stamp>-<sid>.tfstate``."""
+    """Flat, dated key of one snapshot copy.
+
+    Without an org: ``<prefix>/_versions/<ns>/<stamp>-<sid>.tfstate`` (historic
+    shape, byte-identical). With one: the ``org/<org_id>`` folder is inserted
+    after ``_versions`` so a tenant's snapshots are enumerable - and purgeable -
+    as one prefix.
+    """
     root = str(prefix or "").strip("/") or state_backend.DEFAULT_KEY_PREFIX
     ns = state_backend._sanitise_namespace(namespace) or "unknown"
     slug = state_backend._sanitise_namespace(sid)[:8] or uuid.uuid4().hex[:8]
-    return f"{root}/{VERSIONS_SUBDIR}/{ns}/{stamp}-{slug}{uniquifier}.tfstate"
+    segments = [root, VERSIONS_SUBDIR]
+    org_folder = _org_folder(org_id)
+    if org_folder:
+        segments.append(org_folder)
+    segments.append(ns)
+    return "/".join(segments) + f"/{stamp}-{slug}{uniquifier}.tfstate"
 
 
-def namespace_versions_prefix(prefix: str, namespace: str) -> str:
-    """Folder every snapshot of one project lives in (listing/scoping helper)."""
+def namespace_versions_prefix(prefix: str, namespace: str, org_id: Any = None) -> str:
+    """Folder every snapshot of one project lives in (listing/scoping helper).
+
+    ``org_id`` narrows the listing to one tenant's subtree; omitting it keeps the
+    historical per-project folder.
+    """
     root = str(prefix or "").strip("/") or state_backend.DEFAULT_KEY_PREFIX
     ns = state_backend._sanitise_namespace(namespace) or "unknown"
-    return f"{root}/{VERSIONS_SUBDIR}/{ns}"
+    segments = [root, VERSIONS_SUBDIR]
+    org_folder = _org_folder(org_id)
+    if org_folder:
+        segments.append(org_folder)
+    segments.append(ns)
+    return "/".join(segments)
 
 
 # ---------------------------------------------------------------------------

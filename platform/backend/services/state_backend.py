@@ -316,10 +316,51 @@ def render_backend_tf(*, bucket: str, key: str, region: str, endpoint: str) -> s
     )
 
 
-def state_key(project_id: str, session_id: str, prefix: Optional[str] = None) -> str:
-    """Canonical object key for one sandbox: ``<prefix>/<project>/<sid>.tfstate``."""
+#: Object-path segment introduced by F8.2 when a key is org-scoped. Reads as a
+#: folder in every S3 browser and keeps "list one tenant's states" a prefix scan.
+ORG_PATH_SEGMENT = "org"
+
+
+def org_path_segment(org_id: Any) -> str:
+    """Path fragment for one org: ``org/<sanitised-org-id>`` (empty when unnamed).
+
+    Sanitisation is the same routine the project namespace uses, so a crafted org
+    id cannot traverse out of its own folder (``../`` and friends collapse).
+    """
+    # Slashes are folded as well: a sanitiser that leaves "/" inside a segment
+    # would silently reopen the folder structure (and with it, traversal).
+    segment = _sanitise_namespace(org_id).replace("/", "-").strip("-")
+    return f"{ORG_PATH_SEGMENT}/{segment}" if segment else ""
+
+
+def state_key(
+    project_id: str,
+    session_id: str,
+    prefix: Optional[str] = None,
+    *,
+    org_id: Optional[str] = None,
+) -> str:
+    """Canonical object key for one sandbox.
+
+    Without an org: ``<prefix>/<project>/<sid>.tfstate`` (historical shape - kept
+    byte-identical so existing objects stay reachable).
+
+    With one (F8.2): ``<prefix>/org/<org_id>/<project>/<sid>.tfstate``. The org
+    segment is what makes object storage tenant-partitioned at the CENTRAL
+    builder rather than per caller: every state path in the platform is minted
+    here, so a single change partitions uploads, downloads, lifecycle rules and
+    ``mc mirror`` scopes alike. Passing ``org_id`` on an install that already has
+    objects at the old shape ORPHANS them - the move is an ops operation
+    (copy/rewrite), never something a code change pretends to have done.
+    """
     namespace = _sanitise_namespace(project_id) or _sanitise_namespace(session_id)
-    return f"{(prefix or key_prefix()).strip('/')}/{namespace}/{session_id}.tfstate"
+    root = (prefix or key_prefix()).strip("/")
+    segments = [root]
+    org_segment = org_path_segment(org_id)
+    if org_segment:
+        segments.append(org_segment)
+    segments.append(namespace)
+    return "/".join(segments) + f"/{session_id}.tfstate"
 
 
 def _sanitise_namespace(value: Any) -> str:

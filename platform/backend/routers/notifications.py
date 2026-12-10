@@ -54,10 +54,11 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Literal, Optional, Tuple
 from urllib.parse import urlparse
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from middleware.auth_middleware import verify_access_token
+from middleware.org_context import current_org_id
 from services.drift.notifier import (
     CHANNEL_BELL,
     CHANNEL_EMAIL,
@@ -67,6 +68,7 @@ from services.drift.notifier import (
     SEVERITY_RANK,
     dispatch_drift_alerts,
 )
+from services.notification_service import feed_scope
 
 logger = logging.getLogger(__name__)
 
@@ -532,6 +534,7 @@ def _validate_webhook_url(url: Optional[str]) -> None:
 
 @router.get("")
 async def list_notifications(
+    request: Request,
     unread_only: bool = Query(default=False, description="Restrict to rows nobody has opened."),
     limit: int = Query(default=DEFAULT_LIMIT, description=f"Page size ({MIN_LIMIT}-{MAX_LIMIT})."),
     offset: int = Query(default=0, description="Rows to skip."),
@@ -554,29 +557,41 @@ async def list_notifications(
     skip = _coerce_offset(offset)
     unread_filter = " AND read_at IS NULL" if unread_only else ""
 
+    # U0.1 (closed by F8.2): the feed is scoped by OWNER **and** organisation.
+    # The org comes from the verified request context only - never from a query
+    # parameter - and ``feed_scope`` is the single composer shared by every feed.
+    scope = feed_scope(uid, current_org_id(request))
+    if not scope.scoped:
+        logger.warning(
+            "notification feed for %s has no verified org - owner-scoped only "
+            "(RLS remains the engine-level backstop)",
+            uid,
+        )
+    scope_params = dict(scope.params)
+
     try:
         items_raw = _rows(
             await _query(
                 adapter,
                 _SELECT_NOTIFICATION_COLUMNS_SQL
-                + f" WHERE user_id = %(user_id)s{unread_filter}"
+                + f" WHERE {scope.clause}{unread_filter}"
                 " ORDER BY created_at DESC, id LIMIT %(limit)s OFFSET %(offset)s",
-                {"user_id": uid, "limit": page_size, "offset": skip},
+                {**scope_params, "limit": page_size, "offset": skip},
             )
         )
         total_raw = _rows(
             await _query(
                 adapter,
-                "SELECT COUNT(*) FROM notifications WHERE user_id = %(user_id)s",
-                {"user_id": uid},
+                f"SELECT COUNT(*) FROM notifications WHERE {scope.clause}",
+                scope_params,
             )
         )
         unread_raw = _rows(
             await _query(
                 adapter,
-                "SELECT COUNT(*) FROM notifications WHERE user_id = %(user_id)s "
+                f"SELECT COUNT(*) FROM notifications WHERE {scope.clause} "
                 "AND read_at IS NULL",
-                {"user_id": uid},
+                scope_params,
             )
         )
     except Exception as exc:  # noqa: BLE001 - a dead store is a 500, not a traceback

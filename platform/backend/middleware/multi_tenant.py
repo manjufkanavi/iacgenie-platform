@@ -13,12 +13,13 @@ The middleware also injects X-Project-ID response headers for debugging.
 from __future__ import annotations
 
 import logging
-from typing import Any, Callable, Dict, Optional, Tuple
+from collections.abc import Callable
+from typing import Any
 
 from fastapi import HTTPException, Request, Response, status
 
 from middleware.auth_middleware import get_user_id
-from middleware.jwt_validator import get_current_user_info, require_platform_admin
+from middleware.jwt_validator import get_current_user_info
 
 logger = logging.getLogger(__name__)
 
@@ -29,6 +30,13 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_PROJECT_ID = "__all__"  # platform-admin "all projects" marker
 
+#: ZERO-MATCH SENTINEL pinned by :func:`tenant_isolation_filter` when a non-admin
+#: caller presents no tenant at all (isolation README GAP-1, closed by F8.2).
+#: Chosen to be a value no row can carry: the filter then narrows the query to an
+#: empty set instead of handing back the caller's unfiltered dict, which is how a
+#: missing tenant used to become a full-table read.
+NO_TENANT_SENTINEL = "__no_tenant__"
+
 
 # ---------------------------------------------------------------------------
 # Dependency — returns (user_info, project_id) tuple
@@ -37,8 +45,8 @@ DEFAULT_PROJECT_ID = "__all__"  # platform-admin "all projects" marker
 
 async def get_project_context(
     request: Request,
-    x_project_id: Optional[str] = None,
-) -> Tuple[Dict[str, Any], str]:
+    x_project_id: str | None = None,
+) -> tuple[dict[str, Any], str]:
     """
     FastAPI dependency that extracts both user info and project_id.
 
@@ -55,13 +63,11 @@ async def get_project_context(
     if auth_header and auth_header.startswith("Bearer "):
         try:
             claims = await get_current_user_info(request, x_project_id)
-            user_info: Dict[str, Any] = claims
+            user_info: dict[str, Any] = claims
             project_id: str = getattr(request.state, "project_id", "") or ""
             return user_info, project_id
-        except Exception as exc:
-            logger.debug(
-                "JWT validation failed (fallback to basic auth): %s", exc
-            )
+        except Exception as exc:  # noqa: BLE001 - fall back to request.state identity
+            logger.debug("JWT validation failed (fallback to basic auth): %s", exc)
 
     # --- Fallback: use existing request.state user ---
     user = getattr(request.state, "user", None)
@@ -81,8 +87,8 @@ async def get_project_context(
 
 async def require_project_context(
     request: Request,
-    x_project_id: Optional[str] = None,
-) -> Tuple[Dict[str, Any], str]:
+    x_project_id: str | None = None,
+) -> tuple[dict[str, Any], str]:
     """
     Same as get_project_context but raises 401 if no authenticated user
     and no explicit project_id is provided.
@@ -106,7 +112,7 @@ async def require_project_context(
 
 
 def check_project_access(
-    user_info: Dict[str, Any],
+    user_info: dict[str, Any],
     project_id: str,
     allow_all: bool = False,
 ) -> bool:
@@ -144,9 +150,8 @@ def check_project_access(
         return True
 
     # For members with a single project (UID-based)
-    if role == "member" and user_info.get("uid"):
-        if project_id == user_info["uid"]:
-            return True
+    if role == "member" and user_info.get("uid") and project_id == user_info["uid"]:
+        return True
 
     # Developer / reviewer can access projects they are assigned to
     if role in ("developer", "reviewer"):
@@ -179,23 +184,22 @@ async def enforce_project_isolation(
         user_info, project_id = await get_project_context(request, x_project_id)
 
         # Enforce isolation
-        if project_id:
-            if user_info and not check_project_access(user_info, project_id):
-                logger.warning(
-                    "Project access denied: user=%s project=%s",
-                    user_info.get("uid"),
-                    project_id,
-                )
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN,
-                    detail={
-                        "error": "PROJECT_ACCESS_DENIED",
-                        "message": f"User does not have access to project '{project_id}'",
-                        "code": "PROJECT_ACCESS_DENIED",
-                        "project_id": project_id,
-                        "user_id": user_info.get("uid"),
-                    },
-                )
+        if project_id and user_info and not check_project_access(user_info, project_id):
+            logger.warning(
+                "Project access denied: user=%s project=%s",
+                user_info.get("uid"),
+                project_id,
+            )
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={
+                    "error": "PROJECT_ACCESS_DENIED",
+                    "message": f"User does not have access to project '{project_id}'",
+                    "code": "PROJECT_ACCESS_DENIED",
+                    "project_id": project_id,
+                    "user_id": user_info.get("uid"),
+                },
+            )
 
         # Ensure state is set for downstream handlers
         request.state.user_info = user_info
@@ -210,7 +214,7 @@ async def enforce_project_isolation(
 
     except HTTPException:
         raise
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - surface a 500, never leak internals
         logger.error("Project isolation middleware error: %s", exc)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -224,16 +228,24 @@ async def enforce_project_isolation(
 
 
 def tenant_isolation_filter(
-    query: Dict[str, Any],
-    user_info: Dict[str, Any],
+    query: dict[str, Any],
+    user_info: dict[str, Any],
     project_id: str,
     resource_field: str = "project_id",
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """
-    Add project_id filter to a database query dictionary.
+    Add project_id filter to a database query dictionary - FAIL-CLOSED.
 
     Platform-admins are exempt from filtering (their query is returned
     unchanged).  Other users get ``{resource_field: project_id}`` added.
+
+    A NON-ADMIN with no tenant at all receives the ZERO-MATCH sentinel
+    (:data:`NO_TENANT_SENTINEL`) instead of the untouched query: forgetting to
+    supply a tenant must yield an empty result set, never everybody's rows.
+    This is the application-layer half of the same rule the database enforces
+    through the RLS policies in migration ``043`` (missing
+    ``app.current_org_id`` => 0 rows). The admin exemption is checked FIRST so
+    the sentinel can never swallow a legitimate cross-tenant read.
 
     Args:
         query: Original query dict.
@@ -242,20 +254,18 @@ def tenant_isolation_filter(
         resource_field: DB column name for the project foreign key.
 
     Returns:
-        Modified query dict with project scope.
+        Modified query dict with project scope (or the zero-match sentinel).
     """
-    if not project_id:
-        return query
-
     role = user_info.get("role", "member")
     realm_roles: list = user_info.get("realm_roles", [])
 
-    # Platform-admins bypass
+    # Platform-admins bypass - evaluated before the sentinel so an operator's
+    # unscoped read stays deliberate rather than accidentally empty.
     if role == "platform-admin" or "platform-admin" in realm_roles:
         return query
 
     filtered = dict(query)
-    filtered[resource_field] = project_id
+    filtered[resource_field] = project_id or NO_TENANT_SENTINEL
     return filtered
 
 
