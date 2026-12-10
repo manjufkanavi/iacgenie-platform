@@ -78,6 +78,11 @@ ORG_CLAIM_KEYS: tuple[str, ...] = ("org_id", "organization_id", "orgId")
 #: Attribute written on ``request.state`` for every downstream consumer.
 STATE_ATTRIBUTE = "org_id"
 
+#: ``request.state`` attribute carrying the P5.8 engine-routing decision.
+#: Readers (db providers, repositories, diagnostics) ask THIS instead of
+#: consulting the registry themselves, so one request has one routing answer.
+ENGINE_TARGET_ATTRIBUTE = "engine_target"
+
 
 def is_exempt(path: str) -> bool:
     """True for paths that must work before (or without) an organisational identity.
@@ -133,6 +138,40 @@ async def resolve_org_for_request(
         return None
 
 
+def bootstrap_engine_target(org_id: Optional[str] = None) -> Any:
+    """Shared target for BOOTSTRAP surfaces, built without consulting anything.
+
+    Health probes, docs and the licence upload screen run before (or without) a
+    tenant, so there is no routing decision to make - but downstream readers must
+    still FIND the attribute instead of tripping over an ``AttributeError``.
+    """
+    from db import engine_router
+
+    return engine_router.shared_target(org_id, "exempt-path")
+
+
+async def engine_target_for(org_id: Optional[str]) -> Any:
+    """Which database engine serves this request's org (P5.8, THIN hook).
+
+    One delegation to :mod:`db.engine_router`, off the event loop like the
+    membership lookup above it, and NEVER fatal: routing is an optimisation with
+    a safe default (shared RLS), so any failure degrades to the shared target
+    rather than turning a registry hiccup into a 500. Cached inside the router,
+    so steady state costs a dictionary read per request, not a query.
+    """
+    from db import engine_router
+
+    try:
+        from starlette.concurrency import run_in_threadpool
+
+        return await run_in_threadpool(engine_router.route_for_request, org_id)
+    except Exception:  # pragma: no cover - threadpool unavailable in exotic runners
+        logger.warning(
+            "org context: engine routing failed for org=%s - assuming shared", org_id, exc_info=True
+        )
+        return engine_router.shared_target(org_id, "router-error")
+
+
 async def _verified_claims(request: Request) -> Optional[Dict[str, Any]]:
     """Claims from an already-resolved state, else a FULL token verification.
 
@@ -165,6 +204,9 @@ async def org_context_middleware(
     """Attach the caller's organisation to ``request.state`` (fail-closed)."""
     if is_exempt(request.url.path):
         setattr(request.state, STATE_ATTRIBUTE, None)
+        # Bootstrap surfaces have no tenant, so they have no routing decision to
+        # make - but readers still find the attribute rather than an AttributeError.
+        setattr(request.state, ENGINE_TARGET_ATTRIBUTE, bootstrap_engine_target())
         return await call_next(request)
 
     org_id: Optional[str] = None
@@ -173,6 +215,7 @@ async def org_context_middleware(
         org_id = await resolve_org_for_request(user_info)
 
     setattr(request.state, STATE_ATTRIBUTE, org_id)
+    setattr(request.state, ENGINE_TARGET_ATTRIBUTE, await engine_target_for(org_id))
     if org_id is None and user_info:
         logger.info(
             "org context: no membership for user=%s - request runs tenant-less",

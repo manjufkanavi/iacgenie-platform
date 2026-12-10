@@ -162,6 +162,17 @@ def _shared_engine(async_pref: bool = False) -> Any:
     return create_engine(url, pool_pre_ping=True)
 
 
+def shared_engine(*, async_pref: bool = False) -> Any:
+    """PUBLIC accessor for the process-wide (shared-tier) engine.
+
+    Exists so :mod:`db.engine_router` - which decides WHETHER an org rides the
+    shared engine or its own - can ask "what is the shared engine?" without
+    reaching for a private helper. Same preference order, same pooling, no new
+    behaviour: this is a doorway, not a second implementation.
+    """
+    return _shared_engine(async_pref=async_pref)
+
+
 async def _resolve_async_engine(engine: Any = None) -> Any:
     resolved = engine if engine is not None else _shared_engine(async_pref=True)
     if resolved is None:
@@ -247,6 +258,46 @@ def org_scope_sync(org_id: Any, *, engine: Any = None) -> Iterator[Any]:
             transaction.rollback()
             raise
         transaction.commit()
+
+
+# ---------------------------------------------------------------------------
+# Engine-aware scopes (P5.8 hybrid tenancy)
+# ---------------------------------------------------------------------------
+
+
+@asynccontextmanager
+async def org_engine_scope(org_id: Any, *, engine: Any = None) -> AsyncIterator[Any]:
+    """:func:`org_scope` against the org's ASSIGNED engine (P5.8).
+
+    Identical contract - explicit transaction, ``SET LOCAL``, commit-or-rollback
+    - except the connection comes from :mod:`db.engine_router`: the shared pool
+    for everybody by default, a dedicated PostgreSQL for an enterprise org whose
+    ``org_engines`` row says so. An unroutable dedicated engine falls back to
+    shared (counted and warned about there), so this never raises where
+    :func:`org_scope` would not.
+
+    RLS IS NOT RELAXED ON THE DEDICATED TIER. A dedicated database is migrated
+    by the same alembic chain, so the 043 policies still exist there and the pin
+    below still applies - physical isolation is an ADDITIONAL guarantee, not a
+    replacement for logical ones.
+    """
+    from db import engine_router
+
+    target = engine_router.resolve(org_id)
+    resolved = engine if engine is not None else engine_router.engine_for(target, async_pref=True)
+    async with org_scope(org_id, engine=resolved) as connection:
+        yield connection
+
+
+@contextmanager
+def org_engine_scope_sync(org_id: Any, *, engine: Any = None) -> Iterator[Any]:
+    """Synchronous twin of :func:`org_engine_scope` for ``repositories/``."""
+    from db import engine_router
+
+    target = engine_router.resolve(org_id)
+    resolved = engine if engine is not None else engine_router.engine_for(target, async_pref=False)
+    with org_scope_sync(org_id, engine=resolved) as connection:
+        yield connection
 
 
 _MEMBERSHIP_ORG_SQL = """

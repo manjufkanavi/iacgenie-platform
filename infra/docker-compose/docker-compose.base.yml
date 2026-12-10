@@ -512,6 +512,21 @@ services:
       STATE_ENCRYPTION_ENABLED: ${STATE_ENCRYPTION_ENABLED:-false}
       STATE_ENCRYPTION_OPENBAO_ADDR: ${STATE_ENCRYPTION_OPENBAO_ADDR:-http://openbao:8200}
       STATE_ENCRYPTION_OPENBAO_TOKEN: ${IACGENIE_STATE_ENCRYPTION_TOKEN:-}
+      # P5.8: hybrid tenancy - shared RLS for the mass market, DEDICATED
+      # PostgreSQL for enterprise orgs. Which engine an org rides is DATA
+      # (org_engines, migration 049) interpreted by db/engine_router.py. The
+      # registry stores a secret-store POINTER only - the DSN is fetched from
+      # OpenBao KV at resolution time, so ENGINE_ROUTER_OPENBAO_TOKEN is
+      # REQUIRED wherever a dedicated org exists. An unroutable dedicated engine
+      # falls back to the shared pool (metric engine_routing_fallback_total)
+      # instead of failing the request. See platform/docs/HYBRID-TENANCY.md.
+      ENGINE_ROUTER_ENABLED: ${ENGINE_ROUTER_ENABLED:-true}
+      ENGINE_ROUTE_CACHE_TTL_SECONDS: ${ENGINE_ROUTE_CACHE_TTL_SECONDS:-300}
+      ENGINE_ROUTER_OPENBAO_ADDR: ${ENGINE_ROUTER_OPENBAO_ADDR:-http://openbao:8200}
+      ENGINE_ROUTER_OPENBAO_TOKEN: ${IACGENIE_ENGINE_ROUTER_TOKEN:-}
+      ENGINE_KV_MOUNT: ${ENGINE_KV_MOUNT:-secret}
+      ENGINE_DEDICATED_LICENSE_FEATURE: ${ENGINE_DEDICATED_LICENSE_FEATURE:-dedicated-db}
+      ENGINE_DEDICATED_LICENSE_ENFORCED: ${ENGINE_DEDICATED_LICENSE_ENFORCED:-false}
       # F9.4: offline, Instance-ID-bound licensing (services/license_service.py).
       # LICENSE_PUBLIC_KEY carries a PATH to the issuer's Ed25519 public key
       # (inline PEM/base64 is still honoured); the file is bind-mounted
@@ -723,6 +738,21 @@ services:
       STATE_ENCRYPTION_ENABLED: ${STATE_ENCRYPTION_ENABLED:-false}
       STATE_ENCRYPTION_OPENBAO_ADDR: ${STATE_ENCRYPTION_OPENBAO_ADDR:-http://openbao:8200}
       STATE_ENCRYPTION_OPENBAO_TOKEN: ${IACGENIE_STATE_ENCRYPTION_TOKEN:-}
+      # P5.8: hybrid tenancy - shared RLS for the mass market, DEDICATED
+      # PostgreSQL for enterprise orgs. Which engine an org rides is DATA
+      # (org_engines, migration 049) interpreted by db/engine_router.py. The
+      # registry stores a secret-store POINTER only - the DSN is fetched from
+      # OpenBao KV at resolution time, so ENGINE_ROUTER_OPENBAO_TOKEN is
+      # REQUIRED wherever a dedicated org exists. An unroutable dedicated engine
+      # falls back to the shared pool (metric engine_routing_fallback_total)
+      # instead of failing the request. See platform/docs/HYBRID-TENANCY.md.
+      ENGINE_ROUTER_ENABLED: ${ENGINE_ROUTER_ENABLED:-true}
+      ENGINE_ROUTE_CACHE_TTL_SECONDS: ${ENGINE_ROUTE_CACHE_TTL_SECONDS:-300}
+      ENGINE_ROUTER_OPENBAO_ADDR: ${ENGINE_ROUTER_OPENBAO_ADDR:-http://openbao:8200}
+      ENGINE_ROUTER_OPENBAO_TOKEN: ${IACGENIE_ENGINE_ROUTER_TOKEN:-}
+      ENGINE_KV_MOUNT: ${ENGINE_KV_MOUNT:-secret}
+      ENGINE_DEDICATED_LICENSE_FEATURE: ${ENGINE_DEDICATED_LICENSE_FEATURE:-dedicated-db}
+      ENGINE_DEDICATED_LICENSE_ENFORCED: ${ENGINE_DEDICATED_LICENSE_ENFORCED:-false}
       # F1.2: configuration management — identical contract to iacgenie-backend
       # (see the comment there). The worker is where cm_converge / cm_verify
       # actually docker-run the pinned runner images.
@@ -883,6 +913,21 @@ services:
       STATE_ENCRYPTION_ENABLED: ${STATE_ENCRYPTION_ENABLED:-false}
       STATE_ENCRYPTION_OPENBAO_ADDR: ${STATE_ENCRYPTION_OPENBAO_ADDR:-http://openbao:8200}
       STATE_ENCRYPTION_OPENBAO_TOKEN: ${IACGENIE_STATE_ENCRYPTION_TOKEN:-}
+      # P5.8: hybrid tenancy - shared RLS for the mass market, DEDICATED
+      # PostgreSQL for enterprise orgs. Which engine an org rides is DATA
+      # (org_engines, migration 049) interpreted by db/engine_router.py. The
+      # registry stores a secret-store POINTER only - the DSN is fetched from
+      # OpenBao KV at resolution time, so ENGINE_ROUTER_OPENBAO_TOKEN is
+      # REQUIRED wherever a dedicated org exists. An unroutable dedicated engine
+      # falls back to the shared pool (metric engine_routing_fallback_total)
+      # instead of failing the request. See platform/docs/HYBRID-TENANCY.md.
+      ENGINE_ROUTER_ENABLED: ${ENGINE_ROUTER_ENABLED:-true}
+      ENGINE_ROUTE_CACHE_TTL_SECONDS: ${ENGINE_ROUTE_CACHE_TTL_SECONDS:-300}
+      ENGINE_ROUTER_OPENBAO_ADDR: ${ENGINE_ROUTER_OPENBAO_ADDR:-http://openbao:8200}
+      ENGINE_ROUTER_OPENBAO_TOKEN: ${IACGENIE_ENGINE_ROUTER_TOKEN:-}
+      ENGINE_KV_MOUNT: ${ENGINE_KV_MOUNT:-secret}
+      ENGINE_DEDICATED_LICENSE_FEATURE: ${ENGINE_DEDICATED_LICENSE_FEATURE:-dedicated-db}
+      ENGINE_DEDICATED_LICENSE_ENFORCED: ${ENGINE_DEDICATED_LICENSE_ENFORCED:-false}
       # F1.2: configuration management — identical contract to iacgenie-backend
       # (see the comment there). The worker is where cm_converge / cm_verify
       # actually docker-run the pinned runner images.

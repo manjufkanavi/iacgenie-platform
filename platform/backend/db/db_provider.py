@@ -160,6 +160,24 @@ class DatabaseProvider:
                 "Session management not supported by this adapter"
             )
 
+    async def get_session_factory_for_org(self, org_id: Any) -> Optional[Any]:
+        """Session factory bound to the engine ASSIGNED to ``org_id`` (P5.8).
+
+        THIN HOOK on purpose: the decision lives in :mod:`db.engine_router`
+        (registry row -> shared or dedicated, cached, falling back to the shared
+        pool whenever a dedicated engine is unroutable). This method adds no
+        policy - it forwards the org and hands back whatever factory the router
+        picked, so callers that already hold a session factory keep working
+        unchanged while enterprise orgs transparently ride their own database.
+
+        Declared ``async`` to match its neighbours although the work inside is a
+        cached lookup; a cold lookup costs one indexed read of ``org_engines``.
+        """
+        from db import engine_router
+
+        target = engine_router.resolve(org_id)
+        return engine_router.session_factory_for(target, async_pref=True)
+
     # User operations
 
     async def get_user(self, user_id: str) -> Optional[Dict[str, Any]]:
