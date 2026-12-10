@@ -23,9 +23,11 @@ instance id and orphans every issued grant.
 
 LICENSE_STATE_DIR                 Where instance.id / license.lic live.
                                   Default: <backend>/var/licensing
-LICENSE_PUBLIC_KEY                Inline PEM (PKCS#8 public) or raw base64
-                                  Ed25519 public key (32 bytes).
-LICENSE_PUBLIC_KEY_FILE           Alternative: path to the public key file.
+LICENSE_PUBLIC_KEY                Path to the issuer's public key file (the
+                                  compose default) OR the inline PEM/base64
+                                  Ed25519 public key - see config/license.py.
+LICENSE_PUBLIC_KEY_FILE           Explicit path alternative, consulted when
+                                  LICENSE_PUBLIC_KEY is empty.
 LICENSE_READ_ONLY_UNTIL_ACTIVATED "true"/"1"/"yes" enables hard enforcement.
 LICENSE_PRODUCT_NAME              Product identity checked in grants
                                   (default: "iacgenie"; grants may use "*").

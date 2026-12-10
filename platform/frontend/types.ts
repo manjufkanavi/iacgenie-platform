@@ -60,6 +60,8 @@ export type View =
   | 'docs' | 'api-docs' | 'about' | 'privacy' | 'terms' | 'contact' | 'aup'
   | 'human-review' | 'usage-analytics' | 'drift-inbox'
   | 'team-members'
+  // F9.4 licensing surface (status, binding request, offline activation)
+  | 'license'
   // Pipeline agentic loop views
   | 'pipeline-dashboard' | 'pipeline-detail' | 'clarify-agent' | 'generator-agent'
   | 'static-analysis' | 'plan-review' | 'apply-review' | 'escalation-handler'

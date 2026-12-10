@@ -30,6 +30,7 @@ import SwaggerPage from './pages/SwaggerPage';
 import TermsOfServicePage from './pages/TermsOfServicePage';
 import UsageAnalyticsPage from './pages/UsageAnalyticsPage';
 import TeamManagementPage from './pages/TeamManagementPage';
+import LicensePage from './pages/LicensePage';
 import VerifyEmailPage from './pages/VerifyEmailPage';
 import ResetPasswordPage from './pages/ResetPasswordPage';
 import PipelineDashboardPage from './pages/PipelineDashboardPage';
@@ -78,6 +79,7 @@ const LocationSyncer: React.FC = () => {
       '/drift-inbox': 'drift-inbox',
       '/usage-analytics': 'usage-analytics',
       '/team-members': 'team-members',
+      '/license': 'license',
       '/workspace-manager': 'workspace-manager',
       // Pipeline agentic loop routes
       '/pipelines': 'pipeline-dashboard',
@@ -152,6 +154,7 @@ const PublicLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => 
       'drift-inbox': '/drift-inbox',
       'usage-analytics': '/usage-analytics',
       'team-members': '/team-members',
+      'license': '/license',
       'pipeline-dashboard': '/pipelines',
       'clarify-agent': '/pipelines/new',
       'generator-agent': '/pipelines/:id/generate',
@@ -260,6 +263,7 @@ const App: React.FC = () => {
       'drift-inbox': 'Drift Inbox',
       'usage-analytics': 'Usage Analytics',
       'team-members': 'Team Members',
+      'license': 'Licensing',
       // Pipeline agentic loop views
       'pipeline-dashboard': 'Runs',
       'clarify-agent': 'Clarify Agent',
@@ -310,6 +314,7 @@ const App: React.FC = () => {
       'drift-inbox': '/drift-inbox',
       'usage-analytics': '/usage-analytics',
       'team-members': '/team-members',
+      'license': '/license',
       // Pipeline agentic loop paths
       'pipeline-dashboard': '/pipelines',
       'clarify-agent': '/pipelines/new',
@@ -373,6 +378,8 @@ const App: React.FC = () => {
       case 'drift-inbox': return <DriftInboxPage />;
       case 'usage-analytics': return <UsageAnalyticsPage />;
       case 'team-members': return <TeamManagementPage />;
+      // F9.4: licensing state, binding request and offline activation.
+      case 'license': return <LicensePage />;
       // Pipeline agentic loop pages (placeholder - to be implemented)
       case 'pipeline-dashboard': return <PipelineDashboardPage />;
       case 'clarify-agent': return <ClarifyAgentPanel />;
@@ -441,6 +448,8 @@ const App: React.FC = () => {
         <Route path="/drift-inbox" element={<ProtectedRoute>{renderDashboardLayout()}</ProtectedRoute>} />
         <Route path="/usage-analytics" element={<ProtectedRoute>{renderDashboardLayout()}</ProtectedRoute>} />
         <Route path="/team-members" element={<ProtectedRoute>{renderDashboardLayout()}</ProtectedRoute>} />
+        {/* F9.4 - Licensing: instance binding + offline grant activation. */}
+        <Route path="/license" element={<ProtectedRoute>{renderDashboardLayout()}</ProtectedRoute>} />
         <Route path="/workspace-manager" element={<ProtectedRoute>{renderDashboardLayout()}</ProtectedRoute>} />
         {/* F3.5 — Architect stage: priced design proposals, compared and selected
             before anything reaches the Generator. Protected exactly like its

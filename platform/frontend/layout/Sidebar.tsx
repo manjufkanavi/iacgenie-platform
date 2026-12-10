@@ -6,7 +6,7 @@ import {
   SIDEBAR_ARIA_LABEL,
   SIDEBAR_SECTION_LABELS,
 } from '../constants/navigation';
-import { ChevronDown, ChevronRight, ChevronLeft, LayoutDashboard, Wrench, Rocket, BarChart3, Workflow, Settings, CreditCard, Code2, FileText, CheckCircle2, Book, FileCode, LogOut, Compass, PackageSearch, Radar } from 'lucide-react';
+import { ChevronDown, ChevronRight, ChevronLeft, LayoutDashboard, Wrench, Rocket, BarChart3, Workflow, Settings, CreditCard, Code2, FileText, CheckCircle2, Book, FileCode, LogOut, Compass, PackageSearch, Radar, ShieldCheck } from 'lucide-react';
 
 interface NavItemProps {
   icon: React.ReactNode;
@@ -175,6 +175,8 @@ const Sidebar: React.FC<SidebarProps> = ({
               <NavItem viewName="human-review" icon={<CheckCircle2 className="h-4 w-4" />} label="Human Review" isCollapsed={isSidebarCollapsed} isActive={currentView === 'human-review'} onClick={() => navigate('human-review')} />
               {/* F2.8 — Drift Inbox: what the fleet ACTUALLY looks like vs the code. */}
               <NavItem viewName="drift-inbox" icon={<Radar className="h-4 w-4" />} label={NAV_ITEM_LABELS.driftInbox} isCollapsed={isSidebarCollapsed} isActive={currentView === 'drift-inbox'} onClick={() => navigate('drift-inbox')} />
+              {/* F9.4 - Licensing: instance binding + offline activation. */}
+              <NavItem viewName="license" icon={<ShieldCheck className="h-4 w-4" />} label="Licensing" isCollapsed={isSidebarCollapsed} isActive={currentView === 'license'} onClick={() => navigate('license')} />
             </nav>
           )}
 

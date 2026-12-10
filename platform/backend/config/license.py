@@ -10,10 +10,16 @@ straight from the environment, ``extra="ignore"``).
 
 Environment variables
 ---------------------
-LICENSE_PUBLIC_KEY               Inline PEM (SubjectPublicKeyInfo) or raw
-                                 base64 Ed25519 public key (32 bytes).
-LICENSE_PUBLIC_KEY_FILE          Alternative: path to a public key file.
-                                 Ignored when ``LICENSE_PUBLIC_KEY`` is set.
+LICENSE_PUBLIC_KEY               Path to the issuer's public key file (what
+                                 ``infra/docker-compose/docker-compose.base.yml``
+                                 ships: ``./data/licenses/license-public.pem``),
+                                 OR the inline key material itself - PEM
+                                 (SubjectPublicKeyInfo) or raw base64 Ed25519
+                                 public key (32 bytes). A value naming an
+                                 existing readable file is loaded from disk;
+                                 anything else is taken verbatim.
+LICENSE_PUBLIC_KEY_FILE          Explicit path-only alternative. Consulted when
+                                 ``LICENSE_PUBLIC_KEY`` is empty.
 LICENSE_STATE_DIR                Directory holding ``instance.id`` and
                                  ``license.lic``.  Defaults to
                                  ``<backend>/var/licensing``.  DEPLOYMENT NOTE:
@@ -35,7 +41,7 @@ whole API down over a licensing typo.
 The verification key is the LICENSE-signing key and is deliberately SEPARATE
 from the offline-bundle signer key produced by F9.1 (``keys/signer-public.pem``):
 different trust domain, different rotation cadence, different custodian.  See
-docs/licensing.md.
+platform/docs/LICENSING.md.
 """
 
 import os
@@ -65,9 +71,10 @@ class LicenseSettings(BaseSettings):
         extra="ignore",  # Ignore unrelated environment variables
     )
 
-    #: Inline verification key (PEM or raw base64). Empty => try *_FILE.
+    #: Verification key: a PATH to the key file or the inline key material.
+    #: Empty => fall back to ``LICENSE_PUBLIC_KEY_FILE``.
     LICENSE_PUBLIC_KEY: str = ""
-    #: Path to the verification key file (fallback for the inline value).
+    #: Explicit path to the verification key file (fallback for the above).
     LICENSE_PUBLIC_KEY_FILE: str = ""
     #: Where instance.id / license.lic live. Empty => <backend>/var/licensing.
     LICENSE_STATE_DIR: str = ""
@@ -93,9 +100,24 @@ class LicenseSettings(BaseSettings):
         return (self.LICENSE_PRODUCT_NAME or "").strip() or "iacgenie"
 
     def public_key_material(self) -> str | None:
-        """Verification key material: inline value first, then the file."""
+        """Verification key material: inline value first, then the file.
+
+        ``LICENSE_PUBLIC_KEY`` speaks BOTH spellings - the compose stack exports
+        a PATH (``./data/licenses/license-public.pem``) while a hand-rolled
+        deployment may export the key inline. A single-line value that names an
+        existing readable file is loaded from disk; PEM/base64 blobs (which span
+        lines or start with ``-----``) are returned verbatim.
+        """
         inline = (self.LICENSE_PUBLIC_KEY or "").strip()
         if inline:
+            if "\n" not in inline and not inline.startswith("-----"):
+                candidate = Path(inline).expanduser()
+                if candidate.is_file():
+                    try:
+                        return candidate.read_text(encoding="utf-8")
+                    except OSError as exc:
+                        logger.warning("LICENSE_PUBLIC_KEY unreadable (%s): %s", inline, exc)
+                        return None
             return inline
         key_file = (self.LICENSE_PUBLIC_KEY_FILE or "").strip()
         if key_file:

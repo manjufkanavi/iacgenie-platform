@@ -114,13 +114,15 @@ No manual provisioning is needed on a fresh checkout:
 
 ### Persistent volumes: sandboxes + plugin cache (VFY-0.2)
 
-`iacgenie-backend` and `iacgenie-celery-worker` both mount two named volumes
-(declared in `docker-compose.base.yml` with pinned `name:`):
+`iacgenie-backend` and `iacgenie-celery-worker` both mount two named volumes,
+and `iacgenie-backend` alone mounts a third (all declared in
+`docker-compose.base.yml` with pinned `name:`):
 
 | Volume | Mount point | Env var | Purpose |
 |--------|-------------|---------|---------|
 | `iacgenie_workspaces` | `/workspace/sandboxes` | `WORKSPACE_ROOT` | per-session codegen sandboxes (generated `.tf` files, tofu state/plans) |
 | `iacgenie_plugin_cache` | `/tf-plugin-cache` | `TF_PLUGIN_CACHE_DIR` | OpenTofu provider plugin cache — providers download once, then get reused |
+| `iacgenie_license_state` | `/app/data/licenses` | `LICENSE_STATE_DIR` | F9.4 licensing state (`instance.id` + `license.lic`) — **losing the instance id orphans every issued grant**, so it must survive recreation |
 
 These are Docker **named volumes**, not tmpfs: their content **survives
 container restarts and recreation** (`docker compose up -d --force-recreate`,
@@ -235,6 +237,9 @@ retired and redirects to `/generator`). Operations view: `docs/CHANGELOG-VFY.md`
 | `FLOCI_ENDPOINT` | `http://iacgenie-floci:4566` | backend + worker | In-network Floci address used by the sim transformer/provider overrides |
 | `SIM_RETENTION_HOURS` | `4` | backend + worker | How long simulated applies are retained before auto-`destroy` (VFY-3.3 lifecycle) |
 | `SIM_GC_INTERVAL_SECONDS` | `60` | backend + worker | Sweeper cadence for expired simulations |
+| `LICENSE_PUBLIC_KEY` | `./data/licenses/license-public.pem` | backend | Path to the issuer's Ed25519 public key (inline PEM/base64 also accepted); bind-mounted read-only inside the state volume — a missing file degrades to "activations unsupported", never a failed boot (F9.4) |
+| `LICENSE_READ_ONLY_UNTIL_ACTIVATED` | `false` | backend | `true` answers mutations with 403 `LICENSING_REQUIRED` while unlicensed/expired; the default stays warn-only so a community install is never bricked (F9.4) |
+| `LICENSE_STATE_DIR` | `/app/data/licenses` | backend | Where `instance.id` + `license.lic` live (volume `iacgenie_license_state`) (F9.4) |
 
 **Stage-run workflow (what happens per stage click / orchestrator pass).**
 

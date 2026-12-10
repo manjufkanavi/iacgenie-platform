@@ -77,6 +77,14 @@ services:
     environment:
       APP_ENV: production
       LOG_LEVEL: warning
+      # F9.4: offline, Instance-ID-bound licensing. Production is where
+      # LICENSE_READ_ONLY_UNTIL_ACTIVATED is usually flipped to true - do it
+      # only after the issuer key is mounted and a grant has been tested.
+      # LICENSE_STATE_DIR stays on the named volume iacgenie_license_state so a
+      # redeploy never regenerates instance.id (that would orphan every grant).
+      LICENSE_PUBLIC_KEY: ${LICENSE_PUBLIC_KEY:-./data/licenses/license-public.pem}
+      LICENSE_READ_ONLY_UNTIL_ACTIVATED: ${LICENSE_READ_ONLY_UNTIL_ACTIVATED:-false}
+      LICENSE_STATE_DIR: ${LICENSE_STATE_DIR:-/app/data/licenses}
     deploy:
       resources:
         limits:

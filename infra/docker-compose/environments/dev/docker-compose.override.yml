@@ -70,6 +70,13 @@ services:
     environment:
       APP_ENV: development
       LOG_LEVEL: debug
+      # F9.4: offline, Instance-ID-bound licensing (passthrough of the base
+      # file's knobs). Dev STAYS WARN-ONLY by default - enforcement is an
+      # explicit opt-in - and LICENSE_STATE_DIR points at the named volume
+      # iacgenie_license_state so instance.id survives `compose down`/`up`.
+      LICENSE_PUBLIC_KEY: ${LICENSE_PUBLIC_KEY:-./data/licenses/license-public.pem}
+      LICENSE_READ_ONLY_UNTIL_ACTIVATED: ${LICENSE_READ_ONLY_UNTIL_ACTIVATED:-false}
+      LICENSE_STATE_DIR: ${LICENSE_STATE_DIR:-/app/data/licenses}
     deploy:
       resources:
         limits:

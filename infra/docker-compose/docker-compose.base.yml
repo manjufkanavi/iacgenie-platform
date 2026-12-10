@@ -497,6 +497,17 @@ services:
       STATE_ENCRYPTION_ENABLED: ${STATE_ENCRYPTION_ENABLED:-false}
       STATE_ENCRYPTION_OPENBAO_ADDR: ${STATE_ENCRYPTION_OPENBAO_ADDR:-http://openbao:8200}
       STATE_ENCRYPTION_OPENBAO_TOKEN: ${IACGENIE_STATE_ENCRYPTION_TOKEN:-}
+      # F9.4: offline, Instance-ID-bound licensing (services/license_service.py).
+      # LICENSE_PUBLIC_KEY carries a PATH to the issuer's Ed25519 public key
+      # (inline PEM/base64 is still honoured); the file is bind-mounted
+      # read-only INTO the state volume below at exactly this path. The state
+      # dir holds instance.id + license.lic and MUST stay on persistent
+      # storage - a regenerated instance id orphans every granted binding.
+      # Enforcement defaults OFF (warn-only) so an unlicensed community install
+      # is never bricked by a missing grant.
+      LICENSE_PUBLIC_KEY: ${LICENSE_PUBLIC_KEY:-./data/licenses/license-public.pem}
+      LICENSE_READ_ONLY_UNTIL_ACTIVATED: ${LICENSE_READ_ONLY_UNTIL_ACTIVATED:-false}
+      LICENSE_STATE_DIR: ${LICENSE_STATE_DIR:-/app/data/licenses}
     ports:
       - "127.0.0.1:${IACGENIE_BACKEND_PORT:-3003}:8010"
     networks:
@@ -535,6 +546,14 @@ services:
       # volumes — survive container recreation; shared with the celery worker).
       - iacgenie_workspaces:/workspace/sandboxes
       - iacgenie_plugin_cache:/tf-plugin-cache
+      # F9.4: licensing state (instance.id + license.lic) on a NAMED volume so
+      # container recreation / image upgrades never regenerate the instance id
+      # (doing so bricks every issued grant). The issuer public key is overlaid
+      # read-only INSIDE that directory at the path LICENSE_PUBLIC_KEY names -
+      # drop the PEM into ${IACGENIE_DATA_DIR}/licenses on the host; a missing
+      # file degrades to warn-only, it never fails the boot.
+      - iacgenie_license_state:/app/data/licenses
+      - ${IACGENIE_DATA_DIR:-/home/mkanavi/docker/iacgenie/data}/licenses/license-public.pem:/app/data/licenses/license-public.pem:ro
       # F1.2: same socket-as-authority trade-off as the worker (see the note
       # there). Required because POST /api/cm/{project_id}/dry-run runs the
       # pinned runner image inline in the API process; drop this mount (and move
@@ -574,10 +593,11 @@ services:
     command:
       - sh
       - -c
-      - mkdir -p /workspace/sandboxes/_tmp && chown -R 999:999 /workspace/sandboxes /tf-plugin-cache && chmod -R 0775 /workspace/sandboxes /tf-plugin-cache && chmod 0777 /workspace/sandboxes/_tmp && echo iacgenie-workspace-init-done
+      - mkdir -p /workspace/sandboxes/_tmp /app/data/licenses && chown -R 999:999 /workspace/sandboxes /tf-plugin-cache /app/data/licenses && chmod -R 0775 /workspace/sandboxes /tf-plugin-cache /app/data/licenses && chmod 0777 /workspace/sandboxes/_tmp && echo iacgenie-workspace-init-done
     volumes:
       - iacgenie_workspaces:/workspace/sandboxes
       - iacgenie_plugin_cache:/tf-plugin-cache
+      - iacgenie_license_state:/app/data/licenses
     networks: []
     deploy:
       resources:
@@ -1100,6 +1120,11 @@ volumes:
   # simulated apply survives container recreation during its retain window.
   iacgenie_floci_data:
     name: iacgenie_floci_data
+  # F9.4 licensing state ($LICENSE_STATE_DIR): instance.id + license.lic.
+  # Losing instance.id orphans every issued grant, hence a named volume rather
+  # than anything baked into the image.
+  iacgenie_license_state:
+    name: iacgenie_license_state
 
 networks:
   iacgenie-frontend:
