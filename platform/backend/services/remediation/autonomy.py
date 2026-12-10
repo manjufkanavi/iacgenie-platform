@@ -60,6 +60,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Sequence
 
 from services.approvals import windows as cw
+from services.audit import AUDIT_INSERT_SQL_PSYCOPG
 
 logger = logging.getLogger(__name__)
 
@@ -590,12 +591,9 @@ _SELECT_ENABLED_WINDOWS_SQL = (
     "WHERE project_id = %(project_id)s AND enabled = TRUE ORDER BY created_at ASC"
 )
 
-_INSERT_AUDIT_FALLBACK_SQL = (
-    "INSERT INTO audit_logs (id, user_id, action, resource_type, resource_id, "
-    "details, ip_address, user_agent, created_at) VALUES (%(id)s, %(user_id)s, "
-    "%(action)s, %(resource_type)s, %(resource_id)s, %(details)s, "
-    "%(ip_address)s, %(user_agent)s, %(created_at)s)"
-)
+# F8.8: canonical audit INSERT from services/audit.py (carries org_id);
+# stamped NULL here until callers grow tenancy awareness (migration 044).
+_INSERT_AUDIT_FALLBACK_SQL = AUDIT_INSERT_SQL_PSYCOPG
 
 
 async def _write_audit(
@@ -630,6 +628,7 @@ async def _write_audit(
             {
                 "id": str(uuid.uuid4()),
                 "user_id": user_id,
+                "org_id": None,  # F8.8: org context arrives with tenancy-aware callers
                 "action": action,
                 "resource_type": resource_type,
                 "resource_id": resource_id,

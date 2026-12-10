@@ -70,6 +70,7 @@ from routers.abilities import require_ability
 # windows, self-approval) with its own error taxonomy - see the exemptions
 # list in routers/abilities.py.
 from services.approvals import windows as cw
+from services.audit import AUDIT_INSERT_SQL_PSYCOPG
 
 logger = logging.getLogger(__name__)
 
@@ -274,12 +275,11 @@ _INSERT_WINDOW_SQL = (
 
 _DELETE_WINDOW_SQL = "DELETE FROM change_windows WHERE id = %(window_id)s"
 
-_INSERT_AUDIT_FALLBACK_SQL = (
-    "INSERT INTO audit_logs (id, user_id, action, resource_type, resource_id, details, "
-    "ip_address, user_agent, created_at) VALUES (%(id)s, %(user_id)s, %(action)s, "
-    "%(resource_type)s, %(resource_id)s, %(details)s, %(ip_address)s, %(user_agent)s, "
-    "%(created_at)s)"
-)
+# F8.8: the raw fallback now consumes the CANONICAL audit INSERT from
+# services/audit.py (which carries org_id). This writer has no org context
+# yet - the column is stamped NULL until its callers grow tenancy awareness
+# (nullable by design, migration 044). One SQL definition, many dialects.
+_INSERT_AUDIT_FALLBACK_SQL = AUDIT_INSERT_SQL_PSYCOPG
 
 _ESCALATION_COLUMNS = (
     "id",
@@ -673,6 +673,7 @@ async def _write_audit(
             {
                 "id": str(uuid.uuid4()),
                 "user_id": user_id,
+                "org_id": None,  # F8.8: org context arrives with tenancy-aware callers
                 "action": action,
                 "resource_type": resource_type,
                 "resource_id": resource_id,

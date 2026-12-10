@@ -158,6 +158,33 @@ except ImportError:
 router = APIRouter(prefix="/api/auth", tags=["Auth"])
 
 
+def _audit_auth_event(
+    req: Request | None,
+    actor: str | None,
+    action: str,
+    details: dict[str, Any] | None = None,
+) -> None:
+    """F8.8: auth-sensitive events join the central audit trail.
+
+    These events precede any session, so org attribution does not exist yet
+    (rows carry org_id=None - the documented global-event visibility rule).
+    Best-effort by contract: services.audit never raises, and auth flows
+    must never 500 because the trail hiccupped.
+    """
+    from services.audit import log_admin_action
+
+    log_admin_action(
+        actor or "anonymous",
+        None,
+        action,
+        "auth_identity",
+        None,
+        details or {},
+        ip=(req.client.host if req and req.client else None),
+        ua=(req.headers.get("user-agent") if req else None),
+    )
+
+
 @router.post(
     "/signup",
     response_model=SignupResponse,
@@ -176,7 +203,7 @@ router = APIRouter(prefix="/api/auth", tags=["Auth"])
     User can be logged in immediately after signup.
     """,
 )
-async def register_user(request: SignupRequest) -> Any:
+async def register_user(request: SignupRequest, req: Request) -> Any:
     """
     Register a new user with email and password
     Creates a new user account using PostgreSQL database,
@@ -226,6 +253,12 @@ async def register_user(request: SignupRequest) -> Any:
                 }
             response_data["message"] = (
                 "Account created successfully. Please check your email for a verification link."
+            )
+            _audit_auth_event(
+                req,
+                response_data.get("uid") or request.email,
+                "auth.register",
+                {"email_verified": False},
             )
             return create_success_response(
                 data=response_data, message="Signup successful"
@@ -443,6 +476,11 @@ async def login(request: LoginRequest, req: Request) -> Any:
                 "role": result.user.get("role", "user"),  # type: ignore
             },
         }
+        _audit_auth_event(
+            req,
+            (result.user or {}).get("uid") or request.email,
+            "auth.login",
+        )
         return create_success_response(data=response_data, message="Login successful")
     else:
         assert result.error is not None
@@ -1250,12 +1288,17 @@ async def verify_otp_for_password_reset(
     },
     summary="Reset Password with Verified OTP",
 )
-async def reset_password_with_otp(request: PasswordResetWithOtpRequest) -> Any:
+async def reset_password_with_otp(request: PasswordResetWithOtpRequest, req: Request) -> Any:
     try:
         result = await auth_service.reset_password_with_otp(
             token=request.token, new_password=request.new_password
         )
         if result.success:
+            _audit_auth_event(
+                req,
+                "otp-password-reset",
+                "auth.password_reset",
+            )
             return create_success_response(
                 data={"message": "Password reset successfully"},
                 message="Password reset successfully",

@@ -6,7 +6,7 @@ Works with any database adapter through the database provider
 
 """
 
-from fastapi import APIRouter, HTTPException, Depends, Query
+from fastapi import APIRouter, HTTPException, Depends, Query, Request
 
 from typing import Optional, Dict, Any, List
 
@@ -26,7 +26,14 @@ async def get_db():
 
 from db.adapters.base import IDatabaseAdapter
 
-from middleware.auth_middleware import get_user_id, require_admin
+from middleware.auth_middleware import get_user_id, require_admin, verify_token
+
+# F8.8: audit listing is org-scoped - the org comes from the F8.2 context
+# (verified claims/membership), operator status from the canonical policy,
+# and the scoped+paged query itself lives in services/audit.py.
+from middleware.org_context import current_org_id
+from services.audit import list_audit_page_async
+from services.permissions import is_platform_operator
 # F8.4: ability floors (policy in services/permissions.py). NOTE the deliberate
 # exemptions documented in routers/abilities.py: team_members_router keeps its
 # roster-based check_admin_or_owner, which is stricter and DB-authoritative.
@@ -86,6 +93,7 @@ projects_router = APIRouter(prefix="/api/projects", tags=["Projects"])
 
 api_keys_router = APIRouter(prefix="/api/api-keys", tags=["API Keys"])
 
+# F8.8: listing is org-scoped + paginated (see list_audit_logs below).
 audit_logs_router = APIRouter(prefix="/api/audit-logs", tags=["Audit Logs"])
 
 generations_router = APIRouter(prefix="/api/generations", tags=["Generations"])
@@ -1157,11 +1165,38 @@ async def delete_api_key(
 
 @audit_logs_router.get("/")
 async def list_audit_logs(
+    request: Request,
     filters: Optional[str] = Query(None, description="JSON string of filters"),
-    current_user_id: str = Depends(get_current_user_id),
+    limit: int = Query(50, ge=1, le=200, description="Page size (F8.8 cap: 200)"),
+    offset: int = Query(0, ge=0, description="Rows to skip before the page"),
+    principal: Dict[str, Any] = Depends(verify_token),
     db: IDatabaseAdapter = Depends(get_db),
 ) -> Any:
-    """List audit logs with optional filters"""
+    """Org-scoped, PAGINATED audit listing (F8.8).
+
+    Visibility rule (identical to services.audit / migration 044):
+
+    * platform operator -> every row of every org, INCLUDING legacy rows
+      whose ``org_id`` is NULL (operator-only by the documented rule);
+    * ordinary member   -> rows of the CURRENT org only. The org id comes
+      from ``request.state.org_id`` (F8.2 org-context middleware: verified
+      claims or app-DB membership - NEVER a client-supplied parameter);
+    * no org context    -> an EMPTY page with 200, not an error - the same
+      fail-closed answer the RLS policies give when no tenant is set.
+
+    Response keeps the historic ``audit_logs`` key and ADDS ``pagination``
+    (``limit``/``offset``/``total``); unbounded listings are forbidden.
+    """
+    current_user_id = principal.get("uid")
+    if not current_user_id:
+        raise HTTPException(
+            status_code=401,
+            detail={
+                "error": "AUTHENTICATION_REQUIRED",
+                "message": "User ID not found in token",
+                "code": "MISSING_USER_ID",
+            },
+        )
     try:
         parsed_filters = None
         if filters:
@@ -1169,8 +1204,34 @@ async def list_audit_logs(
                 parsed_filters = json.loads(filters)
             except json.JSONDecodeError:
                 raise HTTPException(status_code=400, detail="Invalid filters JSON")
-        logs = await db.list_audit_logs(current_user_id, parsed_filters)
-        return {"audit_logs": logs}
+        org_id = current_org_id(request)
+        is_operator = is_platform_operator(principal)
+        engine = getattr(db, "async_engine", None)
+        if engine is None:
+            # FAIL CLOSED: an uninitialised adapter must not widen visibility.
+            logger.warning(
+                "audit listing: adapter exposes no async_engine - returning empty page"
+            )
+            return {
+                "audit_logs": [],
+                "pagination": {"limit": limit, "offset": offset, "total": 0},
+            }
+        page = await list_audit_page_async(
+            engine,
+            org_id=org_id,
+            is_platform_admin=is_operator,
+            limit=limit,
+            offset=offset,
+            filters=parsed_filters if isinstance(parsed_filters, dict) else None,
+        )
+        return {
+            "audit_logs": page["items"],
+            "pagination": {
+                "limit": page["limit"],
+                "offset": page["offset"],
+                "total": page["total"],
+            },
+        }
     except HTTPException:
         raise
     except Exception as e:

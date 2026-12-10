@@ -243,6 +243,51 @@ def _refusal(exc: InsufficientPermission) -> HTTPException:
     )
 
 
+def _audit_destructive(
+    request: Request,
+    token: dict[str, Any],
+    action: str,
+    evidence: Any,
+    environment: str | None,
+) -> None:
+    """F8.8 sweep: audit row for a DESTRUCTIVE action that was ALLOWED.
+
+    Refusals are already logged (structured warning below); this covers the
+    other half of the trail - WHO carried out a destroying action, under
+    which effective role, in which org/environment. The registry
+    (``services.permissions.DESTRUCTIVE_ACTIONS``) is the single source:
+    hooking the enforcement choke point audits EVERY decorated destructive
+    route instead of sprinkling calls across call sites. Absorb-everything
+    contract: ``services.audit`` never raises, and this wrapper absorbs the
+    residual (context resolution glitches) so observing can never sink the
+    request it watches.
+    """
+    try:
+        from middleware.org_context import current_org_id
+        from services.audit import log_admin_action
+
+        actor = token.get("uid") if isinstance(token, dict) else None
+        org = getattr(evidence, "org_id", None) or current_org_id(request)
+        log_admin_action(
+            actor or "?",
+            org,
+            action,
+            "endpoint",
+            f"{request.method} {request.url.path}",
+            {
+                "role": getattr(evidence, "role", None),
+                "role_source": getattr(evidence, "source", None),
+                "environment": environment,
+                "project_id": getattr(evidence, "project_id", None),
+                "destructive": True,
+            },
+            ip=request.client.host if request.client else None,
+            ua=request.headers.get("user-agent"),
+        )
+    except Exception:  # absorb-all: observing must never sink the request
+        logger.debug("ability audit sweep failed for %s", action, exc_info=True)
+
+
 def require_ability(
     action: str | ActionSelector,
     *,
@@ -302,10 +347,15 @@ def require_ability(
                 )
             )
 
-        # Handlers (and the F8.8 audit sweep) can reuse the resolution instead
-        # of paying for a second lookup.
+        # Handlers can reuse the resolution instead of paying for a second
+        # lookup.
         request.state.ability_evidence = evidence
         request.state.ability_action = resolved_action
+
+        # F8.8: every ALLOWED destructive action lands an audit row here -
+        # the registry-driven single choke point (see _audit_destructive).
+        if is_destructive(resolved_action):
+            _audit_destructive(request, token, resolved_action, evidence, env)
         return token
 
     return _dependency

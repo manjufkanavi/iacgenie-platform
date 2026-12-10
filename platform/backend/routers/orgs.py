@@ -66,17 +66,14 @@ with codes: ``ORG_NOT_FOUND`` (404), ``ORGANIZATION_SLUG_TAKEN`` (409),
 
 from __future__ import annotations
 
-import json
 import logging
 import os
 import re
-import uuid
 from datetime import UTC, datetime
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field
-from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
 from middleware.auth_middleware import verify_token
@@ -89,6 +86,7 @@ from repositories.org_repository import (
     normalize_email,
 )
 from routers.abilities import require_ability
+from services.audit import log_admin_action
 from services.permissions import (
     CANONICAL_ADMIN,
     is_platform_operator,
@@ -372,59 +370,41 @@ def _invite_accept_url(token: str) -> str:
 # Auditing
 # ---------------------------------------------------------------------------
 
-# AUDIT(F8.8-centralize): inline audit trail cloned from the raw-INSERT
-# pattern in routers/approvals.py (_INSERT_AUDIT_FALLBACK_SQL / _write_audit).
-# This repository-backed surface has no typed adapter, so the INSERT is the
-# primary path. F8.8 replaces every call site below with
-# services/audit.log_admin_action (adds audit_logs.org_id scoping).
-_INSERT_AUDIT_LOG_SQL = """
-    INSERT INTO audit_logs (id, user_id, action, resource_type, resource_id,
-                            details, ip_address, user_agent, created_at)
-    VALUES (:id, :user_id, :action, :resource_type, :resource_id,
-            :details, :ip_address, :user_agent, :created_at)
-"""
+# F8.8: the inline raw-INSERT trail that lived here is REPLACED by the
+# centralised writer (:func:`services.audit.log_admin_action`, migration
+# 044 added ``audit_logs.org_id``). This module keeps a thin wrapper only
+# because its routes speak in ``Request`` objects and repository engines;
+# every row now carries the target org id.
 
 
 def _write_audit(
     repo: OrgRepository,
     *,
     user_id: str,
+    org_id: str | None,
     action: str,
     resource_type: str,
     resource_id: str | None,
     details: dict[str, Any],
     request: Request | None = None,
 ) -> None:
-    """Best-effort audit row through the repository's engine. NEVER raises.
+    """Best-effort audit row through the CENTRAL F8.8 writer. NEVER raises.
 
-    Deliberately token-free: invitation facts are audited, secrets are not.
+    Executed on the repository's engine (co-located pool - see the property
+    docstring in ``repositories/org_repository``). Deliberately token-free:
+    invitation facts are audited, secrets are not.
     """
-    try:
-        stamp = datetime.now(UTC).replace(tzinfo=None)  # naive UTC: TIMESTAMP col
-        ip_address = request.client.host if request and request.client else None
-        user_agent = request.headers.get("user-agent") if request else None
-        with repo.engine.begin() as connection:
-            connection.execute(
-                text(_INSERT_AUDIT_LOG_SQL),
-                {
-                    "id": str(uuid.uuid4()),
-                    "user_id": user_id,
-                    "action": action,
-                    "resource_type": resource_type,
-                    "resource_id": resource_id,
-                    "details": json.dumps(details, default=str),
-                    "ip_address": ip_address,
-                    "user_agent": user_agent,
-                    "created_at": stamp,
-                },
-            )
-    except Exception as exc:  # noqa: BLE001 - audit failure is reported, not raised
-        logger.error(
-            "orgs: failed to write audit entry %s for %s: %s",
-            action,
-            resource_id,
-            exc,
-        )
+    log_admin_action(
+        user_id,
+        org_id,
+        action,
+        resource_type,
+        resource_id,
+        details,
+        ip=(request.client.host if request and request.client else None),
+        ua=(request.headers.get("user-agent") if request else None),
+        engine=repo.engine,
+    )
 
 
 # ===========================================================================
@@ -486,10 +466,11 @@ async def create_organization(
             "ORGANIZATION_SLUG_TAKEN",
             f"Organization slug {slug!r} is already taken.",
         ) from exc
-    # AUDIT(F8.8-centralize): org creation is the root tenant event.
+    # Root tenant event - audited with the NEW org as its scope.
     _write_audit(
         repo,
         user_id=uid,
+        org_id=str(org.get("id")),
         action="org.create",
         resource_type="organization",
         resource_id=str(org.get("id")),
@@ -558,10 +539,11 @@ async def update_member_role(
             "The last owner cannot change role - promote another owner first.",
         )
     updated = repo.upsert_member(str(org_id), str(user_id), new_role)
-    # AUDIT(F8.8-centralize): role changes are privileged tenant mutations.
+    # Privileged tenant mutation - audited in the target org.
     _write_audit(
         repo,
         user_id=user_identifier(token),
+        org_id=str(org_id),
         action="org.member.role_changed",
         resource_type="org_membership",
         resource_id=f"{org_id}:{user_id}",
@@ -619,10 +601,11 @@ async def remove_member(
             "The last owner cannot be removed - promote another owner first.",
         )
     repo.remove_member(str(org_id), str(user_id))
-    # AUDIT(F8.8-centralize): removals AND voluntary exits are audited alike.
+    # Removals AND voluntary exits are audited alike, in the target org.
     _write_audit(
         repo,
         user_id=actor_uid,
+        org_id=str(org_id),
         action="org.member.left" if is_self else "org.member.removed",
         resource_type="org_membership",
         resource_id=f"{org_id}:{user_id}",
@@ -736,10 +719,11 @@ async def create_invitation(
     except Exception as exc:  # noqa: BLE001 - mail is advisory, issuance is not
         logger.error("orgs: invitation email failed for %s: %s", email, exc)
 
-    # AUDIT(F8.8-centralize): invite lifecycle is audited WITHOUT the token.
+    # Invite lifecycle is audited WITHOUT the token, scoped to the org.
     _write_audit(
         repo,
         user_id=user_identifier(token),
+        org_id=str(org_id),
         action="org.invite.created",
         resource_type="invitation",
         resource_id=str(row.get("id")),
@@ -788,10 +772,11 @@ async def revoke_invitation(
             "INVITATION_NOT_PENDING",
             "Invitation was already accepted or revoked.",
         )
-    # AUDIT(F8.8-centralize): revocations stop a live credential - audited.
+    # Revocations stop a live credential - audited in the org.
     _write_audit(
         repo,
         user_id=user_identifier(token),
+        org_id=str(org_id),
         action="org.invite.revoked",
         resource_type="invitation",
         resource_id=str(invitation_id),
@@ -853,10 +838,11 @@ async def set_override(
     row = repo.set_project_override(
         str(user_id), str(project_id), role, granted_by=user_identifier(token)
     )
-    # AUDIT(F8.8-centralize): overrides quietly reshape authZ - audited.
+    # Overrides quietly reshape authZ - audited in the org.
     _write_audit(
         repo,
         user_id=user_identifier(token),
+        org_id=str(org_id),
         action="org.override.updated",
         resource_type="project_role_override",
         resource_id=f"{user_id}:{project_id}",
@@ -892,10 +878,11 @@ async def delete_override(
             "OVERRIDE_NOT_FOUND",
             f"No override exists for user {user_id} on project {project_id}.",
         )
-    # AUDIT(F8.8-centralize): withdrawing a grant restores base authZ - noted.
+    # Withdrawing a grant restores base authZ - noted, org-scoped.
     _write_audit(
         repo,
         user_id=user_identifier(token),
+        org_id=str(org_id),
         action="org.override.removed",
         resource_type="project_role_override",
         resource_id=f"{user_id}:{project_id}",
@@ -945,10 +932,11 @@ async def accept_invitation(
         org = repo.get_organization(org_id) if org_id else None
     except Exception:  # noqa: BLE001 - enrichment must not sink joining
         org = None
-    # AUDIT(F8.8-centralize): the join itself is the tenant-changing event.
+    # The join itself is the tenant-changing event - audited in joined org.
     _write_audit(
         repo,
         user_id=uid,
+        org_id=org_id or None,
         action="org.invite.accepted",
         resource_type="organization",
         resource_id=org_id or None,
