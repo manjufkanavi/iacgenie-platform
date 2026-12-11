@@ -109,6 +109,8 @@ No manual provisioning is needed on a fresh checkout:
 | IaCGenie celery worker | — (no published ports) | Consumes Redis queues `generations` + `pipeline_phases` (`celery -A celery_worker:celery_app worker -c 2`); shares the workspace/plugin-cache volumes with the backend |
 | IaCGenie tofu-runner (sidecar) | — (no published ports; in-network `:8080`) | Dedicated OpenTofu execution sidecar (VFY-2.1): same backend image (tofu v1.12.5), hardened (non-root uid 999, read-only rootfs, `cap_drop: ALL`, no docker socket), on the segmented `iacgenie-runner-net` with only backend + floci as peers; `/health` healthcheck |
 | Floci (AWS emulator) | `http://127.0.0.1:4566` | Local AWS emulator for **simulated `tofu apply`** (VFY-3.1); dev-profile only — see below |
+| IaCGenie diagrammer (sidecar) | `http://127.0.0.1:6002` | Self-hosted next-ai-draw-io fork powering the AI diagram gate (`platform/docs/DIAGRAM-GATE.md`); loopback-only editor UI + generation API; image `iacgenie-diagrammer:t1` built by `run_local.sh` from the pinned fork ref (`infra/docker-compose/build/diagrammer/Dockerfile`, `DIAGRAMMER_REF`) when the tag is absent; dev-profile only (`COMPOSE_PROFILES=dev`) |
+| IaCGenie splash proxy (sidecar) | — (no published ports; in-network `:8000`) | nginx shim that rewrites `Host` → `127.0.0.1:8000` so the diagrammer can reach Splash (Splash 403s `host.docker.internal`); no image build (`nginx:alpine`); dev-profile only |
 
 (Host ports are overridable per environment via the dev `.env`.)
 

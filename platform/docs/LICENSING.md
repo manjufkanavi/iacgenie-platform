@@ -85,3 +85,14 @@ installation activates it. The instance id is served by
 While enforcement is off the platform merely reports state and warns; with it on,
 `/api/license/*`, `/api/auth/*`, health and docs stay reachable so an admin can
 always repair the situation.
+
+## Third-party diagram tooling
+
+The AI Infrastructure Diagram Gate ([`DIAGRAM-GATE.md`](DIAGRAM-GATE.md)) ships
+the following external components:
+
+| Component | License | Attribution |
+|-----------|---------|-------------|
+| **next-ai-draw-io** (fork) | Apache-2.0 | © DayuanJiang. Maintained fork at `github.com/manjufkanavi/next-ai-draw-io`, pinned via `DIAGRAMMER_REF` in `infra/docker-compose/docker-compose.base.yml`. Upstream LICENSE + NOTICE are kept in the fork and image build. |
+| **draw.io editor** | Apache-2.0 | The mxGraph/draw.io editor bundled inside next-ai-draw-io. |
+| **AWS Architecture Icons** | Free to use for architecture diagrams per [aws.amazon.com/architecture/icons](https://aws.amazon.com/architecture/icons); © Amazon. No endorsement implied; icons are **not** open source and must not be modified — fine as-is inside diagrams. Shipped via draw.io's official `aws4` shape library. Cost: $0. |

@@ -48,7 +48,7 @@ troubleshooting).
 ## Architecture
 
 - **Shared Infrastructure**: PostgreSQL, Redis, MinIO, OpenBao, Keycloak, Gitea, SearXNG, NSQ, Loki/Prometheus/Grafana, Cloudflare Tunnel
-- **IaCGenie**: NLP → Terraform/Docker/K8s generation with multi-model support
+- **IaCGenie**: NLP → Terraform/Docker/K8s generation with multi-model support — including an AI-drawn architecture diagram you review and approve before code generation (see `platform/docs/DIAGRAM-GATE.md`)
 - **LightSerp**: Privacy-focused SERP extraction with MCP interface
 - **All services bound to 127.0.0.1** — external access via Cloudflare Tunnel + Nginx
 
