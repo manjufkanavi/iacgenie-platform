@@ -6,7 +6,7 @@ import Button from '../ui/Button';
 import Badge from '../ui/Badge';
 import PageHeader from '../layout/PageHeader';
 import { ICONS } from '../constants.ts';
-import { CloudProvider, Deployment, Generation, GenerationJob, JobStatus, OutputType, ProjectStatus, DeploymentStatus, Plan } from '../types';
+import { CloudProvider, Deployment, Generation, GenerationJob, JobStatus, OutputType, DeploymentStatus, Plan } from '../types';
 import { useAppStore } from '../store/useAppStore';
 import { useProjectStore } from '../store/useProjectStore';
 import { generationService } from '../services/generationService';
@@ -147,6 +147,9 @@ const DashboardPage: React.FC = () => {
   const [isLoadingBilling, setIsLoadingBilling] = useState(true);
   const [errorGenerations, setErrorGenerations] = useState<string | null>(null);
   const [errorDeployments, setErrorDeployments] = useState<string | null>(null);
+  // P0.4: honest totals, independent of the 5-row display slices below.
+  const [generationTotal, setGenerationTotal] = useState(0);
+  const [deploymentTotal, setDeploymentTotal] = useState(0);
 
   // U1.1 onboarding signals.
   // `knownProjects === null` means "we have not heard back yet" — every CTA
@@ -162,8 +165,12 @@ const DashboardPage: React.FC = () => {
     setErrorGenerations(null);
     try {
       const res = await generationService.listGenerations(projectId);
-      const list = Array.isArray(res?.generations) ? res!.generations : [];
-      setRecentGenerations(list.slice(0, 5).map(g => ({ ...g, provider: g.provider as CloudProvider })) as Generation[]);
+      const all = Array.isArray(res?.generations) ? res!.generations : [];
+      // Mounted GET /api/generations/{id} (crud.py) returns the COMPLETE list
+      // (no server pagination), so the pre-slice length IS the true total.
+      // If the backend ever paginates, its totalItems wins.
+      setGenerationTotal(res?.pagination?.totalItems ?? all.length);
+      setRecentGenerations(all.slice(0, 5).map(g => ({ ...g, provider: g.provider as CloudProvider })) as Generation[]);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Failed to load generations';
       setErrorGenerations(msg);
@@ -200,7 +207,14 @@ const DashboardPage: React.FC = () => {
     setIsLoadingDeployments(true);
     setErrorDeployments(null);
     deploymentService.listDeployments(projectId)
-      .then(deployments => setRecentDeployments(Array.isArray(deployments) ? deployments.slice(0, 5) : []))
+      .then(deployments => {
+        // crud.py sends no `total` field; this count is "all deployments
+        // returned by the list endpoint" — the backend returns the complete
+        // list, so the pre-slice length is the honest total.
+        const all = Array.isArray(deployments) ? deployments : [];
+        setDeploymentTotal(all.length);
+        setRecentDeployments(all.slice(0, 5));
+      })
       .catch(err => {
         const msg = err instanceof Error ? err.message : 'Failed to load deployments';
         setErrorDeployments(msg);
@@ -261,12 +275,11 @@ const DashboardPage: React.FC = () => {
     : null;
   // Dashboard stats (safe defaults)
   const dashboardStats = {
-    totalGenerations: recentGenerations?.length ?? 0,
-    totalDeployments: recentDeployments?.length ?? 0,
+    totalGenerations: generationTotal,
+    totalDeployments: deploymentTotal,
     lastRun: lastRunCandidate && !isNaN(lastRunCandidate.getTime())
       ? (formatRunDateStamp(lastRunCandidate) || lastRunCandidate.toISOString().slice(0, 10))
       : 'Never',
-    status: 'Active' as ProjectStatus
   };
 
   // Get current plan safely
@@ -382,14 +395,14 @@ const DashboardPage: React.FC = () => {
             · Generations -> the Runs board (the unified surface for generation work).
             · Deployments -> the deployments page.
             · Last Run    -> the Runs board sorted newest-first (a param that page honours).
-            · Status      -> project information, where the project's state is edited.
             No invented query params: only `sort=newest` is passed, because
-            PipelineDashboardPage actually reads it. */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 md:gap-6">
+            PipelineDashboardPage actually reads it.
+            P0.4: the hardcoded "Status: Active" tile was REMOVED — nothing in
+            the product edits project status, so it would show a constant. */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 md:gap-6">
           <SummaryCard icon={<ICONS.GENERATOR size={20} />} title="Total Generations" value={dashboardStats.totalGenerations} href="/pipelines" />
           <SummaryCard icon={<ICONS.DEPLOYMENTS size={20} />} title="Deployments" value={dashboardStats.totalDeployments} href="/deployments" />
           <SummaryCard icon={<ICONS.CLOCK size={20} />} title="Last Run" value={dashboardStats.lastRun} href="/pipelines?sort=newest" />
-          <SummaryCard icon={<ICONS.STATUS size={20} />} title="Status" value={dashboardStats.status} href="/settings/project" />
         </div>
 
         {/* Main Content Grid */}

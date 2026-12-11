@@ -114,11 +114,36 @@ describe('metric cards are doorways', () => {
 
     await screen.findAllByTestId('dashboard-stats-card');
     const links = screen.getAllByTestId('dashboard-stat-link');
-    expect(links).toHaveLength(4);
+    expect(links).toHaveLength(3);
 
     const hrefs = links.map((link) => link.getAttribute('href'));
-    expect(hrefs).toEqual(['/pipelines', '/deployments', '/pipelines?sort=newest', '/settings/project']);
+    expect(hrefs).toEqual(['/pipelines', '/deployments', '/pipelines?sort=newest']);
     links.forEach((link) => expect(link.getAttribute('aria-label')).toBeTruthy());
+  });
+
+  // P0.4: the tile count must reflect the FULL list, not the 5-row display slice.
+  it('counts ALL generations when the API returns more than five', async () => {
+    (billingService.getBillingInfo as any).mockResolvedValue({ plan: 'Pro' });
+    (generationService.listGenerations as any).mockResolvedValue({
+      generations: Array.from({ length: 7 }, (_, i) => ({
+        id: `gen-${i}`,
+        projectId: 'proj-1',
+        prompt: `Prompt number ${i}`,
+        provider: 'aws',
+        status: 'COMPLETED',
+        createdAt: '2026-12-08T09:00:00Z',
+      })),
+    });
+    renderDashboard();
+
+    const card = await screen.findByText('Total Generations').then((el) =>
+      el.closest('[data-testid="dashboard-stats-card"]'),
+    );
+    expect(card).not.toBeNull();
+    expect(card).toHaveTextContent('7');
+    // Display list stays capped at five rows; only the COUNT is honest.
+    const rows = screen.queryAllByTestId(/^recent-generation-row-/);
+    expect(rows.length).toBeLessThanOrEqual(5);
   });
 });
 
