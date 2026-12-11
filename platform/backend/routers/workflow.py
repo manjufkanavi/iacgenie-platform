@@ -1414,11 +1414,14 @@ async def reexport_diagram(
 
         from app_factory import db_provider
         from modules.artifact_store.minio_client import minio_client
+        from services.aws4_styles import upgrade_aws4_xml
         from services.diagram_render import normalize_drawio_document, render_svg
 
         # A hand-edited fragment must become a full mxfile document; an
         # unparseable payload degrades to 400 (see except ValueError below).
-        document = normalize_drawio_document(body.xml)
+        # Bare aws4 service shapes are rewritten to the canonical
+        # resourceIcon;resIcon= wrapper so logos render (see aws4_styles).
+        document = normalize_drawio_document(upgrade_aws4_xml(body.xml))
 
         object_name = f"diagrams/{session_id}/design.drawio"
         key = await minio_client.upload_artifact(

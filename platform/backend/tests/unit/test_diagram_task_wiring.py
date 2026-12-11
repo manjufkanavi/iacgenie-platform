@@ -71,9 +71,11 @@ class TestBuildDiagramPrompt:
     def test_prompt_bounded_at_prompt_max_chars(self):
         huge = {"blob": "x" * (diagram_sidecar.PROMPT_MAX_CHARS * 2)}
         prompt = diagram_sidecar.build_diagram_prompt(huge)
-        # The fixed instruction wrapper is a few hundred chars; the spec part
-        # itself is capped at PROMPT_MAX_CHARS (incl. truncation marker).
-        assert len(prompt) < diagram_sidecar.PROMPT_MAX_CHARS + 1_000
+        # The fixed instruction wrapper carries the AWS icon style guide
+        # (~2.8k chars: canonical resourceIcon template, tile colors, valid
+        # service names); the spec part itself is capped at PROMPT_MAX_CHARS
+        # (incl. truncation marker). Bound = cap + wrapper headroom.
+        assert len(prompt) < diagram_sidecar.PROMPT_MAX_CHARS + 4_000
         assert "[truncated]" in prompt
         assert "x" * diagram_sidecar.PROMPT_MAX_CHARS not in prompt
 

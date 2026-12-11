@@ -179,6 +179,81 @@ def _try_repair(xml: str, original_error: ET.ParseError) -> str:
         ) from original_error
 
 
+def _has_geometry_child(cell: ET.Element) -> bool:
+    return any(
+        isinstance(tag, str)
+        and tag.split("}")[-1] == "mxGeometry"
+        and child.get("as") == "geometry"
+        for tag, child in ((c.tag, c) for c in cell)
+    )
+
+
+def _lift_geometry_to_child(cell: ET.Element) -> bool:
+    """Convert attribute-form geometry into a proper ``<mxGeometry>`` child.
+
+    LLM-emitted fragments often carry geometry as plain mxCell attributes
+    (``x="60" y="240" w="66" h="78"``). draw.io's codec only reads geometry
+    from an ``<mxGeometry as="geometry">`` child element — attribute-form
+    cells decode with degenerate bounds, so shapes never paint their stencil
+    artwork (no AWS logos) and the layout collapses. Move whatever geometry
+    attributes exist onto a generated child element (``w``/``h`` map to
+    ``width``/``height``). Returns True when the cell was modified.
+    """
+    if _has_geometry_child(cell):
+        return False
+    present = {
+        k: cell.attrib.pop(k)
+        for k in ("x", "y", "w", "h", "width", "height")
+        if k in cell.attrib
+    }
+    if not present:
+        return False
+    geo = ET.SubElement(cell, "mxGeometry")
+    geo.set("as", "geometry")
+    for src, dst in (("x", "x"), ("y", "y")):
+        if src in present:
+            geo.set(dst, present[src])
+    width = present.get("width") or present.get("w")
+    height = present.get("height") or present.get("h")
+    if width is not None:
+        geo.set("width", width)
+    if height is not None:
+        geo.set("height", height)
+    return True
+
+
+def _repair_full_document(xml: str) -> str:
+    """Geometry-lift an existing full mxfile/mxGraphModel document in place.
+
+    Only touches attribute-form geometry; well-formed documents are returned
+    byte-identical (no re-serialization).
+    """
+    try:
+        parsed = ET.fromstring(xml)
+    except ET.ParseError:
+        return xml
+    changed = False
+    for cell in parsed.iter("mxCell"):
+        if _lift_geometry_to_child(cell):
+            changed = True
+    if not changed:
+        return xml
+    # Rebuild preserving the original wrapper lines around <root>.
+    head_match = re.search(r"<root[^>]*>", xml)
+    tail_match = re.search(r"</root>", xml)
+    if not head_match or not tail_match:
+        return xml
+    prefix = xml[: head_match.end()]
+    suffix = xml[tail_match.start() :]
+    lines = [prefix]
+    for cell in parsed.iter("mxCell"):
+        cell.text = None
+        cell.tail = None
+        lines.append(f"        {ET.tostring(cell, encoding='unicode')}\n")
+    lines.append(suffix)
+    return "".join(lines)
+
+
 def normalize_drawio_document(xml: str) -> str:
     """Return a full mxfile document for the given (fragment or document) XML.
 
@@ -205,8 +280,12 @@ def normalize_drawio_document(xml: str) -> str:
                 raise ValueError(
                     f"unparseable diagram xml: {exc}"
                 ) from exc
-            return candidate
-        return s
+            return _repair_full_document(candidate)
+        # Well-formed documents still get the geometry lift: LLM-emitted
+        # cells often carry x/y/w/h as mxCell ATTRIBUTES, which draw.io's
+        # codec ignores (degenerate bounds -> no stencil artwork, collapsed
+        # layout). Byte-identical pass-through when nothing needs lifting.
+        return _repair_full_document(s)
 
     try:
         parsed = ET.fromstring("<root>" + s + "</root>")
@@ -233,6 +312,7 @@ def normalize_drawio_document(xml: str) -> str:
                 cell.set("parent", "1")
             if "html" not in cell.attrib:
                 cell.set("html", "1")
+            _lift_geometry_to_child(cell)
 
     iso_utc = datetime.now(UTC).isoformat(timespec="seconds")
     header = (
@@ -296,10 +376,24 @@ class _Cell:
         self.target = elem.get("target")
         self.style = style_dict(elem.get("style", ""))
         self.is_edge = elem.get("edge") == "1" or bool(self.source and self.target)
-        self.x = _float_attr(elem, ("x",), 0.0)
-        self.y = _float_attr(elem, ("y",), 0.0)
-        self.w = _float_attr(elem, ("w", "width"), 0.0)
-        self.h = _float_attr(elem, ("h", "height"), 0.0)
+        # Geometry lives in an <mxGeometry as="geometry"> child after
+        # normalization (attribute-form x/y/w/h is lifted into it); older
+        # inputs may still carry the attributes directly. Child wins.
+        geo = next(
+            (
+                c
+                for c in elem
+                if isinstance(c.tag, str)
+                and c.tag.split("}")[-1] == "mxGeometry"
+                and c.get("as") == "geometry"
+            ),
+            None,
+        )
+        gsrc = geo if geo is not None else elem
+        self.x = _float_attr(gsrc, ("x",), 0.0)
+        self.y = _float_attr(gsrc, ("y",), 0.0)
+        self.w = _float_attr(gsrc, ("width", "w"), 0.0)
+        self.h = _float_attr(gsrc, ("height", "h"), 0.0)
 
     def abs_origin(self, by_id: dict[str, _Cell]) -> tuple[float, float]:
         """Absolute origin: own offset + every parent container's offset.

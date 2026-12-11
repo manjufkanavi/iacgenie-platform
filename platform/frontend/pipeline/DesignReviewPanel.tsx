@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import toast from 'react-hot-toast';
 import { DraftingCompass, ExternalLink, Upload, AlertTriangle } from 'lucide-react';
@@ -25,6 +25,39 @@ const DEFAULT_EDITOR_URL =
 const MAX_REEXPORT_BYTES = 5 * 1024 * 1024;
 const PREVIEW_LINE_LIMIT = 200;
 
+/**
+ * Build a read-only draw.io editor deep link for the given diagram XML.
+ *
+ * The sidecar bundles the full draw.io engine (with the AWS4 stencil/icon
+ * libraries), so embedding its editor page renders the diagram with real
+ * AWS logos — the raw backend SVG cannot do that. The ``#R`` fragment is
+ * raw-deflate + standard base64 of the mxfile XML (the format draw.io's
+ * own URL loader expects). Returns null when CompressionStream is missing
+ * (very old browsers) so the caller can fall back to the XML view.
+ */
+async function buildEditorPreviewUrl(
+  xml: string,
+  editorBase: string,
+): Promise<string | null> {
+  try {
+    if (typeof CompressionStream === 'undefined' || !xml.trim()) return null;
+    const cs = new CompressionStream('deflate-raw');
+    const stream = new Blob([new TextEncoder().encode(xml)])
+      .stream()
+      .pipeThrough(cs);
+    const buf = new Uint8Array(await new Response(stream).arrayBuffer());
+    let binary = '';
+    const CHUNK = 0x8000;
+    for (let i = 0; i < buf.length; i += CHUNK) {
+      binary += String.fromCharCode(...buf.subarray(i, i + CHUNK));
+    }
+    const base = editorBase.replace(/\/+$/, '');
+    return `${base}/drawio/index.html?splash=0&chrome=0&edit=_none#R${btoa(binary)}`;
+  } catch {
+    return null;
+  }
+}
+
 const DesignReviewPanel: React.FC<DesignReviewPanelProps> = ({
   sessionId,
   diagram,
@@ -34,7 +67,25 @@ const DesignReviewPanel: React.FC<DesignReviewPanelProps> = ({
   const [xmlDraft, setXmlDraft] = useState('');
   const [isUploading, setIsUploading] = useState(false);
   const [showAllLines, setShowAllLines] = useState(false);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // Visual preview: embed the sidecar's read-only draw.io editor with the
+  // diagram loaded via its #R deep-link fragment — renders real AWS icons.
+  useEffect(() => {
+    let cancelled = false;
+    const xml = diagram.xml ?? '';
+    if (!xml.trim()) {
+      setPreviewUrl(null);
+      return;
+    }
+    buildEditorPreviewUrl(xml, editorUrl).then((url) => {
+      if (!cancelled) setPreviewUrl(url);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [diagram.xml, editorUrl]);
 
   const handleFilePick = (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
@@ -83,6 +134,19 @@ const DesignReviewPanel: React.FC<DesignReviewPanelProps> = ({
 
     return (
       <>
+        {hasXml && previewUrl && (
+          <div className="mt-4 w-full">
+            <p className="mb-2 text-sm font-medium text-gray-700 dark:text-gray-300">
+              Architecture diagram
+            </p>
+            <iframe
+              src={previewUrl}
+              title={`Architecture diagram preview — ${sessionId}`}
+              data-testid="diagram-preview-frame"
+              className="w-full h-[26rem] rounded-lg border border-slate-200 dark:border-slate-700 bg-white"
+            />
+          </div>
+        )}
         {hasXml ? (
           <div className="mt-4 w-full">
             <details className="w-full">

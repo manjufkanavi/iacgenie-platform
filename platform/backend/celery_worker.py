@@ -2174,6 +2174,7 @@ def generate_diagram_task(
     # runs (bare mxCell fragments, unclosed/mismatched tags; T7 E2E finding,
     # kanban card t_23bc199b). request_diagram mints a fresh chat id per
     # call, so the retry is a genuinely independent sample.
+    from services.aws4_styles import upgrade_aws4_xml
     from services.diagram_render import normalize_drawio_document
     from services.diagram_sidecar import build_diagram_prompt, request_diagram
 
@@ -2215,6 +2216,11 @@ def generate_diagram_task(
             )
             continue
         try:
+            # Bare ``shape=mxgraph.aws4.<service>`` styles from the LLM are
+            # unregistered shape names -> draw.io falls back to plain rects
+            # (no AWS logos). Rewrite them into the canonical
+            # ``resourceIcon;resIcon=`` wrapper form before normalizing.
+            xml = upgrade_aws4_xml(xml)
             document = normalize_drawio_document(xml)
             content_error = None
             break
