@@ -10,6 +10,9 @@ and PostgreSQLAdapter.merge_generation_job_metadata.
 """
 
 import json
+import sys
+import types
+from pathlib import Path
 from typing import Any, Dict, List
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -21,6 +24,10 @@ from db.adapters.postgres_adapter import (
     build_metadata_merge_sql,
     coerce_metadata_dict,
 )
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))  # platform/backend
+
+from modules.workflow_engine.orchestrator import WorkflowOrchestrator  # noqa: E402
 
 
 class StatefulFakeDb:
@@ -160,5 +167,130 @@ async def test_merge_generation_job_metadata_patch_and_pops():
     session.commit.assert_awaited_once()
 
 
-def test_finalize_stale_snapshot_preserves_diagram_and_approve_stamps():
-    pytest.skip("lands with RUN B writer rerouting")
+class FakeRecorder:
+    """Records only the broadcasts ``_finalize`` emits (copied from
+    test_e2e_generator_fixes.py)."""
+
+    def __init__(self):
+        self.complete: List[tuple] = []
+        self.review: List[tuple] = []
+        self.failed: List[tuple] = []
+
+    def broadcast_session_complete(self, session_id, status, files=None):
+        self.complete.append((session_id, status, files))
+
+    def broadcast_human_review(self, session_id, reason, **extra):
+        self.review.append((session_id, reason, extra))
+
+    def broadcast_session_failed(self, session_id, error):
+        self.failed.append((session_id, error))
+
+    def broadcast_phase_transition(self, session_id, frm, to):
+        return 1
+
+
+class FakeSessionManager:
+    async def get_session(self, session_id):
+        return None
+
+    async def set_error(self, session_id, message):
+        return None
+
+
+class FakePersister:
+    async def upload_artifact(self, **kwargs):
+        return None
+
+
+class FakePersistenceAdapter:
+    def update_session_status(self, **kwargs):
+        return None
+
+
+def _fake_module(name: str, **attrs) -> types.ModuleType:
+    mod = types.ModuleType(name)
+    for key, value in attrs.items():
+        setattr(mod, key, value)
+    return mod
+
+
+async def test_finalize_stale_snapshot_preserves_diagram_and_approve_stamps(monkeypatch):
+    """Lost-update storm guard: a stale graph-state snapshot must never
+    resurrect foreign-owned keys over fresh DB-side audit stamps."""
+    db = StatefulFakeDb(
+        {
+            "diagram_status": "ready",
+            "diagram_artifact_key": "dk",
+            "diagram_svg_key": "sk",
+            "diagram_generated_at": "2026-12-11T14:47:00+00:00",
+            "approved_diagram_key": "dk",
+            "human_review_decision": "approved",
+            "human_review_decided_at": "2026-12-11T14:48:17+00:00",
+        }
+    )
+
+    monkeypatch.setitem(
+        sys.modules, "db.db_provider", _fake_module("db.db_provider", db_provider=db)
+    )
+    monkeypatch.setitem(
+        sys.modules,
+        "modules.workflow_engine.session_manager",
+        _fake_module(
+            "modules.workflow_engine.session_manager", session_manager=FakeSessionManager()
+        ),
+    )
+    monkeypatch.setitem(
+        sys.modules,
+        "modules.artifact_store.artifact_persister",
+        _fake_module(
+            "modules.artifact_store.artifact_persister", artifact_persister=FakePersister()
+        ),
+    )
+    monkeypatch.setitem(
+        sys.modules,
+        "db.adapters.persistence_adapter",
+        _fake_module(
+            "db.adapters.persistence_adapter", persistence_adapter=FakePersistenceAdapter()
+        ),
+    )
+
+    orch = WorkflowOrchestrator(
+        postgres_url=None,
+        event_broadcast=FakeRecorder(),
+        agent_executor=None,
+        tofu_runner=None,
+    )
+
+    await orch._finalize(
+        "sess-x",
+        {
+            "status": "completed",
+            "generated_code": "",
+            "metadata": {
+                "model": "m1",
+                "provider": "openai",
+                "diagram_status": "STALE-EVIL",
+                "approved_diagram_key": "STALE-EVIL",
+                "last_heartbeat": "old",
+            },
+        },
+    )
+
+    # Every DB-side stamp survived with its ORIGINAL value.
+    assert db.store["diagram_status"] == "ready"
+    assert db.store["diagram_artifact_key"] == "dk"
+    assert db.store["diagram_svg_key"] == "sk"
+    assert db.store["diagram_generated_at"] == "2026-12-11T14:47:00+00:00"
+    assert db.store["approved_diagram_key"] == "dk"
+    assert db.store["human_review_decision"] == "approved"
+    assert db.store["human_review_decided_at"] == "2026-12-11T14:48:17+00:00"
+
+    # The run's own keys got merged in from the snapshot.
+    assert db.store["model"] == "m1"
+    assert db.store["provider"] == "openai"
+    assert db.store["last_heartbeat"] == "old"
+
+    # Stale foreign values never rode along in ANY recorded merge.
+    assert db.merges, "finalize must issue at least one metadata merge"
+    for _job_id, patch_arg, _pops in db.merges:
+        assert "STALE-EVIL" not in list((patch_arg or {}).values())

@@ -610,14 +610,18 @@ async def submit_clarify_answer(
 
         history.append({"role": "user", "content": user_message})
 
-        # Save updated history back to DB
+        # Save updated history back to DB (atomic merge — kanban t_4a784ef9:
+        # never ship a whole-metadata snapshot; concurrent writers own keys
+        # in this blob that a stale snapshot would erase).
         metadata["clarification_history"] = history
         await db_provider.update_generation_job(
             request.job_id,
             {
                 "status": "clarifying",
-                "metadata": metadata,
             },
+        )
+        await db_provider.merge_generation_job_metadata(
+            request.job_id, {"clarification_history": history}
         )
 
         # 3. Build IaCState and run ClarifyAgent with accumulated history
@@ -691,9 +695,11 @@ async def submit_clarify_answer(
             await db_provider.update_generation_job(
                 request.job_id,
                 {
-                    "metadata": metadata,
                     "status": "pending_human",
                 },
+            )
+            await db_provider.merge_generation_job_metadata(
+                request.job_id, {"clarification_history": history}
             )
             # The global broadcast expects the old structure, or we can send the new structure
             # The client uses WebSockets, we'll broadcast the message and options.
@@ -712,7 +718,8 @@ async def submit_clarify_answer(
         # 5. Clarification succeeded — pause for human review of the plan
         refined_spec = result.get("result", {}).get("refined_spec")
 
-        # Clear out clarification history since we are done
+        # Clear out clarification history since we are done (atomic pop —
+        # kanban t_4a784ef9: SQL-side merge+pops, never a wholesale write).
         metadata.pop("clarification_history", None)
 
         await db_provider.update_generation_job(
@@ -720,8 +727,10 @@ async def submit_clarify_answer(
             {
                 "refined_spec": json.dumps(refined_spec) if refined_spec else None,
                 "status": "pending_human",
-                "metadata": metadata,
             },
+        )
+        await db_provider.merge_generation_job_metadata(
+            request.job_id, {}, pops=("clarification_history",)
         )
         global_broadcast.broadcast_clarify_complete(
             request.job_id, has_spec=bool(refined_spec)
@@ -1070,12 +1079,10 @@ async def resume_workflow(
                 status_code=400,
             )
 
-        # Store answers in session metadata as retry_feedback
-        await db_provider.update_generation_job(
-            session_id,
-            {
-                "metadata": {"retry_feedback": json.dumps(answers)},
-            },
+        # Store answers in session metadata as retry_feedback (atomic merge —
+        # kanban t_4a784ef9).
+        await db_provider.merge_generation_job_metadata(
+            session_id, {"retry_feedback": json.dumps(answers)}
         )
 
         # Build a broadcast service for this session

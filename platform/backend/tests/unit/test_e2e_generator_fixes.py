@@ -52,9 +52,14 @@ class FakeRecorder:
 class FakeDb:
     def __init__(self):
         self.updates: List[tuple] = []
+        self.merges: List[tuple] = []
 
     async def update_generation_job(self, job_id, payload):
         self.updates.append((job_id, payload))
+        return True
+
+    async def merge_generation_job_metadata(self, job_id, patch=None, pops=()):
+        self.merges.append((job_id, patch, tuple(pops or ())))
         return True
 
 

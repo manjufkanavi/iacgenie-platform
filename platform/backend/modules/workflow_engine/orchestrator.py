@@ -39,6 +39,21 @@ from agents.ci_agent import CICIAgent
 
 logger = logging.getLogger(__name__)
 
+# Metadata keys owned by OTHER writers (diagram task, diagram re-export,
+# approve route). The graph-state snapshot must never persist these: they
+# were stamped directly into the DB column AFTER this run's checkpoint was
+# taken, so writing them back would resurrect stale values over fresh audit
+# stamps (kanban t_4a784ef9 lost-update storm).
+_FOREIGN_METADATA_PREFIXES = ("diagram_",)
+_FOREIGN_METADATA_KEYS = frozenset(
+    {
+        "approved_diagram_key",
+        "human_review_decision",
+        "human_review_decided_at",
+        "human_review_action",
+    }
+)
+
 # Map SessionState values to LangGraph node names
 
 _STATE_TO_NODE: Dict[SessionState, str] = {
@@ -1642,13 +1657,32 @@ class WorkflowOrchestrator:
                 db_payload["error"] = error_msg
 
             meta = final_state.get("metadata")
-            if isinstance(meta, dict) and meta:
-                db_payload["metadata"] = meta
+            # Lost-update guard (kanban t_4a784ef9): the graph-state metadata
+            # snapshot predates any DB-side stamps landed DURING this run
+            # (diagram task, approve route). Never ship it wholesale and never
+            # ship foreign-owned keys back — merge SQL-side instead so
+            # concurrent writers' keys survive.
+            safe_meta: Dict[str, Any] = {}
+            if isinstance(meta, dict):
+                for _k, _v in meta.items():
+                    if _k.startswith(_FOREIGN_METADATA_PREFIXES) or _k in _FOREIGN_METADATA_KEYS:
+                        continue
+                    safe_meta[_k] = _v
 
             await db_provider.update_generation_job(
                 session_id,
                 db_payload,
             )
+            if safe_meta:
+                try:
+                    await db_provider.merge_generation_job_metadata(
+                        session_id, safe_meta
+                    )
+                except Exception:
+                    logger.warning(
+                        "Metadata merge failed during finalize for session %s",
+                        session_id,
+                    )
         except Exception:
             logger.warning(
                 "DB update failed during finalize for session %s", session_id
