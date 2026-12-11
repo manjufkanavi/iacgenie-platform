@@ -2971,6 +2971,34 @@ class PostgreSQLAdapter:
             db_data["id"] = member_id
             return db_data
 
+    async def get_project_team_members(self, project_id: str) -> List[Dict[str, Any]]:
+        """List ALL team members of a project (no user scoping)."""
+        if not self._is_initialized:
+            return []
+        from sqlalchemy import select
+
+        async with AsyncSession(self.async_engine) as session:
+            stmt = (
+                select(self.team_members_table)
+                .where(self.team_members_table.c.project_id == project_id)
+                .order_by(self.team_members_table.c.created_at.asc())
+            )
+            result = await session.execute(stmt)
+            rows = result.fetchall()
+            return [
+                {
+                    "id": row.id,
+                    "user_id": row.user_id,
+                    "project_id": row.project_id,
+                    "email": row.email,
+                    "role": row.role,
+                    "permissions": row.permissions,
+                    "is_active": row.is_active,
+                    "metadata": row.metadata,
+                }
+                for row in rows
+            ]
+
     async def get_team_member(
         self, user_id: str, project_id: str, member_id: str
     ) -> Optional[Dict[str, Any]]:

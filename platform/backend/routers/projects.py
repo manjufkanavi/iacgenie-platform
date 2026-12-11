@@ -203,7 +203,8 @@ async def update_project(
         team_members = await db.get_project_team_members(project_id)
         user_role = None
         for member in team_members:
-            if member["userId"] == user["uid"]:
+            uid = member.get("userId") or member.get("user_id")
+            if uid == user["uid"]:
                 user_role = member.get("role")
                 break
         if project["ownerId"] != user["uid"] and user_role != "admin":
