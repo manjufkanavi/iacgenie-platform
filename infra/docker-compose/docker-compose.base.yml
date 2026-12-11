@@ -480,6 +480,10 @@ services:
       # credentials (test/test convention), never real cloud keys.
       IACGENIE_SIM_ENABLED: ${IACGENIE_SIM_ENABLED:-false}
       FLOCI_ENDPOINT: ${FLOCI_ENDPOINT:-http://iacgenie-floci:4566}
+      # T3: diagrammer sidecar (dev profile). In-network DNS name on
+      # iacgenie-diagram-net; prod stacks without the dev profile simply take
+      # the graceful error path in generate_diagram_task.
+      DIAGRAMMER_URL: ${DIAGRAMMER_URL:-http://iacgenie-diagrammer:3000}
       # VFY-3.3: simulated lifecycle — retention window + GC sweep cadence.
       SIM_RETENTION_HOURS: ${SIM_RETENTION_HOURS:-4}
       SIM_GC_INTERVAL_SECONDS: ${SIM_GC_INTERVAL_SECONDS:-60}
@@ -562,6 +566,10 @@ services:
       - iacgenie-backend
       # VFY-4.1: sidecar RPC segment (see iacgenie-runner-net definition).
       - iacgenie-runner-net
+      # T3: diagrammer segment — attach here rather than flattening onto
+      # iacgenie-backend (VFY-4.1 posture). No depends_on: the sidecar is
+      # a dev-profile service; backend/worker must boot without it.
+      - iacgenie-diagram-net
     depends_on:
       postgres:
         condition: service_started
@@ -718,6 +726,8 @@ services:
       # simulated applies; same contract as iacgenie-backend).
       IACGENIE_SIM_ENABLED: ${IACGENIE_SIM_ENABLED:-false}
       FLOCI_ENDPOINT: ${FLOCI_ENDPOINT:-http://iacgenie-floci:4566}
+      # T3: diagrammer sidecar — same connectivity env as iacgenie-backend.
+      DIAGRAMMER_URL: ${DIAGRAMMER_URL:-http://iacgenie-diagrammer:3000}
       # VFY-3.3: simulated lifecycle — retention window + GC sweep cadence.
       SIM_RETENTION_HOURS: ${SIM_RETENTION_HOURS:-4}
       SIM_GC_INTERVAL_SECONDS: ${SIM_GC_INTERVAL_SECONDS:-60}
@@ -770,6 +780,8 @@ services:
       - iacgenie-backend
       # VFY-4.1: sidecar RPC segment (worker tofu executions).
       - iacgenie-runner-net
+      # T3: diagrammer segment (generate_diagram_task executes IN THIS WORKER).
+      - iacgenie-diagram-net
     depends_on:
       iacgenie-backend:
         condition: service_healthy

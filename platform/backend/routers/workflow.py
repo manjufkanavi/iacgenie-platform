@@ -1112,6 +1112,12 @@ class HumanReviewResponse(BaseModel):
     )
 
 
+class DiagramReexportRequest(BaseModel):
+    """Body for POST /{session_id}/diagram/re-export (T3)."""
+
+    xml: str = Field(..., description="mxGraphModel XML to store as the session diagram")
+
+
 @router.post(
     "/{session_id}/human-review/approve",
     response_model=dict,
@@ -1176,6 +1182,12 @@ async def approve_review(
                     raw_metadata = {}
 
                 merged_metadata = dict(raw_metadata)
+                # T3: snapshot the generated diagram key on approval (the
+                # artifact stays at its fixed object path; the stamp records
+                # WHICH diagram the reviewer approved).
+                diagram_key = merged_metadata.get("diagram_artifact_key")
+                if diagram_key:
+                    merged_metadata["approved_diagram_key"] = diagram_key
                 merged_metadata.update(
                     {
                         "human_review_decision": "approved",
@@ -1304,6 +1316,143 @@ async def clarify_review(
         logger.error(f"Failed to clarify session: {str(e)}")
         error_response = error_handler.create_error_response(
             message="Failed to clarify session",
+            error_code="INTERNAL_ERROR",
+            status_code=500,
+        )
+        raise HTTPException(status_code=500, detail=error_response)
+
+
+@router.post(
+    "/{session_id}/diagram/re-export",
+    response_model=dict,
+    summary="Re-export Diagram",
+)
+async def reexport_diagram(
+    session_id: str,
+    body: DiagramReexportRequest,
+    user: Dict[str, Any] = Depends(verify_access_token),
+) -> Dict[str, Any]:
+    """Store hand-edited mxGraphModel XML as the session's diagram (T3).
+
+    Mirrors approve_review conventions: ownership check, direct-await MinIO
+    upload to the SAME fixed object path (overwrite), read-modify-write
+    metadata stamp, and a second diagram_ready broadcast.
+    """
+    try:
+        user_id = get_user_id(user)
+        session = await session_manager.get_session(session_id)
+        if session.user_id != user_id:
+            raise HTTPException(
+                status_code=403,
+                detail=error_handler.create_error_response(
+                    message="Access denied",
+                    error_code="FORBIDDEN",
+                    status_code=403,
+                ),
+            )
+
+        from config.storage_config import storage_config
+
+        xml_bytes = body.xml.encode("utf-8")
+        if not body.xml.strip():
+            error_response = error_handler.create_error_response(
+                message="xml must not be empty",
+                error_code="VALIDATION_ERROR",
+                status_code=400,
+            )
+            raise HTTPException(status_code=400, detail=error_response)
+        if len(xml_bytes) > storage_config.ARTIFACT_MAX_SIZE:
+            error_response = error_handler.create_error_response(
+                message="xml exceeds maximum artifact size",
+                error_code="PAYLOAD_TOO_LARGE",
+                status_code=400,
+            )
+            raise HTTPException(status_code=400, detail=error_response)
+
+        from app_factory import db_provider
+        from modules.artifact_store.minio_client import minio_client
+
+        object_name = f"diagrams/{session_id}/design.drawio"
+        key = await minio_client.upload_artifact(
+            bucket_name=storage_config.MINIO_ARTIFACTS_BUCKET,
+            object_name=object_name,
+            data=xml_bytes,
+            content_type="application/xml",
+        )
+
+        # Read-modify-write stamp (update_generation_job replaces columns
+        # wholesale — preserve every pre-existing metadata key).
+        try:
+            job = await db_provider.get_generation_job(session_id)
+            if job:
+                import json as _json
+                from datetime import datetime, timezone
+
+                raw_metadata = job.get("metadata")
+                if isinstance(raw_metadata, (bytes, bytearray)):
+                    raw_metadata = bytes(raw_metadata).decode("utf-8", "replace")
+                if isinstance(raw_metadata, str):
+                    try:
+                        raw_metadata = _json.loads(raw_metadata)
+                    except Exception:
+                        raw_metadata = None
+                if not isinstance(raw_metadata, dict):
+                    raw_metadata = {}
+
+                merged_metadata = dict(raw_metadata)
+                merged_metadata.update(
+                    {
+                        "diagram_artifact_key": key,
+                        "diagram_status": "ready",
+                        "diagram_generated_at": datetime.now(
+                            timezone.utc
+                        ).isoformat(),
+                    }
+                )
+                merged_metadata.pop("diagram_error", None)
+                await db_provider.update_generation_job(
+                    session_id, {"metadata": merged_metadata}
+                )
+        except Exception as metadata_error:
+            # Bookkeeping must NEVER abort the re-export (approve-route precedent).
+            logger.warning(
+                "Failed to persist diagram re-export stamp for session %s: %s",
+                session_id,
+                str(metadata_error),
+            )
+
+        try:
+            from main import global_broadcast
+
+            global_broadcast.broadcast_diagram_ready(
+                session_id, artifact_key=key, status="ready"
+            )
+        except Exception as broadcast_error:
+            logger.warning(
+                "Failed to broadcast diagram_ready for session %s: %s",
+                session_id,
+                str(broadcast_error),
+            )
+
+        return create_success_response(
+            data={"artifact_key": key},
+            message="Diagram re-exported",
+        )
+    except SessionNotFoundError:
+        raise HTTPException(
+            status_code=404,
+            detail=error_handler.create_error_response(
+                message="Session not found",
+                error_code="SESSION_NOT_FOUND",
+                status_code=404,
+            ),
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Failed to re-export diagram: {str(e)}")
+        error_response = error_handler.create_error_response(
+            message="Failed to re-export diagram",
             error_code="INTERNAL_ERROR",
             status_code=500,
         )

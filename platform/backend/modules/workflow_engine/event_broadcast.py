@@ -38,6 +38,7 @@ class EventType(str, Enum):
     PLAN_READY = "plan_ready"
     SIM_UPDATE = "sim_update"
     SIMULATE_DESTROYED = "simulate_destroyed"
+    DIAGRAM_READY = "diagram_ready"
 
 
 @dataclass
@@ -274,6 +275,28 @@ class EventBroadcastService:
         return self.broadcast(
             WorkflowEvent(
                 event_type=EventType.PLAN_READY,
+                session_id=session_id,
+                data=data,
+            )
+        )
+
+    def broadcast_diagram_ready(
+        self,
+        session_id: str,
+        artifact_key: Optional[str] = None,
+        status: str = "ready",
+        **extra: Any,
+    ) -> int:
+        """T3 diagram_ready(status, artifact_key?) — emitted when the diagrammer
+        sidecar produces (or fails to produce) an architecture diagram. The
+        failure path passes ``error="<message>"`` via ``**extra``."""
+        data: Dict[str, Any] = {"status": status}
+        if artifact_key:
+            data["artifact_key"] = artifact_key
+        data.update(extra)
+        return self.broadcast(
+            WorkflowEvent(
+                event_type=EventType.DIAGRAM_READY,
                 session_id=session_id,
                 data=data,
             )

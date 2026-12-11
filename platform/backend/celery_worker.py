@@ -735,6 +735,12 @@ celery_app.conf.update(
         # starve a code generation or a pipeline phase (and vice versa).
         "celery_worker.cm_converge": {"queue": "cm"},
         "celery_worker.cm_verify": {"queue": "cm"},
+        # T3: diagram generation rides the EXISTING generations queue (both
+        # consumers subscribe to exactly generations,pipeline_phases,cm,drift;
+        # a new queue nobody passes to -Q is a silent black hole). Short-lived,
+        # user-facing generation work; enqueued at CLARIFY time when this
+        # session's coding has not started yet.
+        "celery_worker.generate_diagram_task": {"queue": "generations"},
     },
     # Per-task retry config
     task_annotations={
@@ -1977,6 +1983,197 @@ def push_to_github(
             },
         )
         raise
+
+
+@celery_app.task(
+    bind=True,
+    name="celery_worker.generate_diagram_task",
+    max_retries=2,
+    default_retry_delay=15,
+    retry_backoff=True,
+    retry_backoff_max=120,
+)
+def generate_diagram_task(
+    self: Any, session_id: str, refined_spec: Any = None
+) -> Dict[str, Any]:
+    """T3: ask the diagrammer sidecar for an AWS architecture diagram.
+
+    Stores the mxGraphModel XML in MinIO (``diagrams/<sid>/design.drawio``),
+    stamps the generation-job metadata (read-modify-write!), and broadcasts a
+    ``diagram_ready`` WS event. HARD REQUIREMENT: a dead sidecar must NEVER
+    fail or stall the session — degrade to ``diagram_status="error"`` and
+    return normally.
+    """
+    import httpx
+    from datetime import datetime, timezone
+
+    # ── 1. Best-effort broadcaster (narration failures are swallowed) ──
+    broadcast = None
+    try:
+        from modules.workflow_engine.config import WorkflowConfig
+        from modules.workflow_engine.redis_client import RedisClient
+        from modules.workflow_engine.event_broadcast import EventBroadcastService
+
+        redis_client = RedisClient(config=WorkflowConfig.from_env())
+        redis_client.connect()
+        broadcast = EventBroadcastService(redis_client=redis_client)
+    except Exception as e:
+        logger.warning(
+            "generate_diagram_task: broadcast unavailable for session %s: %s",
+            session_id,
+            e,
+        )
+
+    def _notify(status: str, **extra: Any) -> None:
+        if broadcast is None:
+            return
+        try:
+            broadcast.broadcast_diagram_ready(session_id, status=status, **extra)
+        except Exception as e:
+            logger.warning(
+                "generate_diagram_task: diagram_ready broadcast failed for "
+                "session %s: %s",
+                session_id,
+                e,
+            )
+
+    def _stamp_error(message: str) -> Dict[str, Any]:
+        """Stamp diagram_status=error + broadcast; return the task result."""
+        _stamp({"diagram_status": "error", "diagram_error": message[:500]})
+        _notify("error", error=message[:500])
+        return {
+            "status": "error",
+            "session_id": session_id,
+            "error": message[:500],
+        }
+
+    # ── 2. DB handle (lazy init, same pattern as push_to_github) ──
+    from app_factory import db_provider
+    from asgiref.sync import async_to_sync
+
+    if not getattr(db_provider, "_is_initialized", False):
+        try:
+            async_to_sync(db_provider.initialize)()
+        except Exception as e:
+            logger.warning(
+                "generate_diagram_task: db_provider.initialize failed: %s", e
+            )
+
+    job_record: Optional[Dict[str, Any]] = None
+    try:
+        job_record = async_to_sync(db_provider.get_generation_job)(session_id)
+    except Exception as e:
+        logger.warning(
+            "generate_diagram_task: get_generation_job failed for %s: %s",
+            session_id,
+            e,
+        )
+
+    def _stamp(updates: Dict[str, Any]) -> None:
+        """Read-modify-write the job metadata (update_generation_job replaces
+        columns wholesale — every writer must merge). Bookkeeping never kills
+        the task (approve-route precedent)."""
+        try:
+            current = {}
+            if job_record:
+                current = _coerce_metadata_map(job_record.get("metadata"))
+            merged = dict(current)
+            merged.update(updates)
+            async_to_sync(db_provider.update_generation_job)(
+                session_id, {"metadata": merged}
+            )
+        except Exception as e:
+            logger.warning(
+                "generate_diagram_task: metadata stamp failed for %s: %s",
+                session_id,
+                e,
+            )
+
+    # ── 3. Spec resolution: payload first, job row fallback (D3) ──
+    spec = refined_spec
+    if not spec and job_record:
+        raw_spec = job_record.get("refined_spec")
+        if isinstance(raw_spec, str):
+            try:
+                raw_spec = json.loads(raw_spec)
+            except Exception:
+                pass
+        if raw_spec:
+            spec = raw_spec
+        elif not spec:
+            meta = _coerce_metadata_map(job_record.get("metadata"))
+            spec = meta.get("refined_spec")
+    if not spec:
+        return _stamp_error("no refined_spec available")
+
+    # ── 4. Generate via the sidecar (retries on transport errors only) ──
+    from services.diagram_sidecar import build_diagram_prompt, request_diagram
+
+    timeout = float(os.getenv("DIAGRAM_TIMEOUT_SECONDS", "300"))
+    xml: Optional[str] = None
+    try:
+        xml = request_diagram(build_diagram_prompt(spec), timeout_seconds=timeout)
+    except (httpx.ConnectError, httpx.TimeoutException, httpx.TransportError) as exc:
+        retries = self.request.retries
+        if retries < self.max_retries:
+            logger.warning(
+                "generate_diagram_task: sidecar unreachable for %s (retry %d): %s",
+                session_id,
+                retries,
+                exc,
+            )
+            raise self.retry(exc=exc)
+        # Retries exhausted — degrade gracefully, never raise.
+        return _stamp_error(f"diagrammer unreachable: {exc}")
+    except Exception as exc:
+        return _stamp_error(str(exc))
+
+    if not xml:
+        return _stamp_error("diagrammer returned no diagram")
+
+    # ── 5. Store in MinIO (direct minio_client singleton — the persister
+    # forces its own sessions/... path scheme and artifact_type whitelist) ──
+    try:
+        from modules.artifact_store.minio_client import minio_client
+        from config.storage_config import storage_config
+
+        artifact_key = async_to_sync(minio_client.upload_artifact)(
+            bucket_name=storage_config.MINIO_ARTIFACTS_BUCKET,
+            object_name=f"diagrams/{session_id}/design.drawio",
+            data=xml.encode("utf-8"),
+            content_type="application/xml",
+        )
+    except Exception as exc:
+        return _stamp_error(f"artifact upload failed: {exc}")
+
+    # ── 6. Stamp ready + broadcast ──
+    now_iso = datetime.now(timezone.utc).isoformat()
+    try:
+        current = {}
+        if job_record:
+            current = _coerce_metadata_map(job_record.get("metadata"))
+        merged = dict(current)
+        merged.update(
+            {
+                "diagram_artifact_key": artifact_key,
+                "diagram_status": "ready",
+                "diagram_generated_at": now_iso,
+            }
+        )
+        merged.pop("diagram_error", None)
+        async_to_sync(db_provider.update_generation_job)(
+            session_id, {"metadata": merged}
+        )
+    except Exception as e:
+        logger.warning(
+            "generate_diagram_task: ready-stamp failed for %s: %s", session_id, e
+        )
+    _notify("ready", artifact_key=artifact_key)
+    return {
+        "status": "success",
+        "session_id": session_id,
+        "artifact_key": artifact_key,
+    }
 
 
 # ══ Background-task plumbing ════════════════════════════════════════════════

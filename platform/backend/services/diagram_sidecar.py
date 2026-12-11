@@ -1,0 +1,232 @@
+# SPDX-License-Identifier: MPL-2.0
+"""T3: diagrammer sidecar client — prompt building, SSE parsing, HTTP call.
+
+Pure logic lives here (mirroring the ``services/cm_runner.py`` precedent) so it
+is directly unit-testable; the thin Celery task wrapper lives in
+``celery_worker.py``.
+
+The diagrammer (T1/T2) is a Next.js next-ai-draw-io fork exposing
+``POST /api/chat`` (Vercel AI UI message shape -> SSE stream). The produced
+diagram arrives as a tool call named ``display_diagram`` whose input JSON has
+an ``xml`` field containing an mxGraphModel document.
+
+Env-var consumption pattern mirrors ``services/sim_profiles.py``
+(``DEFAULT_FLOCI_ENDPOINT`` / ``FLOCI_ENDPOINT_ENV``): the container DNS name
+only resolves on the shared ``iacgenie-diagram-net`` network, and prod stacks
+without the dev profile simply take the error path.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import re
+import uuid
+from typing import Any, Optional
+
+logger = logging.getLogger(__name__)
+
+#: Compose-default in-network address of the diagrammer sidecar; overridden by
+#: the ``DIAGRAMMER_URL`` env var (same pattern as FLOCI_ENDPOINT).
+DEFAULT_DIAGRAMMER_URL = "http://iacgenie-diagrammer:3000"
+
+#: Hard bound on the serialised spec embedded in the prompt. Specs are KB-scale
+#: but a bounded prompt keeps the sidecar call cheap and predictable.
+PROMPT_MAX_CHARS = 12_000
+
+_TRUNCATION_MARKER = "\n...[truncated]...\n"
+
+
+def diagrammer_url() -> str:
+    """Resolve the diagrammer base URL (env override, compose default)."""
+    raw = str(os.getenv("DIAGRAMMER_URL") or "").strip()
+    return (raw or DEFAULT_DIAGRAMMER_URL).rstrip("/")
+
+
+def build_diagram_prompt(refined_spec: Any) -> str:
+    """Build the sidecar prompt from a refined spec, bounded at PROMPT_MAX_CHARS.
+
+    Normalises the spec (dict -> JSON, str used as-is, junk -> ``str()``),
+    truncates with an explicit marker, then wraps in fixed instructions: an
+    AWS architecture diagram using official AWS icons, one consolidated
+    mxGraphModel XML, emitted via the ``display_diagram`` tool.
+    """
+    if isinstance(refined_spec, dict) or isinstance(refined_spec, (list, tuple)):
+        try:
+            spec_text = json.dumps(refined_spec, ensure_ascii=False, indent=2)
+        except Exception:
+            spec_text = str(refined_spec)
+    elif isinstance(refined_spec, str):
+        spec_text = refined_spec
+    else:
+        spec_text = str(refined_spec)
+
+    if len(spec_text) > PROMPT_MAX_CHARS:
+        keep = PROMPT_MAX_CHARS - len(_TRUNCATION_MARKER)
+        spec_text = spec_text[:keep] + _TRUNCATION_MARKER
+
+    return (
+        "You are an AWS architecture diagram generator. Produce an AWS "
+        "architecture diagram using official AWS service icons for every "
+        "component. Output exactly ONE consolidated mxGraphModel XML document "
+        "(a single <mxGraphModel> root element) and emit it via the "
+        "display_diagram tool.\n\n"
+        f"Infrastructure specification:\n{spec_text}\n"
+    )
+
+
+def _looks_like_display_diagram(part: Any) -> bool:
+    """True when an SSE part entry names the display_diagram tool."""
+    if not isinstance(part, dict):
+        return False
+    part_type = str(part.get("type") or "")
+    # Vercel AI UI stream parts; accept partial-stream variants defensively.
+    if part_type not in (
+        "tool-input-available",
+        "tool-call",
+        "tool-result",
+        "tool_input_available",
+    ):
+        return False
+    blob = json.dumps(
+        {
+            "toolName": part.get("toolName"),
+            "tool_name": part.get("tool_name"),
+            "name": part.get("name"),
+        },
+        ensure_ascii=False,
+    )
+    return "display_diagram" in blob
+
+
+def _extract_xml_from_part(part: Any) -> Optional[str]:
+    """Pull a non-empty ``xml`` string out of a tool-call part, if present."""
+    for key in ("input", "args"):
+        payload = part.get(key)
+        if isinstance(payload, dict):
+            xml = payload.get("xml")
+            if isinstance(xml, str) and xml.strip():
+                return xml
+        if isinstance(payload, str) and payload.strip():
+            # Some stream shapes inline the tool input as a JSON string.
+            try:
+                parsed = json.loads(payload)
+            except Exception:
+                continue
+            if isinstance(parsed, dict):
+                xml = parsed.get("xml")
+                if isinstance(xml, str) and xml.strip():
+                    return xml
+    return None
+
+
+def parse_display_diagram_xml(sse_text: str) -> Optional[str]:
+    """Extract the mxGraphModel XML from a diagrammer SSE response body.
+
+    Defensive against shape drift in the pinned fork: scans ``data:`` lines,
+    parses each as JSON (skipping ``[DONE]`` and unparseable lines), matches
+    part entries whose tool name contains ``display_diagram``, and returns the
+    first non-empty ``input.xml`` / ``args.xml``. Fallback: raw-substring
+    extraction of ``"xml":"..."`` with JSON string unescaping, so a format
+    drift degrades instead of returning nothing.
+    """
+    if not sse_text:
+        return None
+
+    for line in sse_text.splitlines():
+        stripped = line.strip()
+        if not stripped.startswith("data:"):
+            continue
+        payload = stripped[len("data:") :].strip()
+        if not payload or payload == "[DONE]":
+            continue
+        try:
+            parsed = json.loads(payload)
+        except Exception:
+            continue
+        candidates = []
+        if isinstance(parsed, dict):
+            # Vercel AI UI message chunks carry a "parts" array.
+            parts = parsed.get("parts")
+            if isinstance(parts, list):
+                candidates.extend(parts)
+            # Flat single-part shapes.
+            candidates.append(parsed)
+            # Nested message envelopes.
+            message = parsed.get("message")
+            if isinstance(message, dict) and isinstance(
+                message.get("parts"), list
+            ):
+                candidates.extend(message["parts"])
+        elif isinstance(parsed, list):
+            candidates.extend(parsed)
+        for part in candidates:
+            if not _looks_like_display_diagram(part):
+                continue
+            xml = _extract_xml_from_part(part)
+            if xml:
+                return xml
+
+    # Fallback: raw substring search for "xml":"..." anywhere in the body.
+    match = re.search(r'"xml"\s*:\s*"((?:[^"\\]|\\.)*)"', sse_text)
+    if match:
+        raw = match.group(1)
+        try:
+            unescaped = json.loads(f'"{raw}"')
+        except Exception:
+            unescaped = raw
+        if isinstance(unescaped, str) and unescaped.strip():
+            return unescaped
+    return None
+
+
+class DiagrammerError(Exception):
+    """Raised when the diagrammer returns a non-successful HTTP response."""
+
+
+def request_diagram(prompt: str, timeout_seconds: float) -> Optional[str]:
+    """Ask the diagrammer for a diagram; return mxGraphModel XML or None.
+
+    Synchronous httpx streaming POST to ``/api/chat`` (sync precedent:
+    ``services/cloud_adapters/gcp.py``). ``httpx.TransportError`` subclasses
+    propagate so the Celery task can classify them for retry; ``None`` means
+    the stream completed without a diagram.
+    """
+    import httpx
+
+    chat_id = f"diag-{uuid.uuid4().hex[:8]}"
+    message_id = f"msg-{uuid.uuid4().hex[:8]}"
+    body = {
+        "id": chat_id,
+        "messages": [
+            {
+                "id": message_id,
+                "role": "user",
+                "parts": [{"type": "text", "text": prompt}],
+            }
+        ],
+        "trigger": "submit-message",
+    }
+    url = f"{diagrammer_url()}/api/chat"
+    accumulated: list[str] = []
+    with httpx.Client(timeout=timeout_seconds) as client:
+        with client.stream(
+            "POST",
+            url,
+            json=body,
+            headers={"Accept": "text/event-stream"},
+        ) as response:
+            if response.status_code >= 400:
+                raise DiagrammerError(
+                    f"diagrammer returned HTTP {response.status_code}"
+                )
+            for line in response.iter_lines():
+                if line:
+                    accumulated.append(line)
+    xml = parse_display_diagram_xml("\n".join(accumulated))
+    if xml is None:
+        logger.warning(
+            "Diagrammer stream completed without a display_diagram tool call"
+        )
+    return xml
