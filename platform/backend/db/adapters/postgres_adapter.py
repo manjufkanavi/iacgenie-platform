@@ -12,6 +12,7 @@ Implements all methods from IDatabaseAdapter interface
 from typing import Dict, Any, List, Optional
 
 import json
+import re
 import uuid
 
 # Check if required dependencies are available before importing
@@ -66,6 +67,12 @@ from services.cloud_adapters.registry import (
 DEFAULT_CM_TOOL = "none"
 
 logger = get_logger("db.postgres")
+
+#: DBAPI pyformat placeholder (%(name)s) -> SQLAlchemy named bind (:name).
+#: ``sqlalchemy.text`` does NOT treat ``%(name)s`` as a bind parameter, so
+#: every raw-SQL statement is rewritten at execution time (precedent:
+#: services/rollback_artifacts._PYFORMAT_RE, commit 68cd305).
+_PYFORMAT_RE = re.compile(r"%\((\w+)\)s")
 
 
 class PostgreSQLAdapter:
@@ -3467,6 +3474,9 @@ class PostgreSQLAdapter:
         if not self._is_initialized:
             return None
         from sqlalchemy import text
+
+        # Convert DBAPI pyformat placeholders to SQLAlchemy named binds (text() ignores %(...)s).
+        query = _PYFORMAT_RE.sub(r":\1", query)
 
         async with AsyncSession(self.async_engine) as session:
             result = await session.execute(text(query), params or {})
