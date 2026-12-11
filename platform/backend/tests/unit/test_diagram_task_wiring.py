@@ -1173,6 +1173,9 @@ class TestClarifyAnswerTrigger:
         provider = MagicMock(name="db_provider")
         provider.get_generation_job = AsyncMock(return_value=job)
         provider.update_generation_job = AsyncMock(return_value=True)
+        # The clarify path stamps clarification_history via the atomic merge
+        # helper (kanban t_4a784ef9) — the double must be awaitable.
+        provider.merge_generation_job_metadata = AsyncMock(return_value=True)
         monkeypatch.setattr(main_module, "db_provider", provider)
         broadcast = MagicMock(name="global_broadcast")
         monkeypatch.setattr(main_module, "global_broadcast", broadcast)
