@@ -561,6 +561,10 @@ def _make_direct_executor():
             f"Original Request: {context.get('prompt', '')}\n\n"
             f"Refined Specification:\n{context.get('refined_spec') or ''}"
         )
+        # T5: append the approved-diagram section (lazy import).
+        from services.diagram_context import render_coder_diagram_section
+
+        user_prompt += render_coder_diagram_section(context.get("approved_diagram"))
         mcfg = context.get("model_config") or {}
         payload = {
             "model": model_name or context.get("model") or "default",

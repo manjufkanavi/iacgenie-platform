@@ -343,6 +343,13 @@ def _execute_coder_task(task_data: Dict[str, Any], tools: Dict[str, Any]) -> Any
         f"Original Request: {prompt}\n\nRefined Specification:\n{refined_spec}"
     )
 
+    # T5: append the approved-diagram section when one was carried through
+    # the task context (lazy import matches this function's style).
+    from services.diagram_context import render_coder_diagram_section
+
+    approved_diagram = task_data.get("context", {}).get("approved_diagram") or ""
+    user_prompt += render_coder_diagram_section(approved_diagram)
+
     async def _generate_code() -> str:
         async with httpx.AsyncClient() as client:
             payload = {

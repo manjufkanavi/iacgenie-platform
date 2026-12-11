@@ -109,7 +109,15 @@ class AgentExecutor:
             "session_id": str(agent.session_id),
             "iteration": agent.iteration,
             "agent_type": agent.agent_type.value,
-            "context": {"prompt": context.get("prompt", ""), "build_id": build_id},
+            "context": {
+                "prompt": context.get("prompt", ""),
+                "build_id": build_id,
+                # T5: pool-path passthrough for the approved-diagram block.
+                # Deliberately NOT the whole context: model_config can carry
+                # api_key and task_data is JSON-published to Redis — secrets
+                # must never ride along.
+                "approved_diagram": context.get("approved_diagram"),
+            },
         }
         # Route and submit task
         await self.task_router.route_task(task_data)

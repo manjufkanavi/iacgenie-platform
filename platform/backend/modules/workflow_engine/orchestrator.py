@@ -332,6 +332,26 @@ async def _node_coding(
     generated_code = state.get("generated_code", "")
     logger.info("Node: coding — generating code for session %s", session_id)
 
+    # T5: load the approved diagram block ONCE per node run (not per retry
+    # attempt). Lazy import avoids cycles (in-node import pattern already used
+    # elsewhere in this module). The loader never raises; this except is
+    # belt-and-braces only.
+    approved_diagram: Optional[str] = None
+    try:
+        from services.diagram_context import load_approved_diagram_context
+
+        approved_diagram = await load_approved_diagram_context(
+            session_id, state.get("metadata")
+        )
+    except Exception as e:
+        logger.info("approved diagram load errored for session %s: %s", session_id, e)
+    if approved_diagram:
+        logger.info(
+            "Injecting approved diagram block (%d chars) into coder prompt for session %s",
+            len(approved_diagram),
+            session_id,
+        )
+
     # Step 1: Generate code via AgentExecutor if available
     if agent_executor and prompt:
         import asyncio
@@ -352,6 +372,7 @@ async def _node_coding(
                         "model": state.get("metadata", {}).get("model", "default"),
                         "refined_spec": state.get("metadata", {}).get("refined_spec"),
                         "model_config": state.get("metadata", {}).get("model_config"),
+                        "approved_diagram": approved_diagram,
                     },
                 )
                 break
