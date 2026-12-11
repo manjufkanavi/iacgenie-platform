@@ -64,7 +64,6 @@ const DocsPage: React.FC = () => {
             <div className="mb-8">
                 <p className="text-sm font-semibold text-orange-600">Iacgenie Documentation</p>
                 <h1 className="text-5xl font-extrabold text-slate-900 dark:text-slate-50 tracking-tight">Documentation</h1>
-                <p className="text-slate-500 dark:text-slate-400">Last updated: January 2025</p>
             </div>
             
             <section id="getting-started" ref={el => assignRef(el, 0)}>
@@ -804,11 +803,11 @@ Retry-After: 3600`
                     </aside>
 
                     {/* Main content */}
-                    <main className="lg:col-span-9">
+                    <div className="lg:col-span-9">
                         <div className="bg-white dark:bg-slate-900 rounded-lg shadow-sm border border-slate-200 dark:border-slate-600 dark:border-slate-800 p-8">
                             <DocsContent />
                         </div>
-                    </main>
+                    </div>
                 </div>
             </div>
         </div>

@@ -171,6 +171,16 @@ const PublicLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => 
   );
 };
 
+// P4.1 — Docs/API Reference belong to whichever home the visitor is in:
+// the authenticated app shell, or the marketing site for anonymous readers.
+const DocsSurfaceLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const isAuthenticated = useAppStore(state => state.isAuthenticated);
+  if (isAuthenticated) {
+    return <LayoutShell>{children}</LayoutShell>;
+  }
+  return <PublicLayout>{children}</PublicLayout>;
+};
+
 const App: React.FC = () => {
   const { isAuthenticated, currentView, signIn, initializeAuth } = useAppStore();
   const [isInitialized, setIsInitialized] = useState(false);
@@ -336,8 +346,8 @@ const App: React.FC = () => {
         <Route path="/terms" element={<PublicLayout><TermsOfServicePage /></PublicLayout>} />
         <Route path="/contact" element={<PublicLayout><ContactUsPage /></PublicLayout>} />
         <Route path="/aup" element={<PublicLayout><AcceptableUsePolicyPage /></PublicLayout>} />
-        <Route path="/docs" element={<PublicLayout><DocsPage /></PublicLayout>} />
-        <Route path="/api-docs" element={<PublicLayout><SwaggerPage /></PublicLayout>} />
+        <Route path="/docs" element={<DocsSurfaceLayout><DocsPage /></DocsSurfaceLayout>} />
+        <Route path="/api-docs" element={<DocsSurfaceLayout><SwaggerPage /></DocsSurfaceLayout>} />
 
         {/* Protected routes — require authentication */}
         <Route path="/dashboard" element={<ProtectedRoute>{renderDashboardLayout()}</ProtectedRoute>} />
