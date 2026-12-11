@@ -1199,6 +1199,102 @@ services:
       start_period: 15s
 
 
+
+  # =====================
+  # Diagram sidecar (T2)
+  # =====================
+  # Self-hosted next-ai-draw-io fork as the diagram-generation sidecar, pointed
+  # at the local Splash inference server (host :8000 — the same reservation that
+  # keeps iacgenie-backend on :8010). Two peers on a dedicated segment:
+  #   iacgenie-diagrammer  — Next.js app; image built from the pinned fork ref
+  #                          (build/diagrammer/Dockerfile) by run_local.sh if missing
+  #   iacgenie-splash-proxy — nginx rewriting Host to 127.0.0.1:8000, which
+  #                          Splash accepts (it 403s host.docker.internal:8000;
+  #                          the app cannot inject a custom Host). Do NOT
+  #                          reconfigure Splash.
+  # Dormant outside dev via profiles (floci precedent); prod opts in later by
+  # setting DIAGRAMMER_BASE_URL and dropping the proxy if its Splash differs.
+  iacgenie-diagrammer:
+    image: ${DIAGRAMMER_IMAGE:-iacgenie-diagrammer:t1}
+    container_name: iacgenie_diagrammer
+    restart: unless-stopped
+    profiles:
+      - dev
+    build:
+      context: ./build/diagrammer
+      args:
+        DIAGRAMMER_REPO: ${DIAGRAMMER_REPO:-https://github.com/manjufkanavi/next-ai-draw-io.git}
+        DIAGRAMMER_REF: ${DIAGRAMMER_REF:-5a0dd0fc1df7443a53512469761b7362461f7ec4}
+    environment:
+      AI_PROVIDER: ${DIAGRAMMER_AI_PROVIDER:-custom}
+      AI_MODEL: ${DIAGRAMMER_AI_MODEL:-unsloth/Qwen4-35B-A3B-MLX-4bit}
+      # Must be ASCII — sent as `Authorization: Bearer`; Node rejects non-Latin1.
+      CUSTOM_API_KEY: ${DIAGRAMMER_API_KEY:-local-no-key-needed}
+      # In-network DNS name of the splash-proxy sidecar — never the host.
+      CUSTOM_BASE_URL: ${DIAGRAMMER_BASE_URL:-http://iacgenie-splash-proxy:8000/v1}
+      ADMIN_PASSWORD: ${DIAGRAMMER_ADMIN_PASSWORD:-}
+    volumes:
+      # Admin-panel settings (data/settings.json override env vars!). Named
+      # volume inherits the image's uid-1001 ownership of /app/data; a host
+      # bind mount would hit the macOS chown/uid trap (see openbao above).
+      - iacgenie_diagrammer_data:/app/data
+    ports:
+      # Loopback-only (dev workstation convention, same as floci).
+      - "127.0.0.1:${DIAGRAMMER_PORT:-6002}:3000"
+    networks:
+      - iacgenie-diagram-net
+    depends_on:
+      iacgenie-splash-proxy:
+        condition: service_started
+    healthcheck:
+      # Probes the app only — NOT Splash — so stack health is independent of
+      # the LLM server. busybox wget follows the 307 locale redirect to /en.
+      test:
+        - CMD-SHELL
+        - wget -qO /dev/null http://127.0.0.1:3000/ || exit 1
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+    <<: *service-defaults
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 1g
+
+  iacgenie-splash-proxy:
+    image: ${SPLASH_PROXY_IMAGE:-nginx:alpine}
+    container_name: iacgenie_splash_proxy
+    restart: unless-stopped
+    profiles:
+      - dev
+    volumes:
+      - ./configs/diagrammer/splash-proxy.conf:/etc/nginx/conf.d/default.conf:ro
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - iacgenie-diagram-net
+    <<: *service-defaults
+    # Same nginx privilege-drop needs as iacgenie-frontend below: cap_drop ALL
+    # strips the CHOWN/SETUID caps nginx needs for its cache dirs + worker
+    # drop; no-new-privileges:false mirrors that proven block.
+    security_opt:
+      - no-new-privileges:false
+    cap_add:
+      - CHOWN
+      - SETUID
+      - SETGID
+      - FOWNER
+      - DAC_OVERRIDE
+    # No healthcheck: stock nginx has no static status endpoint and any HTTP
+    # probe would couple proxy health to Splash availability (502 when down).
+    deploy:
+      resources:
+        limits:
+          cpus: '0.25'
+          memory: 128m
+
 # -----------------------------------------------------------------------------
 # Secrets (core platform only)
 # -----------------------------------------------------------------------------
@@ -1231,6 +1327,10 @@ volumes:
   # than anything baked into the image.
   iacgenie_license_state:
     name: iacgenie_license_state
+  # T2: diagrammer admin-panel state (/app/data). Fresh volume keeps env vars
+  # authoritative (settings.json overrides them); survives container recreation.
+  iacgenie_diagrammer_data:
+    name: iacgenie_diagrammer_data
 
 networks:
   iacgenie-frontend:
@@ -1263,3 +1363,10 @@ networks:
   iacgenie-kms-net:
     driver: bridge
     internal: true
+  # T2: dedicated segment for the diagram sidecar pair (app + splash proxy).
+  # Egress stays open — the proxy must reach Splash on the host via
+  # host.docker.internal — so NOT internal. Only these two peers join; when the
+  # backend starts calling the diagrammer, attach it here rather than
+  # flattening onto iacgenie-backend (VFY-4.1 posture).
+  iacgenie-diagram-net:
+    driver: bridge

@@ -45,6 +45,21 @@ bundle. Today it contains exactly one file,
 `internal: true`. It changes how far the stack may reach and nothing else; the
 threat model behind it is `platform/docs/RELEASE-GATE.md`.
 
+## Services (dev profile additions)
+
+The base file defines the full core platform topology plus dev-profile services
+activated via `COMPOSE_PROFILES=dev` in the environment `.env`:
+
+- `iacgenie-floci` — local AWS emulator (VFY-3.1, simulated-apply substrate).
+- `iacgenie-diagrammer` + `iacgenie-splash-proxy` (T2) — self-hosted
+  next-ai-draw-io fork as the diagram-generation sidecar (`127.0.0.1:6002`),
+  pointed at the host Splash server (`:8000`) through an nginx Host-header
+  workaround proxy. The diagrammer image is built from the pinned fork ref by
+  `infra/docker-compose/build/diagrammer/Dockerfile` (built on first
+  `platform/run_local.sh up` if missing); state lives in the named volume
+  `iacgenie_diagrammer_data`. Both peers sit on the dedicated
+  `iacgenie-diagram-net` segment. Dormant in prod (no `COMPOSE_PROFILES`).
+
 ## Usage
 
 ```bash

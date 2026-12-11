@@ -110,3 +110,17 @@ services:
         limits:
           cpus: '0.25'
           memory: 512m
+  # ---------------- Diagram sidecar (dev) ----------------
+  iacgenie-diagrammer:
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 1g
+
+  iacgenie-splash-proxy:
+    deploy:
+      resources:
+        limits:
+          cpus: '0.25'
+          memory: 128m

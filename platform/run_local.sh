@@ -19,6 +19,8 @@
 #   Celery worker  (no published ports; consumes Redis queues generations +
 #                  pipeline_phases; shares workspace/plugin-cache volumes)
 #   Floci AWS emulator  127.0.0.1:4566 (dev profile; simulated-apply substrate)
+#   Diagrammer  127.0.0.1:6002 (next-ai-draw-io sidecar + splash-proxy;
+#               dev profile; image built on first up if missing)
 # =============================================================================
 
 set -euo pipefail
@@ -85,6 +87,35 @@ resolve_secrets_dir() {
     local dir
     dir="$(grep -E '^IACGENIE_SECRETS_DIR=' "$ENV_FILE" 2>/dev/null | tail -n1 | cut -d= -f2-)"
     echo "${dir:-$HOME/.iacgenie/dev/secrets}"
+}
+
+# Build-if-missing for the diagrammer sidecar image (RUNBOOK: `up` reuses
+# existing tags and never rebuilds — we only build when the tag is absent).
+# Gated: only when starting the whole stack or the sidecar itself, so a
+# subset `up postgres` never triggers a multi-minute npm build.
+ensure_diagrammer_image() {
+    local want=1 a img
+    if (( $# > 0 )); then
+        want=0
+        for a in "$@"; do
+            [[ "$a" == "iacgenie-diagrammer" || "$a" == "iacgenie-splash-proxy" ]] && want=1
+        done
+    fi
+    (( want )) || return 0
+    img="$(grep -E '^DIAGRAMMER_IMAGE=' "$ENV_FILE" 2>/dev/null | tail -n1 | cut -d= -f2- || true)"
+    img="${img:-iacgenie-diagrammer:t1}"
+    if docker image inspect "$img" >/dev/null 2>&1; then
+        info "Diagrammer image $img present — reusing (never rebuild on up)."
+        return 0
+    fi
+    info "Diagrammer image $img missing — building from infra/docker-compose/build/diagrammer ..."
+    info "  (needs internet: GitHub archive of the pinned fork + draw.war ~50 MB)"
+    if ! compose build iacgenie-diagrammer; then
+        error "Diagrammer image build failed (internet required)."
+        error "Stack will not include the diagrammer until this succeeds."
+        exit 1
+    fi
+    docker image inspect "$img" --format 'Built diagrammer image: {{.Os}}/{{.Architecture}}' || true
 }
 
 # seed_one <dest-file> <template-file>: copy template only if dest missing.
@@ -212,6 +243,7 @@ ensure_openbao_init() {
 cmd_up() {
     ensure_env_file
     ensure_configs
+    ensure_diagrammer_image "$@"
     info "Starting IaCGenie platform stack (dev)..."
     compose up -d "$@"
     sleep 3
@@ -286,9 +318,10 @@ cmd_verify() {
         "iacgenie-frontend:3002"
         "iacgenie-backend:3003"
         "iacgenie-floci:4566"
+        "diagrammer:6002"
     )
 
-    for svc in postgres redis pgbouncer minio openbao keycloak gitea iacgenie-backend iacgenie-celery-worker iacgenie-frontend iacgenie-floci; do
+    for svc in postgres redis pgbouncer minio openbao keycloak gitea iacgenie-backend iacgenie-celery-worker iacgenie-frontend iacgenie-floci iacgenie-diagrammer iacgenie-splash-proxy; do
         local status
         status="$(compose ps --status running -q "$svc" 2>/dev/null || true)"
         if [[ -z "$status" ]]; then
@@ -303,6 +336,13 @@ cmd_verify() {
             failed+=("$host_port:$port(unreachable)")
         fi
     done
+
+    # Diagrammer HTTP probe: / answers 307 -> /en (200 after follow); accept either.
+    local dcode
+    dcode="$(curl -s -o /dev/null -m 5 -w '%{http_code}' http://127.0.0.1:6002/ 2>/dev/null || echo 000)"
+    if [[ "$dcode" != "200" && "$dcode" != "307" ]]; then
+        failed+=("diagrammer-http:$dcode")
+    fi
 
     if (( ${#failed[@]} )); then
         warn " unhealthy/local reachability checks failed:"
@@ -341,7 +381,7 @@ usage() {
 Usage: $0 <command> [args]
 
 Commands:
-  up [service...]     Start the stack (or subset of services)
+  up [service...]     Start the stack (or subset of services; builds the diagrammer image on first up if missing)
   down [service...]   Stop services (keeps volumes)
   restart [service...] Restart services
   logs [service...]   View logs (or -f to follow)
