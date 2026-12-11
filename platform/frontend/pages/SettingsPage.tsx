@@ -54,9 +54,16 @@ const SettingsPage: React.FC = () => {
     }, [urlTab, legacyHashTab, pathnameTail]);
 
     useEffect(() => {
+        // P1.2: when SPA navigation leaves /settings, the router location can
+        // change while this component is still rendered (renderDashboardLayout
+        // switches on the store's currentView, which may lag one commit). In
+        // that window routeParams/searchParams read empty and normalizing
+        // would bounce the user BACK to /settings/<tab>. Only normalize when
+        // the router is actually still under /settings.
+        if (!location.pathname.startsWith('/settings')) return;
         if (isKnownSettingsTab(urlTab)) return;
         navigate(settingsTabPath(DEFAULT_SETTINGS_TAB), { replace: true });
-    }, [urlTab, navigate]);
+    }, [urlTab, navigate, location.pathname]);
 
     const goToSection = useCallback((tab: string) => {
         navigate(settingsTabPath(tab), { replace: true });
