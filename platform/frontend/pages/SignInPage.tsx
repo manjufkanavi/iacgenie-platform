@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { View } from '../types';
 import Card from '../ui/Card';
 import FormGroup from '../ui/FormGroup';
@@ -8,7 +8,10 @@ import SocialLogin from '../ui/SocialLogin';
 import SSOModal from '../ui/SSOModal';
 import Button from '../ui/Button';
 import { useAuthStore } from '../store/useAuthStore';
+import { RateLimitError } from '../services/localAuthService';
 import { handleKeycloakCallback } from '../services/keycloakAuthService';
+
+const formatMmSs = (s: number) => `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
 
 interface SignInPageProps {
     onSignIn: (user: any) => void;
@@ -21,7 +24,17 @@ const SignInPage: React.FC<SignInPageProps> = ({ onSignIn, onNavigate }) => {
     const [rememberMe, setRememberMe] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const [isSSOOpen, setIsSSOOpen] = useState(false);
+    const [rateLimitSeconds, setRateLimitSeconds] = useState<number | null>(null);
     const { login, isLoading } = useAuthStore();
+
+    // Countdown for rate-limited sign-in attempts (mm:ss in the banner).
+    useEffect(() => {
+        if (rateLimitSeconds === null || rateLimitSeconds <= 0) return;
+        const t = setInterval(() => {
+            setRateLimitSeconds((prev) => (prev === null || prev <= 1 ? null : prev - 1));
+        }, 1000);
+        return () => clearInterval(t);
+    }, [rateLimitSeconds]);
 
     React.useEffect(() => {
         const params = new URLSearchParams(window.location.search);
@@ -54,12 +67,17 @@ const SignInPage: React.FC<SignInPageProps> = ({ onSignIn, onNavigate }) => {
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
         setError(null);
+        setRateLimitSeconds(null);
 
         try {
             const user = await login(email, password);
             onSignIn(user);
         } catch (err: any) {
-            setError(err.message || 'Authentication failed. Please check your credentials.');
+            if (err instanceof RateLimitError && err.retryAfterSeconds > 0) {
+                setRateLimitSeconds(err.retryAfterSeconds);
+            } else {
+                setError(err?.message || 'Authentication failed. Please check your credentials.');
+            }
         }
     };
 
@@ -135,10 +153,18 @@ const SignInPage: React.FC<SignInPageProps> = ({ onSignIn, onNavigate }) => {
                             />
 
                             {/* Error Messages */}
-                            {error && (
-                                <div className="p-3 bg-red-50 border border-red-200 rounded-xl">
-                                    <p className="text-red-600 text-xs font-semibold text-center">{error}</p>
+                            {rateLimitSeconds !== null ? (
+                                <div className="p-3 bg-red-50 border border-red-200 rounded-xl" data-testid="signin-rate-limit-banner">
+                                    <p className="text-red-600 text-xs font-semibold text-center" data-testid="signin-rate-limit-countdown">
+                                        Too many attempts — try again in {formatMmSs(rateLimitSeconds)}
+                                    </p>
                                 </div>
+                            ) : (
+                                error && (
+                                    <div className="p-3 bg-red-50 border border-red-200 rounded-xl">
+                                        <p className="text-red-600 text-xs font-semibold text-center">{error}</p>
+                                    </div>
+                                )
                             )}
 
                             {/* Remember Me & Forgot Password */}

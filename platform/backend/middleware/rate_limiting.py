@@ -7,6 +7,7 @@ Rate limiting middleware with Redis support
 
 import time
 import os
+import json
 import hashlib
 
 from typing import Optional, Dict, Any, Callable
@@ -24,6 +25,50 @@ redis: Any = _redis_lib
 import threading
 
 logger = logging.getLogger(__name__)
+
+# Endpoints whose throttle key includes the account email parsed from the JSON
+# body (U0.2 / P0-5): one account's brute-force must not lock out other
+# accounts sharing an IP (NAT, office egress, corporate proxies).
+# POST:/api/auth/token is included because the frontend sign-in form posts
+# {action:'login'} there (services/localAuthService.ts), not to /api/auth/login.
+AUTH_EMAIL_KEYED_ENDPOINTS = frozenset({
+    "POST:/api/auth/login",
+    "POST:/api/auth/signup",
+    "POST:/api/auth/token",
+})
+MAX_AUTH_BACKOFF_SECONDS = 3600
+MAX_AUTH_BODY_BYTES = 8192
+
+
+async def extract_auth_email(request: Request) -> Optional[str]:
+    """Parse a normalized lowercase email from a JSON auth-request body.
+
+    Safe under BaseHTTPMiddleware (Starlette >= 0.36 _CachedRequest): calling
+    request.body() in dispatch caches the body and replays it downstream, so
+    the route handler still sees the full payload. Returns None for missing /
+    invalid JSON, non-string email, or bodies larger than MAX_AUTH_BODY_BYTES
+    (checked via Content-Length BEFORE buffering) - callers fall back to the
+    IP-only key.
+    """
+    content_length = request.headers.get("content-length")
+    if content_length:
+        try:
+            if int(content_length) > MAX_AUTH_BODY_BYTES:
+                return None
+        except ValueError:
+            pass
+    try:
+        body = await request.body()
+        data = json.loads(body)
+        if not isinstance(data, dict):
+            return None
+        email = data.get("email")
+        if isinstance(email, str) and email.strip():
+            return email.strip().lower()
+        return None
+    except Exception as e:
+        logger.debug(f"Could not parse email from auth request body: {str(e)}")
+        return None
 
 
 class RateLimiter:
@@ -44,6 +89,7 @@ class RateLimiter:
         self.default_window = default_window
         self.redis_client: Optional[Any] = None
         self._memory_cache: dict[str, Any] = {}
+        self._backoff_cache: dict[str, tuple[int, float]] = {}
         self._memory_lock = threading.Lock()
         self._init_redis()
 
@@ -59,7 +105,22 @@ class RateLimiter:
             )
             self.redis_client = None
 
-    def _get_client_key(self, request: Request) -> str:
+    def _get_client_ip(self, request: Request) -> str:
+        """Resolve the client IP, trusting only the right-most XFF entry."""
+        # Fallback to IP address. Only the LAST X-Forwarded-For entry is
+        # trusted (VFY-4.1): our nginx appends the real client IP via
+        # $proxy_add_x_forwarded_for, so the right-most value is the one our
+        # own proxy wrote. Entries to its left are client-forgeable — using
+        # the FIRST entry let any caller rotate forged XFF values to dodge
+        # per-client rate limits (including the login brute-force budget).
+        forwarded = request.headers.get("X-Forwarded-For")
+        if forwarded:
+            return forwarded.split(",")[-1].strip()
+        return request.client.host if request.client else "127.0.0.1"
+
+    def _get_client_key(
+        self, request: Request, email: Optional[str] = None
+    ) -> str:
         """Generate a unique key for the client"""
         # Try to get user ID from token first
         user_id = None
@@ -72,18 +133,13 @@ class RateLimiter:
                 user_id = hashlib.md5(token.encode()).hexdigest()[:8]
         except Exception:
             pass
-        # Fallback to IP address. Only the LAST X-Forwarded-For entry is
-        # trusted (VFY-4.1): our nginx appends the real client IP via
-        # $proxy_add_x_forwarded_for, so the right-most value is the one our
-        # own proxy wrote. Entries to its left are client-forgeable — using
-        # the FIRST entry let any caller rotate forged XFF values to dodge
-        # per-client rate limits (including the login brute-force budget).
+        # For email-keyed auth endpoints, pair the account with the client IP
+        # so one account's brute-force cannot exhaust the budget of other
+        # accounts sharing this IP (U0.2 / P0-5).
+        if not user_id and email:
+            user_id = f"{email.strip().lower()}|{self._get_client_ip(request)}"
         if not user_id:
-            forwarded = request.headers.get("X-Forwarded-For")
-            if forwarded:
-                user_id = forwarded.split(",")[-1].strip()
-            else:
-                user_id = request.client.host if request.client else "127.0.0.1"
+            user_id = self._get_client_ip(request)
         # nosemgrep: python.flask.security.audit.directly-returned-format-string.directly-returned-format-string
         return f"rate_limit:{user_id}"
 
@@ -172,15 +228,61 @@ class RateLimiter:
             endpoint_key, {"limit": self.default_limit, "window": self.default_window}
         )
 
+    @staticmethod
+    def _backoff_key(client_key: str, endpoint_key: str) -> str:
+        """Key tracking consecutive blocked attempts on an auth endpoint."""
+        return f"{client_key}:{endpoint_key}:backoff"
+
+    def _record_backoff_trip(self, key: str, ttl_seconds: int) -> int:
+        """Record a blocked auth attempt; return the consecutive-trip count."""
+        if self.redis_client:
+            try:
+                trips = int(self.redis_client.incr(key))
+                if trips == 1:
+                    self.redis_client.expire(key, ttl_seconds)
+                return trips
+            except Exception as e:
+                logger.warning(f"Redis backoff counter failed, using memory: {str(e)}")
+        with self._memory_lock:
+            entry = self._backoff_cache.get(key)
+            count = 1
+            if entry is not None:
+                if entry[1] <= time.time():
+                    # Quiet period elapsed: this trip starts a fresh streak.
+                    self._backoff_cache.pop(key, None)
+                else:
+                    count = entry[0] + 1
+            self._backoff_cache[key] = (count, time.time() + ttl_seconds)
+            return count
+
+    def _clear_backoff(self, key: str) -> None:
+        """Reset the escalating backoff after a successful auth attempt."""
+        if self.redis_client:
+            try:
+                self.redis_client.delete(key)
+            except Exception as e:
+                logger.warning(f"Redis backoff clear failed: {str(e)}")
+        with self._memory_lock:
+            self._backoff_cache.pop(key, None)
+
     def check_rate_limit(
-        self, request: Request, endpoint: Optional[str] = None
+        self,
+        request: Request,
+        endpoint: Optional[str] = None,
+        email: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Check if the request is within rate limits"""
-        client_key = self._get_client_key(request)
         if endpoint is not None:
             endpoint_key = f"custom:{endpoint}"
         else:
             endpoint_key = self._get_endpoint_key(request)
+        # Only email-keyed auth endpoints fold the account into the throttle
+        # key; elsewhere the budget stays IP/token-scoped even if an email was
+        # supplied (U0.2 / P0-5).
+        client_key = self._get_client_key(
+            request,
+            email=email if endpoint_key in AUTH_EMAIL_KEYED_ENDPOINTS else None,
+        )
         # Use a minimal request for rate-limit config lookup when endpoint is custom
         if endpoint is not None:
             config = {"limit": self.default_limit, "window": self.default_window}
@@ -189,11 +291,27 @@ class RateLimiter:
         limit = config["limit"]
         window = config["window"]
         if self.redis_client:
-            return self._check_redis_rate_limit(client_key, endpoint_key, limit, window)
+            result = self._check_redis_rate_limit(client_key, endpoint_key, limit, window)
         else:
-            return self._check_memory_rate_limit(
+            result = self._check_memory_rate_limit(
                 client_key, endpoint_key, limit, window
             )
+        # Additive field: lets the middleware clear auth backoff on success
+        # without recomputing the throttle key.
+        result["client_key"] = client_key
+        # Progressive backoff on repeated abuse of auth endpoints: first
+        # block -> window base, each consecutive blocked attempt doubles it,
+        # capped at MAX_AUTH_BACKOFF_SECONDS. The trip counter TTL (2*window)
+        # resets the "consecutive" streak after a quiet period.
+        if not result["allowed"] and endpoint_key in AUTH_EMAIL_KEYED_ENDPOINTS:
+            trips = self._record_backoff_trip(
+                self._backoff_key(client_key, endpoint_key), window * 2
+            )
+            backoff = min(MAX_AUTH_BACKOFF_SECONDS, window * (2 ** (trips - 1)))
+            if backoff > result["retry_after"]:
+                result["retry_after"] = backoff
+                result["reset_time"] = int(time.time()) + backoff
+        return result
 
     def _check_redis_rate_limit(
         self, client_key: str, endpoint_key: str, limit: int, window: int
@@ -302,18 +420,30 @@ async def rate_limit_middleware(
             or os.getenv("TESTING") == "true"
         ):
             return await call_next(request)
-        # Check rate limit
-        rate_limit_info = rate_limiter.check_rate_limit(request)
+        # Check rate limit. Auth endpoints key the budget on email+IP so one
+        # account's brute-force cannot lock out everyone behind the same IP.
+        endpoint_key = f"{request.method}:{request.url.path}"
+        email: Optional[str] = None
+        if endpoint_key in AUTH_EMAIL_KEYED_ENDPOINTS:
+            email = await extract_auth_email(request)
+        rate_limit_info = rate_limiter.check_rate_limit(request, email=email)
         if not rate_limit_info["allowed"]:
+            if endpoint_key in AUTH_EMAIL_KEYED_ENDPOINTS:
+                message = (
+                    f"Too many attempts — try again in "
+                    f"{rate_limit_info['retry_after']}s"
+                )
+            else:
+                message = (
+                    f"Too many requests. "
+                    f"Limit: {rate_limit_info['limit']} "
+                    f"per {rate_limit_info.get('window', rate_limiter.default_window)} seconds"
+                )
             return JSONResponse(
                 status_code=429,
                 content={
                     "error": "Rate limit exceeded",
-                    "message": (
-                        f"Too many requests. "
-                        f"Limit: {rate_limit_info['limit']} "
-                        f"per {rate_limit_info.get('window', rate_limiter.default_window)} seconds"
-                    ),
+                    "message": message,
                     "retry_after": rate_limit_info["retry_after"],
                     "reset_time": rate_limit_info["reset_time"],
                 },
@@ -326,6 +456,12 @@ async def rate_limit_middleware(
             )
         # Await the response
         response = await call_next(request)
+        if endpoint_key in AUTH_EMAIL_KEYED_ENDPOINTS and response.status_code < 400:
+            # A successful login/signup relaxes the escalating backoff for
+            # that email+IP key.
+            rate_limiter._clear_backoff(
+                rate_limiter._backoff_key(rate_limit_info["client_key"], endpoint_key)
+            )
         response.headers["X-RateLimit-Limit"] = str(rate_limit_info["limit"])
         response.headers["X-RateLimit-Remaining"] = str(rate_limit_info["remaining"])
         response.headers["X-RateLimit-Reset"] = str(rate_limit_info["reset_time"])

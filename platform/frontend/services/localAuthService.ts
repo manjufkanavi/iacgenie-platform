@@ -41,6 +41,15 @@ export interface ApiResponse<T = any> {
   };
 }
 
+export class RateLimitError extends Error {
+  retryAfterSeconds: number;
+  constructor(message: string, retryAfterSeconds: number) {
+    super(message);
+    this.name = 'RateLimitError';
+    this.retryAfterSeconds = retryAfterSeconds;
+  }
+}
+
 class LocalAuthService {
   private currentUser: User | null = null;
   private authToken: string | null = null;
@@ -146,6 +155,21 @@ class LocalAuthService {
       }
 
       if (!response.ok) {
+        if (response.status === 429) {
+          // Middleware 429 body is flat: retry_after is top-level; the
+          // Retry-After header is the fallback. Optional chaining on
+          // headers.get keeps header-less doubles working.
+          const raw = result?.retry_after ?? response.headers?.get?.('Retry-After');
+          const parsed = Number(raw);
+          const retryAfterSeconds = Number.isFinite(parsed) && parsed > 0 ? Math.ceil(parsed) : 0;
+          throw new RateLimitError(
+            retryAfterSeconds > 0
+              ? `Too many attempts — try again in ${retryAfterSeconds}s`
+              : 'Too many attempts. Please try again later',
+            retryAfterSeconds,
+          );
+        }
+
         // Extract error details from structured response
         const errorMessage = result.error?.message || result.message || `HTTP ${response.status}`;
         const errorCode = result.error?.code || '';
@@ -199,6 +223,7 @@ class LocalAuthService {
 
       return user;
     } catch (error: any) {
+      if (error instanceof RateLimitError) throw error;
       console.error('Local auth login failed:', error);
       throw new Error(this.handleAuthError(error).userFriendlyMessage);
     }
