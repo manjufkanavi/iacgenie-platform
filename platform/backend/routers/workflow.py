@@ -1012,6 +1012,9 @@ async def workflow_websocket(
     # 'pending'/'running', the in-memory session status is more accurate.
     terminal_states = {"completed", "failed"}
     error_message_override = getattr(session, "error_message", None)
+    # T-fix: diagram snapshot for clients reattaching mid-review (see below).
+    diagram_status: Optional[str] = None
+    diagram_artifact_key: Optional[str] = None
     try:
         from app_factory import db_provider
 
@@ -1022,6 +1025,21 @@ async def workflow_websocket(
                 status_str = db_status
             if db_job.get("error"):
                 error_message_override = db_job.get("error")
+            raw_metadata: Any = db_job.get("metadata")
+            if isinstance(raw_metadata, (bytes, bytearray)):
+                raw_metadata = bytes(raw_metadata).decode("utf-8", "replace")
+            if isinstance(raw_metadata, str):
+                try:
+                    raw_metadata = json.loads(raw_metadata)
+                except Exception:
+                    raw_metadata = None
+            if isinstance(raw_metadata, dict):
+                ds = raw_metadata.get("diagram_status")
+                if isinstance(ds, str):
+                    diagram_status = ds
+                dak = raw_metadata.get("diagram_artifact_key")
+                if isinstance(dak, str):
+                    diagram_artifact_key = dak
     except Exception as e:
         import logging
 
@@ -1029,19 +1047,34 @@ async def workflow_websocket(
             f"Failed to fetch DB status for websocket: {e}"
         )
 
-    if status_str not in active_states:
-        await websocket.send_json(
-            {
-                "type": "session_info",
-                "session_id": session_id,
-                "data": {
-                    "active": False,
-                    "status": status_str,
-                    "message": error_message_override
-                    or "Session is not actively running",
-                },
-            }
-        )
+    # Phase snapshot sent on EVERY connection (fix: review gate unreachable after
+    # page reload). Previously only NON-active states received a session_info
+    # frame, so a client reattaching to a session parked at human_review/clarify
+    # never learned the current phase and its review UI stayed hidden. Old
+    # clients only act on active:false frames, so active:true frames are inert
+    # for them — backward compatible.
+    await websocket.send_json(
+        {
+            "type": "session_info",
+            "session_id": session_id,
+            "data": {
+                "active": status_str in active_states,
+                "status": status_str,
+                "message": error_message_override
+                or (
+                    "Session is actively running"
+                    if status_str in active_states
+                    else "Session is not actively running"
+                ),
+                **({"diagram_status": diagram_status} if diagram_status else {}),
+                **(
+                    {"diagram_artifact_key": diagram_artifact_key}
+                    if diagram_artifact_key
+                    else {}
+                ),
+            },
+        }
+    )
 
     from main import global_broadcast
 

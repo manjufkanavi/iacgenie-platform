@@ -109,6 +109,15 @@ export function usePipelineWebSocket(
   const lastPingTimeRef = useRef<number | null>(null);
   const isReconnectingRef = useRef(false);
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pipelineStateRef = useRef<PipelineState>('IDLE');
+  const isHumanReviewRef = useRef(false);
+
+  useEffect(() => {
+    pipelineStateRef.current = pipelineState;
+  }, [pipelineState]);
+  useEffect(() => {
+    isHumanReviewRef.current = isHumanReview;
+  }, [isHumanReview]);
 
   const syncMissedLogs = useCallback(async (_sessionId: string) => {
     try {
@@ -120,6 +129,78 @@ export function usePipelineWebSocket(
       console.error('[WS] Failed to sync state:', err);
     }
   }, []);
+
+  /**
+   * Reattach hydration: seed the phase/review UI from an authoritative server
+   * snapshot (WS `session_info` frame or one-shot REST fallback) so a page
+   * reload during HUMAN_REVIEW / CLARIFY restores the gate WITHOUT waiting
+   * for a new state-changing event. Guarded: never overrides a phase the
+   * client already observed live (pipelineState advanced past IDLE or a
+   * human-review frame already landed).
+   */
+  const seedFromSnapshot = useCallback((rawStatus: unknown, snapshot?: Record<string, unknown>) => {
+    if (typeof rawStatus !== 'string' || rawStatus.trim() === '') return;
+    const upper = rawStatus.trim().toUpperCase();
+
+    // Diagram stamp applies whenever provided; never clobber fresher live state.
+    const diagStatus = snapshot?.diagram_status;
+    if (typeof diagStatus === 'string' && diagStatus !== '') {
+      setDiagramState((prev: DiagramInfo | null) =>
+        prev
+          ? prev
+          : {
+              status:
+                diagStatus === 'ready' ? 'ready' : diagStatus === 'error' ? 'error' : 'pending',
+              artifactKey:
+                (snapshot?.diagram_artifact_key as string) ?? null,
+              error: (snapshot?.diagram_error as string) ?? null,
+            }
+      );
+    }
+
+    if (pipelineStateRef.current !== 'IDLE' || isHumanReviewRef.current) return;
+
+    if (upper === 'HUMAN_REVIEW') {
+      setIsHumanReview(true);
+      setHumanReviewReason('Human review required');
+      setPipelineStatus('human_review');
+      setPipelineState('HUMAN_REVIEW');
+      transitionPhase('plan_review', 'running');
+      addLogEntry({
+        phase: 'plan_review',
+        message: 'Reattached: session is parked at human review.',
+        level: 'warning',
+      });
+    } else if (upper === 'CLARIFY') {
+      setPipelineStatus('running');
+      setPipelineState('CLARIFY');
+      transitionPhase('clarify', 'running');
+      addLogEntry({
+        phase: 'clarify',
+        message: 'Reattached: clarification pending.',
+        level: 'info',
+      });
+    }
+    // Any other active status (created/pending/running/planning/coding/...)
+    // intentionally leaves the UI as-is: the startup path is driven by the
+    // first phase_transition event exactly as before this fix.
+  }, [transitionPhase, addLogEntry]);
+
+  /**
+   * One-shot REST hydration for reattach: if the backend snapshot frame is
+   * missing (stale backend, dropped frame), GET /api/workflow/{id}/status still
+   * tells us the current phase. seedFromSnapshot's IDLE guard makes this
+   * idempotent with the WS-frame path.
+   */
+  const hydrateFromRest = useCallback(async (sessionId: string) => {
+    try {
+      const resp: any = await workflowService.getSessionStatus(sessionId);
+      const state = resp?.data?.state ?? resp?.data?.status ?? resp?.state ?? '';
+      seedFromSnapshot(state, resp?.data ?? {});
+    } catch (err) {
+      console.warn('[WS] REST phase hydration failed:', err);
+    }
+  }, [seedFromSnapshot]);
 
   const handleEvent = useCallback((event: WebSocketEvent) => {
     incrementEventsReceived();
@@ -369,10 +450,17 @@ export function usePipelineWebSocket(
       return;
     }
 
-    // Session info (from session alive check)
+    // Session info (server phase snapshot — sent on EVERY connect)
     if (type === 'session_info') {
       const active = data.active as boolean;
       const status = data.status as string;
+      if (active) {
+        // ACTIVE-session snapshot: hydrate the review/clarify gates from the
+        // server's current phase (fix: reload during HUMAN_REVIEW left the UI
+        // IDLE with no gate). Guarded against clobbering live events.
+        seedFromSnapshot(status, data);
+        return;
+      }
       if (!active) {
         addLogEntry({
           phase: 'generate',
@@ -444,7 +532,7 @@ export function usePipelineWebSocket(
       setError((data.message as string) || 'Pipeline error');
       return;
     }
-  }, [incrementEventsReceived, addLogEntry, transitionPhase, updateLatency, setError, setPipelineStatus]);
+  }, [incrementEventsReceived, addLogEntry, transitionPhase, updateLatency, setError, setPipelineStatus, seedFromSnapshot]);
 
   const connect = useCallback((sessionId: string) => {
     if (!sessionId || !token) return;
@@ -472,6 +560,7 @@ export function usePipelineWebSocket(
       isReconnectingRef.current = false;
       reconnectAttemptsRef.current = 0;
       syncMissedLogs(sessionId);
+      void hydrateFromRest(sessionId);
 
       if (pingIntervalRef.current) clearInterval(pingIntervalRef.current);
       pingIntervalRef.current = setInterval(() => {
@@ -547,7 +636,7 @@ export function usePipelineWebSocket(
         console.error('[WS] Failed to parse message:', err);
       }
     };
-  }, [token, syncMissedLogs, setConnectionState, updateLatency, incrementEventsReceived, incrementReconnects, handleEvent]);
+  }, [token, syncMissedLogs, setConnectionState, updateLatency, incrementEventsReceived, incrementReconnects, handleEvent, hydrateFromRest]);
 
   useEffect(() => {
     if (pipelineId) {
