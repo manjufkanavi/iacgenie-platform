@@ -36,6 +36,15 @@ export const workflowService = {
   getSessionCode: (sessionId: string) =>
     apiClient.get(`/api/workflow/${sessionId}/code`),
 
+  // T4 — architecture diagram gate (DesignReviewPanel)
+  getDiagram: (sessionId: string) =>
+    apiClient.get<{ status: string; artifact_key?: string | null; error?: string | null; xml?: string | null }>(
+      `/api/workflow/${sessionId}/diagram`),
+
+  reexportDiagram: (sessionId: string, xml: string) =>
+    apiClient.post<{ artifact_key: string }>(
+      `/api/workflow/${sessionId}/diagram/re-export`, { xml }),
+
   getFileContent: async (sessionId: string, filename: string): Promise<string> => {
     const token = localStorage.getItem('iacgenie_token');
     const res = await fetch(

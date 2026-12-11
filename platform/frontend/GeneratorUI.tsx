@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 import React, { useState, useCallback, useEffect, useRef } from 'react';
-import { CloudProvider, GeneratedCode, GeneratedFile, LogEntry, GenerationStatus, ValidationStepLog, PipelinePhase, PhaseStatus } from './types';
+import { CloudProvider, GeneratedCode, GeneratedFile, LogEntry, GenerationStatus, ValidationStepLog, PipelinePhase, PhaseStatus, DiagramInfo } from './types';
 import { startGeneration, pollGenerationStatus, downloadProject, submitClarifyAnswer } from './services/geminiService';
 import Button from './ui/Button';
 import Card from './ui/Card';
@@ -17,6 +17,7 @@ import AiChatPromptBar from './ui/AiChatPromptBar';
 import PipelineRail, { RailPhaseState } from './pipeline/PipelineRail';
 import ConversationalClarifyAgent from './pipeline/ConversationalClarifyAgent';
 import InlineReviewPanel from './pipeline/InlineReviewPanel';
+import DesignReviewPanel from './pipeline/DesignReviewPanel';
 import UnifiedAgentLog from './pipeline/UnifiedAgentLog';
 import { motion, AnimatePresence } from 'framer-motion';
 import { workflowService } from './services/workflowService';
@@ -212,6 +213,7 @@ const GeneratorUI: React.FC = () => {
     setClarifyQuestions: setWsClarifyQuestions,
     refinedSpec,
     generatedCode: wsGeneratedCode,
+    diagramState: wsDiagramState,
   } = usePipelineWebSocket(jobId);
 
   // Track phase history for DAG visualization
@@ -521,6 +523,87 @@ const GeneratorUI: React.FC = () => {
 
     fetchQuestions();
   }, [wsRawStatus, jobId, addLog]);
+
+  // T4 — architecture-diagram gate (DesignReviewPanel). REST poll fallback so
+  // a missed `diagram_ready` frame (or a page reload) still surfaces the
+  // panel. Bounded retry ladder 0/10/30/60s while pending; stops early on
+  // ready/error. A `diagram_ready` WS frame triggers an immediate refetch
+  // (the frame itself carries no XML).
+  const [diagramInfo, setDiagramInfo] = useState<DiagramInfo | null>(null);
+  const diagramPollRef = useRef({
+    jobKey: '',
+    attempts: 0,
+    timer: null as ReturnType<typeof setTimeout> | null,
+  });
+
+  const fetchDiagram = useCallback(async (id: string): Promise<DiagramInfo | null> => {
+    try {
+      const resp: any = await workflowService.getDiagram(id);
+      if (activeJobIdRef.current !== id) return null;
+      if (!resp || resp.success === false) return null;
+      const data = resp.data ?? {};
+      const info: DiagramInfo = {
+        status: ((data.status as DiagramInfo['status']) || 'pending'),
+        artifactKey: data.artifact_key ?? null,
+        error: data.error ?? null,
+        xml: data.xml ?? null,
+      };
+      setDiagramInfo(info);
+      return info;
+    } catch (err) {
+      console.error('Failed to fetch diagram:', err);
+      return null;
+    }
+  }, []);
+
+  useEffect(() => {
+    const poll = diagramPollRef.current;
+    const ladder = [0, 10_000, 30_000, 60_000];
+    if (poll.timer) {
+      clearTimeout(poll.timer);
+      poll.timer = null;
+    }
+    if (!jobId || wsRawStatus !== 'HUMAN_REVIEW') {
+      // Job changed away from review — never inherit a stale diagram.
+      poll.jobKey = '';
+      poll.attempts = 0;
+      setDiagramInfo(null);
+      return;
+    }
+    if (poll.jobKey !== jobId) {
+      poll.jobKey = jobId;
+      poll.attempts = 0;
+      setDiagramInfo(null);
+    }
+    let cancelled = false;
+    const runAttempt = async () => {
+      const info = await fetchDiagram(jobId);
+      if (cancelled || activeJobIdRef.current !== jobId) return;
+      if (info && info.status !== 'pending') return; // settled — stop polling
+      if (poll.attempts >= ladder.length - 1) return; // ladder exhausted; panel stays pending
+      poll.attempts += 1;
+      poll.timer = setTimeout(runAttempt, ladder[poll.attempts]);
+    };
+    if (ladder[poll.attempts] === 0) {
+      void runAttempt();
+    } else {
+      poll.timer = setTimeout(runAttempt, ladder[poll.attempts]);
+    }
+    return () => {
+      cancelled = true;
+      if (poll.timer) {
+        clearTimeout(poll.timer);
+        poll.timer = null;
+      }
+    };
+  }, [jobId, wsRawStatus, fetchDiagram]);
+
+  // WS override — a diagram_ready frame (including re-export re-broadcasts)
+  // means the artifact changed; refetch immediately for the fresh XML.
+  useEffect(() => {
+    if (!wsDiagramState || !jobId || wsRawStatus !== 'HUMAN_REVIEW') return;
+    void fetchDiagram(jobId);
+  }, [wsDiagramState, jobId, wsRawStatus, fetchDiagram]);
 
   // Handle clarification submission
   const handleClarifySubmit = async (message: string, selectedOptionValue?: string) => {
@@ -1149,6 +1232,16 @@ const GeneratorUI: React.FC = () => {
               onSubmit={handleClarifySubmit}
               onCancel={handleClarifyCancel}
               isLoading={submittingClarification}
+            />
+          )}
+
+          {/* T4 — Design review panel (additive; approval works in every diagram state) */}
+          {wsRawStatus === 'HUMAN_REVIEW' && clarifyQuestions.length === 0 && diagramInfo && (
+            <DesignReviewPanel
+              key="design-review"
+              sessionId={jobId!}
+              diagram={diagramInfo}
+              onReexported={() => { void fetchDiagram(jobId!); }}
             />
           )}
 

@@ -3,7 +3,7 @@ import { API_BASE } from '../apiBase';
 import { useEffect, useRef, useCallback, useState } from 'react';
 import { usePipelineStore } from './store/usePipelineStore';
 import { workflowService } from '../services/workflowService';
-import type { PipelinePhase, ValidationStepLog, LogLevel, PhaseStatus } from './types';
+import type { PipelinePhase, ValidationStepLog, LogLevel, PhaseStatus, DiagramInfo } from './types';
 
 export type PipelineState = 'IDLE' | 'PENDING' | 'PLANNING' | 'GENERATING' | 'VALIDATING' | 'APPLYING' | 'COMPLETED' | 'FAILED' | 'HUMAN_REVIEW' | 'CLARIFY';
 
@@ -44,6 +44,7 @@ export interface UsePipelineWebSocketReturn {
   setClarifyOptions: React.Dispatch<React.SetStateAction<any[]>>;
   refinedSpec: string | null;
   setRefinedSpec: React.Dispatch<React.SetStateAction<string | null>>;
+  diagramState: DiagramInfo | null;
   subscribe: (phase: PipelinePhase) => void;
   unsubscribe: (phase: PipelinePhase) => void;
   generatedCode: any;
@@ -88,6 +89,7 @@ export function usePipelineWebSocket(
   const [clarifyQuestions, setClarifyQuestions] = useState<string[]>([]);
   const [clarifyOptions, setClarifyOptions] = useState<any[]>([]);
   const [refinedSpec, setRefinedSpec] = useState<string | null>(null);
+  const [diagramState, setDiagramState] = useState<DiagramInfo | null>(null);
   const lastEventTimeRef = useRef(Date.now());
   const reconciliationTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -344,6 +346,24 @@ export function usePipelineWebSocket(
       return;
     }
 
+    // T3/T4 — architecture diagram lifecycle (diagrammer sidecar result)
+    if (type === 'diagram_ready') {
+      const failed = data.status === 'error';
+      setDiagramState({
+        status: failed ? 'error' : 'ready',
+        artifactKey: (data.artifact_key as string) ?? null,
+        error: (data.error as string) ?? null,
+      });
+      addLogEntry({
+        phase: 'plan_review',
+        message: failed
+          ? `Diagram generation failed: ${(data.error as string) || 'unknown error'}`
+          : 'Architecture diagram ready for review.',
+        level: failed ? 'error' : 'info',
+      });
+      return;
+    }
+
     // Heartbeat
     if (type === 'heartbeat') {
       return;
@@ -533,6 +553,7 @@ export function usePipelineWebSocket(
     if (pipelineId) {
       clearConnectionMetrics();
       setPipelineStatus('pending');
+      setDiagramState(null);
       reconnectAttemptsRef.current = 0;
       isReconnectingRef.current = false;
       connect(pipelineId);
@@ -543,6 +564,7 @@ export function usePipelineWebSocket(
       }
       setConnected(false);
       setPipelineStatus('pending');
+      setDiagramState(null);
       setIsHumanReview(false);
       setHumanReviewReason(null);
       setConnectionState('disconnected');
@@ -585,6 +607,7 @@ export function usePipelineWebSocket(
     setClarifyOptions,
     refinedSpec,
     setRefinedSpec,
+    diagramState,
     subscribe: subscribeToPhase,
     unsubscribe: unsubscribeFromPhase,
     generatedCode,

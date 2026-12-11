@@ -10,6 +10,7 @@ Integrates with Keycloak authentication and existing backend infrastructure.
 """
 
 import asyncio
+import json
 import logging
 
 import uuid
@@ -1500,6 +1501,106 @@ async def reexport_diagram(
         logger.error(f"Failed to re-export diagram: {str(e)}")
         error_response = error_handler.create_error_response(
             message="Failed to re-export diagram",
+            error_code="INTERNAL_ERROR",
+            status_code=500,
+        )
+        raise HTTPException(status_code=500, detail=error_response)
+
+
+
+@router.get(
+    "/{session_id}/diagram", response_model=dict, summary="Get Session Diagram"
+)
+async def get_diagram(
+    session_id: str, user: Dict[str, Any] = Depends(verify_access_token)
+) -> Dict[str, Any]:
+    """Serve the session's architecture diagram (T4).
+
+    Single source for the DesignReviewPanel: status + metadata + (when
+    ready) the mxGraphModel XML. The MinIO object path is FIXED — no
+    client-supplied key is ever accepted (path-traversal safety).
+    Ownership check mirrors get_workflow_code; metadata coercion mirrors
+    the re-export route (dict | JSON string | bytes).
+    """
+    try:
+        user_id = get_user_id(user)
+        session = await session_manager.get_session(session_id)
+        if session.user_id != user_id:
+            raise HTTPException(
+                status_code=403,
+                detail=error_handler.create_error_response(
+                    message="Access denied",
+                    error_code="FORBIDDEN",
+                    status_code=403,
+                ),
+            )
+
+        from app_factory import db_provider
+        from config.storage_config import storage_config
+        from modules.artifact_store.minio_client import minio_client
+
+        job = await db_provider.get_generation_job(session_id)
+        raw_metadata: Any = job.get("metadata") if job else None
+        if isinstance(raw_metadata, (bytes, bytearray)):
+            raw_metadata = bytes(raw_metadata).decode("utf-8", "replace")
+        if isinstance(raw_metadata, str):
+            try:
+                raw_metadata = json.loads(raw_metadata)
+            except Exception:
+                raw_metadata = None
+        if not isinstance(raw_metadata, dict):
+            raw_metadata = {}
+
+        status = raw_metadata.get("diagram_status") or "pending"
+        artifact_key = raw_metadata.get("diagram_artifact_key")
+        error = raw_metadata.get("diagram_error")
+        xml: Optional[str] = None
+
+        if status == "ready":
+            # Fixed object path only — never a client-supplied key.
+            try:
+                payload = await minio_client.download_artifact(
+                    bucket_name=storage_config.MINIO_ARTIFACTS_BUCKET,
+                    object_name=f"diagrams/{session_id}/design.drawio",
+                )
+                xml = (
+                    payload.decode("utf-8", "replace")
+                    if isinstance(payload, (bytes, bytearray))
+                    else str(payload)
+                )
+            except Exception as download_error:
+                logger.warning(
+                    "Failed to download diagram artifact for session %s: %s",
+                    session_id,
+                    str(download_error),
+                )
+                status = "error"
+                error = "artifact missing"
+                xml = None
+
+        return create_success_response(
+            data={
+                "status": status,
+                "artifact_key": artifact_key,
+                "error": error,
+                **({"xml": xml} if xml is not None else {}),
+            }
+        )
+    except SessionNotFoundError:
+        raise HTTPException(
+            status_code=404,
+            detail=error_handler.create_error_response(
+                message="Session not found",
+                error_code="SESSION_NOT_FOUND",
+                status_code=404,
+            ),
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Failed to get session diagram: {str(e)}")
+        error_response = error_handler.create_error_response(
+            message="Failed to get session diagram",
             error_code="INTERNAL_ERROR",
             status_code=500,
         )

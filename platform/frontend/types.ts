@@ -53,6 +53,13 @@ export interface GenerationStatusResponse {
     code: GeneratedCode | null;
 }
 
+export interface DiagramInfo {
+    status: 'pending' | 'ready' | 'error';
+    artifactKey?: string | null;
+    error?: string | null;
+    xml?: string | null;
+}
+
 // Expanded View type for all pages
 export type View =
   | 'landing' | 'signin' | 'signup' | 'forgot-password' | 'reset-password'
