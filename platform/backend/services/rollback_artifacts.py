@@ -94,6 +94,7 @@ import hashlib
 import io
 import json
 import logging
+import re
 import tarfile
 import time
 import uuid
@@ -199,6 +200,8 @@ async def _run_sql(adapter: Any, sql: str, params: Dict[str, Any], *, write: boo
         runner = getattr(adapter, "execute_query", None) if write else getattr(adapter, "execute_command", None)
     if runner is None:
         raise RuntimeError("adapter exposes neither execute_query nor execute_command")
+    # Convert DBAPI pyformat placeholders to SQLAlchemy named binds (text() ignores %(...)s).
+    sql = _PYFORMAT_RE.sub(r":\1", sql)
     result = runner(sql, params)
     if hasattr(result, "__await__"):
         result = await result
@@ -584,6 +587,11 @@ def _publish(
 # ---------------------------------------------------------------------------
 # SQL (explicit column lists - house style, and the ledger shape stays legible)
 # ---------------------------------------------------------------------------
+
+#: DBAPI pyformat placeholder (%(name)s) -> SQLAlchemy named bind (:name).
+#: ``sqlalchemy.text`` does NOT treat ``%(name)s`` as a bind parameter, so
+#: every statement is rewritten at execution time (see ``_run_sql``).
+_PYFORMAT_RE = re.compile(r"%\((\w+)\)s")
 
 _SELECT_COLUMNS = ", ".join(_COLUMNS)
 

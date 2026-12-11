@@ -668,13 +668,15 @@ async def test_list_and_get_normalize_rows() -> None:
     assert row["retained_until"] is None
 
     where = adapter.reads()[0]
-    assert "session_id = %(session_id)s" in where["sql"]
-    assert "project_id = %(project_id)s" in where["sql"]
+    # _run_sql rewrites DBAPI pyformat placeholders to SQLAlchemy named binds
+    # (text() ignores %(...)s), so the adapter receives :name style here.
+    assert "session_id = :session_id" in where["sql"]
+    assert "project_id = :project_id" in where["sql"]
     assert where["params"] == {"session_id": SESSION, "project_id": PROJECT, "limit": 50}
 
     single = await artifacts.get_artifact("art-2", adapter=adapter)
     assert single is not None and single["id"] == "art-2"
-    assert adapter.reads()[-1]["sql"].endswith("WHERE id = %(id)s")
+    assert adapter.reads()[-1]["sql"].endswith("WHERE id = :id")
 
     # Reads degrade: no adapter is an empty list, never an exception.
     assert await artifacts.list_artifacts(session_id=SESSION) == []
