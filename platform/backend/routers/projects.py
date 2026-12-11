@@ -207,7 +207,17 @@ async def update_project(
             if uid == user["uid"]:
                 user_role = member.get("role")
                 break
-        if project["ownerId"] != user["uid"] and user_role != "admin":
+        # P0.6: the mounted postgres adapter returns raw snake_case rows
+        # (get_project -> dict(row._mapping), owner column is user_id); older
+        # fakes/mocks seeded camelCase ownerId. Accept either so the ownership
+        # check cannot KeyError into a 500 (mirrors the member uid lookup above
+        # and utils/workspace_security.py).
+        owner = (
+            project.get("ownerId")
+            or project.get("owner_id")
+            or project.get("user_id")
+        )
+        if owner != user["uid"] and user_role != "admin":
             raise HTTPException(
                 status_code=403,
                 detail="Insufficient permissions: must be owner or admin",

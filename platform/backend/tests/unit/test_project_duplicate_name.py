@@ -175,6 +175,29 @@ def test_rename_onto_a_duplicate_is_refused_but_self_rename_passes(client) -> No
     assert any(w.get("name") == "renamed-clean" for w in db.writes)
 
 
+def test_ownership_check_survives_real_postgres_row_shape(client) -> None:
+    """P0.6 regression: the mounted adapter's get_project returns raw
+    dict(row._mapping) — owner column is user_id, there is NO ownerId key.
+    The ownership check used to read project["ownerId"] directly and KeyError
+    into a 500 on every PUT; the defensive lookup must accept the real shape.
+    """
+    http, db = client
+    # Reshape alice-p3 to the true wire shape: owner column only.
+    row = db.projects["alice-p3"]
+    row.pop("ownerId", None)
+    assert "user_id" in row and "ownerId" not in row
+
+    # Rename onto the duplicate name must reach the uniqueness guard (409),
+    # not die in the ownership check (500).
+    onto_dupe = http.put("/api/projects/alice-p3", json={"name": "prod-aws-platform"})
+    assert onto_dupe.status_code == 409
+    assert onto_dupe.json()["detail"]["code"] == "DUPLICATE_PROJECT_NAME"
+
+    # A genuine rename on the same real-shaped row succeeds.
+    ok = http.put("/api/projects/alice-p3", json={"name": "reshaped-clean"})
+    assert ok.status_code == 200
+
+
 def test_whitespace_variant_of_a_duplicate_is_refused(client) -> None:
     http, db = client
     response = http.post("/api/projects", json={"name": " prod-aws-platform "})
