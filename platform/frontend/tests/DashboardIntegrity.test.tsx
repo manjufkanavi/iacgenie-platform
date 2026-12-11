@@ -7,7 +7,7 @@
 import { describe, expect, it, beforeEach, vi } from 'vitest';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
 
 import DashboardPage from '../pages/DashboardPage';
 import { useAppStore } from '../store/useAppStore';
@@ -16,6 +16,8 @@ import { generationService } from '../services/generationService';
 import { deploymentService } from '../services/deploymentService';
 import { billingService } from '../services/billingService';
 import { projectService } from '../services/projectService';
+import { workflowService } from '../services/workflowService';
+import { driftService } from '../services/driftService';
 import toast from 'react-hot-toast';
 
 vi.mock('react-hot-toast', () => ({
@@ -41,6 +43,8 @@ vi.mock('../services/billingService', () => ({
 vi.mock('../services/projectService', () => ({
   projectService: { listProjects: vi.fn() },
 }));
+vi.mock('../services/workflowService', () => ({ workflowService: { getPipelines: vi.fn() } }));
+vi.mock('../services/driftService', () => ({ driftService: { listEvents: vi.fn() } }));
 
 const GENERATIONS = {
   generations: [
@@ -71,6 +75,19 @@ function renderDashboard() {
   );
 }
 
+/** Renders inside real <Routes> so navigation clicks land on observable probes. */
+function renderDashboardWithProbes() {
+  return render(
+    <MemoryRouter initialEntries={['/dashboard']}>
+      <Routes>
+        <Route path="/dashboard" element={<DashboardPage />} />
+        <Route path="/pipelines/:id" element={<div data-testid="run-detail-probe" />} />
+        <Route path="/settings/billing" element={<div data-testid="billing-page-probe" />} />
+      </Routes>
+    </MemoryRouter>,
+  );
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   useAppStore.setState({ currentProject: { id: 'proj-1', name: 'Atlas Infra' } as any });
@@ -79,6 +96,9 @@ beforeEach(() => {
   (generationService.listGenerations as any).mockResolvedValue(GENERATIONS);
   (deploymentService.listDeployments as any).mockResolvedValue([]);
   (projectService.listProjects as any).mockResolvedValue([{ id: 'proj-1' }]);
+  // P3.1 attention-strip feeds: calm defaults (zero counts) unless a test poses otherwise.
+  (workflowService.getPipelines as any).mockResolvedValue({ success: true, data: { sessions: [], total: 0 } });
+  (driftService.listEvents as any).mockResolvedValue({ items: [], total: 0 });
 });
 
 describe('billing honesty', () => {
@@ -93,6 +113,9 @@ describe('billing honesty', () => {
     expect(document.querySelector('[data-testid="billing-error-chip"]')).toBeNull();
     // A missing subscription is not a malfunction: no alarming toast either.
     expect(toast.error).not.toHaveBeenCalled();
+    // P3.1 compact state: one calm line + a direct link, never a reserved card slot.
+    expect(screen.getByTestId('manage-billing-link')).toBeInTheDocument();
+    expect(screen.queryByTestId('usage-plan-card')).not.toBeInTheDocument();
   });
 
   it('still renders usage when billing succeeds', async () => {
@@ -101,9 +124,16 @@ describe('billing honesty', () => {
       usage: { generations: { current: 3, limit: 10 }, deployments: { current: 1, limit: 5 } },
     });
 
-    renderDashboard();
-    expect(await screen.findByText('Current Usage (Free Plan)')).toBeInTheDocument();
+    renderDashboardWithProbes();
+    expect(await screen.findByTestId('usage-plan-card')).toBeInTheDocument();
+    expect(screen.getByTestId('usage-bar-generations')).toBeInTheDocument();
+    expect(screen.getByTestId('usage-bar-deployments')).toBeInTheDocument();
     expect(screen.queryByTestId('billing-empty-state')).not.toBeInTheDocument();
+
+    // P3.1: the combined card carries a working Manage billing action.
+    const user = userEvent.setup();
+    await user.click(screen.getByTestId('manage-billing-button'));
+    expect(await screen.findByTestId('billing-page-probe')).toBeInTheDocument();
   });
 });
 
@@ -136,7 +166,7 @@ describe('metric cards are doorways', () => {
     });
     renderDashboard();
 
-    const card = await screen.findByText('Total Generations').then((el) =>
+    const card = await screen.findByText('Runs').then((el) =>
       el.closest('[data-testid="dashboard-stats-card"]'),
     );
     expect(card).not.toBeNull();
@@ -172,5 +202,96 @@ describe('recent generations lead with the outcome', () => {
 
     await user.click(screen.getByTestId('retry-generation-button-gen-bad'));
     expect(generationService.retryGeneration).toHaveBeenCalledWith('proj-1', 'gen-bad');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// P3.1 \u2014 "what needs me?" attention-first hierarchy
+// ---------------------------------------------------------------------------
+
+describe('needs-attention strip', () => {
+  it('hides the needs-attention strip when every count is zero', async () => {
+    (billingService.getBillingInfo as any).mockResolvedValue({ plan: 'Pro' });
+    renderDashboard();
+
+    await screen.findAllByTestId('dashboard-stats-card');
+    // Counts settle after the effects resolve; give the tiles a beat first.
+    await screen.findByText('Runs');
+    expect(screen.queryByTestId('needs-attention-strip')).not.toBeInTheDocument();
+  });
+
+  it('shows honest counts and filtered-surface links', async () => {
+    (billingService.getBillingInfo as any).mockResolvedValue({ plan: 'Pro' });
+    (generationService.listGenerations as any).mockResolvedValue({
+      generations: Array.from({ length: 6 }, (_, i) => ({
+        id: `gen-${i}`,
+        projectId: 'proj-1',
+        prompt: `Prompt number ${i}`,
+        provider: 'aws',
+        status: 'COMPLETED',
+        createdAt: '2026-12-08T09:00:00Z',
+      })),
+    });
+    // The bucket predicate must include PAUSED and exclude COMPLETED.
+    (workflowService.getPipelines as any).mockResolvedValue({
+      success: true,
+      data: {
+        sessions: [
+          { id: 's1', status: 'HUMAN_REVIEW' },
+          { id: 's2', status: 'CLARIFY' },
+          { id: 's3', status: 'PAUSED' },
+          { id: 's4', status: 'COMPLETED' },
+        ],
+        total: 4,
+      },
+    });
+    (driftService.listEvents as any).mockResolvedValue({ items: [], total: 2 });
+    // Failed LAST \u2014 proves the count comes from the FULL list, not the 5-row slice.
+    (deploymentService.listDeployments as any).mockResolvedValue(
+      ['Success', 'Running', 'Success', 'Success', 'Success', 'Failed'].map((status, i) => ({
+        id: `dep-${i}`,
+        status,
+        provider: 'aws',
+        createdAt: '2026-12-08T09:00:00Z',
+      })),
+    );
+
+    renderDashboard();
+
+    const strip = await screen.findByTestId('needs-attention-strip');
+    const chips = within(strip).getAllByRole('link');
+    expect(chips).toHaveLength(3);
+    expect(chips.map((chip) => chip.getAttribute('data-testid'))).toEqual([
+      'attention-chip-runs',
+      'attention-chip-drift',
+      'attention-chip-deployments',
+    ]);
+    expect(within(chips[0]).getByText('3')).toBeInTheDocument();
+    expect(within(chips[1]).getByText('2')).toBeInTheDocument();
+    expect(within(chips[2]).getByText('1')).toBeInTheDocument();
+    expect(chips.map((chip) => chip.getAttribute('href'))).toEqual([
+      '/pipelines?status=awaiting_human',
+      '/drift-inbox',
+      '/deployments',
+    ]);
+
+    // The Runs tile stays honest about totals while the table keeps its cap.
+    const runsCard = screen.getByText('Runs').closest('[data-testid="dashboard-stats-card"]');
+    expect(runsCard).toHaveTextContent('6');
+    const rows = screen.queryAllByTestId(/^recent-generation-row-/);
+    expect(rows.length).toBeLessThanOrEqual(5);
+  });
+});
+
+describe('View deep-links to the run detail', () => {
+  it('lands on /pipelines/:id, never on the generator', async () => {
+    const user = userEvent.setup();
+    (billingService.getBillingInfo as any).mockResolvedValue({ plan: 'Pro' });
+    renderDashboardWithProbes();
+
+    await screen.findByTestId('view-code-button-gen-bad');
+    await user.click(screen.getByTestId('view-code-button-gen-bad'));
+
+    expect(await screen.findByTestId('run-detail-probe')).toBeInTheDocument();
   });
 });

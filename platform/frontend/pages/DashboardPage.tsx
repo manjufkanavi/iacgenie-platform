@@ -20,7 +20,12 @@ import {
   shouldShowBillingUpsell,
 } from '../components/firstRunState';
 import toast from 'react-hot-toast';
-import { formatRunDateStamp } from '../utils/runLabels';
+import { bucketFromRunStatus, formatRunDateStamp, runDetailPath } from '../utils/runLabels';
+import { workflowService } from '../services/workflowService';
+import { driftService } from '../services/driftService';
+import { EmptyState } from '../ui/EmptyState';
+// P3.1 — lucide components (SVGProps-compatible) for EmptyState + attention strip chips.
+import { Box, Radar, AlertTriangle, Sparkles } from 'lucide-react';
 
 // Error boundary for dashboard section
 class DashboardErrorBoundary extends React.Component<any, { hasError: boolean, error: any }> {
@@ -147,6 +152,10 @@ const DashboardPage: React.FC = () => {
   // P0.4: honest totals, independent of the 5-row display slices below.
   const [generationTotal, setGenerationTotal] = useState(0);
   const [deploymentTotal, setDeploymentTotal] = useState(0);
+  // P3.1 — attention counts for the "Needs attention" strip (zero = chip omitted).
+  const [awaitingReviewCount, setAwaitingReviewCount] = useState(0);
+  const [openDriftCount, setOpenDriftCount] = useState(0);
+  const [failedDeploymentCount, setFailedDeploymentCount] = useState(0);
 
   // U1.1 onboarding signals.
   // `knownProjects === null` means "we have not heard back yet" — every CTA
@@ -210,6 +219,8 @@ const DashboardPage: React.FC = () => {
         // list, so the pre-slice length is the honest total.
         const all = Array.isArray(deployments) ? deployments : [];
         setDeploymentTotal(all.length);
+        // P3.1: counted BEFORE the 5-row slice — the strip must never lie.
+        setFailedDeploymentCount(all.filter(d => String(d.status).toLowerCase() === 'failed').length);
         setRecentDeployments(all.slice(0, 5));
       })
       .catch(err => {
@@ -218,6 +229,30 @@ const DashboardPage: React.FC = () => {
         toast.error(msg);
       })
       .finally(() => setIsLoadingDeployments(false));
+  }, [projectId, noProject]);
+
+  // P3.1 — attention counts for the "Needs attention" strip.
+  useEffect(() => {
+    if (noProject || !projectId) return;
+    let cancelled = false;
+    // Backend /api/workflow validates `status` against SessionState and 400s on
+    // anything else, so review counts fetch a page and bucket client-side — the
+    // same predicate the Runs board's "Needs you" chip uses, so the strip count
+    // always equals what the deep link lands on. A failed fetch yields 0 and the
+    // chip is omitted: we never print a number we could not verify.
+    workflowService.getPipelines({ limit: 100 })
+      .then(res => {
+        if (cancelled) return;
+        const sessions = Array.isArray(res?.data?.sessions) ? res.data.sessions : [];
+        setAwaitingReviewCount(
+          sessions.filter(s => bucketFromRunStatus((s as any)?.status) === 'awaiting_human').length
+        );
+      })
+      .catch(() => { if (!cancelled) setAwaitingReviewCount(0); });
+    driftService.listEvents({ project_id: projectId, status: ['open'], limit: 1 })
+      .then(page => { if (!cancelled) setOpenDriftCount(Number(page?.total ?? 0)); })
+      .catch(() => { if (!cancelled) setOpenDriftCount(0); });
+    return () => { cancelled = true; };
   }, [projectId, noProject]);
 
   // U1.7 — billing is OPTIONAL for a young project: the endpoint 404s until a
@@ -367,9 +402,14 @@ const DashboardPage: React.FC = () => {
       <div className="space-y-8" data-testid="dashboard-page">
         {/* Page Header */}
         <div data-testid="welcome-message">
-          <PageHeader 
-            title="Dashboard" 
-            subtitle={`Welcome back! Here's an overview of your ${project?.name || 'project'}.`} 
+          <PageHeader
+            title="Dashboard"
+            subtitle={`Welcome back! Here's an overview of your ${project?.name || 'project'}.`}
+            actions={
+              <Button variant="primary" size="md" data-testid="dashboard-new-run-button" onClick={() => navigate('/pipelines/new')}>
+                New run
+              </Button>
+            }
           />
         </div>
 
@@ -397,17 +437,47 @@ const DashboardPage: React.FC = () => {
             P0.4: the hardcoded "Status: Active" tile was REMOVED — nothing in
             the product edits project status, so it would show a constant. */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 md:gap-6">
-          <SummaryCard icon={<ICONS.GENERATOR size={20} />} title="Total Generations" value={dashboardStats.totalGenerations} href="/pipelines" />
+          {/* generations ≡ runs: one workflow session IS one generation row */}
+          <SummaryCard icon={<ICONS.GENERATOR size={20} />} title="Runs" value={dashboardStats.totalGenerations} href="/pipelines" />
           <SummaryCard icon={<ICONS.DEPLOYMENTS size={20} />} title="Deployments" value={dashboardStats.totalDeployments} href="/deployments" />
           <SummaryCard icon={<ICONS.CLOCK size={20} />} title="Last Run" value={dashboardStats.lastRun} href="/pipelines?sort=newest" />
         </div>
+
+        {/* P3.1 — "What needs me?" strip. Rendered ONLY when a verified count > 0:
+            each chip deep-links to the surface that owns the queue (the runs chip
+            uses the same bucket predicate as the Runs board's "Needs you" chip, so
+            landing rows == strip count). Zero across the board ⇒ no strip at all. */}
+        {(() => {
+          const attentionChips = [
+            awaitingReviewCount > 0 && { key: 'runs', testId: 'attention-chip-runs', count: awaitingReviewCount, label: 'Runs awaiting review', href: '/pipelines?status=awaiting_human', icon: <AlertTriangle size={16} /> },
+            openDriftCount > 0 && { key: 'drift', testId: 'attention-chip-drift', count: openDriftCount, label: 'Open drift events', href: '/drift-inbox', icon: <Radar size={16} /> },
+            failedDeploymentCount > 0 && { key: 'deployments', testId: 'attention-chip-deployments', count: failedDeploymentCount, label: 'Failed deployments', href: '/deployments', icon: <Box size={16} /> },
+          ].filter(Boolean) as Array<{key:string;testId:string;count:number;label:string;href:string;icon:React.ReactNode}>;
+
+          if (attentionChips.length === 0) return null;
+          return (
+            <Card data-testid="needs-attention-strip" className="border-amber-200 bg-amber-50/60 dark:border-amber-900/40 dark:bg-amber-950/20 p-4 sm:p-5">
+              <h2 className="text-sm font-bold uppercase tracking-wider text-amber-700 dark:text-amber-400 mb-3">Needs attention</h2>
+              <div className="flex flex-wrap gap-3">
+                {attentionChips.map(chip => (
+                  <Link key={chip.key} to={chip.href} data-testid={chip.testId}
+                    className="flex items-center gap-2 rounded-lg border border-amber-200 bg-white px-3 py-2 text-sm font-semibold text-slate-800 hover:shadow-sm transition dark:border-amber-900/40 dark:bg-slate-800 dark:text-slate-100">
+                    {chip.icon}
+                    <span className="font-bold">{chip.count}</span>
+                    <span className="text-slate-600 dark:text-slate-300">{chip.label}</span>
+                  </Link>
+                ))}
+              </div>
+            </Card>
+          );
+        })()}
 
         {/* Main Content Grid */}
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-8 items-start">
           {/* Recent Generations Table */}
           <div className="lg:col-span-2">
             <Card padding="none">
-              <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-50 p-4">Recent Generations</h2>
+              <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-50 p-4">Recent Runs</h2>
               {isLoadingGenerations ? (
                 <div className="flex items-center justify-center py-8">
                   <div className="animate-pulse w-full">
@@ -437,8 +507,15 @@ const DashboardPage: React.FC = () => {
                     <tbody className="bg-white dark:bg-slate-800 divide-y divide-slate-200 dark:divide-slate-600">
                       {recentGenerations.length === 0 ? (
                         <tr>
-                          <td colSpan={4} className="px-6 py-4 text-center text-slate-500 dark:text-slate-400">
-                            No generations yet. Start by creating your first infrastructure.
+                          <td colSpan={4} className="px-6 py-4">
+                            <EmptyState
+                              icon={Sparkles}
+                              title="No runs yet"
+                              description="Describe the infrastructure you want and Iacgenie turns it into reviewable, deployable code."
+                              actionLabel="Start your first run"
+                              onAction={() => navigate('/generator')}
+                              className="py-10"
+                            />
                           </td>
                         </tr>
                       ) : (
@@ -482,9 +559,9 @@ const DashboardPage: React.FC = () => {
                                     variant="secondary" 
                                     size="sm"
                                     data-testid={`view-code-button-${gen.id}`}
-                                    onClick={() => navigate('/generator')}
+                                    onClick={() => navigate(runDetailPath(gen.id))}
                                   >
-                                    View Code
+                                    View
                                   </Button>
                                 </div>
                               </td>
@@ -501,32 +578,34 @@ const DashboardPage: React.FC = () => {
  
           {/* Side Column */}
           <div className="lg:col-span-1 space-y-8">
-            {/* Current Usage */}
-            {currentPlan === 'Free' && !isLoadingBilling && billingInfo && (
-              <Card>
-                <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-50 mb-4">Current Usage (Free Plan)</h2>
-                <div className="space-y-4">
-                  <UsageBar label="Generations" current={generationsUsage.current} max={generationsUsage.limit} />
-                  <UsageBar label="Deployments" current={deploymentsUsage.current} max={deploymentsUsage.limit} />
+            {/* P3.1 — ONE billing surface: combined usage & plan card, or a single
+                calm line when the subscription simply does not exist yet (404 is
+                swallowed above — an absent setup, not a malfunction). */}
+            {isLoadingBilling ? (
+              <Card><div className="animate-pulse space-y-2"><div className="h-4 bg-slate-200 dark:bg-slate-600 rounded w-2/3" /><div className="h-10 bg-slate-100 dark:bg-slate-700 rounded" /></div></Card>
+            ) : billingInfo ? (
+              <Card data-testid="usage-plan-card">
+                <div className="flex items-center justify-between mb-4">
+                  <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-50">Usage &amp; plan</h2>
+                  <Badge variant="info">{currentPlan}</Badge>
                 </div>
-              </Card>
-            )}
-            {isLoadingBilling && (
-              <Card>
-                <div className="animate-pulse h-16 bg-slate-100 dark:bg-slate-600 rounded mb-2 w-3/4 mx-auto" />
-                <div className="animate-pulse h-4 bg-slate-100 dark:bg-slate-600 rounded w-1/2 mx-auto" />
-              </Card>
-            )}
-            {!isLoadingBilling && !billingInfo && (
-              <Card data-testid="billing-empty-state" className="p-4">
-                <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-50">Billing</h2>
-                <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-                  Billing not set up for this project yet.
-                </p>
-                <Button variant="secondary" size="sm" className="mt-3" onClick={() => navigate('/billing')}>
-                  Open billing
+                {currentPlan === 'Free' && (
+                  <div className="space-y-4">
+                    <UsageBar label="Generations" current={generationsUsage.current} max={generationsUsage.limit} />
+                    <UsageBar label="Deployments" current={deploymentsUsage.current} max={deploymentsUsage.limit} />
+                  </div>
+                )}
+                <Button variant="secondary" size="sm" className="mt-4" data-testid="manage-billing-button" onClick={() => navigate('/settings/billing')}>
+                  Manage billing
                 </Button>
               </Card>
+            ) : (
+              <div data-testid="billing-empty-state" className="flex items-center justify-between gap-3 rounded-xl border border-dashed border-slate-200 dark:border-slate-700 px-4 py-3 text-sm text-slate-500 dark:text-slate-400">
+                <span>Billing not set up for this project yet.</span>
+                <button type="button" data-testid="manage-billing-link" className="font-semibold text-brand-primary hover:underline shrink-0" onClick={() => navigate('/settings/billing')}>
+                  Manage billing
+                </button>
+              </div>
             )}
  
             {/* Upgrade to Pro — suppressed until a generation actually succeeded
@@ -538,7 +617,7 @@ const DashboardPage: React.FC = () => {
                 <h2 className="ml-3 text-lg font-semibold text-slate-900 dark:text-slate-50">Unlock More Power</h2>
               </div>
               <p className="text-slate-600 dark:text-slate-400 mb-5">Upgrade to Pro for unlimited generations, advanced models, and priority support.</p>
-              <Button variant="primary" size="md" data-testid="upgrade-pro-button" className="w-full" onClick={() => navigate('/billing')}>Upgrade to Pro</Button>
+              <Button variant="primary" size="md" data-testid="upgrade-pro-button" className="w-full" onClick={() => navigate('/settings/billing')}>Upgrade to Pro</Button>
             </Card>
             )}
 
@@ -558,9 +637,14 @@ const DashboardPage: React.FC = () => {
                   <Button variant="secondary" size="sm" onClick={() => window.location.reload()}>Retry</Button>
                 </div>
               ) : recentDeployments.length === 0 ? (
-                <div className="text-center py-4">
-                  <p className="text-sm text-slate-500 dark:text-slate-400">No deployments yet</p>
-                </div>
+                <EmptyState
+                  icon={Box}
+                  title="No deployments yet"
+                  description="Once a generation succeeds you can deploy it to your cloud from the Runs board."
+                  actionLabel="Start a generation"
+                  onAction={() => navigate('/generator')}
+                  className="py-8"
+                />
               ) : (
                 <ul className="space-y-4">
                   {recentDeployments.map(dep => {

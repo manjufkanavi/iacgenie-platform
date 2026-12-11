@@ -49,6 +49,8 @@ const createProject = vi.fn();
 const listGenerations = vi.fn();
 const listDeployments = vi.fn();
 const getBillingInfo = vi.fn();
+const getPipelines = vi.fn();
+const listEvents = vi.fn();
 
 vi.mock('../services/projectService', () => ({
   projectService: {
@@ -64,6 +66,13 @@ vi.mock('../services/deploymentService', () => ({
 }));
 vi.mock('../services/billingService', () => ({
   billingService: { getBillingInfo: (...args: unknown[]) => getBillingInfo(...args) },
+}));
+// P3.1 — DashboardPage now reads attention counts; keep them calm + deterministic.
+vi.mock('../services/workflowService', () => ({
+  workflowService: { getPipelines: (...args: unknown[]) => getPipelines(...args) },
+}));
+vi.mock('../services/driftService', () => ({
+  driftService: { listEvents: (...args: unknown[]) => listEvents(...args) },
 }));
 vi.mock('react-hot-toast', () => ({ default: { error: vi.fn(), success: vi.fn() } }));
 
@@ -119,6 +128,8 @@ describe('components/FirstRunWizard', () => {
     listGenerations.mockReset().mockResolvedValue({ generations: [] });
     listDeployments.mockReset().mockResolvedValue([]);
     getBillingInfo.mockReset().mockResolvedValue({ plan: 'Free', usage: { generations: { current: 0, limit: 5 } } });
+    getPipelines.mockReset().mockResolvedValue({ success: true, data: { sessions: [], total: 0 } });
+    listEvents.mockReset().mockResolvedValue({ items: [], total: 0 });
     probeModelHealth.mockReset();
   });
 
@@ -242,6 +253,8 @@ describe('DashboardPage onboarding CTAs', () => {
     listGenerations.mockReset().mockResolvedValue({ generations: [] });
     listDeployments.mockReset().mockResolvedValue([]);
     getBillingInfo.mockReset().mockResolvedValue({ plan: 'Free', usage: {} });
+    getPipelines.mockReset().mockResolvedValue({ success: true, data: { sessions: [], total: 0 } });
+    listEvents.mockReset().mockResolvedValue({ items: [], total: 0 });
   });
 
   it('greets a brand-new account with the primary CTA and auto-opens the wizard', async () => {

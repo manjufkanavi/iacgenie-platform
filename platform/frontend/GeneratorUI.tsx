@@ -24,6 +24,9 @@ import { workflowService } from './services/workflowService';
 import ProviderUnreachableDialog from './components/ProviderUnreachableDialog';
 import { useGenerationPreflight } from './hooks/useGenerationPreflight';
 import { takeStarterPrompt } from './components/firstRunState';
+// P3.1 — entry-mode links must work WITHOUT a Router wrapper (three suites render bare),
+// so they go through the router bridge instead of <Link>/useNavigate.
+import { navigateInternal } from './lib/routerBridge';
 
 // ---------------------------------------------------------------------------
 // REST fallback for generated code
@@ -982,6 +985,27 @@ const GeneratorUI: React.FC = () => {
        <div className="text-center mt-8 mb-6">
         <h1 className="text-4xl font-bold text-gray-900 tracking-tight">Design your infrastructure</h1>
         <p className="mt-2 text-lg text-gray-600">Start with a detailed prompt to generate reliable IaC instantly.</p>
+      </div>
+
+      {/* P3.1 — ways to start a build. Prompt is the CURRENT surface (aria-current);
+          the others SPA-navigate via the router bridge (no Router needed in tests). */}
+      <div className="flex flex-wrap items-center justify-center gap-2 mb-6" data-testid="generator-entry-modes" role="group" aria-label="Ways to start a build">
+        <span aria-current="page" data-testid="generator-entry-prompt"
+          className="rounded-full border border-brand-primary/30 bg-brand-primary-subtle px-3.5 py-1.5 text-sm font-semibold text-brand-primary">
+          Prompt
+        </span>
+        <button type="button" data-testid="generator-entry-recipes" onClick={() => navigateInternal('/recipes')}
+          className="rounded-full border border-gray-200 px-3.5 py-1.5 text-sm font-medium text-gray-600 hover:border-brand-primary/40 hover:text-brand-primary transition">
+          Recipes
+        </button>
+        <button type="button" data-testid="generator-entry-architect" onClick={() => navigateInternal('/architect')}
+          className="rounded-full border border-gray-200 px-3.5 py-1.5 text-sm font-medium text-gray-600 hover:border-brand-primary/40 hover:text-brand-primary transition">
+          Architect
+        </button>
+        <button type="button" data-testid="generator-entry-import" onClick={() => navigateInternal('/import')}
+          className="rounded-full border border-gray-200 px-3.5 py-1.5 text-sm font-medium text-gray-600 hover:border-brand-primary/40 hover:text-brand-primary transition">
+          Import
+        </button>
       </div>
 
       {/* Git Repository Configuration Alert Banner */}
