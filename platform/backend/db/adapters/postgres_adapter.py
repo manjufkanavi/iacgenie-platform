@@ -9,10 +9,12 @@ Implements all methods from IDatabaseAdapter interface
 
 """
 
-from typing import Dict, Any, List, Optional
+from typing import Dict, Any, List, Optional, Mapping, Sequence, Tuple
 
 import json
+import os
 import re
+import sys
 import uuid
 
 # Check if required dependencies are available before importing
@@ -46,6 +48,8 @@ from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession, async_sess
 
 from sqlalchemy.orm import sessionmaker
 
+from sqlalchemy.pool import NullPool
+
 from datetime import datetime, timezone
 
 from config.database import db_settings
@@ -73,6 +77,86 @@ logger = get_logger("db.postgres")
 #: every raw-SQL statement is rewritten at execution time (precedent:
 #: services/rollback_artifacts._PYFORMAT_RE, commit 68cd305).
 _PYFORMAT_RE = re.compile(r"%\((\w+)\)s")
+
+
+# ---------------------------------------------------------------------------
+# Async-engine pool policy (INFRA t_c1f45dc6)
+# ---------------------------------------------------------------------------
+#: Env var that FORCES the async engine's pool mode for this process.
+#:   none / null / disabled / off  -> NullPool  (sync-task processes)
+#:   pooled / queue / default / on -> QueuePool (persistent-loop processes)
+#: Unset -> auto-detect: celery CLI / worker / beat processes get NullPool,
+#: everything else (the FastAPI API process) keeps the pooled engine.
+ASYNC_ENGINE_POOL_ENV = "ASYNC_ENGINE_POOL"
+
+_UNPOOLED_ASYNC_POOL_VALUES = frozenset({"none", "null", "disabled", "off"})
+_POOLED_ASYNC_POOL_VALUES = frozenset({"pooled", "queue", "default", "on"})
+
+
+def _argv_looks_like_celery(argv: Sequence[str]) -> bool:
+    """True when argv[0] is the celery entry point.
+
+    Covers ``celery -A app worker ...`` (argv[0] basename ``celery``) and
+    ``python -m celery ...`` (argv[0] is celery/__main__.py). Best-effort by
+    design: the module check in :func:`resolve_async_engine_pool` covers
+    launchers that disguise argv, and compose sets the env var explicitly.
+    """
+    if not argv:
+        return False
+    first = str(argv[0])
+    base = os.path.basename(first)
+    if base == "celery":
+        return True
+    if base == "__main__.py" and "celery" in first.lower():
+        return True
+    return False
+
+
+def resolve_async_engine_pool(
+    env: Optional[Mapping[str, str]] = None,
+    argv: Optional[Sequence[str]] = None,
+    modules: Optional[Mapping[str, Any]] = None,
+) -> Tuple[str, str]:
+    """Decide the async engine's pool mode for THIS process.
+
+    Returns ``(mode, reason)`` with ``mode`` in ``{"pooled", "unpooled"}``.
+
+    WHY this exists: Celery SYNC tasks (and anything else driving the adapter
+    through ``async_to_sync()`` / ``asyncio.run()``) spin a NEW event loop per
+    call. A POOLED SQLAlchemy async engine then hands the next call connections
+    whose asyncpg futures are bound to the PREVIOUS closed loop ->
+    ``RuntimeError: Future attached to a different loop`` on roughly every
+    OTHER call (empirically FAIL/OK/FAIL/OK; see task t_c1f45dc6). NullPool
+    gives every call a fresh connection on its own loop, which costs one
+    connect per DB operation — negligible for task-shaped workloads. The API
+    process runs ONE persistent loop (FastAPI) and must keep
+    the pooled engine, so the mode is process-scoped, not global.
+
+    Pure function (env/argv/modules injectable) so unit tests can pin every
+    branch without touching the process environment.
+    """
+    env = os.environ if env is None else env
+    argv = sys.argv if argv is None else argv
+    modules = sys.modules if modules is None else modules
+
+    forced = str(env.get(ASYNC_ENGINE_POOL_ENV) or "").strip().lower()
+    if forced in _UNPOOLED_ASYNC_POOL_VALUES:
+        return "unpooled", f"{ASYNC_ENGINE_POOL_ENV}={forced}"
+    if forced in _POOLED_ASYNC_POOL_VALUES:
+        return "pooled", f"{ASYNC_ENGINE_POOL_ENV}={forced}"
+    if forced:
+        logger.warning(
+            "%s=%r is not a known value (%s); falling back to auto-detection",
+            ASYNC_ENGINE_POOL_ENV,
+            forced,
+            "/".join(sorted(_UNPOOLED_ASYNC_POOL_VALUES | _POOLED_ASYNC_POOL_VALUES)),
+        )
+
+    if _argv_looks_like_celery(argv):
+        return "unpooled", "celery CLI process detected (per-call event loops)"
+    if "celery.worker.main" in modules or "celery.beat" in modules:
+        return "unpooled", "celery worker/beat module loaded (per-call event loops)"
+    return "pooled", "persistent-loop process (API/default)"
 
 
 class PostgreSQLAdapter:
@@ -603,15 +687,39 @@ class PostgreSQLAdapter:
             Column("completed_at", DateTime),
         )
 
+    def _build_async_engine(self, db_url: str) -> Any:
+        """Create the async engine with the process-appropriate pool policy.
+
+        Seam kept separate from :meth:`initialize` so unit tests can pin the
+        pool choice WITHOUT a database (``create_async_engine`` is lazy — it
+        never connects until first use). See :func:`resolve_async_engine_pool`
+        for why sync-task processes must NOT share pooled connections across
+        per-call event loops.
+        """
+        mode, reason = resolve_async_engine_pool()
+        if mode == "unpooled":
+            # NullPool: every checkout opens a fresh connection on the CALLER's
+            # current loop and closes discards it — connections can never cross
+            # loops, so per-call-loop workers stop poisoning each other.
+            engine = create_async_engine(db_url, poolclass=NullPool)
+        else:
+            engine = create_async_engine(
+                db_url, pool_pre_ping=True, pool_size=10, max_overflow=20
+            )
+        logger.info(
+            "PostgreSQL async engine pool: %s (%s)",
+            type(engine.pool).__name__,
+            reason,
+        )
+        return engine
+
     async def initialize(self) -> bool:
         """Initialize database connection and create tables"""
         try:
             # Get database URL from settings
             db_url = db_settings.postgres_async_url
-            # Create async engine for async operations
-            self.async_engine = create_async_engine(
-                db_url, pool_pre_ping=True, pool_size=10, max_overflow=20
-            )
+            # Create async engine for async operations (pool policy below)
+            self.async_engine = self._build_async_engine(db_url)
             # Create sync engine for synchronous operations
             self.engine = create_engine(
                 db_url.replace("postgresql+asyncpg", "postgresql"),

@@ -776,6 +776,15 @@ services:
       # price_sync_daily executes IN THIS WORKER, so an air-gapped stack that
       # forgot it would keep dialing the AWS price API from the worker lane.
       AIRGAP_MODE: ${AIRGAP_MODE:-false}
+      # INFRA t_c1f45dc6: sync-task processes spin a NEW event loop per
+      # async_to_sync()/asyncio.run() call; a POOLED async engine then hands
+      # the next call connections bound to the PREVIOUS closed loop
+      # ("Future attached to a different loop" on ~every other call).
+      # 'none' => NullPool: every DB call gets a fresh connection on its own
+      # loop. The API process keeps the pooled engine (one persistent loop);
+      # this var is worker-scoped. See resolve_async_engine_pool() in
+      # platform/backend/db/adapters/postgres_adapter.py.
+      ASYNC_ENGINE_POOL: ${ASYNC_ENGINE_POOL:-none}
     networks:
       - iacgenie-backend
       # VFY-4.1: sidecar RPC segment (worker tofu executions).
