@@ -737,6 +737,14 @@ async def submit_clarify_answer(
             refined_spec=refined_spec,
         )
 
+        # BUG(t_e554d388): enqueue diagram generation on the PRIMARY chat
+        # path. Previously only the orchestrator send-back loop triggered
+        # the task, so users clarifying here never got a diagram and
+        # DesignReviewPanel polled /diagram as "pending" forever.
+        from services.diagram_trigger import maybe_enqueue_diagram
+
+        maybe_enqueue_diagram(request.job_id, refined_spec)
+
         return create_success_response(
             data={"status": "review", "refined_spec": refined_spec},
             message="Clarification complete — awaiting human approval of plan",

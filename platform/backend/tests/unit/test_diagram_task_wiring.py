@@ -13,6 +13,8 @@ Covers plan items (a)-(f):
   (d) approve route snapshots approved_diagram_key (read-modify-write);
   (e) POST /{session_id}/diagram/re-export endpoint contract;
   (f) _node_clarify enqueues the task; enqueue failure never breaks clarify.
+  (g) POST /api/clarify/answer (primary chat path) enqueues the task;
+      broker failure degrades gracefully; services.diagram_trigger units.
 """
 
 import contextlib
@@ -958,3 +960,145 @@ class TestReexportSvgAndPatch:
 
         assert isinstance(excinfo.value, HTTPException)
         assert excinfo.value.status_code == 400
+
+
+# ============================================================================
+# (g) Trigger wiring — POST /api/clarify/answer (the PRIMARY chat UI path)
+# ============================================================================
+
+
+class FakeClarifyAgentNoSpec:
+    """Success result WITHOUT a refined spec."""
+
+    async def initialize(self, acs: Any, model_config: Any = None) -> None:
+        return None
+
+    async def execute(self) -> Dict[str, Any]:
+        return {"success": True, "result": {}}
+
+    async def cleanup(self) -> None:
+        return None
+
+
+class TestClarifyAnswerTrigger:
+    """BUG(t_e554d388): the chat endpoint saved the spec and broadcast
+    clarify_complete/human_review but NEVER enqueued generate_diagram_task —
+    only _node_clarify (send-back loop) did — so DesignReviewPanel stayed
+    pending forever on the primary UI path."""
+
+    SID_CHAT = "diag-sess-chat"
+
+    async def _post_clarify_answer(
+        self, monkeypatch, delay_mock, agent_cls=FakeClarifyAgent
+    ):
+        import agents.clarify_agent as clarify_agent_module
+        import main as main_module
+
+        job = {
+            "id": self.SID_CHAT,
+            "prompt": "Provision a VPC",
+            "user_id": USER_ID,
+            "metadata": {},
+            "refined_spec": None,
+        }
+        provider = MagicMock(name="db_provider")
+        provider.get_generation_job = AsyncMock(return_value=job)
+        provider.update_generation_job = AsyncMock(return_value=True)
+        monkeypatch.setattr(main_module, "db_provider", provider)
+        broadcast = MagicMock(name="global_broadcast")
+        monkeypatch.setattr(main_module, "global_broadcast", broadcast)
+        monkeypatch.setattr(clarify_agent_module, "ClarifyAgent", agent_cls)
+        monkeypatch.setattr(
+            celery_worker.generate_diagram_task, "delay", delay_mock
+        )
+
+        request = main_module.ClarifyAnswerRequest(
+            job_id=self.SID_CHAT, message="add NAT"
+        )
+        response = await main_module.submit_clarify_answer(
+            request, MagicMock(name="background_tasks"), {"uid": USER_ID}
+        )
+        return response, provider, broadcast
+
+    async def test_clarify_answer_enqueues_diagram_task(self, monkeypatch):
+        """THE regression: spec complete via chat => diagram task enqueued."""
+        delay_mock = MagicMock(name="generate_diagram_task.delay")
+        response, provider, broadcast = await self._post_clarify_answer(
+            monkeypatch, delay_mock
+        )
+
+        delay_mock.assert_called_once_with(
+            session_id=self.SID_CHAT, refined_spec={"stack": "vpc"}
+        )
+        assert response["success"] is True
+        assert response["data"]["status"] == "review"
+        # Unchanged behaviour: spec persisted, both broadcasts fired.
+        final_update = provider.update_generation_job.await_args_list[-1].args[1]
+        assert json.loads(final_update["refined_spec"]) == {"stack": "vpc"}
+        broadcast.broadcast_clarify_complete.assert_called_once_with(
+            self.SID_CHAT, has_spec=True
+        )
+        assert broadcast.broadcast_human_review.called
+
+    async def test_clarify_answer_enqueue_failure_still_returns_review(
+        self, monkeypatch
+    ):
+        """A dead broker must never break the clarify endpoint."""
+        delay_mock = MagicMock(name="generate_diagram_task.delay")
+        delay_mock.side_effect = RuntimeError("broker down")
+        response, _, _ = await self._post_clarify_answer(monkeypatch, delay_mock)
+        assert response["success"] is True
+        assert response["data"]["status"] == "review"
+
+    async def test_clarify_answer_without_spec_does_not_enqueue(
+        self, monkeypatch
+    ):
+        delay_mock = MagicMock(name="generate_diagram_task.delay")
+        response, _, _ = await self._post_clarify_answer(
+            monkeypatch, delay_mock, agent_cls=FakeClarifyAgentNoSpec
+        )
+        delay_mock.assert_not_called()
+        assert response["success"] is True
+        assert response["data"]["status"] == "review"
+
+
+class TestDiagramTriggerHelper:
+    """Unit coverage of services.diagram_trigger.maybe_enqueue_diagram."""
+
+    def test_no_spec_is_a_noop(self, monkeypatch):
+        from services import diagram_trigger
+
+        delay_mock = MagicMock(name="generate_diagram_task.delay")
+        monkeypatch.setattr(
+            celery_worker.generate_diagram_task, "delay", delay_mock
+        )
+        assert diagram_trigger.maybe_enqueue_diagram(SID) is False
+        assert diagram_trigger.maybe_enqueue_diagram(SID, None) is False
+        assert diagram_trigger.maybe_enqueue_diagram(SID, {}) is False
+        delay_mock.assert_not_called()
+
+    def test_spec_enqueues_and_reports_success(self, monkeypatch):
+        from services import diagram_trigger
+
+        delay_mock = MagicMock(name="generate_diagram_task.delay")
+        monkeypatch.setattr(
+            celery_worker.generate_diagram_task, "delay", delay_mock
+        )
+        assert (
+            diagram_trigger.maybe_enqueue_diagram(SID, {"stack": "vpc"}) is True
+        )
+        delay_mock.assert_called_once_with(
+            session_id=SID, refined_spec={"stack": "vpc"}
+        )
+
+    def test_broker_failure_is_swallowed(self, monkeypatch):
+        from services import diagram_trigger
+
+        delay_mock = MagicMock(name="generate_diagram_task.delay")
+        delay_mock.side_effect = RuntimeError("broker down")
+        monkeypatch.setattr(
+            celery_worker.generate_diagram_task, "delay", delay_mock
+        )
+        assert (
+            diagram_trigger.maybe_enqueue_diagram(SID, {"stack": "vpc"}) is False
+        )

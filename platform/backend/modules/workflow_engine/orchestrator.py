@@ -627,19 +627,14 @@ async def _node_clarify(
                 refined_spec=spec,
             )
 
-    # T3: enqueue diagram generation once a spec exists. Lazy import avoids
-    # the cycle (celery_worker imports WorkflowOrchestrator inside its task);
-    # .delay() from either execution context just publishes to the Redis
-    # broker. Enqueue failure must NEVER break the clarify gate.
-    if spec:
-        try:
-            from celery_worker import generate_diagram_task
+    # T3/BUG(t_e554d388): enqueue diagram generation once a spec exists.
+    # Shared helper so BOTH clarify-completion paths trigger it (this graph
+    # node + POST /api/clarify/answer in main.py). The helper lazy-imports
+    # celery_worker (avoids the import cycle) and swallows enqueue failures
+    # so they can never break the clarify gate.
+    from services.diagram_trigger import maybe_enqueue_diagram
 
-            generate_diagram_task.delay(session_id=session_id, refined_spec=spec)
-        except Exception as e:
-            logger.warning(
-                "Failed to enqueue diagram task for session %s: %s", session_id, e
-            )
+    maybe_enqueue_diagram(session_id, spec)
 
     return update
 
