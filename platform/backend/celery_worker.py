@@ -2066,21 +2066,57 @@ def generate_diagram_task(
                 "generate_diagram_task: db_provider.initialize failed: %s", e
             )
 
+    # Worker-process DB calls go through async_to_sync, which spins a NEW
+    # event loop per call; SQLAlchemy's pool then hands the NEXT call a
+    # connection bound to the PREVIOUS (closed) loop -> RuntimeError
+    # "Future attached to a different loop" on roughly every OTHER call
+    # (probed empirically: FAIL/OK/FAIL/OK; the drift scheduler logs the
+    # same failure). Retrying walks past the poisoned checkout. The
+    # root-cause fix (engine/pool config for sync-task processes) is a
+    # separate infra concern — do not widen scope here.
+    def _db_retry(what: str, fn: Any, *args: Any) -> tuple[bool, Any]:
+        """Run an ``async_to_sync`` DB call; return ``(ok, result_or_None)``."""
+        for attempt in (1, 2, 3):
+            try:
+                return True, async_to_sync(fn)(*args)
+            except Exception as exc:
+                logger.warning(
+                    "generate_diagram_task: %s failed for %s (attempt %d/3): %s",
+                    what,
+                    session_id,
+                    attempt,
+                    exc,
+                )
+                time.sleep(0.25 * attempt)
+        return False, None
+
     job_record: Optional[Dict[str, Any]] = None
-    try:
-        job_record = async_to_sync(db_provider.get_generation_job)(session_id)
-    except Exception as e:
-        logger.warning(
-            "generate_diagram_task: get_generation_job failed for %s: %s",
-            session_id,
-            e,
-        )
+    metadata_readable = True
+    _read_ok, job_record = _db_retry(
+        "get_generation_job", db_provider.get_generation_job, session_id
+    )
+    if not _read_ok:
+        # Unreadable != nonexistent: feeding the read-modify-write below an
+        # empty current value would CLOBBER existing keys (refined_spec,
+        # human_review_decision, ...). Skip every metadata write instead;
+        # the WS broadcast still carries the state to the UI.
+        metadata_readable = False
+        job_record = None
 
     def _stamp(updates: Dict[str, Any], pops: tuple = ()) -> None:
         """Read-modify-write the job metadata (update_generation_job replaces
         columns wholesale — every writer must merge). Bookkeeping never kills
         the task (approve-route precedent). ``pops`` removes stale keys after
-        the merge (e.g. artifact keys on the error path)."""
+        the merge (e.g. artifact keys on the error path). Skipped entirely
+        when the job row was UNREADABLE — merging without a successful read
+        would clobber the pre-existing keys."""
+        if not metadata_readable:
+            logger.warning(
+                "generate_diagram_task: skipping metadata stamp for %s "
+                "(job row unreadable — refusing to clobber)",
+                session_id,
+            )
+            return
         try:
             current = {}
             if job_record:
@@ -2089,9 +2125,17 @@ def generate_diagram_task(
             merged.update(updates)
             for key in pops:
                 merged.pop(key, None)
-            async_to_sync(db_provider.update_generation_job)(
-                session_id, {"metadata": merged}
+            _write_ok, _ = _db_retry(
+                "update_generation_job",
+                db_provider.update_generation_job,
+                session_id,
+                {"metadata": merged},
             )
+            if not _write_ok:
+                logger.warning(
+                    "generate_diagram_task: metadata stamp gave up for %s",
+                    session_id,
+                )
         except Exception as e:
             logger.warning(
                 "generate_diagram_task: metadata stamp failed for %s: %s",
@@ -2182,32 +2226,19 @@ def generate_diagram_task(
 
     # ── 6. Stamp ready + broadcast ──
     now_iso = datetime.now(timezone.utc).isoformat()
-    try:
-        current = {}
-        if job_record:
-            current = _coerce_metadata_map(job_record.get("metadata"))
-        merged = dict(current)
-        merged.update(
-            {
-                "diagram_artifact_key": artifact_key,
-                "diagram_status": "ready",
-                "diagram_generated_at": now_iso,
-            }
-        )
-        merged.pop("diagram_error", None)
-        # Stale-svg guard — a failed render must not leave the previous
-        # design's svg key pointing at overwritten drawio.
-        if svg_key:
-            merged["diagram_svg_key"] = svg_key
-        else:
-            merged.pop("diagram_svg_key", None)
-        async_to_sync(db_provider.update_generation_job)(
-            session_id, {"metadata": merged}
-        )
-    except Exception as e:
-        logger.warning(
-            "generate_diagram_task: ready-stamp failed for %s: %s", session_id, e
-        )
+    ready_updates: Dict[str, Any] = {
+        "diagram_artifact_key": artifact_key,
+        "diagram_status": "ready",
+        "diagram_generated_at": now_iso,
+    }
+    # Stale-svg guard — a failed render must not leave the previous design's
+    # svg key pointing at overwritten drawio.
+    ready_pops = ["diagram_error"]
+    if svg_key:
+        ready_updates["diagram_svg_key"] = svg_key
+    else:
+        ready_pops.append("diagram_svg_key")
+    _stamp(ready_updates, pops=tuple(ready_pops))
     extra = {"svg_key": svg_key} if svg_key else {}
     _notify("ready", artifact_key=artifact_key, **extra)
     return {

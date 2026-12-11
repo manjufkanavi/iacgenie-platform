@@ -535,6 +535,86 @@ class TestGenerateDiagramTaskSvgDegradation:
 
 
 # ============================================================================
+# (c2) Worker-process DB loop failures — the async_to_sync stale-pool mode
+# ============================================================================
+
+
+class TestGenerateDiagramTaskDbLoopFailures:
+    """Regression for the probe-confirmed FAIL/OK/FAIL/OK pattern: in Celery
+    sync-task processes every OTHER async_to_sync DB call raises
+    "Future attached to a different loop". The task must (a) retry past it
+    and (b) NEVER write a metadata merge when the read failed — a blind
+    write would clobber refined_spec/human_review_decision (VFY-1.7e)."""
+
+    LOOP_ERROR = RuntimeError(
+        "Task <Task pending ...> got Future <Future pending ...> attached "
+        "to a different loop"
+    )
+
+    def test_unreadable_job_row_skips_all_metadata_writes(self):
+        with stubbed_diagram_deps(None) as deps:
+            deps.provider.get_generation_job = AsyncMock(
+                side_effect=self.LOOP_ERROR
+            )
+            with patch.object(
+                diagram_sidecar, "request_diagram", MagicMock(return_value=DIAGRAM_XML)
+            ):
+                result = run_diagram_task()
+        # Artifacts + broadcast still happen ...
+        assert result["status"] == "success"
+        assert deps.minio.upload_artifact.await_count == 2
+        deps.broadcast.broadcast_diagram_ready.assert_called_once()
+        # ... but NO metadata write (refusing to clobber an unread row).
+        deps.provider.update_generation_job.assert_not_awaited()
+
+    def test_read_retry_recovers_and_preserves_existing_keys(self):
+        job = {"id": SID, "refined_spec": None, "metadata": {"foo": 1}}
+        with stubbed_diagram_deps(job) as deps:
+            deps.provider.get_generation_job = AsyncMock(
+                side_effect=[self.LOOP_ERROR, job]
+            )
+            with patch.object(
+                diagram_sidecar, "request_diagram", MagicMock(return_value=DIAGRAM_XML)
+            ):
+                result = run_diagram_task()
+        assert result["status"] == "success"
+        deps.provider.update_generation_job.assert_awaited_once()
+        metadata = written_metadata(deps)
+        assert metadata["foo"] == 1  # read-modify-write survived the retry
+        assert metadata["diagram_status"] == "ready"
+        assert metadata["diagram_artifact_key"] == ARTIFACT_KEY
+
+    def test_write_retry_exhaustion_never_fails_the_task(self):
+        job = {"id": SID, "refined_spec": None, "metadata": {}}
+        with stubbed_diagram_deps(job) as deps:
+            deps.provider.update_generation_job = AsyncMock(
+                side_effect=self.LOOP_ERROR
+            )
+            with patch.object(
+                diagram_sidecar, "request_diagram", MagicMock(return_value=DIAGRAM_XML)
+            ):
+                result = run_diagram_task()
+        assert result["status"] == "success"
+        # Three attempts, then give up quietly.
+        assert deps.provider.update_generation_job.await_count == 3
+        deps.broadcast.broadcast_diagram_ready.assert_called_once()
+
+    def test_error_stamp_also_skipped_when_row_unreadable(self):
+        with stubbed_diagram_deps(None) as deps:
+            deps.provider.get_generation_job = AsyncMock(
+                side_effect=self.LOOP_ERROR
+            )
+            with patch.object(
+                diagram_sidecar, "request_diagram", MagicMock(return_value=None)
+            ):
+                result = run_diagram_task()
+        assert result["status"] == "error"
+        deps.provider.update_generation_job.assert_not_awaited()
+        call = deps.broadcast.broadcast_diagram_ready.call_args
+        assert call.kwargs["status"] == "error"
+
+
+# ============================================================================
 # (d) Approve-route stamping — approved_diagram_key snapshot
 # ============================================================================
 
