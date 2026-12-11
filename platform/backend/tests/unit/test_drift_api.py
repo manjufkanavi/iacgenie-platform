@@ -679,6 +679,44 @@ def test_pagination_slices_and_clamps(adapter: FakeDriftAdapter, client: TestCli
     assert len(floored["items"]) == 1, "zero clamps up to the smallest legal page"
 
 
+def test_list_events_honors_limit_and_offset_params(
+    adapter: FakeDriftAdapter, client: TestClient
+):
+    """Regression for the KeyError 'limit' 500 on GET /api/drift/events.
+
+    Fixed centrally by commit 7bc22e8 (pyformat ``%(name)s`` -> named-bind
+    rewrite in ``db/adapters/postgres_adapter.py`` ``execute_query``): the
+    router's ``LIMIT %(limit)s OFFSET %(offset)s`` clause used to reach
+    ``sqlalchemy.text()`` unrepaired and blew up. This pins the router-side
+    contract - limit and offset must arrive intact as BOUND PARAMETERS on the
+    SELECT hitting ``drift_events``, and slice newest-first from the offset.
+    """
+    for index in range(3):
+        adapter.seed_event(
+            event_id=f"evt-{index}", detected_at=BASE_TIME + timedelta(minutes=index)
+        )
+
+    response = client.get("/api/drift/events", params={"limit": 2, "offset": 1})
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["total"] == 3
+    assert len(body["items"]) == 2
+    # Newest-first ordering (evt-2, evt-1, evt-0); offset=1 skips the newest row.
+    assert [item["id"] for item in body["items"]] == ["evt-1", "evt-0"]
+
+    select_calls = [
+        call
+        for call in adapter.calls
+        if call["sql"].startswith("SELECT ")
+        and "FROM drift_events" in call["sql"]
+        and "LIMIT %(limit)s" in call["sql"]
+    ]
+    assert len(select_calls) == 1, "exactly one paged SELECT against drift_events"
+    assert select_calls[0]["params"]["limit"] == 2
+    assert select_calls[0]["params"]["offset"] == 1
+
+
 def test_an_expired_snooze_reads_as_open_while_the_stored_row_sleeps(
     adapter: FakeDriftAdapter, client: TestClient
 ):
