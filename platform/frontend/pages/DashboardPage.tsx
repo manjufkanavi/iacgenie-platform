@@ -7,8 +7,7 @@ import Badge from '../ui/Badge';
 import PageHeader from '../layout/PageHeader';
 import { ICONS } from '../constants.ts';
 import { CloudProvider, Deployment, Generation, GenerationJob, JobStatus, OutputType, DeploymentStatus, Plan } from '../types';
-import { useAppStore } from '../store/useAppStore';
-import { useProjectStore } from '../store/useProjectStore';
+import useCurrentProject from '../hooks/useCurrentProject';
 import { generationService } from '../services/generationService';
 import { deploymentService, DeploymentRecord } from '../services/deploymentService';
 import { billingService, BillingInfo } from '../services/billingService';
@@ -133,9 +132,7 @@ export const getStatusVariant = (status: JobStatus | DeploymentStatus): 'success
 const DashboardPage: React.FC = () => {
   const navigate = useNavigate();
   // Zustand state hooks (always at top)
-  const { currentProject } = useAppStore();
-  const { currentProjectId } = useProjectStore();
-  const projectId = currentProjectId || currentProject?.id;
+  const { projectId, project } = useCurrentProject();
   const noProject = !projectId;
 
   // Local UI state
@@ -372,7 +369,7 @@ const DashboardPage: React.FC = () => {
         <div data-testid="welcome-message">
           <PageHeader 
             title="Dashboard" 
-            subtitle={`Welcome back! Here's an overview of your ${currentProject?.name || 'project'}.`} 
+            subtitle={`Welcome back! Here's an overview of your ${project?.name || 'project'}.`} 
           />
         </div>
 

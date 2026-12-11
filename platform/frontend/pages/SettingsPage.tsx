@@ -5,6 +5,7 @@ import Button from '../ui/Button';
 import Modal from '../ui/Modal';
 import { useAppStore } from '../store/useAppStore';
 import { useProjectStore } from '../store/useProjectStore';
+import useCurrentProject from '../hooks/useCurrentProject';
 import SettingsPanel from './SettingsPanel';
 import EditableProjectInfo from './EditableProjectInfo'
 import TeamMemberForm from '../forms/TeamMemberForm';
@@ -26,8 +27,8 @@ import { DEFAULT_SETTINGS_TAB, isKnownSettingsTab, settingsTabPath } from '../se
 
 const SettingsPage: React.FC = () => {
     const { currentProject, setProject } = useAppStore();
-    const { currentProjectId } = useProjectStore();
-    const projectId = currentProjectId || currentProject?.id || '';
+    const { projectId: activeId } = useCurrentProject();
+    const projectId = activeId || '';
 
     // U1.6 — the active tab IS the URL: `/settings/<tab>`. Legacy entry points
     // (?tab=, ?section=, #hash) still resolve so old bookmarks keep working, and

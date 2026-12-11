@@ -228,6 +228,16 @@ function readStoredOrgs(): Organization[] {
     }
 }
 
+/** P1.1: resolve the active project from a freshly SORTED roster.
+ *  The cached id wins while it still exists; otherwise the most-recently-
+ *  updated project is auto-selected so a returning user never lands on a
+ *  "No Project Selected" wall. Empty roster => null (onboarding path). */
+function resolveActiveProject<T extends { id: string }>(sorted: T[], cachedId: string | null): T | null {
+    if (sorted.length === 0) return null;
+    const cached = cachedId ? sorted.find((p) => p.id === cachedId) : undefined;
+    return cached ?? sorted[0];
+}
+
 export const useAppStore = create<AppState>((set, get) => ({
     // Initial State
     deploymentMode: (localStorage.getItem('iacgenie_deployment_mode') as DeploymentMode) || 'aws',
@@ -717,7 +727,6 @@ export const useAppStore = create<AppState>((set, get) => ({
             const projects = await projectService.listProjects();
             const projectsList = Array.isArray(projects) ? projects : [];
 
-            // Always prefer fresh API data. Only fall back to localStorage when API returns 0
             let finalProjects = projectsList;
             if (projectsList.length === 0) {
                 const storedProjects = JSON.parse(localStorage.getItem('projects') || '[]');
@@ -726,29 +735,38 @@ export const useAppStore = create<AppState>((set, get) => ({
                     finalProjects = storedProjects;
                 }
             } else {
-                // Keep localStorage in sync with fresh API data
                 localStorage.setItem('projects', JSON.stringify(projectsList));
             }
 
-            // P0.5: the store guarantees ordering for every consumer —
-            // most-recently-updated first (ties keep API order).
-            set({ 
-                projects: sortByUpdatedDesc(finalProjects),
-                isLoadingProjects: false 
-            });
-        } catch (error) {
-            // Try loading from localStorage as fallback when API fails
-            const storedProjects = JSON.parse(localStorage.getItem('projects') || '[]');
-            const storedCurrentId = localStorage.getItem('currentProjectId');
-            const current = storedProjects.find((p: any) => p.id === storedCurrentId) || (storedProjects.length > 0 ? storedProjects[0] : null);
-            
-            if (current) {
-                useProjectStore.getState().setCurrentProjectId(current.id);
+            // P0.5 ordering contract (unchanged), then P1.1 resolution.
+            const sorted = sortByUpdatedDesc(finalProjects);
+            set({ projects: sorted, isLoadingProjects: false });
+
+            // P1.1: never leave a user WITH projects unselected. Idempotent:
+            // a valid cached id makes this a no-op (dropdown remounts, signIn
+            // boot re-runs, races between them — all land on the same choice).
+            const cachedId = localStorage.getItem('currentProjectId');
+            const active = resolveActiveProject(sorted, cachedId);
+            if (active && (active.id !== cachedId || !get().currentProject)) {
+                // Persist exactly like manual selection (useAppStore.setCurrentProjectId
+                // :467-487) minus the redundant getProject round-trip — we already hold the row.
+                localStorage.setItem('currentProjectId', active.id);
+                set({ currentProject: active });
+                useProjectStore.getState().setCurrentProjectId(active.id); // writes cache again + fetches meta
             }
-            
+        } catch (error) {
+            // Offline floor: same resolver, now picking from the SORTED cache.
+            const storedProjects = JSON.parse(localStorage.getItem('projects') || '[]');
+            const sorted = sortByUpdatedDesc(storedProjects as Project[]);
+            const cachedId = localStorage.getItem('currentProjectId');
+            const active = resolveActiveProject(sorted, cachedId);
+            if (active) {
+                localStorage.setItem('currentProjectId', active.id);
+                useProjectStore.getState().setCurrentProjectId(active.id);
+            }
             set({
-                projects: sortByUpdatedDesc(storedProjects as Project[]),
-                currentProject: current,
+                projects: sorted,
+                currentProject: active,
                 isLoadingProjects: false,
                 projectError: error instanceof Error ? error.message : 'Failed to load projects',
             });

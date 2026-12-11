@@ -6,8 +6,7 @@ import Input from '../ui/Input';
 import Select from '../ui/Select';
 import Modal from '../ui/Modal';
 import { auditLogService, AuditLog } from '../services/auditLogService';
-import { useAppStore } from '../store/useAppStore';
-import { useProjectStore } from '../store/useProjectStore';
+import useCurrentProject from '../hooks/useCurrentProject';
 import toast from 'react-hot-toast';
 import { ICONS } from '../constants.ts';
 
@@ -33,9 +32,7 @@ const SimulatedActionChip: React.FC<{ action: string }> = ({ action }) => {
 };
 
 const AuditLogPage: React.FC = () => {
-    const { currentProject } = useAppStore();
-    const { currentProjectId } = useProjectStore();
-    const projectId = currentProjectId || currentProject?.id;
+    const { projectId } = useCurrentProject();
     
     const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
     const [isLoading, setIsLoading] = useState(true);
