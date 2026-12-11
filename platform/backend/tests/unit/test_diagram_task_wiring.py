@@ -17,7 +17,9 @@ Covers plan items (a)-(f):
 
 import contextlib
 import json
+import xml.etree.ElementTree as ET
 from datetime import datetime
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Dict, Iterator, Optional
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -27,13 +29,22 @@ import pytest
 
 import celery_worker
 import routers.workflow as workflow_router
-from services import diagram_sidecar
+from services import diagram_render, diagram_sidecar
 
 SID = "diag-sess-t3"
 USER_ID = "user-diag-t3"
 DIAGRAM_XML = "<mxGraphModel><root><mxCell id='0'/></root></mxGraphModel>"
 ARTIFACT_KEY = f"artifacts/diagrams/{SID}/design.drawio"
+SVG_KEY = f"artifacts/diagrams/{SID}/design.svg"
 OBJECT_NAME = f"diagrams/{SID}/design.drawio"
+SVG_OBJECT_NAME = f"diagrams/{SID}/design.svg"
+
+# Real fragment captured from the live sidecar (2 mxStyle defs + 12 mxCells).
+FIXTURE_PATH = (
+    Path(__file__).resolve().parents[1] / "fixtures" / "diagram" /
+    "real_sample_fragment.xml"
+)
+FIXTURE_XML = FIXTURE_PATH.read_text(encoding="utf-8")
 
 
 # ============================================================================
@@ -180,6 +191,68 @@ class TestDiagrammerUrl:
 
 
 # ============================================================================
+# Pure render module — services/diagram_render.py
+# ============================================================================
+
+
+class TestNormalizeDrawioDocument:
+    def test_fragment_gets_wrapped_and_named_styles_expanded(self):
+        result = diagram_render.normalize_drawio_document(FIXTURE_XML)
+        assert "<mxfile" in result
+        assert '<mxCell id="0"' in result
+        assert '<mxCell id="1" parent="0"' in result
+        # The named "icon" style was expanded inline (definition contains
+        # the AWS resourceIcon shape), never left as a bare reference.
+        assert "shape=mxgraph.aws4.resourceIcon" in result
+        assert 'style="icon;' not in result
+
+    def test_idempotent_on_fragments_and_documents(self):
+        once = diagram_render.normalize_drawio_document(FIXTURE_XML)
+        assert diagram_render.normalize_drawio_document(once) == once
+        # An already-complete document passes through unchanged.
+        assert diagram_render.normalize_drawio_document(DIAGRAM_XML) == DIAGRAM_XML
+
+    def test_empty_input_raises(self):
+        with pytest.raises(ValueError):
+            diagram_render.normalize_drawio_document("")
+
+    def test_unparseable_fragment_raises(self):
+        with pytest.raises(ValueError):
+            diagram_render.normalize_drawio_document("<not xml at all")
+
+
+class TestRenderSvg:
+    def test_fixture_renders_parseable_preview_svg(self):
+        svg = diagram_render.render_svg(FIXTURE_XML)
+        assert isinstance(svg, bytes)
+        root = ET.fromstring(svg)
+        assert root.tag.endswith("svg")
+        rects = [el for el in root.iter() if el.tag.endswith("rect")]
+        assert len(rects) >= 8  # inet/igw/vpc/subnets/ec2s + background
+        lines = [el for el in root.iter() if el.tag.endswith("line")]
+        assert len(lines) >= 4  # the four edges
+        text = svg.decode("utf-8")
+        assert "EC2 Instance A" in text
+        assert "VPC" in text
+        assert root.get("viewBox") is not None
+
+    def test_empty_input_raises(self):
+        with pytest.raises(ValueError):
+            diagram_render.render_svg("")
+
+    def test_no_cells_renders_placeholder(self):
+        svg = diagram_render.render_svg(
+            "<mxGraphModel><root><mxCell id='0'/></root></mxGraphModel>"
+        )
+        assert b"empty diagram" in svg
+
+    def test_output_is_deterministic(self):
+        assert diagram_render.render_svg(FIXTURE_XML) == (
+            diagram_render.render_svg(FIXTURE_XML)
+        )
+
+
+# ============================================================================
 # (b)/(c) The Celery task — celery_worker.generate_diagram_task
 # ============================================================================
 
@@ -232,6 +305,9 @@ class TestGenerateDiagramTaskHappyPath:
     def test_success_stores_minio_object_stamps_metadata_and_broadcasts(self):
         job = {"id": SID, "refined_spec": None, "metadata": {"foo": 1}}
         with stubbed_diagram_deps(job) as deps:
+            deps.minio.upload_artifact = AsyncMock(
+                side_effect=[ARTIFACT_KEY, SVG_KEY]
+            )
             with patch.object(
                 diagram_sidecar,
                 "request_diagram",
@@ -243,25 +319,41 @@ class TestGenerateDiagramTaskHappyPath:
             "status": "success",
             "session_id": SID,
             "artifact_key": ARTIFACT_KEY,
+            "svg_key": SVG_KEY,
         }
         # Sidecar was asked with a prompt built from the payload spec.
         prompt_arg = rd.call_args.args[0]
         assert '"stack": "vpc"' in prompt_arg or '"stack":"vpc"' in prompt_arg
 
-        # MinIO object: fixed key, application/xml, raw XML bytes.
-        upload_kwargs = deps.minio.upload_artifact.await_args.kwargs
+        # Two uploads: drawio artifact, then the SVG preview.
+        calls = deps.minio.upload_artifact.await_args_list
+        assert len(calls) == 2
         from config.storage_config import storage_config
 
-        assert upload_kwargs["bucket_name"] == storage_config.MINIO_ARTIFACTS_BUCKET
-        assert upload_kwargs["object_name"] == OBJECT_NAME
-        assert upload_kwargs["content_type"] == "application/xml"
-        assert upload_kwargs["data"] == DIAGRAM_XML.encode("utf-8")
+        drawio_kwargs = calls[0].kwargs
+        assert drawio_kwargs["bucket_name"] == (
+            storage_config.MINIO_ARTIFACTS_BUCKET
+        )
+        assert drawio_kwargs["object_name"] == OBJECT_NAME
+        assert drawio_kwargs["content_type"] == "application/xml"
+        # DIAGRAM_XML is already a full mxGraphModel document, so the
+        # normalizer passes it through unchanged.
+        assert drawio_kwargs["data"] == DIAGRAM_XML.encode("utf-8")
+
+        svg_kwargs = calls[1].kwargs
+        assert svg_kwargs["object_name"] == SVG_OBJECT_NAME
+        assert svg_kwargs["content_type"] == "image/svg+xml"
+        assert isinstance(svg_kwargs["data"], bytes)
+        assert svg_kwargs["data"].startswith(b"<?xml") or (
+            svg_kwargs["data"].startswith(b"<svg")
+        )
 
         # Metadata stamp: read-modify-write preserves prior keys.
         metadata = written_metadata(deps)
         assert metadata["foo"] == 1
         assert metadata["diagram_status"] == "ready"
         assert metadata["diagram_artifact_key"] == ARTIFACT_KEY
+        assert metadata["diagram_svg_key"] == SVG_KEY
         stamp = datetime.fromisoformat(metadata["diagram_generated_at"])
         assert stamp.tzinfo is not None, "diagram_generated_at must be tz-aware UTC"
         assert "diagram_error" not in metadata
@@ -272,6 +364,7 @@ class TestGenerateDiagramTaskHappyPath:
         assert call.args[0] == SID
         assert call.kwargs["status"] == "ready"
         assert call.kwargs["artifact_key"] == ARTIFACT_KEY
+        assert call.kwargs["svg_key"] == SVG_KEY
 
     def test_ready_stamp_pops_previous_diagram_error(self):
         job = {
@@ -385,6 +478,60 @@ class TestGenerateDiagramTaskFailurePaths:
                 result = run_diagram_task()
         assert result["status"] == "error"
         assert written_metadata(deps)["diagram_status"] == "error"
+
+    def test_error_path_pops_stale_artifact_keys(self):
+        """A failed regeneration must not leave artifact keys behind —
+        approve snapshots approved_diagram_key from metadata."""
+        job = {
+            "id": SID,
+            "refined_spec": {"stack": "vpc"},
+            "metadata": {
+                "diagram_artifact_key": ARTIFACT_KEY,
+                "diagram_svg_key": SVG_KEY,
+            },
+        }
+        with stubbed_diagram_deps(job) as deps:
+            with patch.object(
+                diagram_sidecar, "request_diagram", MagicMock(return_value=None)
+            ):
+                result = run_diagram_task()
+        assert result["status"] == "error"
+        metadata = written_metadata(deps)
+        assert metadata["diagram_status"] == "error"
+        assert "diagram_artifact_key" not in metadata
+        assert "diagram_svg_key" not in metadata
+
+
+class TestGenerateDiagramTaskSvgDegradation:
+    """SVG render/upload failure degrades to drawio-only, never fails."""
+
+    def test_render_failure_leaves_drawio_only_and_pops_stale_svg(self):
+        job = {
+            "id": SID,
+            "refined_spec": {"stack": "vpc"},
+            "metadata": {"diagram_svg_key": "artifacts/diagrams/old/design.svg"},
+        }
+        with stubbed_diagram_deps(job) as deps:
+            with patch.object(
+                diagram_sidecar, "request_diagram", MagicMock(return_value=DIAGRAM_XML)
+            ):
+                with patch(
+                    "services.diagram_render.render_svg",
+                    side_effect=RuntimeError("render boom"),
+                ):
+                    result = run_diagram_task()
+        assert result["status"] == "success"
+        assert result["svg_key"] is None
+        # Exactly one upload (the drawio); the svg upload never happened.
+        assert len(deps.minio.upload_artifact.await_args_list) == 1
+        metadata = written_metadata(deps)
+        assert metadata["diagram_status"] == "ready"
+        assert metadata["diagram_artifact_key"] == ARTIFACT_KEY
+        # Stale-svg guard: the old key was popped, not left dangling.
+        assert "diagram_svg_key" not in metadata
+        call = deps.broadcast.broadcast_diagram_ready.call_args
+        assert call.kwargs["artifact_key"] == ARTIFACT_KEY
+        assert "svg_key" not in call.kwargs
 
 
 # ============================================================================
@@ -527,12 +674,18 @@ class TestReexportEndpoint:
     async def test_owner_upload_stamps_and_broadcasts(self):
         job = {"id": SID, "metadata": {"foo": 1}}
         with stubbed_reexport_deps(job) as deps:
+            deps.minio.upload_artifact = AsyncMock(
+                side_effect=[ARTIFACT_KEY, SVG_KEY]
+            )
             response = await post_reexport()
         assert response["success"] is True
         assert response["message"] == "Diagram re-exported"
         assert response["data"]["artifact_key"] == ARTIFACT_KEY
 
-        kwargs = deps.minio.upload_artifact.await_args.kwargs
+        # First call = drawio artifact (second is the svg preview).
+        calls = deps.minio.upload_artifact.await_args_list
+        assert len(calls) == 2
+        kwargs = calls[0].kwargs
         from config.storage_config import storage_config
 
         assert kwargs["bucket_name"] == storage_config.MINIO_ARTIFACTS_BUCKET
@@ -662,3 +815,66 @@ class TestClarifyTrigger:
         # The node still returns its HUMAN_REVIEW update, spec intact.
         assert update["status"] == SessionState.HUMAN_REVIEW.value
         assert update["metadata"]["refined_spec"] == {"stack": "vpc"}
+
+
+# ============================================================================
+# Re-export v2 — PATCH registration + SVG preview pipeline
+# ============================================================================
+
+
+class TestReexportSvgAndPatch:
+    def test_route_registered_for_post_and_patch(self):
+        methods = set()
+        for route in workflow_router.router.routes:
+            path = getattr(route, "path", "")
+            if path.endswith("/diagram/re-export"):
+                methods.update(getattr(route, "methods", set()) or set())
+        assert {"POST", "PATCH"} <= methods
+
+    async def test_reexport_uploads_svg_and_stamps_key(self):
+        job = {"id": SID, "metadata": {"foo": 1}}
+        with stubbed_reexport_deps(job) as deps:
+            deps.minio.upload_artifact = AsyncMock(
+                side_effect=[ARTIFACT_KEY, SVG_KEY]
+            )
+            response = await post_reexport()
+        assert response["success"] is True
+        assert response["data"] == {"artifact_key": ARTIFACT_KEY, "svg_key": SVG_KEY}
+
+        calls = deps.minio.upload_artifact.await_args_list
+        assert len(calls) == 2
+        svg_kwargs = calls[1].kwargs
+        assert svg_kwargs["object_name"].endswith("design.svg")
+        assert svg_kwargs["content_type"] == "image/svg+xml"
+
+        args, _kw = deps.provider.update_generation_job.await_args
+        metadata = args[1]["metadata"]
+        assert metadata["foo"] == 1
+        assert metadata["diagram_svg_key"] == SVG_KEY
+
+        deps.global_broadcast.broadcast_diagram_ready.assert_called_once()
+        call = deps.global_broadcast.broadcast_diagram_ready.call_args
+        assert call.kwargs["svg_key"] == SVG_KEY
+
+    async def test_render_failure_degrades_to_drawio_only(self):
+        job = {"id": SID, "metadata": {}}
+        with stubbed_reexport_deps(job) as deps:
+            with patch(
+                "services.diagram_render.render_svg",
+                side_effect=ValueError("bad"),
+            ):
+                response = await post_reexport()
+        assert response["success"] is True
+        assert len(deps.minio.upload_artifact.await_args_list) == 1
+        args, _kw = deps.provider.update_generation_job.await_args
+        assert "diagram_svg_key" not in args[1]["metadata"]
+        assert response["data"]["svg_key"] is None
+
+    async def test_unparseable_xml_gets_400_validation_error(self):
+        with stubbed_reexport_deps({"id": SID, "metadata": {}}):
+            with pytest.raises(Exception) as excinfo:
+                await post_reexport(xml="<not xml at all")
+        from fastapi import HTTPException
+
+        assert isinstance(excinfo.value, HTTPException)
+        assert excinfo.value.status_code == 400

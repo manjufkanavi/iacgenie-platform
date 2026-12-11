@@ -2038,8 +2038,15 @@ def generate_diagram_task(
             )
 
     def _stamp_error(message: str) -> Dict[str, Any]:
-        """Stamp diagram_status=error + broadcast; return the task result."""
-        _stamp({"diagram_status": "error", "diagram_error": message[:500]})
+        """Stamp diagram_status=error + broadcast; return the task result.
+
+        Also pops stale artifact keys so a FAILED regeneration cannot leave
+        approve snapshotting a diagram key that no longer has backing data.
+        """
+        _stamp(
+            {"diagram_status": "error", "diagram_error": message[:500]},
+            pops=("diagram_artifact_key", "diagram_svg_key"),
+        )
         _notify("error", error=message[:500])
         return {
             "status": "error",
@@ -2069,16 +2076,19 @@ def generate_diagram_task(
             e,
         )
 
-    def _stamp(updates: Dict[str, Any]) -> None:
+    def _stamp(updates: Dict[str, Any], pops: tuple = ()) -> None:
         """Read-modify-write the job metadata (update_generation_job replaces
         columns wholesale — every writer must merge). Bookkeeping never kills
-        the task (approve-route precedent)."""
+        the task (approve-route precedent). ``pops`` removes stale keys after
+        the merge (e.g. artifact keys on the error path)."""
         try:
             current = {}
             if job_record:
                 current = _coerce_metadata_map(job_record.get("metadata"))
             merged = dict(current)
             merged.update(updates)
+            for key in pops:
+                merged.pop(key, None)
             async_to_sync(db_provider.update_generation_job)(
                 session_id, {"metadata": merged}
             )
@@ -2136,15 +2146,39 @@ def generate_diagram_task(
     try:
         from modules.artifact_store.minio_client import minio_client
         from config.storage_config import storage_config
+        from services.diagram_render import normalize_drawio_document, render_svg
+
+        # A sidecar fragment needs the full mxfile wrapper before it is a
+        # valid .drawio artifact; a ValueError degrades via _stamp_error.
+        document = normalize_drawio_document(xml)
 
         artifact_key = async_to_sync(minio_client.upload_artifact)(
             bucket_name=storage_config.MINIO_ARTIFACTS_BUCKET,
             object_name=f"diagrams/{session_id}/design.drawio",
-            data=xml.encode("utf-8"),
+            data=document.encode("utf-8"),
             content_type="application/xml",
         )
     except Exception as exc:
         return _stamp_error(f"artifact upload failed: {exc}")
+
+    # Best-effort SVG preview: drawio-only is an acceptable outcome, so this
+    # block has its OWN try/except and can never fail the task.
+    svg_key: Optional[str] = None
+    try:
+        svg_bytes = render_svg(document)
+        svg_key = async_to_sync(minio_client.upload_artifact)(
+            bucket_name=storage_config.MINIO_ARTIFACTS_BUCKET,
+            object_name=f"diagrams/{session_id}/design.svg",
+            data=svg_bytes,
+            content_type="image/svg+xml",
+        )
+    except Exception as exc:
+        logger.warning(
+            "generate_diagram_task: svg render/upload failed for %s "
+            "(drawio-only): %s",
+            session_id,
+            exc,
+        )
 
     # ── 6. Stamp ready + broadcast ──
     now_iso = datetime.now(timezone.utc).isoformat()
@@ -2161,6 +2195,12 @@ def generate_diagram_task(
             }
         )
         merged.pop("diagram_error", None)
+        # Stale-svg guard — a failed render must not leave the previous
+        # design's svg key pointing at overwritten drawio.
+        if svg_key:
+            merged["diagram_svg_key"] = svg_key
+        else:
+            merged.pop("diagram_svg_key", None)
         async_to_sync(db_provider.update_generation_job)(
             session_id, {"metadata": merged}
         )
@@ -2168,11 +2208,13 @@ def generate_diagram_task(
         logger.warning(
             "generate_diagram_task: ready-stamp failed for %s: %s", session_id, e
         )
-    _notify("ready", artifact_key=artifact_key)
+    extra = {"svg_key": svg_key} if svg_key else {}
+    _notify("ready", artifact_key=artifact_key, **extra)
     return {
         "status": "success",
         "session_id": session_id,
         "artifact_key": artifact_key,
+        "svg_key": svg_key,
     }
 
 

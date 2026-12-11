@@ -1,0 +1,421 @@
+# SPDX-License-Identifier: MPL-2.0
+"""T3: drawio XML normalization + dependency-free SVG rendering.
+
+The diagrammer sidecar emits bare mxCell fragments (named mxStyle definitions
++ cells, no wrapper); a valid .drawio artifact needs the full mxfile/mxGraphModel/root
+document, and the review panel needs an SVG preview. The sidecar has NO
+server-side export endpoint, so both are produced here.
+"""
+
+from __future__ import annotations
+
+import html
+import re
+import xml.etree.ElementTree as ET
+from datetime import UTC, datetime
+
+_TAG_RE = re.compile(r"<[^>]+>")
+
+
+# ---------------------------------------------------------------------------
+# Style expansion / document normalization
+# ---------------------------------------------------------------------------
+
+
+def expand_style(style: str, definitions: dict[str, str]) -> str:
+    """Expand named-style tokens and de-duplicate key=value tokens.
+
+    Bare tokens (no "=") that name a definition are replaced by the
+    definition string (which itself may contain ";"); unknown bare tokens
+    pass through unchanged. For key=value tokens only the LAST occurrence of
+    each key survives (draw.io reads last-wins; emit clean XML).
+    """
+    expanded: list[str] = []
+    for token in style.split(";"):
+        if not token.strip():
+            continue
+        if "=" in token:
+            expanded.append(token)
+        elif token in definitions:
+            expanded.extend(t for t in definitions[token].split(";") if t.strip())
+        else:
+            expanded.append(token)
+
+    # Last-wins dedup for k=v keys; positions keep the first occurrence.
+    result: list[str] = []
+    key_index: dict[str, int] = {}
+    for token in expanded:
+        if "=" in token:
+            key = token.split("=", 1)[0]
+            if key in key_index:
+                result[key_index[key]] = token
+            else:
+                key_index[key] = len(result)
+                result.append(token)
+        else:
+            result.append(token)
+    return ";".join(result)
+
+
+def collect_style_definitions(root_element: ET.Element) -> dict[str, str]:
+    """Map mxStyle name -> value across the fragment (later wins)."""
+    definitions: dict[str, str] = {}
+    for elem in root_element.iter():
+        tag = elem.tag
+        if isinstance(tag, str) and tag.split("}")[-1] == "mxStyle":
+            name = elem.get("name")
+            value = elem.get("value")
+            if name is not None and value is not None:
+                definitions[name] = value
+    return definitions
+
+
+def normalize_drawio_document(xml: str) -> str:
+    """Return a full mxfile document for the given (fragment or document) XML.
+
+    Idempotent: a string that already contains ``<mxfile`` or
+    ``<mxGraphModel`` is returned unchanged. Fragments get named styles
+    expanded, sensible vertex/edge defaults, and the standard wrapper
+    document built by hand so the formatting stays deterministic.
+    """
+    s = xml.strip()
+    if not s:
+        raise ValueError("empty diagram xml")
+    if "<mxfile" in s or "<mxGraphModel" in s:
+        return s
+
+    try:
+        parsed = ET.fromstring("<root>" + s + "</root>")
+    except ET.ParseError as exc:
+        raise ValueError(f"unparseable diagram xml: {exc}") from exc
+
+    defs = collect_style_definitions(parsed)
+    for cell in parsed.iter("mxCell"):
+        cell.set("style", expand_style(cell.get("style", ""), defs))
+        is_edge = cell.get("edge") == "1" or bool(
+            cell.get("source") or cell.get("target")
+        )
+        if is_edge:
+            cell.set("edge", "1")
+        else:
+            # Shape default: top-level parent unless one was declared, and
+            # HTML labels (draw.io's default rendering for shape values).
+            cell.set("vertex", cell.get("vertex") or "1")
+            if not cell.get("parent"):
+                cell.set("parent", "1")
+            if "html" not in cell.attrib:
+                cell.set("html", "1")
+
+    iso_utc = datetime.now(UTC).isoformat(timespec="seconds")
+    header = (
+        f'<mxfile host="iacgenie" modified="{iso_utc}" agent="IaCGenie-T3"'
+        ' version="24.7.8" type="device">\n'
+        '  <diagram id="design" name="Page-1">\n'
+        '    <mxGraphModel dx="1422" dy="798" grid="1" gridSize="10"'
+        ' guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1"'
+        ' pageScale="1" pageWidth="1600" pageHeight="1200" math="0"'
+        ' shadow="0">\n'
+        "      <root>\n"
+        '        <mxCell id="0"/>\n'
+        '        <mxCell id="1" parent="0"/>\n'
+    )
+    lines: list[str] = [header]
+    for cell in parsed.iter("mxCell"):
+        cell.text = None
+        cell.tail = None
+        lines.append(f"        {ET.tostring(cell, encoding='unicode')}\n")
+    lines.append("      </root>\n    </mxGraphModel>\n  </diagram>\n</mxfile>")
+    return "".join(lines)
+
+
+# ---------------------------------------------------------------------------
+# SVG preview rendering
+# ---------------------------------------------------------------------------
+
+
+def _fmt(value: float) -> str:
+    """Compact numeric format: 180.0 -> '180', 12.5 -> '12.5'."""
+    rounded = round(value, 1)
+    if rounded == int(rounded):
+        return str(int(rounded))
+    return str(rounded)
+
+
+def _xml_escape(text: str) -> str:
+    return (
+        text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    )
+
+
+def style_dict(style_str: str) -> dict[str, str]:
+    """Parse a drawio style string into k->v pairs (bare tokens ignored)."""
+    out: dict[str, str] = {}
+    for token in style_str.split(";"):
+        if "=" in token:
+            key, _, value = token.partition("=")
+            out[key.strip()] = value.strip()
+    return out
+
+
+class _Cell:
+    """Flat cell model used by the renderer."""
+
+    def __init__(self, elem: ET.Element) -> None:
+        self.id = elem.get("id", "")
+        self.value = elem.get("value", "") or ""
+        self.parent = elem.get("parent")
+        self.source = elem.get("source")
+        self.target = elem.get("target")
+        self.style = style_dict(elem.get("style", ""))
+        self.is_edge = elem.get("edge") == "1" or bool(self.source and self.target)
+        self.x = _float_attr(elem, ("x",), 0.0)
+        self.y = _float_attr(elem, ("y",), 0.0)
+        self.w = _float_attr(elem, ("w", "width"), 0.0)
+        self.h = _float_attr(elem, ("h", "height"), 0.0)
+
+    def abs_origin(self, by_id: dict[str, _Cell]) -> tuple[float, float]:
+        """Absolute origin: own offset + every parent container's offset.
+
+        Child coordinates are relative to their parent container, so walk
+        the parent chain upward. Stops at the implicit roots ("0"/"1") or a
+        missing/unknown parent; a visited set guards cyclic data.
+        """
+        ax, ay = self.x, self.y
+        seen = {self.id}
+        parent_id = self.parent
+        while parent_id and parent_id not in ("0", "1") and parent_id not in seen:
+            parent = by_id.get(parent_id)
+            if parent is None:
+                break
+            seen.add(parent_id)
+            ax += parent.x
+            ay += parent.y
+            parent_id = parent.parent
+        return ax, ay
+
+
+def _float_attr(
+    elem: ET.Element, names: tuple[str, ...], default: float
+) -> float:
+    for name in names:
+        raw = elem.get(name)
+        if raw is not None:
+            try:
+                return float(raw)
+            except ValueError:
+                return default
+    return default
+
+
+def _sanitize_label(value: str) -> str:
+    """Turn an mxCell value into plain multi-line text."""
+    text = value.replace("<br>", "\n").replace("<br/>", "\n")
+    text = _TAG_RE.sub("", text)
+    return html.unescape(text)
+
+
+_PLACEHOLDER_SVG = (
+    b'<svg xmlns="http://www.w3.org/2000/svg" width="240" height="120"'
+    b' viewBox="0 0 240 120"><rect width="240" height="120" fill="#ffffff"/>'
+    b'<text x="120" y="64" text-anchor="middle" font-size="13"'
+    b' fill="#666666">empty diagram</text></svg>'
+)
+
+_MARKER_DEFS = (
+    '<defs><marker id="t3arrow" viewBox="0 0 10 10" refX="9" refY="5"'
+    ' markerWidth="7" markerHeight="7" orient="auto-start-reverse">'
+    '<path d="M0,0 L10,5 L0,10 z" fill="#000000"/></marker></defs>'
+)
+
+
+def render_svg(drawio_xml: str) -> bytes:
+    """Render a pragmatic preview SVG for a drawio document/fragment.
+
+    Normalizes first (idempotent for full documents), then draws vertices
+    as rects with centered/aligned labels and edges as clipped center-to-
+    center lines with arrow markers. Deterministic output: no timestamps,
+    no randomness.
+    """
+    document = normalize_drawio_document(drawio_xml)
+    try:
+        tree = ET.fromstring(document)
+    except ET.ParseError as exc:
+        raise ValueError(f"unparseable diagram xml: {exc}") from exc
+
+    cells = [_Cell(elem) for elem in tree.iter("mxCell")]
+    by_id = {cell.id: cell for cell in cells if cell.id}
+    origins = {cell.id: cell.abs_origin(by_id) for cell in cells}
+
+    vertices = [c for c in cells if not c.is_edge and c.w > 0 and c.h > 0]
+    edges = [c for c in cells if c.is_edge and c.source and c.target]
+
+    if not vertices and not edges:
+        return _PLACEHOLDER_SVG
+
+    parts: list[str] = []
+
+    # Vertices in document order (containers precede children in the model
+    # output, so this paints correctly).
+    for cell in vertices:
+        style = cell.style
+        ax, ay = origins[cell.id]
+        fill = style.get("fillColor", "#FFFFFF")
+        stroke = style.get("strokeColor", "#000000")
+        stroke_width = style.get("strokeWidth", "1")
+        rect_attrs = [
+            f'x="{_fmt(ax)}"',
+            f'y="{_fmt(ay)}"',
+            f'width="{_fmt(cell.w)}"',
+            f'height="{_fmt(cell.h)}"',
+            f'fill="{fill}"',
+            f'stroke="{stroke}"',
+            f'stroke-width="{stroke_width}"',
+        ]
+        if style.get("rounded") == "1":
+            rect_attrs.append('rx="8"')
+        if style.get("dashed") == "1":
+            rect_attrs.append('stroke-dasharray="6 4"')
+        parts.append("<rect " + " ".join(rect_attrs) + "/>")
+
+        label = _sanitize_label(cell.value)
+        if not label:
+            continue
+        font_size = float(style.get("fontSize", "12"))
+        font_color = style.get("fontColor", "#000000")
+        anchor = "middle"
+        tx = ax + cell.w / 2.0
+        ty = ay + cell.h / 2.0 + font_size * 0.35
+        if style.get("align") == "left":
+            anchor, tx = "start", ax + 6
+        elif style.get("align") == "right":
+            anchor, tx = "end", ax + cell.w - 6
+        v_align = style.get("verticalAlign")
+        if v_align == "top":
+            ty = ay + font_size + 4
+        elif v_align == "bottom":
+            ty = ay + cell.h - 4
+        if style.get("verticalLabelPosition") == "bottom":
+            # Label sits below the icon rather than inside it.
+            anchor = "middle"
+            tx = ax + cell.w / 2.0
+            ty = ay + cell.h + font_size + 4
+
+        lines = label.split("\n")
+        tspans = ""
+        for i, line in enumerate(lines):
+            pos = (
+                f'x="{_fmt(tx)}" y="{_fmt(ty)}"'
+                if i == 0
+                else f'x="{_fmt(tx)}" dy="1.2em"'
+            )
+            tspans += f"<tspan {pos}>{_xml_escape(line)}</tspan>"
+        parts.append(
+            f'<text text-anchor="{anchor}" font-size="{_fmt(font_size)}"'
+            f' fill="{font_color}">{tspans}</text>'
+        )
+
+    # Edge endpoints (absolute centers), clipped at each rect border.
+    edge_points: list[tuple[float, float]] = []
+    edge_segments: list[
+        tuple[tuple[float, float], tuple[float, float], str, bool, str]
+    ] = []
+    for cell in edges:
+        src = by_id.get(cell.source)
+        dst = by_id.get(cell.target)
+        if src is None or dst is None:
+            continue
+        sx, sy = origins[src.id]
+        dx_, dy_ = origins[dst.id]
+        a = (sx + src.w / 2.0, sy + src.h / 2.0)
+        b = (dx_ + dst.w / 2.0, dy_ + dst.h / 2.0)
+        a_clip = _clip_t(a, b, src, origins[src.id])
+        b_clip = _clip_t(b, a, dst, origins[dst.id])
+        ap = (a[0] + a_clip * (b[0] - a[0]), a[1] + a_clip * (b[1] - a[1]))
+        bp = (b[0] + b_clip * (a[0] - b[0]), b[1] + b_clip * (a[1] - b[1]))
+        stroke = cell.style.get("strokeColor", "#000000")
+        dashed = cell.style.get("dashed") == "1"
+        edge_segments.append((ap, bp, stroke, dashed, cell.value))
+        edge_points.extend([ap, bp])
+
+    for ap, bp, stroke, dashed, raw_label in edge_segments:
+        dash = ' stroke-dasharray="6 4"' if dashed else ""
+        parts.append(
+            f'<line x1="{_fmt(ap[0])}" y1="{_fmt(ap[1])}"'
+            f' x2="{_fmt(bp[0])}" y2="{_fmt(bp[1])}" stroke="{stroke}"'
+            f' stroke-width="1.5" marker-end="url(#t3arrow)"{dash}/>'
+        )
+        # Edge labels ride on top of the line with a white halo.
+        label = _sanitize_label(raw_label)
+        if label:
+            mid = ((ap[0] + bp[0]) / 2.0, (ap[1] + bp[1]) / 2.0)
+            parts.append(
+                f'<text x="{_fmt(mid[0])}" y="{_fmt(mid[1])}"'
+                f' font-size="10" fill="#000000" paint-order="stroke"'
+                f' stroke="#FFFFFF" stroke-width="3" text-anchor="middle">'
+                f"{_xml_escape(label)}</text>"
+            )
+
+    # Canvas bbox: union of vertex rects and edge endpoints, padded 40/side.
+    min_x = min(origins[c.id][0] for c in vertices)
+    min_y = min(origins[c.id][1] for c in vertices)
+    max_x = max(origins[c.id][0] + c.w for c in vertices)
+    max_y = max(origins[c.id][1] + c.h for c in vertices)
+    for px, py in edge_points:
+        min_x, min_y = min(min_x, px), min(min_y, py)
+        max_x, max_y = max(max_x, px), max(max_y, py)
+    min_x -= 40
+    min_y -= 40
+    max_x += 40
+    max_y += 40
+    width = int(max_x - min_x)
+    height = int(max_y - min_y)
+
+    body = "\n".join(parts)
+    svg_string = (
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}"'
+        f' height="{height}"'
+        f' viewBox="{_fmt(min_x)} {_fmt(min_y)} {_fmt(width)} {_fmt(height)}">'
+        f'{_MARKER_DEFS}'
+        f'<rect x="{_fmt(min_x)}" y="{_fmt(min_y)}" width="{_fmt(width)}"'
+        f' height="{_fmt(height)}" fill="#FFFFFF"/>\n{body}</svg>'
+    )
+    return svg_string.encode("utf-8")
+
+
+def _clip_t(
+    a: tuple[float, float],
+    b: tuple[float, float],
+    rect: _Cell,
+    origin: tuple[float, float],
+) -> float:
+    """Clip parameter where segment a->b leaves rect's border.
+
+    Per spec: per-axis exit t (only when heading toward that border), take
+    the LARGER (last border crossing); axes that do not cross count as 1.
+    """
+    ax, ay = a
+    dx = b[0] - a[0]
+    dy = b[1] - a[1]
+    rx, ry = origin
+
+    def axis_t(delta: float, lo: float, hi: float, start: float) -> float:
+        if delta == 0:
+            return 1.0
+        edge = lo if delta < 0 else hi
+        t = (edge - start) / delta
+        if t > 0 and t <= 1:
+            return t
+        return 1.0
+
+    t_x = axis_t(dx, rx, rx + rect.w, ax)
+    t_y = axis_t(dy, ry, ry + rect.h, ay)
+    return max(t_x, t_y)
+
+
+__all__ = [
+    "collect_style_definitions",
+    "expand_style",
+    "normalize_drawio_document",
+    "render_svg",
+    "style_dict",
+]

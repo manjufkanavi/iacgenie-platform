@@ -1322,6 +1322,11 @@ async def clarify_review(
         raise HTTPException(status_code=500, detail=error_response)
 
 
+@router.patch(
+    "/{session_id}/diagram/re-export",
+    response_model=dict,
+    summary="Re-export Diagram (PATCH)",
+)
 @router.post(
     "/{session_id}/diagram/re-export",
     response_model=dict,
@@ -1333,6 +1338,10 @@ async def reexport_diagram(
     user: Dict[str, Any] = Depends(verify_access_token),
 ) -> Dict[str, Any]:
     """Store hand-edited mxGraphModel XML as the session's diagram (T3).
+
+    Registered for PATCH per the card spec, with POST kept as an alias.
+    Hand-edited fragments are normalized to a full mxfile document before
+    upload; a best-effort SVG preview rides along as design.svg.
 
     Mirrors approve_review conventions: ownership check, direct-await MinIO
     upload to the SAME fixed object path (overwrite), read-modify-write
@@ -1371,14 +1380,35 @@ async def reexport_diagram(
 
         from app_factory import db_provider
         from modules.artifact_store.minio_client import minio_client
+        from services.diagram_render import normalize_drawio_document, render_svg
+
+        # A hand-edited fragment must become a full mxfile document; an
+        # unparseable payload degrades to 400 (see except ValueError below).
+        document = normalize_drawio_document(body.xml)
 
         object_name = f"diagrams/{session_id}/design.drawio"
         key = await minio_client.upload_artifact(
             bucket_name=storage_config.MINIO_ARTIFACTS_BUCKET,
             object_name=object_name,
-            data=xml_bytes,
+            data=document.encode("utf-8"),
             content_type="application/xml",
         )
+
+        # Best-effort SVG preview — never fails the re-export.
+        svg_key: Optional[str] = None
+        try:
+            svg_key = await minio_client.upload_artifact(
+                bucket_name=storage_config.MINIO_ARTIFACTS_BUCKET,
+                object_name=f"diagrams/{session_id}/design.svg",
+                data=render_svg(document),
+                content_type="image/svg+xml",
+            )
+        except Exception as svg_error:
+            logger.warning(
+                "Failed to render/upload diagram svg for session %s: %s",
+                session_id,
+                str(svg_error),
+            )
 
         # Read-modify-write stamp (update_generation_job replaces columns
         # wholesale — preserve every pre-existing metadata key).
@@ -1410,6 +1440,12 @@ async def reexport_diagram(
                     }
                 )
                 merged_metadata.pop("diagram_error", None)
+                # Stale-svg guard — a failed render must not leave the
+                # previous design's svg key pointing at overwritten drawio.
+                if svg_key:
+                    merged_metadata["diagram_svg_key"] = svg_key
+                else:
+                    merged_metadata.pop("diagram_svg_key", None)
                 await db_provider.update_generation_job(
                     session_id, {"metadata": merged_metadata}
                 )
@@ -1425,7 +1461,10 @@ async def reexport_diagram(
             from main import global_broadcast
 
             global_broadcast.broadcast_diagram_ready(
-                session_id, artifact_key=key, status="ready"
+                session_id,
+                artifact_key=key,
+                status="ready",
+                **({"svg_key": svg_key} if svg_key else {}),
             )
         except Exception as broadcast_error:
             logger.warning(
@@ -1435,7 +1474,7 @@ async def reexport_diagram(
             )
 
         return create_success_response(
-            data={"artifact_key": key},
+            data={"artifact_key": key, "svg_key": svg_key},
             message="Diagram re-exported",
         )
     except SessionNotFoundError:
@@ -1449,6 +1488,14 @@ async def reexport_diagram(
         )
     except HTTPException:
         raise
+    except ValueError as e:
+        logger.error(f"Unparseable diagram XML in re-export: {str(e)}")
+        error_response = error_handler.create_error_response(
+            message="xml is not parseable drawio XML",
+            error_code="VALIDATION_ERROR",
+            status_code=400,
+        )
+        raise HTTPException(status_code=400, detail=error_response)
     except Exception as e:
         logger.error(f"Failed to re-export diagram: {str(e)}")
         error_response = error_handler.create_error_response(

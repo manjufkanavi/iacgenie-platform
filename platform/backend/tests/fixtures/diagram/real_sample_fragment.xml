@@ -1,0 +1,17 @@
+<mxStyle name="icon" value="shape=mxgraph.aws4.resourceIcon;verticalLabelPosition=bottom;verticalAlign=top;align=center;strokeColor=none;"/>
+<mxStyle name="edge1" value="edgeStyle=orthogonalEdgeStyle;exitX=0.5;exitY=1;entryX=0.5;entryY=0;rounded=0;"/>
+<mxCell id="inet" value="Internet" style="icon;resIcon=mxgraph.aws4.internet;fillColor=#232F3E;" x="180" y="20" w="60" h="60"/>
+<mxCell id="igw" value="Internet Gateway" style="icon;resIcon=mxgraph.aws4.internet_gateway;fillColor=#8C4FFF;" x="380" y="20" w="60" h="60"/>
+<mxCell id="vpc" value="VPC 10.0.0.0/16" style="shape=mxgraph.aws4.group;grIcon=mxgraph.aws4.group_vpc2;strokeColor=#8C4FFF;fillColor=none;fontColor=#AAB7B8;verticalAlign=top;align=left;spacingLeft=30;container=1;collapsible=0;pointerEvents=0;" x="80" y="150" w="600" h="330"/>
+<mxCell id="subnetA" value="Public Subnet A" style="shape=mxgraph.aws4.group;grIcon=mxgraph.aws4.group_security_group;grStroke=0;strokeColor=#7AA116;fillColor=#F2F6E8;fontColor=#248814;container=1;collapsible=0;pointerEvents=0;verticalAlign=top;align=left;spacingLeft=20;" parent="vpc" x="30" y="50" w="250" h="250"/>
+<mxCell id="ec2a" value="EC2 Instance A" style="icon;resIcon=mxgraph.aws4.ec2;fillColor=#ED7100;" parent="subnetA" x="40" y="70" w="70" h="70"/>
+<mxCell id="nat" value="NAT Gateway" style="icon;resIcon=mxgraph.aws4.nat_gateway;fillColor=#8C4FFF;" parent="subnetA" x="150" y="70" w="70" h="70"/>
+<mxCell id="subnetB" value="Public Subnet B" style="shape=mxgraph.aws4.group;grIcon=mxgraph.aws4.group_security_group;grStroke=0;strokeColor=#7AA116;fillColor=#F2F6E8;fontColor=#248814;container=1;collapsible=0;pointerEvents=0;verticalAlign=top;align=left;spacingLeft=20;" parent="vpc" x="320" y="50" w="250" h="250"/>
+<mxCell id="ec2b" value="EC2 Instance B" style="icon;resIcon=mxgraph.aws4.ec2;fillColor=#ED7100;" parent="subnetB" x="90" y="70" w="70" h="70"/>
+<mxCell id="e1" style="edge1;" source="inet" target="igw"/>
+<mxCell id="e2" value="HTTPS" style="edge1;" source="igw" target="vpc">
+</mxCell>
+<mxCell id="e3" style="edge1;" source="ec2a" target="nat">
+</mxCell>
+<mxCell id="e4" style="edgeStyle=orthogonalEdgeStyle;exitX=0.5;exitY=0;entryX=0.5;entryY=1;rounded=0;" source="nat" target="igw">
+</mxCell>
