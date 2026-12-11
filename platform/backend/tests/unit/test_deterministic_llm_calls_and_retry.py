@@ -235,6 +235,9 @@ def _stubbed_worker():
     singleton._is_initialized = True
     singleton.adapter = _AdapterStub()
     singleton.update_generation_job = AsyncMock(return_value={"updated": True})
+    # The transient-retry path stamps retry metadata via the atomic merge
+    # helper (kanban t_4a784ef9) — the double must be awaitable.
+    singleton.merge_generation_job_metadata = AsyncMock(return_value=True)
     singleton.get_generation_job = AsyncMock(return_value=None)
 
     persistence = MagicMock(name="persistence_adapter")

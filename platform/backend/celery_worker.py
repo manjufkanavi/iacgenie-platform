@@ -1273,15 +1273,16 @@ def generate_code_as_celery_task(
                     while True:
                         now = _time.time()
                         if now - last_heartbeat >= HEARTBEAT_INTERVAL:
-                            await db_provider_singleton.update_generation_job(
+                            # Atomic merge (kanban t_4a784ef9): the heartbeat
+                            # used to REPLACE the whole metadata blob every
+                            # few seconds, erasing diagram/approve stamps.
+                            await db_provider_singleton.merge_generation_job_metadata(
                                 job_id,
                                 {
-                                    "metadata": {
-                                        "last_heartbeat": datetime.now(
-                                            timezone.utc
-                                        ).isoformat(),
-                                        "status": "running",
-                                    }
+                                    "last_heartbeat": datetime.now(
+                                        timezone.utc
+                                    ).isoformat(),
+                                    "status": "running",
                                 },
                             )
                             last_heartbeat = now
@@ -1412,18 +1413,17 @@ def generate_code_as_celery_task(
                         self.request.retries + 1,
                         self.max_retries,
                     )
-                    # Update DB so frontend shows retrying state
+                    # Update DB so frontend shows retrying state (metadata via
+                    # atomic merge — kanban t_4a784ef9, never wholesale).
                     await db_provider_singleton.update_generation_job(
+                        job_id, {"status": "running"}
+                    )
+                    await db_provider_singleton.merge_generation_job_metadata(
                         job_id,
                         {
-                            "status": "running",
-                            "metadata": {
-                                "last_heartbeat": datetime.now(
-                                    timezone.utc
-                                ).isoformat(),
-                                "retry_count": self.request.retries,
-                                "retry_delay": delay,
-                            },
+                            "last_heartbeat": datetime.now(timezone.utc).isoformat(),
+                            "retry_count": self.request.retries,
+                            "retry_delay": delay,
                         },
                     )
                     # NOTE: this used to be ``raise self.RetriableError(...)``
@@ -2003,7 +2003,7 @@ def generate_diagram_task(
     """T3: ask the diagrammer sidecar for an AWS architecture diagram.
 
     Stores the mxGraphModel XML in MinIO (``diagrams/<sid>/design.drawio``),
-    stamps the generation-job metadata (read-modify-write!), and broadcasts a
+    stamps the generation-job metadata (atomic SQL-side merge), and broadcasts a
     ``diagram_ready`` WS event. HARD REQUIREMENT: a dead sidecar must NEVER
     fail or stall the session — degrade to ``diagram_status="error"`` and
     return normally. Content-level failures (missing/malformed diagram XML)
@@ -2097,45 +2097,34 @@ def generate_diagram_task(
         return False, None
 
     job_record: Optional[Dict[str, Any]] = None
-    metadata_readable = True
     _read_ok, job_record = _db_retry(
         "get_generation_job", db_provider.get_generation_job, session_id
     )
     if not _read_ok:
-        # Unreadable != nonexistent: feeding the read-modify-write below an
-        # empty current value would CLOBBER existing keys (refined_spec,
-        # human_review_decision, ...). Skip every metadata write instead;
-        # the WS broadcast still carries the state to the UI.
-        metadata_readable = False
+        # Unreadable row: spec resolution below falls back to the payload
+        # only. Stamping stays SAFE regardless — the merge helper works
+        # SQL-side against whatever the row holds (kanban t_4a784ef9), so
+        # an unreadable read can never clobber pre-existing keys.
         job_record = None
 
     def _stamp(updates: Dict[str, Any], pops: tuple = ()) -> None:
-        """Read-modify-write the job metadata (update_generation_job replaces
-        columns wholesale — every writer must merge). Bookkeeping never kills
-        the task (approve-route precedent). ``pops`` removes stale keys after
-        the merge (e.g. artifact keys on the error path). Skipped entirely
-        when the job row was UNREADABLE — merging without a successful read
-        would clobber the pre-existing keys."""
-        if not metadata_readable:
-            logger.warning(
-                "generate_diagram_task: skipping metadata stamp for %s "
-                "(job row unreadable — refusing to clobber)",
-                session_id,
-            )
-            return
+        """Atomically merge diagram stamps into the job metadata.
+
+        The merge happens SQL-side inside ONE UPDATE statement
+        (PostgreSQLAdapter.merge_generation_job_metadata), so concurrent
+        writers (coding-task finalize, approve route) can neither erase
+        these keys nor have theirs erased by this writer's read-modify-write
+        race window — it is gone. Bookkeeping never kills the task
+        (approve-route precedent). ``pops`` removes stale keys after the
+        merge (e.g. artifact keys on the error path).
+        """
         try:
-            current = {}
-            if job_record:
-                current = _coerce_metadata_map(job_record.get("metadata"))
-            merged = dict(current)
-            merged.update(updates)
-            for key in pops:
-                merged.pop(key, None)
             _write_ok, _ = _db_retry(
-                "update_generation_job",
-                db_provider.update_generation_job,
+                "merge_generation_job_metadata",
+                db_provider.merge_generation_job_metadata,
                 session_id,
-                {"metadata": merged},
+                updates,
+                tuple(pops),
             )
             if not _write_ok:
                 logger.warning(

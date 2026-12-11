@@ -360,7 +360,10 @@ def stubbed_approve_deps(
 ) -> Iterator[SimpleNamespace]:
     provider = MagicMock(name="db_provider")
     provider.get_generation_job = AsyncMock(return_value=job)
-    provider.update_generation_job = AsyncMock(
+    provider.update_generation_job = AsyncMock(return_value=True)
+    # The approve stamp rides the atomic merge (kanban t_4a784ef9);
+    # failure-injection rides on THAT call now.
+    provider.merge_generation_job_metadata = AsyncMock(
         return_value=True, side_effect=update_side_effect
     )
 
@@ -396,7 +399,12 @@ async def post_approve(action: str = "approve", comment: str = "LGTM"):
 
 
 def written_payload(deps: SimpleNamespace) -> Dict[str, Any]:
-    args, _kwargs = deps.provider.update_generation_job.await_args
+    """The atomic-merge PATCH the approve route stamped (kanban t_4a784ef9).
+
+    The merge happens SQL-side, so the patch carries ONLY the writer's own
+    keys — pre-existing row keys survive without being resent.
+    """
+    args, _kwargs = deps.provider.merge_generation_job_metadata.await_args
     assert args[0] == JOB_ID
     return args[1]
 
@@ -417,14 +425,13 @@ class TestApproveRoutePersistence:
         with stubbed_approve_deps(job) as deps:
             response = await post_approve(comment="ship it")
 
-        payload = written_payload(deps)
-        metadata = payload["metadata"]
-        # read-modify-write: nothing pre-existing may be lost
-        assert metadata["foo"] == 1
+        patch = written_payload(deps)
+        # atomic merge SQL-side: pre-existing keys survive WITHOUT being resent
+        assert "foo" not in patch
         # the new decision trio
-        assert metadata["human_review_decision"] == "approved"
-        assert metadata["human_review_action"] == "approve"
-        stamp = datetime.fromisoformat(metadata["human_review_decided_at"])
+        assert patch["human_review_decision"] == "approved"
+        assert patch["human_review_action"] == "approve"
+        stamp = datetime.fromisoformat(patch["human_review_decided_at"])
         assert stamp.tzinfo is not None, "decision timestamp must be tz-aware UTC"
         # contract + dispatch untouched
         assert response["success"] is True
@@ -453,13 +460,21 @@ class TestApproveRoutePersistence:
         assert "persist human review decision" in caplog.text
 
     async def test_json_string_metadata_column_is_parsed_then_merged(self):
-        job = dict(BASE_JOB, metadata=json.dumps({"progress": {"stage": "clarify"}}))
+        job = dict(
+            BASE_JOB,
+            metadata=json.dumps(
+                {"diagram_artifact_key": "dk-1", "progress": {"stage": "clarify"}}
+            ),
+        )
         with stubbed_approve_deps(job) as deps:
             await post_approve()
 
-        metadata = written_payload(deps)["metadata"]
-        assert metadata["progress"] == {"stage": "clarify"}
-        assert metadata["human_review_decision"] == "approved"
+        patch = written_payload(deps)
+        # The parsed column feeds the T3 approved-diagram snapshot; other
+        # keys survive SQL-side and are never resent (kanban t_4a784ef9).
+        assert patch["approved_diagram_key"] == "dk-1"
+        assert patch["human_review_decision"] == "approved"
+        assert "progress" not in patch
 
     @pytest.mark.parametrize(
         "existing",
@@ -471,10 +486,11 @@ class TestApproveRoutePersistence:
         with stubbed_approve_deps(job) as deps:
             response = await post_approve(action="approve")
 
-        metadata = written_payload(deps)["metadata"]
-        assert metadata["human_review_decision"] == "approved"
+        patch = written_payload(deps)
+        assert patch["human_review_decision"] == "approved"
         if isinstance(existing, dict):
-            assert metadata["nested"] == {"deep": True}
+            # nested content survives SQL-side; the patch never resends it
+            assert "nested" not in patch
         deps.celery_task.delay.assert_called_once()
         assert response["success"] is True
 
@@ -483,13 +499,13 @@ class TestApproveRoutePersistence:
         with stubbed_approve_deps(job) as deps:
             await post_approve()
 
-        metadata = written_payload(deps)["metadata"]
-        assert sorted(metadata) == sorted(APPROVED_DECISION_KEYS)
+        patch = written_payload(deps)
+        assert sorted(patch) == sorted(APPROVED_DECISION_KEYS)
 
     async def test_unknown_action_is_recorded_verbatim(self):
         with stubbed_approve_deps(dict(BASE_JOB, metadata={})) as deps:
             await post_approve(action="approve-with-comments")
-        assert written_payload(deps)["metadata"]["human_review_action"] == (
+        assert written_payload(deps)["human_review_action"] == (
             "approve-with-comments"
         )
 
@@ -497,7 +513,7 @@ class TestApproveRoutePersistence:
         with stubbed_approve_deps(None) as deps:
             response = await post_approve()
 
-        deps.provider.update_generation_job.assert_not_awaited()
+        deps.provider.merge_generation_job_metadata.assert_not_awaited()
         deps.celery_task.delay.assert_not_called()
         assert response["success"] is True
 
@@ -521,11 +537,14 @@ async def test_route_written_metadata_drives_the_workers_skip_decision():
     job = dict(BASE_JOB, metadata={"foo": 1})
     with stubbed_approve_deps(job) as deps:
         await post_approve()
-    written = written_payload(deps)["metadata"]
+    written = written_payload(deps)
 
-    # Feed exactly what landed in the DB row back into the worker's decision.
+    # Emulate the SQL-side merge landing: row = pre-existing + patch. Feed
+    # exactly what the DB row now holds back into the worker's decision.
+    row_metadata = {"foo": 1}
+    row_metadata.update(written)
     skip, spec = celery_worker.normalize_skip_clarify(
-        {"id": JOB_ID, "refined_spec": None, "metadata": written}
+        {"id": JOB_ID, "refined_spec": None, "metadata": row_metadata}
     )
     assert skip is True
     assert spec is None

@@ -1196,43 +1196,30 @@ async def approve_review(
             # into metadata["skip_clarify"]=True (celery_worker.normalize_skip_
             # clarify) which makes the graph builder route START straight to
             # "coding".
-            # IMPORTANT: update_generation_job() writes columns WHOLESALE (it
-            # ends in SQLAlchemy .values(**updates)), so this is deliberately a
-            # read-modify-write that preserves every pre-existing metadata key.
+            # Lost-update guard (kanban t_4a784ef9): stamp via the ATOMIC
+            # SQL-side merge helper. The old read-modify-write shipped a
+            # whole-metadata snapshot that concurrent diagram/coding writers
+            # could interleave with — approve stamps vanished that way.
             # ------------------------------------------------------------------
-            import json as _json
             from datetime import datetime, timezone
 
-            try:
-                raw_metadata = job.get("metadata")
-                if isinstance(raw_metadata, (bytes, bytearray)):
-                    raw_metadata = bytes(raw_metadata).decode("utf-8", "replace")
-                if isinstance(raw_metadata, str):
-                    try:
-                        raw_metadata = _json.loads(raw_metadata)
-                    except Exception:
-                        raw_metadata = None
-                if not isinstance(raw_metadata, dict):
-                    raw_metadata = {}
+            from db.adapters.postgres_adapter import coerce_metadata_dict
 
-                merged_metadata = dict(raw_metadata)
+            try:
+                stamp_patch: Dict[str, Any] = {
+                    "human_review_decision": "approved",
+                    "human_review_decided_at": datetime.now(timezone.utc).isoformat(),
+                    "human_review_action": body.action,
+                }
                 # T3: snapshot the generated diagram key on approval (the
                 # artifact stays at its fixed object path; the stamp records
                 # WHICH diagram the reviewer approved).
-                diagram_key = merged_metadata.get("diagram_artifact_key")
+                current_meta = coerce_metadata_dict(job.get("metadata")) or {}
+                diagram_key = current_meta.get("diagram_artifact_key")
                 if diagram_key:
-                    merged_metadata["approved_diagram_key"] = diagram_key
-                merged_metadata.update(
-                    {
-                        "human_review_decision": "approved",
-                        "human_review_decided_at": datetime.now(
-                            timezone.utc
-                        ).isoformat(),
-                        "human_review_action": body.action,
-                    }
-                )
-                await db_provider.update_generation_job(
-                    session_id, {"metadata": merged_metadata}
+                    stamp_patch["approved_diagram_key"] = diagram_key
+                await db_provider.merge_generation_job_metadata(
+                    session_id, stamp_patch
                 )
             except Exception as metadata_error:
                 # Bookkeeping must NEVER abort the approve: the queued task has
@@ -1447,45 +1434,27 @@ async def reexport_diagram(
                 str(svg_error),
             )
 
-        # Read-modify-write stamp (update_generation_job replaces columns
-        # wholesale — preserve every pre-existing metadata key).
+        # Atomic merge stamp (kanban t_4a784ef9): SQL-side jsonb merge —
+        # this writer can neither erase nor be erased by concurrent writers,
+        # so no read-modify-write snapshot is shipped any more.
         try:
-            job = await db_provider.get_generation_job(session_id)
-            if job:
-                import json as _json
-                from datetime import datetime, timezone
+            from datetime import datetime, timezone
 
-                raw_metadata = job.get("metadata")
-                if isinstance(raw_metadata, (bytes, bytearray)):
-                    raw_metadata = bytes(raw_metadata).decode("utf-8", "replace")
-                if isinstance(raw_metadata, str):
-                    try:
-                        raw_metadata = _json.loads(raw_metadata)
-                    except Exception:
-                        raw_metadata = None
-                if not isinstance(raw_metadata, dict):
-                    raw_metadata = {}
-
-                merged_metadata = dict(raw_metadata)
-                merged_metadata.update(
-                    {
-                        "diagram_artifact_key": key,
-                        "diagram_status": "ready",
-                        "diagram_generated_at": datetime.now(
-                            timezone.utc
-                        ).isoformat(),
-                    }
-                )
-                merged_metadata.pop("diagram_error", None)
-                # Stale-svg guard — a failed render must not leave the
-                # previous design's svg key pointing at overwritten drawio.
-                if svg_key:
-                    merged_metadata["diagram_svg_key"] = svg_key
-                else:
-                    merged_metadata.pop("diagram_svg_key", None)
-                await db_provider.update_generation_job(
-                    session_id, {"metadata": merged_metadata}
-                )
+            stamp_patch: Dict[str, Any] = {
+                "diagram_artifact_key": key,
+                "diagram_status": "ready",
+                "diagram_generated_at": datetime.now(timezone.utc).isoformat(),
+            }
+            stamp_pops = ["diagram_error"]
+            # Stale-svg guard — a failed render must not leave the previous
+            # design's svg key pointing at overwritten drawio.
+            if svg_key:
+                stamp_patch["diagram_svg_key"] = svg_key
+            else:
+                stamp_pops.append("diagram_svg_key")
+            await db_provider.merge_generation_job_metadata(
+                session_id, stamp_patch, tuple(stamp_pops)
+            )
         except Exception as metadata_error:
             # Bookkeeping must NEVER abort the re-export (approve-route precedent).
             logger.warning(

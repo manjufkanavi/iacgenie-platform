@@ -347,6 +347,8 @@ def stubbed_diagram_deps(job_record: Optional[Dict[str, Any]] = None) -> Iterato
     provider._is_initialized = True
     provider.get_generation_job = AsyncMock(return_value=job_record)
     provider.update_generation_job = AsyncMock(return_value=True)
+    # Atomic merge stamp path (kanban t_4a784ef9) — diagram stamps go here.
+    provider.merge_generation_job_metadata = AsyncMock(return_value=True)
 
     minio = MagicMock(name="minio_client")
     minio.upload_artifact = AsyncMock(return_value=ARTIFACT_KEY)
@@ -373,9 +375,20 @@ def stubbed_diagram_deps(job_record: Optional[Dict[str, Any]] = None) -> Iterato
 
 
 def written_metadata(deps: SimpleNamespace) -> Dict[str, Any]:
-    args, _kwargs = deps.provider.update_generation_job.await_args
+    """The metadata PATCH shipped to the atomic merge call (kanban t_4a784ef9).
+
+    The merge happens SQL-side, so the patch carries ONLY this writer's own
+    keys — pre-existing row keys survive without being resent.
+    """
+    args, _kwargs = deps.provider.merge_generation_job_metadata.await_args
     assert args[0] == SID
-    return args[1]["metadata"]
+    return args[1]
+
+
+def written_pops(deps: SimpleNamespace) -> tuple:
+    """Stale keys removed by the same atomic merge call."""
+    args, _kwargs = deps.provider.merge_generation_job_metadata.await_args
+    return args[2] if len(args) > 2 else ()
 
 
 def run_diagram_task(**overrides: Any) -> Dict[str, Any]:
@@ -431,15 +444,16 @@ class TestGenerateDiagramTaskHappyPath:
             svg_kwargs["data"].startswith(b"<svg")
         )
 
-        # Metadata stamp: read-modify-write preserves prior keys.
+        # Metadata stamp: the atomic merge patch carries only this writer's
+        # keys; prior keys (foo) survive SQL-side without being resent.
         metadata = written_metadata(deps)
-        assert metadata["foo"] == 1
+        assert "foo" not in metadata
         assert metadata["diagram_status"] == "ready"
         assert metadata["diagram_artifact_key"] == ARTIFACT_KEY
         assert metadata["diagram_svg_key"] == SVG_KEY
         stamp = datetime.fromisoformat(metadata["diagram_generated_at"])
         assert stamp.tzinfo is not None, "diagram_generated_at must be tz-aware UTC"
-        assert "diagram_error" not in metadata
+        assert "diagram_error" in written_pops(deps)
 
         # WS event fired.
         deps.broadcast.broadcast_diagram_ready.assert_called_once()
@@ -461,7 +475,7 @@ class TestGenerateDiagramTaskHappyPath:
             ):
                 run_diagram_task()
         metadata = written_metadata(deps)
-        assert "diagram_error" not in metadata
+        assert "diagram_error" in written_pops(deps)
         assert metadata["diagram_status"] == "ready"
 
     def test_payload_spec_absent_falls_back_to_job_row(self):
@@ -581,8 +595,9 @@ class TestGenerateDiagramTaskFailurePaths:
         assert result["status"] == "error"
         metadata = written_metadata(deps)
         assert metadata["diagram_status"] == "error"
-        assert "diagram_artifact_key" not in metadata
-        assert "diagram_svg_key" not in metadata
+        pops = written_pops(deps)
+        assert "diagram_artifact_key" in pops
+        assert "diagram_svg_key" in pops
 
 
 class TestGenerateDiagramTaskContentRetry:
@@ -701,7 +716,7 @@ class TestGenerateDiagramTaskSvgDegradation:
         assert metadata["diagram_status"] == "ready"
         assert metadata["diagram_artifact_key"] == ARTIFACT_KEY
         # Stale-svg guard: the old key was popped, not left dangling.
-        assert "diagram_svg_key" not in metadata
+        assert "diagram_svg_key" in written_pops(deps)
         call = deps.broadcast.broadcast_diagram_ready.call_args
         assert call.kwargs["artifact_key"] == ARTIFACT_KEY
         assert "svg_key" not in call.kwargs
@@ -716,15 +731,17 @@ class TestGenerateDiagramTaskDbLoopFailures:
     """Regression for the probe-confirmed FAIL/OK/FAIL/OK pattern: in Celery
     sync-task processes every OTHER async_to_sync DB call raises
     "Future attached to a different loop". The task must (a) retry past it
-    and (b) NEVER write a metadata merge when the read failed — a blind
-    write would clobber refined_spec/human_review_decision (VFY-1.7e)."""
+    and (b) keep stamping safely even when the row read failed — since
+    kanban t_4a784ef9 the stamp is an atomic SQL-side merge, so writing
+    without a successful read can NEVER clobber refined_spec/
+    human_review_decision (the old VFY-1.7e refuse-to-write contract)."""
 
     LOOP_ERROR = RuntimeError(
         "Task <Task pending ...> got Future <Future pending ...> attached "
         "to a different loop"
     )
 
-    def test_unreadable_job_row_skips_all_metadata_writes(self):
+    def test_unreadable_job_row_still_merges_stamp_safely(self):
         with stubbed_diagram_deps(None) as deps:
             deps.provider.get_generation_job = AsyncMock(
                 side_effect=self.LOOP_ERROR
@@ -737,8 +754,11 @@ class TestGenerateDiagramTaskDbLoopFailures:
         assert result["status"] == "success"
         assert deps.minio.upload_artifact.await_count == 2
         deps.broadcast.broadcast_diagram_ready.assert_called_once()
-        # ... but NO metadata write (refusing to clobber an unread row).
-        deps.provider.update_generation_job.assert_not_awaited()
+        # ... and the stamp STILL goes out: the SQL-side merge cannot clobber
+        # an unread row (kanban t_4a784ef9), so refusing to write was only
+        # necessary under the old read-modify-write contract.
+        deps.provider.merge_generation_job_metadata.assert_awaited_once()
+        assert written_metadata(deps)["diagram_status"] == "ready"
 
     def test_read_retry_recovers_and_preserves_existing_keys(self):
         job = {"id": SID, "refined_spec": None, "metadata": {"foo": 1}}
@@ -751,16 +771,17 @@ class TestGenerateDiagramTaskDbLoopFailures:
             ):
                 result = run_diagram_task()
         assert result["status"] == "success"
-        deps.provider.update_generation_job.assert_awaited_once()
+        deps.provider.merge_generation_job_metadata.assert_awaited_once()
         metadata = written_metadata(deps)
-        assert metadata["foo"] == 1  # read-modify-write survived the retry
+        # foo survives SQL-side (atomic merge) — NOT via a resent snapshot.
+        assert "foo" not in metadata
         assert metadata["diagram_status"] == "ready"
         assert metadata["diagram_artifact_key"] == ARTIFACT_KEY
 
     def test_write_retry_exhaustion_never_fails_the_task(self):
         job = {"id": SID, "refined_spec": None, "metadata": {}}
         with stubbed_diagram_deps(job) as deps:
-            deps.provider.update_generation_job = AsyncMock(
+            deps.provider.merge_generation_job_metadata = AsyncMock(
                 side_effect=self.LOOP_ERROR
             )
             with patch.object(
@@ -769,10 +790,10 @@ class TestGenerateDiagramTaskDbLoopFailures:
                 result = run_diagram_task()
         assert result["status"] == "success"
         # Three attempts, then give up quietly.
-        assert deps.provider.update_generation_job.await_count == 3
+        assert deps.provider.merge_generation_job_metadata.await_count == 3
         deps.broadcast.broadcast_diagram_ready.assert_called_once()
 
-    def test_error_stamp_also_skipped_when_row_unreadable(self):
+    def test_error_stamp_still_merges_when_row_unreadable(self):
         with stubbed_diagram_deps(None) as deps:
             deps.provider.get_generation_job = AsyncMock(
                 side_effect=self.LOOP_ERROR
@@ -782,7 +803,9 @@ class TestGenerateDiagramTaskDbLoopFailures:
             ):
                 result = run_diagram_task()
         assert result["status"] == "error"
-        deps.provider.update_generation_job.assert_not_awaited()
+        # The atomic merge is safe without a successful read (t_4a784ef9).
+        deps.provider.merge_generation_job_metadata.assert_awaited_once()
+        assert written_metadata(deps)["diagram_status"] == "error"
         call = deps.broadcast.broadcast_diagram_ready.call_args
         assert call.kwargs["status"] == "error"
 
@@ -804,6 +827,8 @@ def stubbed_approve_deps(job: Any) -> Iterator[SimpleNamespace]:
     provider = MagicMock(name="db_provider")
     provider.get_generation_job = AsyncMock(return_value=job)
     provider.update_generation_job = AsyncMock(return_value=True)
+    # Approve stamp rides the atomic merge (kanban t_4a784ef9).
+    provider.merge_generation_job_metadata = AsyncMock(return_value=True)
 
     celery_task = MagicMock(name="generate_code_as_celery_task")
     celery_task.delay = MagicMock()
@@ -850,22 +875,25 @@ class TestApproveDiagramStamping:
         )
         with stubbed_approve_deps(job) as deps:
             response = await post_approve()
-        args, _kwargs = deps.provider.update_generation_job.await_args
-        metadata = args[1]["metadata"]
-        assert metadata["approved_diagram_key"] == ARTIFACT_KEY
-        assert metadata["diagram_artifact_key"] == ARTIFACT_KEY
-        assert metadata["human_review_decision"] == "approved"
+        args, _kwargs = deps.provider.merge_generation_job_metadata.await_args
+        stamp_patch = args[1]
+        assert stamp_patch["approved_diagram_key"] == ARTIFACT_KEY
+        # The atomic merge never resends pre-existing keys — diagram_artifact_key
+        # stays in the row untouched (kanban t_4a784ef9).
+        assert "diagram_artifact_key" not in stamp_patch
+        assert stamp_patch["human_review_decision"] == "approved"
         assert response["success"] is True
 
     async def test_no_diagram_key_means_no_approved_key(self):
         job = dict(BASE_JOB, metadata={"foo": 1})
         with stubbed_approve_deps(job) as deps:
             await post_approve()
-        args, _kwargs = deps.provider.update_generation_job.await_args
-        metadata = args[1]["metadata"]
-        assert "approved_diagram_key" not in metadata
-        # Read-modify-write contract: pre-existing keys survive untouched.
-        assert metadata["foo"] == 1
+        args, _kwargs = deps.provider.merge_generation_job_metadata.await_args
+        stamp_patch = args[1]
+        assert "approved_diagram_key" not in stamp_patch
+        # Atomic-merge contract: pre-existing keys survive SQL-side, never
+        # resent by this writer (kanban t_4a784ef9).
+        assert "foo" not in stamp_patch
 
     async def test_original_metadata_object_not_mutated(self):
         original = {"diagram_artifact_key": ARTIFACT_KEY}
@@ -890,6 +918,8 @@ def stubbed_reexport_deps(
     provider = MagicMock(name="db_provider")
     provider.get_generation_job = AsyncMock(return_value=job)
     provider.update_generation_job = AsyncMock(return_value=True)
+    # Re-export stamp rides the atomic merge (kanban t_4a784ef9).
+    provider.merge_generation_job_metadata = AsyncMock(return_value=True)
 
     minio = MagicMock(name="minio_client")
     minio.upload_artifact = AsyncMock(return_value=ARTIFACT_KEY)
@@ -946,12 +976,13 @@ class TestReexportEndpoint:
         assert kwargs["content_type"] == "application/xml"
         assert kwargs["data"] == DIAGRAM_XML.encode("utf-8")
 
-        args, _kw = deps.provider.update_generation_job.await_args
-        metadata = args[1]["metadata"]
-        assert metadata["foo"] == 1  # read-modify-write preserved
-        assert metadata["diagram_artifact_key"] == ARTIFACT_KEY
-        assert metadata["diagram_status"] == "ready"
-        stamp = datetime.fromisoformat(metadata["diagram_generated_at"])
+        args, _kw = deps.provider.merge_generation_job_metadata.await_args
+        stamp_patch = args[1]
+        # foo survives SQL-side (atomic merge), never resent (t_4a784ef9).
+        assert "foo" not in stamp_patch
+        assert stamp_patch["diagram_artifact_key"] == ARTIFACT_KEY
+        assert stamp_patch["diagram_status"] == "ready"
+        stamp = datetime.fromisoformat(stamp_patch["diagram_generated_at"])
         assert stamp.tzinfo is not None
 
         deps.global_broadcast.broadcast_diagram_ready.assert_called_once()
@@ -992,7 +1023,7 @@ class TestReexportEndpoint:
     async def test_metadata_write_failure_does_not_abort_export(self):
         provider_fails = RuntimeError("db down")
         with stubbed_reexport_deps({"id": SID, "metadata": {}}) as deps:
-            deps.provider.update_generation_job = AsyncMock(
+            deps.provider.merge_generation_job_metadata = AsyncMock(
                 side_effect=provider_fails
             )
             response = await post_reexport()
@@ -1100,10 +1131,10 @@ class TestReexportSvgAndPatch:
         assert svg_kwargs["object_name"].endswith("design.svg")
         assert svg_kwargs["content_type"] == "image/svg+xml"
 
-        args, _kw = deps.provider.update_generation_job.await_args
-        metadata = args[1]["metadata"]
-        assert metadata["foo"] == 1
-        assert metadata["diagram_svg_key"] == SVG_KEY
+        args, _kw = deps.provider.merge_generation_job_metadata.await_args
+        stamp_patch = args[1]
+        assert "foo" not in stamp_patch
+        assert stamp_patch["diagram_svg_key"] == SVG_KEY
 
         deps.global_broadcast.broadcast_diagram_ready.assert_called_once()
         call = deps.global_broadcast.broadcast_diagram_ready.call_args
@@ -1119,8 +1150,9 @@ class TestReexportSvgAndPatch:
                 response = await post_reexport()
         assert response["success"] is True
         assert len(deps.minio.upload_artifact.await_args_list) == 1
-        args, _kw = deps.provider.update_generation_job.await_args
-        assert "diagram_svg_key" not in args[1]["metadata"]
+        args, _kw = deps.provider.merge_generation_job_metadata.await_args
+        assert "diagram_svg_key" not in args[1]
+        assert "diagram_svg_key" in (args[2] if len(args) > 2 else ())
         assert response["data"]["svg_key"] is None
 
     async def test_unparseable_xml_gets_400_validation_error(self):
