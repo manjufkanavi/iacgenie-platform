@@ -1964,6 +1964,29 @@ async def run_tofu_stage(
         snapshot_name = None
     files_saved = _flush_files(session_id, payload.files if payload else None)
 
+    # VFY-3.2 parity for the DIRECT stage path: the orchestrator's planning/validating
+    # nodes re-run the deterministic floci transform before their stages, but the REST
+    # stage endpoints did not — so an editor flush (or a late code sync) could leave the
+    # raw coder provider block colliding with provider_overrides.tf and tofu init dying
+    # on "Duplicate provider configuration". The transform is documented idempotent /
+    # convergent, so re-running it here AFTER every flush makes every stage self-healing
+    # whenever the operator intent targets floci. Non-floci sessions skip untouched.
+    try:
+        _stage_policy = await sim_profiles.resolve_policy(session_id)
+        if _stage_policy.sim_target == "floci" and sim_profiles.sim_enabled():
+            _ws_dir = str(Path(get_runner().workspace_root) / session_id)
+            _report = await asyncio.to_thread(
+                sim_profiles.transform_stack, _ws_dir, _stage_policy.floci_endpoint
+            )
+            logger.info(
+                "tofu %s stage: floci transform converged for session %s (kept=%d skipped=%d)",
+                stage, session_id,
+                len(_report.get("resources_kept", [])),
+                len(_report.get("resources_skipped", [])),
+            )
+    except Exception as e:  # noqa: BLE001 - never block a stage on the guard itself
+        logger.warning("tofu %s stage sim-guard failed for %s: %s", stage, session_id, e)
+
     # VFY-3.2 simulated-apply choke point. Runs AFTER the flush (the transformer must
     # see freshly uploaded files) and BEFORE any runner invocation, so a refused apply
     # leaves the sandbox exactly as the caller left it.
