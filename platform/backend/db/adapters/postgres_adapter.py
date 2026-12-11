@@ -3459,14 +3459,21 @@ class PostgreSQLAdapter:
     async def execute_query(
         self, query: str, params: Optional[Dict[str, Any]] = None
     ) -> Any:
-        """Execute a database query"""
+        """Execute a database query.
+
+        Row-producing statements return fetched rows; DML is committed
+        and returns None.
+        """
         if not self._is_initialized:
             return None
         from sqlalchemy import text
 
         async with AsyncSession(self.async_engine) as session:
             result = await session.execute(text(query), params or {})
-            return result.fetchall()
+            if result.returns_rows:
+                return result.fetchall()
+            await session.commit()
+            return None
 
     async def execute_command(
         self, command: str, params: Optional[Dict[str, Any]] = None
