@@ -12,6 +12,7 @@ import { usePipelineStore } from './usePipelineStore';
 import { useAuthStore } from './useAuthStore';
 import { fetchUsageAnalytics } from '../services/analyticsService';
 import { sortByUpdatedDesc } from '../utils/projectDisplay';
+import { navigateInternal } from '../lib/routerBridge';
 export interface ModelConfig {
     id: string;
     userId: string;
@@ -394,8 +395,10 @@ export const useAppStore = create<AppState>((set, get) => ({
         // Clear persisted Zustand auth state
         useAuthStore.getState().logout();
         
-        // Navigate to landing page explicitly
-        get().navigate('landing');
+        // Hard navigation ON PURPOSE (P1.2): a full document load wipes all
+        // in-memory stores so a shared machine never inherits the previous
+        // tenant's session state. Do not route this through navigate().
+        window.location.href = '/';
     },
 
     setAuthConfig: (config) => {
@@ -467,7 +470,7 @@ export const useAppStore = create<AppState>((set, get) => ({
                 }
             }
             if (window.location.pathname !== path) {
-                window.location.href = path;
+                navigateInternal(path);   // was: window.location.href = path
             }
         }
     },

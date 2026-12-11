@@ -6,9 +6,11 @@ import { workflowService as workflowService } from '../workflowService';
 import toast from 'react-hot-toast';
 import { useAppStore } from '../store/useAppStore';
 import { sanitizeIdDisplay } from '../utils/runLabels';
+import { useNavigate } from 'react-router-dom';
 
 const ClarifyAgentPanel: React.FC = () => {
   const deploymentMode = useAppStore(state => state.deploymentMode);
+  const navigate = useNavigate();
   const [name, setName] = useState('');
   const [userRequest, setUserRequest] = useState('');
   const [workspaceId, setWorkspaceId] = useState('');
@@ -36,10 +38,10 @@ const ClarifyAgentPanel: React.FC = () => {
       const pipelineId = response.data?.id;
       if (pipelineId) {
         toast.success('Pipeline started successfully');
-        window.location.href = `/pipelines/${pipelineId}`;
+        navigate(`/pipelines/${pipelineId}`);
       } else {
         toast.success('Pipeline started');
-        window.location.href = '/pipelines';
+        navigate('/pipelines');
       }
     } catch (err: any) {
       toast.error(err.message || 'Failed to start pipeline');
@@ -111,7 +113,7 @@ const ClarifyAgentPanel: React.FC = () => {
             <Button type="submit" disabled={loading}>
               {loading ? 'Starting...' : 'Start Pipeline'}
             </Button>
-            <Button variant="ghost" onClick={() => { window.location.href = '/pipelines'; }}>
+            <Button variant="ghost" onClick={() => navigate('/pipelines')}>
               Cancel
             </Button>
           </div>

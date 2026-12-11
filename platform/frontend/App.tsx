@@ -46,9 +46,9 @@ import MonacoWorkspacePanel from './ui/MonacoWorkspacePanel';
 import { localAuthService } from './services/localAuthService';
 import { useAppStore } from './store/useAppStore';
 import { ProtectedRoute, PublicOnlyRoute } from './auth/ProtectedRoute';
-import { usePipelineStore } from './store/usePipelineStore';
 
-import { useLocation } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { setInternalNavigator } from './lib/routerBridge';
 
 // Component to sync React Router location changes with Zustand store
 const LocationSyncer: React.FC = () => {
@@ -128,63 +128,32 @@ const LocationSyncer: React.FC = () => {
   return null;
 };
 
+// P1.2 — hand the router's navigate() to the store-level bridge so
+// navigate(view) from non-React code becomes a client-side push.
+const RouterBridgeRegistrar: React.FC = () => {
+  const navigate = useNavigate();
+  useEffect(() => {
+    setInternalNavigator((path) => navigate(path));
+    return () => setInternalNavigator(null);
+  }, [navigate]);
+  return null;
+};
+
+// P1.2 — full reloads used to reset scroll; SPA pushes don't. Public pages
+// scroll the window (LayoutShell resets its own <main>).
+const ScrollReset: React.FC = () => {
+  const { pathname } = useLocation();
+  useEffect(() => { window.scrollTo(0, 0); }, [pathname]);
+  return null;
+};
+
 const PublicLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const isAuthenticated = useAppStore(state => state.isAuthenticated);
   const [toast, setToast] = useState<{ message: string; type?: 'success' | 'info' | 'warning' } | null>(null);
   const [showToast, setShowToast] = useState(false);
 
   const handleNavigate = (view: View) => {
-    const pathMap: Record<View, string> = {
-      'landing': '/',
-      'signin': '/signin',
-      'signup': '/signup',
-      'forgot-password': '/forgot-password',
-      'dashboard': '/dashboard',
-      'generator': '/generator',
-      'deployments': '/deployments',
-      'settings': '/settings',
-      'developer': '/developer',
-      'billing': '/billing',
-      'audit-log': '/audit-log',
-      'docs': '/docs',
-      'api-docs': '/api-docs',
-      'about': '/about',
-      'privacy': '/privacy',
-      'terms': '/terms',
-      'contact': '/contact',
-      'aup': '/aup',
-      'human-review': '/human-review',
-      'drift-inbox': '/drift-inbox',
-      'usage-analytics': '/usage-analytics',
-      'team-members': '/team-members',
-      'recipe-gallery': '/recipes',
-      'license': '/license',
-      'pipeline-dashboard': '/pipelines',
-      'clarify-agent': '/pipelines/new',
-      'generator-agent': '/pipelines/:id/generate',
-      'static-analysis': '/pipelines/:id/static-analysis',
-      'plan-review': '/pipelines/:id/plan-review',
-      'apply-review': '/pipelines/:id/apply-review',
-      'escalation-handler': '/pipelines/:id/escalation',
-      'session-manager': '/pipelines/:id/sessions',
-      'reset-password': '/reset-password',
-      'pipeline-detail': '/pipelines/:id',
-      'workspace-manager': '/workspace-manager',
-      'agent-configuration': '/agent-configuration',
-    };
-    
-    let path = pathMap[view];
-    if (path) {
-      if (path.includes('/:id')) {
-        const activePipeline = usePipelineStore.getState().activePipeline;
-        if (activePipeline?.id) {
-          path = path.replace('/:id', `/${activePipeline.id}`);
-        } else {
-          path = '/pipelines';
-        }
-      }
-      window.location.href = path;
-    }
+    useAppStore.getState().navigate(view);
   };
 
   const showToastNotification = (message: string, type: 'success' | 'info' | 'warning' = 'info') => {
@@ -295,59 +264,7 @@ const App: React.FC = () => {
   };
 
   const handleNavigate = (view: View) => {
-    // Use window.location to update URL - Router handles the routing
-    const pathMap: Record<View, string> = {
-      'landing': '/',
-      'signin': '/signin',
-      'signup': '/signup',
-      'forgot-password': '/forgot-password',
-      'dashboard': '/dashboard',
-      'generator': '/generator',
-      'deployments': '/deployments',
-      'settings': '/settings',
-      'developer': '/developer',
-      'billing': '/billing',
-      'audit-log': '/audit-log',
-      'docs': '/docs',
-      'api-docs': '/api-docs',
-      'about': '/about',
-      'privacy': '/privacy',
-      'terms': '/terms',
-      'contact': '/contact',
-      'aup': '/aup',
-      'human-review': '/human-review',
-      'drift-inbox': '/drift-inbox',
-      'usage-analytics': '/usage-analytics',
-      'team-members': '/team-members',
-      'recipe-gallery': '/recipes',
-      'license': '/license',
-      // Pipeline agentic loop paths
-      'pipeline-dashboard': '/pipelines',
-      'clarify-agent': '/pipelines/new',
-      'generator-agent': '/pipelines/:id/generate',
-      'static-analysis': '/pipelines/:id/static-analysis',
-      'plan-review': '/pipelines/:id/plan-review',
-      'apply-review': '/pipelines/:id/apply-review',
-      'escalation-handler': '/pipelines/:id/escalation',
-      'session-manager': '/pipelines/:id/sessions',
-      'reset-password': '/reset-password',
-      'pipeline-detail': '/pipelines/:id',
-      'workspace-manager': '/workspace-manager',
-      'agent-configuration': '/agent-configuration',
-    };
-    
-    let path = pathMap[view];
-    if (path) {
-      if (path.includes('/:id')) {
-        const activePipeline = usePipelineStore.getState().activePipeline;
-        if (activePipeline?.id) {
-          path = path.replace('/:id', `/${activePipeline.id}`);
-        } else {
-          path = '/pipelines';
-        }
-      }
-      window.location.href = path;
-    }
+    useAppStore.getState().navigate(view);
   };
 
   const renderDashboardLayout = () => (
@@ -419,7 +336,9 @@ const App: React.FC = () => {
   return (
     <AppErrorBoundary>
       <BrowserRouter>
+        <RouterBridgeRegistrar />
         <LocationSyncer />
+        <ScrollReset />
         <Routes>
             {/* Email verification route */}
           <Route path="/verify-email/:token" element={<VerifyEmailPage />} />

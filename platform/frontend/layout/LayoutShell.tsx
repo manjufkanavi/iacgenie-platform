@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import Sidebar from './Sidebar';
 import TopBar from './TopBar';
 import MobileNav from './MobileNav';
@@ -7,6 +7,7 @@ import { X } from 'lucide-react';
 import { useAppStore } from '../store/useAppStore';
 import SandboxWarningBanner from '../common/SandboxWarningBanner';
 import CommandPalette from '../components/CommandPalette';
+import { useLocation } from 'react-router-dom';
 
 interface LayoutShellProps {
   children: React.ReactNode;
@@ -14,6 +15,8 @@ interface LayoutShellProps {
 
 const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
   const { currentView, deploymentMode } = useAppStore();
+  const mainRef = useRef<HTMLElement>(null);
+  const { pathname } = useLocation();
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(() => {
     const cached = localStorage.getItem('sidebarCollapsed');
     return cached === 'true';
@@ -34,6 +37,10 @@ const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
   useEffect(() => {
     setIsMobileSidebarOpen(false);
   }, [currentView]);
+
+  // P1.2 — <main> survives route changes; reset scroll the way a full
+  // document load used to. No-op if the shell ever remounts.
+  useEffect(() => { mainRef.current?.scrollTo({ top: 0 }); }, [pathname]);
 
   return (
     <div className="flex h-screen bg-slate-50 dark:bg-slate-900 overflow-hidden font-sans text-gray-800 antialiased">
@@ -91,7 +98,7 @@ const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
         <SandboxWarningBanner mode={deploymentMode} compact={true} />
 
         {/* Scrollable Main Area Viewport */}
-        <main className="flex-1 overflow-y-auto px-4 py-6 md:px-8 md:py-8 pb-24 md:pb-8" role="main">
+        <main ref={mainRef} className="flex-1 overflow-y-auto px-4 py-6 md:px-8 md:py-8 pb-24 md:pb-8" role="main">
           <div className="max-w-7xl mx-auto h-full">
             {children}
           </div>
