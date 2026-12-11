@@ -19,27 +19,19 @@ approve the spec on its own. Code generation is never blocked on the diagram.
 
 ## Architecture
 
-```
-prompt ──▶ CLARIFY (Q&A) ──▶ generate_diagram_task (Celery, worker)
-                                    │
-                                    ▼
-                 iacgenie_diagrammer:3000  (next-ai-draw-io sidecar, host 127.0.0.1:6002)
-                                    │  AI_BASE_URL = http://iacgenie-splash-proxy:8000/v1
-                                    ▼
-                 iacgenie-splash-proxy (nginx, rewrites Host → 127.0.0.1:8000 = Splash)
-                                    │
-                                    ▼  .drawio XML (+ SVG preview)
-                 MinIO  diagrams/<session_id>/design.drawio + design.svg
-                                    │  WS event `diagram_ready` on /api/workflow/{id}/ws
-                                    ▼
-                 DesignReviewPanel (preview · open editor · re-export)
-                                    │  Approve & Continue
-                                    ▼
-                 approval stamps `approved_diagram_key` in job metadata
-                                    │
-                                    ▼
-                 CODING — diagram block (services + topology from the XML)
-                          injected into the coder prompt
+```mermaid
+flowchart TD
+    P["Prompt"] --> C["CLARIFY (Q&A)"]
+    C --> T["generate_diagram_task<br/>(Celery, queue: generations)"]
+    T --> D["iacgenie_diagrammer :3000<br/>next-ai-draw-io sidecar, host 127.0.0.1:6002"]
+    D -->|"AI completions via CUSTOM_BASE_URL"| X["iacgenie-splash-proxy<br/>nginx rewrites Host to 127.0.0.1:8000"]
+    X --> S["Splash LLM server<br/>unsloth/Qwen4-35B-A3B-MLX-4bit"]
+    D -->|".drawio XML + SVG preview"| M[("MinIO<br/>diagrams/session_id/design.drawio + design.svg")]
+    M --> W["WS event diagram_ready<br/>on /api/workflow/session_id/ws"]
+    W --> R["DesignReviewPanel<br/>preview - open editor - re-export"]
+    R -->|"Approve and Continue"| K["approval stamps<br/>approved_diagram_key in job metadata"]
+    K --> G["CODING - diagram-aware codegen<br/>services + topology injected into coder prompt"]
+    T -.->|"failure: never blocks the gate"| R
 ```
 
 The approve→resume protocol piggybacks the EXISTING human-review gate: no new
