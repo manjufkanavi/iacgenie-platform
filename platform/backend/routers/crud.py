@@ -42,6 +42,9 @@ from services.permissions import is_platform_operator
 # exemptions documented in routers/abilities.py: team_members_router keeps its
 # roster-based check_admin_or_owner, which is stricter and DB-authoritative.
 from routers.abilities import require_ability
+# P0.5: the duplicate-name guard lives in routers/projects.py (the mounted
+# router); imported here so the unmounted twin cannot drift from it.
+from routers.projects import ensure_unique_project_name
 
 from services.cloud_adapters.registry import DEFAULT_CLOUD, SUPPORTED_CLOUDS
 
@@ -1013,8 +1016,14 @@ async def create_project(
     # 422 UNSUPPORTED_CM_TOOL, never a flattened 500 or a poisoned row.
     payload["cm_tool"] = _resolve_project_cm_tool(payload.pop("cm_tool", None))
     try:
+        # P0.5: parity with the mounted router - one project per name per owner.
+        await ensure_unique_project_name(db, current_user_id, payload.get("name"))
         result = await db.create_project(current_user_id, payload)
         return _with_cm_tool(_with_cloud(result))
+    except HTTPException:
+        # P0.5: the duplicate-name 409 must reach the client as-is, not be
+        # flattened into a 500 by the generic handler below.
+        raise
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
@@ -1062,6 +1071,16 @@ async def update_project(
         payload["cm_tool"] = _resolve_project_cm_tool(payload.pop("cm_tool"))
     try:
         await check_admin_or_owner(project_id, current_user_id, db)
+        # P0.5: parity with the mounted router - rename onto an existing name
+        # (owned by the same user) is refused; self-rename is excluded by id.
+        if "name" in payload:
+            current = await db.get_project(current_user_id, project_id)
+            if (payload.get("name") or "").strip() != (
+                (current or {}).get("name") or ""
+            ).strip():
+                await ensure_unique_project_name(
+                    db, current_user_id, payload["name"], exclude_project_id=project_id
+                )
         result = await db.update_project(current_user_id, project_id, payload)
         return _with_cm_tool(_with_cloud(result))
     except HTTPException:

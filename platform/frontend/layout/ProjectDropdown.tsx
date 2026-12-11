@@ -1,12 +1,17 @@
 // SPDX-License-Identifier: MPL-2.0
 import React, { useState, useRef, useEffect } from 'react';
 import { useAppStore } from '../store/useAppStore';
+import { projectDisplayNames } from '../utils/projectDisplay';
 import { ChevronDown, Folder, Plus } from 'lucide-react';
 
 const ProjectDropdown: React.FC = () => {
   const { projects, currentProject, setCurrentProjectId, listProjects, navigate } = useAppStore();
   const [isOpen, setIsOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
+
+  // P0.5: legacy duplicate rows render as "<name> · <4hex>" so the dropdown is
+  // self-disambiguating; selection stays id-based (never the display name).
+  const displayNames = projectDisplayNames(projects);
 
   useEffect(() => {
     listProjects();
@@ -39,8 +44,8 @@ const ProjectDropdown: React.FC = () => {
         className="flex items-center gap-2 px-3 py-1.5 rounded-lg border border-gray-200 hover:border-gray-300 hover:bg-gray-50 transition-all text-sm font-medium text-gray-700 bg-white"
       >
         <Folder className="h-4 w-4 text-brand-primary" />
-        <span className="max-w-[150px] truncate">
-          {currentProject?.name || 'Select Project'}
+        <span className="max-w-[220px] truncate" title={currentProject ? displayNames.get(currentProject.id) ?? currentProject.name : undefined}>
+          {currentProject ? displayNames.get(currentProject.id) ?? currentProject.name : 'Select Project'}
         </span>
         <ChevronDown className={`h-4 w-4 text-gray-400 transition-transform ${isOpen ? 'rotate-180' : ''}`} />
       </button>
@@ -59,13 +64,15 @@ const ProjectDropdown: React.FC = () => {
                 key={project.id}
                 onClick={() => handleSelect(project.id)}
                 role="menuitem"
+                data-testid={`project-option-${project.id}`}
+                title={displayNames.get(project.id) ?? project.name}
                 className={`w-full flex items-center justify-between px-4 py-2.5 text-sm text-left transition-colors ${
                   project.id === currentProject?.id
                     ? 'bg-brand-primary/10 text-brand-primary font-semibold'
                     : 'text-gray-700 hover:bg-gray-50'
                 }`}
               >
-                <span className="truncate">{project.name}</span>
+                <span className="truncate">{displayNames.get(project.id) ?? project.name}</span>
                 {project.id === currentProject?.id && (
                   <span className="h-1.5 w-1.5 rounded-full bg-brand-primary" />
                 )}

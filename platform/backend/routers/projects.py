@@ -35,6 +35,42 @@ router = APIRouter(prefix="/api", tags=["Projects"])
 projects_db: Dict[str, Any] = {}
 
 
+async def ensure_unique_project_name(
+    db: Any,
+    user_id: str,
+    name: Any,
+    *,
+    exclude_project_id: str | None = None,
+) -> None:
+    """P0.5: one project per name per owner.
+
+    Raises HTTPException 409 with a structured detail
+    ({"error": "CONFLICT", "message": ..., "code": "DUPLICATE_PROJECT_NAME"})
+    when a trimmed, case-sensitive exact match of ``name`` already exists among
+    ``db.list_projects(user_id)`` rows. ``exclude_project_id`` lets the rename
+    path skip the project being renamed (so PUTting onto its own name passes).
+    Scope is owner (user_id), matching what the dropdown renders; org-scoped
+    uniqueness was rejected because the create path never stamps org_id.
+    """
+    requested = (name or "").strip()
+    existing = await db.list_projects(user_id)
+    for p in existing:
+        if exclude_project_id is not None and p.get("id") == exclude_project_id:
+            continue
+        if (p.get("name") or "").strip() == requested:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "error": "CONFLICT",
+                    "message": (
+                        f"A project named '{requested}' already exists. "
+                        "Project names must be unique."
+                    ),
+                    "code": "DUPLICATE_PROJECT_NAME",
+                },
+            )
+
+
 @router.get("/projects")
 async def list_projects(request: Request) -> Dict[str, Any]:
     """List projects for authenticated user"""
@@ -75,6 +111,9 @@ async def create_project(request: Request, body: ProjectCreate = Body(...)) -> A
         db = db_provider.adapter
         if db is None:
             raise HTTPException(status_code=500, detail="Database not configured")
+        # P0.5: one project per name per owner — the dropdown cannot tell apart
+        # two rows literally named "prod-aws-platform".
+        await ensure_unique_project_name(db, user["uid"], body.name)
         project = await db.create_project(user["uid"], body.dict())
         if project and project.get("id"):
             # Auto-assign creator as owner in team_members so hasProjectEditAccess works
@@ -172,10 +211,18 @@ async def update_project(
                 status_code=403,
                 detail="Insufficient permissions: must be owner or admin",
             )
+        # P0.5: close the rename hole — only when the caller actually sent a
+        # name, excluding the project being renamed (self-rename must pass).
+        updates = body.dict(exclude_unset=True)
+        if (
+            "name" in updates
+            and (updates["name"] or "").strip() != (project.get("name") or "").strip()
+        ):
+            await ensure_unique_project_name(
+                db, user["uid"], updates["name"], exclude_project_id=project_id
+            )
         # Update project
-        updated_project = await db.update_project(
-            user["uid"], project_id, body.dict(exclude_unset=True)
-        )
+        updated_project = await db.update_project(user["uid"], project_id, updates)
         return {"project": updated_project}
     except HTTPException:
         raise

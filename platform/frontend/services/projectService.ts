@@ -21,7 +21,19 @@ export type ProjectDeletionMode = 'hard' | 'soft';
 
 export const PROJECT_DELETION_MODE: ProjectDeletionMode = 'hard';
 
+/** Pulls `detail.message` out of a structured FastAPI error body; null when absent or unparseable. */
+async function extractDetailMessage(response: Response): Promise<string | null> {
+  try {
+    const body = await response.json();
+    const message = body?.detail?.message;
+    return typeof message === 'string' && message ? message : null;
+  } catch {
+    return null;
+  }
+}
+
 export const projectService = {
+  /** Ordering contract (most-recently-updated first) lives in the store — see utils/projectDisplay.sortByUpdatedDesc. */
   async listProjects(): Promise<Project[]> {
     const headers = getAuthHeaders();
     const response = await retryWithFreshToken(`/api/projects`, { headers }, () => getAuthHeaders());
@@ -44,7 +56,13 @@ export const projectService = {
       },
       () => getAuthHeaders()
     );
-    if (!response.ok) throw new Error(`Failed to create project: ${response.statusText}`);
+    if (!response.ok) {
+      // P0.5: the duplicate-name guard answers 409 with a structured detail —
+      // surface its message instead of the bare status text.
+      const detailMessage = await extractDetailMessage(response);
+      if (detailMessage) throw new Error(detailMessage);
+      throw new Error(`Failed to create project: ${response.statusText}`);
+    }
     const result = await response.json();
     return result.project;
   },
@@ -71,7 +89,13 @@ export const projectService = {
       },
       () => getAuthHeaders()
     );
-    if (!response.ok) throw new Error(`Failed to update project: ${response.statusText}`);
+    if (!response.ok) {
+      // P0.5: same treatment as createProject — the rename guard's 409 carries
+      // the reason under detail.message.
+      const detailMessage = await extractDetailMessage(response);
+      if (detailMessage) throw new Error(detailMessage);
+      throw new Error(`Failed to update project: ${response.statusText}`);
+    }
     const result = await response.json();
     return result.project;
   },

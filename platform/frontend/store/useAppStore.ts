@@ -11,6 +11,7 @@ import { localAuthService } from '../services/localAuthService';
 import { usePipelineStore } from './usePipelineStore';
 import { useAuthStore } from './useAuthStore';
 import { fetchUsageAnalytics } from '../services/analyticsService';
+import { sortByUpdatedDesc } from '../utils/projectDisplay';
 export interface ModelConfig {
     id: string;
     userId: string;
@@ -70,6 +71,10 @@ export interface Project {
     id: string;
     name: string;
     description: string;
+    // P0.5: raw API rows carry these (postgres_adapter returns them); declared
+    // here so the store can sort via utils/projectDisplay.sortByUpdatedDesc.
+    created_at?: string;
+    updated_at?: string;
 }
 
 export interface GenerationMetadata {
@@ -725,8 +730,10 @@ export const useAppStore = create<AppState>((set, get) => ({
                 localStorage.setItem('projects', JSON.stringify(projectsList));
             }
 
+            // P0.5: the store guarantees ordering for every consumer —
+            // most-recently-updated first (ties keep API order).
             set({ 
-                projects: finalProjects,
+                projects: sortByUpdatedDesc(finalProjects),
                 isLoadingProjects: false 
             });
         } catch (error) {
@@ -740,7 +747,7 @@ export const useAppStore = create<AppState>((set, get) => ({
             }
             
             set({
-                projects: storedProjects,
+                projects: sortByUpdatedDesc(storedProjects as Project[]),
                 currentProject: current,
                 isLoadingProjects: false,
                 projectError: error instanceof Error ? error.message : 'Failed to load projects',
