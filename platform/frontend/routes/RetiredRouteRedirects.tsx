@@ -46,6 +46,14 @@ export const RETIRED_ROUTE_REDIRECTS: ReadonlyArray<{ from: string; to: string }
   // GENERATOR_TOFU_FLOW_SPEC.md section 5 ("Retiring /tofu-workbench") the page component
   // is deleted and the URL survives only as this redirect.
   { from: '/tofu-workbench', to: '/generator' },
+  // P2.1 — nav consolidation: Human Review folds into the Runs board's
+  // "Needs you" bucket; account surfaces move under /settings tabs.
+  { from: '/human-review', to: '/pipelines?status=awaiting_human' },
+  { from: '/billing', to: '/settings/billing' },
+  { from: '/developer', to: '/settings/developer' },
+  { from: '/audit-log', to: '/settings/audit-log' },
+  { from: '/team-members', to: '/settings/team' },
+  { from: '/license', to: '/settings/license' },
 ];
 
 /** Maps the table to one keyed `<Route>`/`<Navigate replace />` pair per retired path. */

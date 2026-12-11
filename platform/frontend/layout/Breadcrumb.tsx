@@ -14,7 +14,7 @@ const Breadcrumb: React.FC = () => {
       case 'dashboard':
         return [{ label: 'Dashboard' }];
       case 'generator':
-        return [...base, { label: 'Generator' }];
+        return [...base, { label: 'Generate' }];
       case 'deployments':
         return [...base, { label: 'Deployments' }];
       case 'usage-analytics':

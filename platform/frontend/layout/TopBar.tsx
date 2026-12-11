@@ -5,7 +5,7 @@ import ProjectDropdown from './ProjectDropdown';
 import OrgSwitcher from './OrgSwitcher';
 import NotificationBell from './NotificationBell';
 import ModelHealthPill from '../components/ModelHealthPill';
-import { Sun, Moon, LogOut, User, Menu } from 'lucide-react';
+import { Sun, Moon, LogOut, User, Menu, Book, FileCode } from 'lucide-react';
 
 interface TopBarProps {
   onToggleMobileSidebar: () => void;
@@ -119,7 +119,30 @@ const TopBar: React.FC<TopBarProps> = ({ onToggleMobileSidebar }) => {
                     className="w-full flex items-center gap-2 px-4 py-2 text-sm text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 transition"
                   >
                     <User className="h-4 w-4 text-slate-400 dark:text-slate-500" />
-                    <span>Project Settings</span>
+                    <span>Settings</span>
+                  </button>
+                  {/* P2.1 — Docs + API Reference left the sidebar; they live here now. */}
+                  <button
+                    onClick={() => {
+                      setIsProfileOpen(false);
+                      navigate('docs');
+                    }}
+                    role="menuitem"
+                    className="w-full flex items-center gap-2 px-4 py-2 text-sm text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 transition"
+                  >
+                    <Book className="h-4 w-4 text-slate-400 dark:text-slate-500" />
+                    <span>Documentation</span>
+                  </button>
+                  <button
+                    onClick={() => {
+                      setIsProfileOpen(false);
+                      navigate('api-docs');
+                    }}
+                    role="menuitem"
+                    className="w-full flex items-center gap-2 px-4 py-2 text-sm text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 transition"
+                  >
+                    <FileCode className="h-4 w-4 text-slate-400 dark:text-slate-500" />
+                    <span>API Reference</span>
                   </button>
                 </div>
 

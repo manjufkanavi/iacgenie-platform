@@ -18,7 +18,6 @@ import {
   MOBILE_NAV_ARIA_LABEL,
   NAV_ITEM_LABELS,
   SIDEBAR_ARIA_LABEL,
-  SIDEBAR_SECTION_LABELS,
 } from '../constants/navigation';
 
 const readSource = (relativePath: string): string =>
@@ -72,24 +71,27 @@ describe('constants/glossary', () => {
 });
 
 describe('navigation labels obey the glossary', () => {
-  it('names the pipelines section "Runs"', () => {
-    expect(SIDEBAR_SECTION_LABELS.pipelines).toBe('Runs');
+  it('names the runs destination "Runs" (P2.1: sections are gone)', () => {
     expect(NAV_ITEM_LABELS.runs).toBe('Runs');
   });
 
   it('kills Workflow/Workspace synonyms from every user-facing label', () => {
-    for (const label of Object.values(SIDEBAR_SECTION_LABELS)) {
-      expect(label).not.toMatch(/workflow/i);
-      expect(label.toLowerCase()).not.toBe('workspace');
-    }
     expect(Object.values(NAV_ITEM_LABELS).join(' ')).not.toMatch(/workflow|workspace/i);
     expect(SIDEBAR_ARIA_LABEL).not.toMatch(/workspace/i);
     expect(MOBILE_NAV_ARIA_LABEL).not.toMatch(/workspace/i);
   });
 
+  it('uses the P2.1 canonical vocabulary for the six nav items', () => {
+    expect(NAV_ITEM_LABELS.generator).toBe('Generate');
+    expect(NAV_ITEM_LABELS.drift).toBe('Drift');
+    expect(NAV_ITEM_LABELS.settings).toBe('Settings');
+  });
+
   it('renders labels from the constants, not from hard-coded copy', () => {
     const sidebar = readSource('layout/Sidebar.tsx');
-    expect(sidebar).toContain("renderSectionHeader('pipelines', SIDEBAR_SECTION_LABELS.pipelines)");
+    // P2.1 — the sidebar is a flat list; collapsible sections are deleted.
+    expect(sidebar).not.toContain('SIDEBAR_SECTION_LABELS');
+    expect(sidebar).not.toContain('renderSectionHeader');
     expect(sidebar).not.toContain("'Workflows'");
     expect(sidebar).not.toContain("'Workspace'");
     expect(sidebar).toContain('aria-label={SIDEBAR_ARIA_LABEL}');

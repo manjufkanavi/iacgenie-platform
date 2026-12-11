@@ -11,25 +11,28 @@ import RetiredRouteRedirects, { RETIRED_ROUTE_REDIRECTS } from '../routes/Retire
 // Destinations stand in for the real routes App.tsx registers (/generator, /pipelines).
 // ---------------------------------------------------------------------------
 
-/** Reports the router's current pathname so we can prove WHERE the visitor landed. */
+/**
+ * Reports the router's current pathname AND search so we can prove WHERE the
+ * visitor landed — including query-carrying destinations like
+ * `/pipelines?status=awaiting_human`, which a pathname-only probe cannot see.
+ */
 const PathProbe = () => {
   const location = useLocation();
-  return <span data-testid="probe-pathname">{location.pathname}</span>;
+  return <span data-testid="probe-pathname">{`${location.pathname}${location.search}`}</span>;
 };
 
-const SENTINELS: Record<string, string> = {
-  '/generator': 'Sentinel-generator',
-  '/pipelines': 'Sentinel-pipelines',
-};
-
-const renderAt = (initialPath: string) =>
+/**
+ * P2.1 harness rework: each entry registers ONLY its own destination, with a
+ * sentinel keyed by the FULL `to` (pathname + search). Each render is a fresh
+ * router, so `/pipelines` and `/pipelines?status=awaiting_human` never collide.
+ */
+const renderAt = (from: string, to: string) =>
   render(
-    <MemoryRouter initialEntries={[initialPath]}>
+    <MemoryRouter initialEntries={[from]}>
       <Routes>
         {/* Same mount shape App.tsx uses: the table expands to a Fragment of <Route>s. */}
         {RetiredRouteRedirects()}
-        <Route path="/generator" element={<div>{SENTINELS['/generator']}</div>} />
-        <Route path="/pipelines" element={<div>{SENTINELS['/pipelines']}</div>} />
+        <Route path={to.split('?')[0]} element={<div>{`Sentinel:${to}`}</div>} />
       </Routes>
       <PathProbe />
     </MemoryRouter>
@@ -38,16 +41,16 @@ const renderAt = (initialPath: string) =>
 describe('RetiredRouteRedirects — 301-style redirects for retired routes', () => {
   RETIRED_ROUTE_REDIRECTS.forEach(({ from, to }) => {
     it(`redirects ${from} -> ${to}`, () => {
-      renderAt(from);
+      renderAt(from, to);
 
       // The destination screen rendered …
-      expect(screen.getByText(SENTINELS[to])).toBeInTheDocument();
-      // … and the router is genuinely parked on the destination path.
+      expect(screen.getByText(`Sentinel:${to}`)).toBeInTheDocument();
+      // … and the router is genuinely parked on the destination (path + search).
       expect(screen.getByTestId('probe-pathname').textContent).toBe(to);
     });
   });
 
-  it('covers the five historical deletions plus the GT-3 retirement', () => {
+  it('covers the five historical deletions, GT-3 and the P2.1 consolidations', () => {
     const fromPaths = RETIRED_ROUTE_REDIRECTS.map((entry) => entry.from);
     expect(fromPaths).toEqual([
       '/generation-history',
@@ -56,12 +59,22 @@ describe('RetiredRouteRedirects — 301-style redirects for retired routes', () 
       '/observability',
       '/admin',
       '/tofu-workbench',
+      // P2.1 — nav consolidation rows, in append order.
+      '/human-review',
+      '/billing',
+      '/developer',
+      '/audit-log',
+      '/team-members',
+      '/license',
     ]);
     // No duplicate sources — a repeated `from` would make matching order-dependent.
     expect(new Set(fromPaths).size).toBe(fromPaths.length);
-    RETIRED_ROUTE_REDIRECTS.filter((entry) => entry.from !== '/tofu-workbench').forEach((entry) => {
-      expect(entry.to).toBe('/pipelines');
-    });
+    // Explicit spot checks replace the old "everything goes to /pipelines" rule:
+    // destinations now span the Runs board (with a seeded query) and Settings tabs.
+    const byFrom = Object.fromEntries(RETIRED_ROUTE_REDIRECTS.map((e) => [e.from, e.to]));
+    expect(byFrom['/human-review']).toBe('/pipelines?status=awaiting_human');
+    expect(byFrom['/billing']).toBe('/settings/billing');
+    expect(byFrom['/team-members']).toBe('/settings/team');
   });
 
   it('registers exactly one /tofu-workbench entry and aims it at /generator', () => {
@@ -71,9 +84,9 @@ describe('RetiredRouteRedirects — 301-style redirects for retired routes', () 
   });
 
   it('lands the retired OpenTofu harness on /generator with replace semantics', () => {
-    renderAt('/tofu-workbench');
+    renderAt('/tofu-workbench', '/generator');
 
-    expect(screen.getByText(SENTINELS['/generator'])).toBeInTheDocument();
+    expect(screen.getByText('Sentinel:/generator')).toBeInTheDocument();
     expect(screen.getByTestId('probe-pathname').textContent).toBe('/generator');
 
     // NOTE ON HISTORY: the entry element is <Navigate to="/generator" replace />, so the
@@ -109,9 +122,9 @@ describe('RetiredRouteRedirects — 301-style redirects for retired routes', () 
   });
 
   it('leaves live routes alone (negative control)', () => {
-    renderAt('/generator');
+    renderAt('/generator', '/generator');
 
-    expect(screen.getByText(SENTINELS['/generator'])).toBeInTheDocument();
+    expect(screen.getByText('Sentinel:/generator')).toBeInTheDocument();
     expect(screen.getByTestId('probe-pathname').textContent).toBe('/generator');
   });
 });

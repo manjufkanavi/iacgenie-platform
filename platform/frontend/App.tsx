@@ -16,13 +16,9 @@ import { View } from './types';
 
 // New page imports
 import AcceptableUsePolicyPage from './pages/AcceptableUsePolicyPage';
-import AuditLogPage from './pages/AuditLogPage';
-import BillingPage from './pages/BillingPage';
 import VerifyOtpPage from './pages/VerifyOtpPage';
 import ContactUsPage from './pages/ContactUsPage';
-import DeveloperSettingsPage from './pages/DeveloperSettingsPage';
 import ForgotPasswordPage from './pages/ForgotPasswordPage';
-import HumanReviewQueuePage from './pages/HumanReviewQueuePage';
 import DriftInboxPage from './pages/DriftInboxPage';
 import LandingPage from './pages/LandingPage';
 import SignInPage from './pages/SignInPage';
@@ -30,8 +26,6 @@ import SignUpPage from './pages/SignUpPage';
 import SwaggerPage from './pages/SwaggerPage';
 import TermsOfServicePage from './pages/TermsOfServicePage';
 import UsageAnalyticsPage from './pages/UsageAnalyticsPage';
-import TeamManagementPage from './pages/TeamManagementPage';
-import LicensePage from './pages/LicensePage';
 import VerifyEmailPage from './pages/VerifyEmailPage';
 import ResetPasswordPage from './pages/ResetPasswordPage';
 import PipelineDashboardPage from './pages/PipelineDashboardPage';
@@ -67,9 +61,6 @@ const LocationSyncer: React.FC = () => {
       '/generator': 'generator',
       '/deployments': 'deployments',
       '/settings': 'settings',
-      '/developer': 'developer',
-      '/billing': 'billing',
-      '/audit-log': 'audit-log',
       '/docs': 'docs',
       '/api-docs': 'api-docs',
       '/about': 'about',
@@ -77,12 +68,9 @@ const LocationSyncer: React.FC = () => {
       '/terms': 'terms',
       '/contact': 'contact',
       '/aup': 'aup',
-      '/human-review': 'human-review',
       '/drift-inbox': 'drift-inbox',
       '/usage-analytics': 'usage-analytics',
-      '/team-members': 'team-members',
       '/recipes': 'recipe-gallery',
-      '/license': 'license',
       '/workspace-manager': 'workspace-manager',
       // Pipeline agentic loop routes
       '/pipelines': 'pipeline-dashboard',
@@ -219,9 +207,9 @@ const App: React.FC = () => {
       'signup': 'Sign Up',
       'forgot-password': 'Forgot Password',
       'dashboard': 'Dashboard',
-      'generator': 'Generator',
+      'generator': 'Generate',
       'deployments': 'Deployments',
-      'settings': 'Project Settings',
+      'settings': 'Settings',
       'developer': 'Developer Settings',
       'billing': 'Billing',
       'audit-log': 'Audit Log',
@@ -233,7 +221,7 @@ const App: React.FC = () => {
       'contact': 'Contact Us',
       'aup': 'Acceptable Use Policy',
       'human-review': 'Human Review Queue',
-      'drift-inbox': 'Drift Inbox',
+      'drift-inbox': 'Drift',
       'usage-analytics': 'Usage Analytics',
       'team-members': 'Team Members',
       'license': 'Licensing',
@@ -293,18 +281,11 @@ const App: React.FC = () => {
       case 'generator': return <GeneratorUI />;
       case 'deployments': return <DeploymentsPage />;
       case 'settings': return <SettingsPage />;
-      case 'developer': return <DeveloperSettingsPage />;
-      case 'billing': return <BillingPage />;
-      case 'audit-log': return <AuditLogPage />;
-      case 'human-review': return <HumanReviewQueuePage />;
       // F2.8: the drift inbox - what the fleet ACTUALLY looks like versus the code.
       case 'drift-inbox': return <DriftInboxPage />;
       case 'usage-analytics': return <UsageAnalyticsPage />;
-      case 'team-members': return <TeamManagementPage />;
       // P5.6: the recipe gallery - browse/submit/moderate/rate + instantiate.
       case 'recipe-gallery': return <RecipeGalleryPage />;
-      // F9.4: licensing state, binding request and offline activation.
-      case 'license': return <LicensePage />;
       // Pipeline agentic loop pages (placeholder - to be implemented)
       case 'pipeline-dashboard': return <PipelineDashboardPage />;
       case 'clarify-agent': return <ClarifyAgentPanel />;
@@ -365,20 +346,13 @@ const App: React.FC = () => {
         <Route path="/settings" element={<ProtectedRoute>{renderDashboardLayout()}</ProtectedRoute>} />
         {/* U1.6 — settings tabs are addressable: /settings/models-style deep links. */}
         <Route path="/settings/:tab" element={<ProtectedRoute>{renderDashboardLayout()}</ProtectedRoute>} />
-        <Route path="/developer" element={<ProtectedRoute>{renderDashboardLayout()}</ProtectedRoute>} />
-        <Route path="/billing" element={<ProtectedRoute>{renderDashboardLayout()}</ProtectedRoute>} />
-        <Route path="/audit-log" element={<ProtectedRoute>{renderDashboardLayout()}</ProtectedRoute>} />
-        <Route path="/human-review" element={<ProtectedRoute>{renderDashboardLayout()}</ProtectedRoute>} />
         {/* F2.8 — Drift Inbox: filtered drift events, diff viewer, triage and the
             Propose-AI-Fix bridge into the guarded remediation loop. Accepts
             ?event=<id> so a notification bell deep-link lands on the finding. */}
         <Route path="/drift-inbox" element={<ProtectedRoute>{renderDashboardLayout()}</ProtectedRoute>} />
         <Route path="/usage-analytics" element={<ProtectedRoute>{renderDashboardLayout()}</ProtectedRoute>} />
-        <Route path="/team-members" element={<ProtectedRoute>{renderDashboardLayout()}</ProtectedRoute>} />
         {/* P5.6 - Recipe Gallery: the browsable face of the F3.2 catalog. */}
         <Route path="/recipes" element={<ProtectedRoute>{renderDashboardLayout()}</ProtectedRoute>} />
-        {/* F9.4 - Licensing: instance binding + offline grant activation. */}
-        <Route path="/license" element={<ProtectedRoute>{renderDashboardLayout()}</ProtectedRoute>} />
         <Route path="/workspace-manager" element={<ProtectedRoute>{renderDashboardLayout()}</ProtectedRoute>} />
         {/* F3.5 — Architect stage: priced design proposals, compared and selected
             before anything reaches the Generator. Protected exactly like its

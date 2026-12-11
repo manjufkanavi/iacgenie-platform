@@ -18,11 +18,17 @@ export const SETTINGS_TAB_IDS = [
   'integrations',
   // F8.7 - IdP group -> role mapping (SSO). Sits beside 'integrations': it is
   // federation configuration, not project configuration. Contract kept:
-  // 'advanced' stays LAST and 'cm' stays immediately above it.
+  // 'advanced' stays LAST.
   'sso',
-  // F2.2 - remote state + OpenBao KEKs. Immediately above 'cm' (the two are
-  // neighbours by subject matter: where state lives, then how it is sealed).
+  // F2.2 - remote state + OpenBao KEKs (where state lives, how it is sealed).
   'state',
+  // P2.1 - account-level surfaces folded in from the retired sidebar:
+  // billing, developer API keys, audit log, licensing. New tab ids go ABOVE
+  // 'cm'/'advanced' per the placement contract ('advanced' stays LAST).
+  'billing',
+  'developer',
+  'audit-log',
+  'license',
   // F1.5 - configuration management. Contract: 'advanced' stays LAST (it is the
   // home of the destructive project actions), so every new tab goes ABOVE it.
   'cm',

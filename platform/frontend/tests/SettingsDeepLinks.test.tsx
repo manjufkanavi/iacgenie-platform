@@ -24,6 +24,12 @@ vi.mock('../forms/IntegrationForm', () => ({ default: () => <div /> }));
 vi.mock('../list-items/TeamMemberItem', () => ({ default: () => <div /> }));
 vi.mock('../list-items/IntegrationItem', () => ({ default: () => <div /> }));
 vi.mock('../settings/CmSettingsPanel', () => ({ default: () => <div data-testid="stub-cm-panel" /> }));
+// P2.1 — SettingsPage now imports four embedded account pages; neither suite
+// visits those tabs, so cheap stubs keep real service trees out of these runs.
+vi.mock('../pages/BillingPage', () => ({ default: () => <div data-testid="stub-billing-page" /> }));
+vi.mock('../pages/DeveloperSettingsPage', () => ({ default: () => <div data-testid="stub-developer-page" /> }));
+vi.mock('../pages/AuditLogPage', () => ({ default: () => <div data-testid="stub-audit-log-page" /> }));
+vi.mock('../pages/LicensePage', () => ({ default: () => <div data-testid="stub-license-page" /> }));
 
 /** Reads the router's current pathname so tests can assert on the URL itself. */
 const LocationProbe: React.FC = () => {

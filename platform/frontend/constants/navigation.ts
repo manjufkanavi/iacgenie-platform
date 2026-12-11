@@ -1,37 +1,27 @@
 // SPDX-License-Identifier: MPL-2.0
 /**
- * Navigation LABELS (copy) — EVOLUTION-PLAN §5 U1.3.
+ * Navigation LABELS (copy) — EVOLUTION-PLAN §5 U1.3 + P2.1 nav consolidation.
  *
  * Labels live here so the vocabulary sweep ("Workflows" -> "Runs", no
  * "Workspace" synonyms) has exactly one place to edit and one place for tests
  * to assert against. ROUTES and view identifiers are untouched on purpose:
  * `/pipelines`, `pipeline-dashboard` and friends stay byte-identical so deep
  * links, bookmarks and analytics keep working.
+ *
+ * P2.1 collapsed the sidebar to six destinations; the retired surfaces
+ * (Session Manager / Human Review / Usage Analytics / Docs / API Reference /
+ * Billing / Developer / Audit Log / Licensing / Team Members) live on as
+ * redirects and Settings tabs, never as top-level nav labels.
  */
 
-export type SidebarSectionId = 'workspace' | 'pipelines' | 'manage' | 'resources';
-
-/** Collapsible sidebar group headings, keyed by the Sidebar's internal section ids. */
-export const SIDEBAR_SECTION_LABELS: Record<SidebarSectionId, string> = {
-  // Was "Workspace" — killed as a synonym of the canonical "Project" noun.
-  workspace: 'Build',
-  // Was "Workflows".
-  pipelines: 'Runs',
-  manage: 'Manage',
-  resources: 'Resources',
-};
-
-/** Destinations whose user-facing label changed in the U1.3 sweep. */
+/** The six canonical nav labels — one flat list, no sections. */
 export const NAV_ITEM_LABELS = {
+  dashboard: 'Dashboard',
+  generator: 'Generate',   // was the hardcoded "Generator" in Sidebar
   runs: 'Runs',
-  sessions: 'Session Manager',
-  architect: 'Architect',
-  /** F2.8 — the drift inbox (EVOLUTION-PLAN §F2.5-F2.8). */
-  driftInbox: 'Drift Inbox',
-  /** F8.6 — the people room; matches the page's own <h1>. */
-  teamMembers: 'Team Members',
-  /** P5.6 — the recipe gallery; matches the page's own <h1>. */
-  recipes: 'Recipe Gallery',
+  deployments: 'Deployments',
+  drift: 'Drift',          // naming decision: never "Drift Inbox"
+  settings: 'Settings',    // never "Project Settings" again
 } as const;
 
 /** Screen-reader label for the desktop nav landmark (was "Workspace navigation"). */
@@ -40,20 +30,19 @@ export const SIDEBAR_ARIA_LABEL = 'Primary navigation';
 export const MOBILE_NAV_ARIA_LABEL = 'Mobile navigation';
 
 /**
- * Bottom-bar destinations (EVOLUTION-PLAN §5 U1.13).
+ * Bottom-bar destinations (EVOLUTION-PLAN §5 U1.13, P2.1 slot swap).
  *
- * The phone nav used to say "Analytics" and "Settings" while the desktop rail
- * said "Usage Analytics" and "Project Settings" — two vocabularies for the same
- * two rooms. These labels are pulled from the SAME constants the sidebar uses,
- * so a rename happens once. Icons + labels + active state stay in sync with
- * `layout/MobileNav.tsx`.
+ * The phone nav mirrors the six-item IA: Dashboard, Generate, Runs, Drift,
+ * Settings (Deployments never had a mobile slot). Labels are pulled from the
+ * SAME constants the sidebar uses, so a rename happens once. Icons + labels +
+ * active state stay in sync with `layout/MobileNav.tsx`.
  */
 export const MOBILE_NAV_ITEM_LABELS = {
-  dashboard: 'Dashboard',
-  generator: 'Generator',
+  dashboard: NAV_ITEM_LABELS.dashboard,
+  generator: NAV_ITEM_LABELS.generator,
   runs: NAV_ITEM_LABELS.runs,
-  analytics: 'Usage Analytics',
-  settings: 'Project Settings',
+  drift: NAV_ITEM_LABELS.drift,
+  settings: NAV_ITEM_LABELS.settings,
 } as const;
 
 export type MobileNavItemId = keyof typeof MOBILE_NAV_ITEM_LABELS;

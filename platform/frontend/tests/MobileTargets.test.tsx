@@ -89,14 +89,14 @@ describe('phone bottom bar', () => {
       MOBILE_NAV_ITEM_LABELS.dashboard,
       MOBILE_NAV_ITEM_LABELS.generator,
       MOBILE_NAV_ITEM_LABELS.runs,
-      MOBILE_NAV_ITEM_LABELS.analytics,
+      MOBILE_NAV_ITEM_LABELS.drift,
       MOBILE_NAV_ITEM_LABELS.settings,
     ]);
 
     // Vocabulary regression guards: the old synonyms are gone.
     expect(nav.textContent).not.toMatch(/workflows?/i);
     expect(nav.textContent).toContain(MOBILE_NAV_ITEM_LABELS.runs);
-    expect(nav.textContent).toContain(MOBILE_NAV_ITEM_LABELS.analytics);
+    expect(nav.textContent).toContain(MOBILE_NAV_ITEM_LABELS.drift);
   });
 
   it('marks the active destination and keeps every target >= 44px', () => {

@@ -289,7 +289,7 @@ const DriftInboxPage: React.FC = () => {
       {/* Header */}
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <h1 className="text-3xl font-bold text-slate-900 dark:text-slate-50">Drift Inbox</h1>
+          <h1 className="text-3xl font-bold text-slate-900 dark:text-slate-50">Drift</h1>
           <p className="mt-1 text-slate-600 dark:text-slate-300">
             What the fleet actually looks like versus what the code says it should.
           </p>

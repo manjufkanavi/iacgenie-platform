@@ -11,7 +11,7 @@ import EditableProjectInfo from './EditableProjectInfo'
 import TeamMemberForm from '../forms/TeamMemberForm';
 import { projectService } from '../services/projectService';
 import { toast } from 'react-hot-toast';
-import { ShieldAlert, Sliders, Cloud, Puzzle, Settings, Brain, GitCommit, Users, FolderPlus, ServerCog, DatabaseBackup, Fingerprint } from 'lucide-react';
+import { ShieldAlert, Sliders, Cloud, Puzzle, Settings, Brain, GitCommit, Users, FolderPlus, ServerCog, DatabaseBackup, Fingerprint, CreditCard, Code2, FileText, ShieldCheck } from 'lucide-react';
 import RepoConfigPanel from '../settings/RepoConfigPanel';
 import PageHeader from '../layout/PageHeader';
 import ModelConfigPanel from './ModelConfigPanel';
@@ -23,7 +23,18 @@ import DangerZonePanel from '../settings/DangerZonePanel';
 import CmSettingsPanel from '../settings/CmSettingsPanel';
 import StateSettingsPanel from '../settings/StateSettingsPanel';
 import IdpGroupMappingPanel from '../settings/IdpGroupMappingPanel';
+// P2.1 - account-level surfaces folded in from the retired sidebar; the page
+// bodies are reused whole (no rewrites) inside Settings tabs.
+import BillingPage from './BillingPage';
+import DeveloperSettingsPage from './DeveloperSettingsPage';
+import AuditLogPage from './AuditLogPage';
+import LicensePage from './LicensePage';
 import { DEFAULT_SETTINGS_TAB, isKnownSettingsTab, settingsTabPath } from '../settings/settingsTabs';
+
+// P2.1 — these tabs render existing page bodies that bring their OWN header
+// (PageHeader/Breadcrumb or raw <h1>); SettingsPage suppresses its own
+// PageHeader for exactly them so no surface shows two titles/nested h1s.
+const EMBEDDED_ACCOUNT_TABS = new Set(['billing', 'developer', 'audit-log', 'license']);
 
 const SettingsPage: React.FC = () => {
     const { currentProject, setProject } = useAppStore();
@@ -138,6 +149,11 @@ const SettingsPage: React.FC = () => {
         { id: 'sso', label: 'SSO', icon: <Fingerprint className="w-5 h-5" /> },
         // F2.2 — remote state + OpenBao KEKs (where state lives, how it is sealed).
         { id: 'state', label: 'State & Encryption', icon: <DatabaseBackup className="w-5 h-5" /> },
+        // P2.1 — account-level surfaces folded in from the retired sidebar.
+        { id: 'billing', label: 'Billing', icon: <CreditCard className="w-5 h-5" /> },
+        { id: 'developer', label: 'Developer API', icon: <Code2 className="w-5 h-5" /> },
+        { id: 'audit-log', label: 'Audit Log', icon: <FileText className="w-5 h-5" /> },
+        { id: 'license', label: 'Licensing', icon: <ShieldCheck className="w-5 h-5" /> },
         // F1.5 — configuration management (tool choice + repository binding).
         { id: 'cm', label: 'Configuration Management', icon: <ServerCog className="w-5 h-5" /> },
         // U1.5/U1.6 — destructive project actions live HERE and nowhere else.
@@ -336,6 +352,19 @@ const SettingsPage: React.FC = () => {
                     />
                 );
 
+            // P2.1 — embedded account surfaces: reuse the existing page bodies whole.
+            case 'billing':
+                return <BillingPage />;
+
+            case 'developer':
+                return <DeveloperSettingsPage />;
+
+            case 'audit-log':
+                return <AuditLogPage />;
+
+            case 'license':
+                return <LicensePage />;
+
             default:
                 return null;
         }
@@ -351,6 +380,10 @@ const SettingsPage: React.FC = () => {
         'integrations': 'Integrations',
         'sso': 'Single Sign-On',
         'state': 'State & Encryption',
+        'billing': 'Billing',
+        'developer': 'Developer API',
+        'audit-log': 'Audit Log',
+        'license': 'Licensing',
         'cm': 'Configuration Management',
         'advanced': 'Advanced'
     };
@@ -365,17 +398,24 @@ const SettingsPage: React.FC = () => {
         'integrations': currentProject ? 'Connect external services and tools.' : 'Create a project first to manage integrations.',
         'sso': 'Map identity-provider groups to suggested roles.',
         'state': currentProject ? 'Inspect where this project\'s state lives and whether it is encrypted.' : 'Create a project first to inspect its state.',
+        'billing': 'Plans, invoices and usage-based billing.',
+        'developer': 'API keys and webhook credentials.',
+        'audit-log': 'A record of who changed what, and when.',
+        'license': 'Instance binding and offline activation.',
         'cm': currentProject ? 'Choose a configuration tool and bind its repository.' : 'Create a project first to configure management.',
         'advanced': 'Rarely-used and irreversible project actions.'
     };
 
     return (
         <div className="space-y-6" data-testid="settings-page">
-            {/* Harmonized Page Header with Breadcrumbs */}
-            <PageHeader 
-                title={sectionTitleMap[activeSection] || 'Project Settings'} 
-                subtitle={sectionSubtitleMap[activeSection] || 'Manage your project configuration.'} 
-            />
+            {/* Harmonized Page Header with Breadcrumbs — suppressed for the
+                embedded account tabs, which carry their own headers. */}
+            {!EMBEDDED_ACCOUNT_TABS.has(activeSection) && (
+                <PageHeader 
+                    title={sectionTitleMap[activeSection] || 'Project Settings'} 
+                    subtitle={sectionSubtitleMap[activeSection] || 'Manage your project configuration.'} 
+                />
+            )}
 
             {/* Premium Glassmorphic Navigation Tabs */}
             <div className="bg-white/60 backdrop-blur-md border border-slate-200/50 dark:border-slate-600/50 rounded-2xl p-1.5 shadow-sm">
