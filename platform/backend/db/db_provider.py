@@ -11,7 +11,7 @@ Manages database connections and provides unified interface through adapter patt
 
 import asyncio
 
-from typing import Dict, Any, Optional, List
+from typing import Dict, Any, Optional, List, Sequence
 
 from config.logging import get_logger
 
@@ -521,6 +521,25 @@ class DatabaseProvider:
             raise RuntimeError("Database not initialized")
         if hasattr(self.adapter, "update_generation_job"):
             return await self.adapter.update_generation_job(job_id, updates)
+        return False
+
+    async def merge_generation_job_metadata(
+        self,
+        job_id: str,
+        patch: Optional[Dict[str, Any]] = None,
+        pops: Sequence[str] = (),
+    ) -> bool:
+        """Atomic metadata merge — lost-update guard (kanban t_4a784ef9).
+
+        Delegates to the adapter (PostgreSQL merges SQL-side inside one
+        UPDATE, so concurrent writers cannot erase each other's keys).
+        Adapters without the method report False, like the other optional
+        operations here.
+        """
+        if not self.adapter:
+            raise RuntimeError("Database not initialized")
+        if hasattr(self.adapter, "merge_generation_job_metadata"):
+            return await self.adapter.merge_generation_job_metadata(job_id, patch, pops)
         return False
 
     async def get_generation_job(self, job_id: str) -> Optional[Dict[str, Any]]:

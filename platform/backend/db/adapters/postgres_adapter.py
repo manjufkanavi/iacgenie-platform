@@ -79,6 +79,67 @@ logger = get_logger("db.postgres")
 _PYFORMAT_RE = re.compile(r"%\((\w+)\)s")
 
 
+def coerce_metadata_dict(raw: Any) -> Optional[Dict[str, Any]]:
+    """Coerce a generation-job ``metadata`` payload into a plain dict.
+
+    Drivers disagree (dict, bytes, JSON text); anything that does not decode
+    to a JSON object returns ``None`` so callers can fall back. Shared by the
+    lost-update guard (kanban t_4a784ef9) so every writer coerces identically.
+    """
+    if isinstance(raw, dict):
+        return raw
+    if isinstance(raw, (bytes, bytearray)):
+        try:
+            raw = bytes(raw).decode("utf-8", "replace")
+        except Exception:
+            return None
+    if isinstance(raw, str):
+        text = raw.strip()
+        if not text:
+            return None
+        try:
+            parsed = json.loads(text)
+        except Exception:
+            return None
+        return parsed if isinstance(parsed, dict) else None
+    return None
+
+
+def build_metadata_merge_sql(
+    patch: Optional[Dict[str, Any]], pops: Sequence[str] = ()
+) -> Tuple[str, Dict[str, Any]]:
+    """Build the atomic metadata-merge SET expression (kanban t_4a784ef9).
+
+    Concurrent writers used to REPLACE ``generation_jobs.metadata`` wholesale
+    from stale snapshots, erasing each other's keys (diagram stamps, approve
+    audit trail). Merging INSIDE the UPDATE statement lets PostgreSQL
+    serialise writers — keys nobody mentions survive untouched.
+
+    The live column is ``json`` (drift vs migration 008's JSONB), so the
+    expression casts through jsonb and the caller assigns the result back;
+    the same shape also works unchanged if the column migrates to jsonb.
+
+    Returns ``(set_expression, params)`` for the caller to embed in its own
+    ``UPDATE ... SET metadata = <expr> WHERE id = :job_id``. Bind parameters
+    ONLY — key names are never interpolated into SQL text. The concat group
+    is parenthesised before pops are chained so ``||`` / ``-`` precedence can
+    never bite.
+    """
+    params: Dict[str, Any] = {}
+    expr = (
+        "((CASE WHEN jsonb_typeof(metadata::jsonb) = 'object' "
+        "THEN metadata::jsonb ELSE '{}'::jsonb END)"
+    )
+    if patch:
+        expr += " || CAST(:patch_json AS jsonb)"
+        params["patch_json"] = json.dumps(patch, default=str)
+    expr += ")"
+    for i, key in enumerate(pops or ()):
+        expr += f" - :pop_{i}"
+        params[f"pop_{i}"] = str(key)
+    return "(" + expr + ")", params
+
+
 # ---------------------------------------------------------------------------
 # Async-engine pool policy (INFRA t_c1f45dc6)
 # ---------------------------------------------------------------------------
@@ -1610,7 +1671,13 @@ class PostgreSQLAdapter:
         return job_id
 
     async def update_generation_job(self, job_id: str, updates: Dict[str, Any]) -> bool:
-        """Update a generation job"""
+        """Update a generation job.
+
+        ``metadata`` is merged SQL-side (``jsonb || patch`` minus nothing) —
+        it is NEVER written wholesale — so concurrent writers cannot erase
+        each other's keys (lost-update guard, kanban t_4a784ef9). For explicit
+        key removals use :meth:`merge_generation_job_metadata`.
+        """
         import logging
 
         logger = logging.getLogger(__name__)
@@ -1646,28 +1713,110 @@ class PostgreSQLAdapter:
                 "sim_profile_id",
             )
         }
+        # Lost-update guard (kanban t_4a784ef9): the metadata blob is NEVER
+        # replaced wholesale any more — it is merged SQL-side below. Pull it
+        # out of the column-wholesale payload so .values() cannot clobber
+        # concurrently stamped keys (diagram/approve stamps).
+        _metadata_sentinel = object()
+        metadata_raw = filtered.pop("metadata", _metadata_sentinel)
         logger.info(
             f"Filtered updates for job {job_id}: {list(filtered.keys())}, "
             f"code_type={type(filtered.get('code')).__name__}"
         )
         if "completed_at" in filtered and filtered["completed_at"] is None:
             filtered["completed_at"] = datetime.utcnow()
+        from sqlalchemy import text, update
+
         try:
             async with AsyncSession(self.async_engine) as session:
-                stmt = (
-                    update(self.generation_jobs_table)
-                    .where(self.generation_jobs_table.c.id == job_id)
-                    .values(**filtered)
-                )
-                result = await session.execute(stmt)
-                row_count = result.rowcount if hasattr(result, "rowcount") else "N/A"
-                logger.info(f"Executed update for job {job_id}: rowcount={row_count}")
+                if filtered:
+                    stmt = (
+                        update(self.generation_jobs_table)
+                        .where(self.generation_jobs_table.c.id == job_id)
+                        .values(**filtered)
+                    )
+                    result = await session.execute(stmt)
+                    row_count = result.rowcount if hasattr(result, "rowcount") else "N/A"
+                    logger.info(f"Executed update for job {job_id}: rowcount={row_count}")
+                if metadata_raw is not _metadata_sentinel:
+                    coerced = coerce_metadata_dict(metadata_raw)
+                    if isinstance(coerced, dict):
+                        # Atomic merge: jsonb || patch inside the UPDATE.
+                        set_expr, params = build_metadata_merge_sql(coerced)
+                        params["job_id"] = job_id
+                        meta_stmt = text(
+                            f"UPDATE generation_jobs SET metadata = {set_expr} "
+                            f"WHERE id = :job_id"
+                        )
+                        meta_result = await session.execute(meta_stmt, params)
+                        logger.info(
+                            f"Merged metadata for job {job_id}: "
+                            f"rowcount={getattr(meta_result, 'rowcount', 'N/A')}, "
+                            f"keys={list(coerced.keys())}"
+                        )
+                    else:
+                        # Un-coercible payload (None / garbage): legacy
+                        # wholesale write so those callers keep old behaviour.
+                        stmt = (
+                            update(self.generation_jobs_table)
+                            .where(self.generation_jobs_table.c.id == job_id)
+                            .values(metadata=metadata_raw)
+                        )
+                        await session.execute(stmt)
                 await session.commit()
                 logger.info(f"Committed update for job {job_id}")
                 return True
         except Exception as e:
             logger.error(
                 f"update_generation_job EXCEPTION for job {job_id}: {e}", exc_info=True
+            )
+            return False
+
+    async def merge_generation_job_metadata(
+        self,
+        job_id: str,
+        patch: Optional[Dict[str, Any]] = None,
+        pops: Sequence[str] = (),
+    ) -> bool:
+        """Atomically merge ``patch`` into generation_jobs.metadata, removing ``pops``.
+
+        Single-writer discipline for the metadata blob (kanban t_4a784ef9):
+        every writer should call THIS instead of shipping a whole-metadata
+        snapshot through :meth:`update_generation_job`. The merge happens
+        SQL-side inside ONE UPDATE statement, so interleaved writers cannot
+        lose each other's keys — PostgreSQL serialises the statement.
+        Bookkeeping-friendly: returns False on failure, never raises.
+        """
+        if not self._is_initialized:
+            logger.warning(
+                f"merge_generation_job_metadata ABORTED: not initialized for job {job_id}"
+            )
+            return False
+        from sqlalchemy import text
+
+        patch = patch or {}
+        pops = tuple(pops or ())
+        if not patch and not pops:
+            return True
+        set_expr, params = build_metadata_merge_sql(patch, pops)
+        params["job_id"] = job_id
+        stmt = text(
+            f"UPDATE generation_jobs SET metadata = {set_expr} WHERE id = :job_id"
+        )
+        try:
+            async with AsyncSession(self.async_engine) as session:
+                result = await session.execute(stmt, params)
+                row_count = result.rowcount if hasattr(result, "rowcount") else "N/A"
+                logger.info(
+                    f"merge_generation_job_metadata job {job_id}: rowcount={row_count}, "
+                    f"patch_keys={list(patch.keys())}, pops={list(pops)}"
+                )
+                await session.commit()
+                return True
+        except Exception as e:
+            logger.error(
+                f"merge_generation_job_metadata EXCEPTION for job {job_id}: {e}",
+                exc_info=True,
             )
             return False
 
