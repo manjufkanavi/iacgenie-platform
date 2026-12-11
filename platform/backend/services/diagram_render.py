@@ -5,6 +5,8 @@ The diagrammer sidecar emits bare mxCell fragments (named mxStyle definitions
 + cells, no wrapper); a valid .drawio artifact needs the full mxfile/mxGraphModel/root
 document, and the review panel needs an SVG preview. The sidecar has NO
 server-side export endpoint, so both are produced here.
+Malformed model output (unclosed/mismatched tags, fences, bare '&') goes through
+:func:`repair_mxgraph_xml` before being declared invalid.
 """
 
 from __future__ import annotations
@@ -70,6 +72,113 @@ def collect_style_definitions(root_element: ET.Element) -> dict[str, str]:
     return definitions
 
 
+# ---------------------------------------------------------------------------
+# Structural repair (local-model drift)
+# ---------------------------------------------------------------------------
+
+# Any token we must not disturb: comments, CDATA, processing instructions —
+# plus open/close/self-closing element tags. Attribute values may contain '>'
+# inside quotes; the quoted-span alternation respects that.
+_XML_TOKEN_RE = re.compile(
+    r"<!--.*?-->"
+    r"|<!\[CDATA\[.*?\]\]>"
+    r"|<\?.*?\?>"
+    r"|</?[A-Za-z_][\w.:-]*(?:[^>\"']|\"[^\"]*\"|'[^']*')*/?>",
+    re.DOTALL,
+)
+
+# '&' not starting one of the five predefined entities or a numeric one —
+# bare ampersands are the classic label-content breakage ("R&D", "A & B").
+_BARE_AMP_RE = re.compile(r"&(?!(?:amp|lt|gt|quot|apos);|#\d+;|#x[0-9a-fA-F]+;)")
+
+
+def repair_mxgraph_xml(xml: str) -> str:
+    """Best-effort structural repair of model-emitted diagram XML.
+
+    Local diagrammers drift in ways that break ``xml.etree`` parsing but that
+    drawio itself would tolerate: markdown code fences around the payload,
+    chat prose before/after the markup, trailing partial tags, unclosed
+    elements, mismatched or stray close tags, and bare '&' in labels. This
+    fixes exactly those and nothing else — text content, attributes, tag
+    order and nesting intent pass through byte-identical otherwise.
+
+    Raises ``ValueError`` when no element-tag content survives (nothing
+    XML-like to repair); the caller then reports the ORIGINAL parse error.
+    """
+    s = xml.strip()
+    # Markdown fences around the payload.
+    if s.startswith("```"):
+        s = re.sub(r"^```[^\n]*\n?", "", s)
+        s = re.sub(r"\n?```\s*$", "", s).strip()
+    # Chat prose BEFORE the first '<' is never diagram content.
+    first_lt = s.find("<")
+    if first_lt < 0:
+        raise ValueError("no xml-like content to repair")
+    if first_lt > 0 and s[:first_lt].strip():
+        s = s[first_lt:]
+    # Everything after the final '>' (trailing prose / partial tag) is junk.
+    last_gt = s.rfind(">")
+    if last_gt < 0:
+        raise ValueError("no xml-like content to repair")
+    s = s[: last_gt + 1]
+
+    out: list[str] = []
+    stack: list[str] = []
+    pos = 0
+    saw_element = False
+    for match in _XML_TOKEN_RE.finditer(s):
+        token = match.group(0)
+        out.append(_BARE_AMP_RE.sub("&amp;", s[pos : match.start()]))
+        pos = match.end()
+        # Comments / CDATA / PIs pass through verbatim.
+        if token[1] in "!?":
+            out.append(token)
+            continue
+        saw_element = True
+        # Bare '&' inside a tag (attribute values) is escaped in place.
+        token = _BARE_AMP_RE.sub("&amp;", token)
+        name_match = re.match(r"</?([A-Za-z_][\w.:-]*)", token)
+        name = name_match.group(1) if name_match else ""
+        if token.startswith("</"):
+            if name in stack:
+                # Pop intermediates (implicitly close them) until the
+                # matching opener; then emit the close tag.
+                while stack:
+                    open_name = stack.pop()
+                    if open_name == name:
+                        break
+                    out.append(f"</{open_name}>")
+                out.append(f"</{name}>")
+            # else: stray close tag with no open counterpart — drop it.
+        elif token.endswith("/>"):
+            out.append(token)  # self-closing: nothing to balance
+        else:
+            stack.append(name)
+            out.append(token)
+    out.append(_BARE_AMP_RE.sub("&amp;", s[pos:]))
+    # Close any elements left open, innermost first.
+    for open_name in reversed(stack):
+        out.append(f"</{open_name}>")
+    if not saw_element:
+        raise ValueError("no xml-like content to repair")
+    return "".join(out)
+
+
+def _try_repair(xml: str, original_error: ET.ParseError) -> str:
+    """Structurally repair ``xml``, or re-raise the ORIGINAL parse error.
+
+    The user-facing message always names the first failure; repair success
+    is silent (the repaired string is returned for the caller to validate
+    in its own parsing context and use).
+    """
+    try:
+        return repair_mxgraph_xml(xml)
+    except ValueError:
+        raise ValueError(
+            f"unparseable diagram xml: {original_error}"
+        ) from original_error
+
+
 def normalize_drawio_document(xml: str) -> str:
     """Return a full mxfile document for the given (fragment or document) XML.
 
@@ -81,13 +190,32 @@ def normalize_drawio_document(xml: str) -> str:
     s = xml.strip()
     if not s:
         raise ValueError("empty diagram xml")
+
     if "<mxfile" in s or "<mxGraphModel" in s:
+        # Pass-through is VALIDATED too: a malformed full document used to
+        # slip into the artifact untouched; it now gets the same repair
+        # chance and only degrades when repair cannot save it.
+        try:
+            ET.fromstring(s)
+        except ET.ParseError as exc:
+            candidate = _try_repair(s, exc)
+            try:
+                ET.fromstring(candidate)
+            except ET.ParseError:
+                raise ValueError(
+                    f"unparseable diagram xml: {exc}"
+                ) from exc
+            return candidate
         return s
 
     try:
         parsed = ET.fromstring("<root>" + s + "</root>")
     except ET.ParseError as exc:
-        raise ValueError(f"unparseable diagram xml: {exc}") from exc
+        candidate = _try_repair(s, exc)
+        try:
+            parsed = ET.fromstring("<root>" + candidate + "</root>")
+        except ET.ParseError:
+            raise ValueError(f"unparseable diagram xml: {exc}") from exc
 
     defs = collect_style_definitions(parsed)
     for cell in parsed.iter("mxCell"):
@@ -417,5 +545,6 @@ __all__ = [
     "expand_style",
     "normalize_drawio_document",
     "render_svg",
+    "repair_mxgraph_xml",
     "style_dict",
 ]

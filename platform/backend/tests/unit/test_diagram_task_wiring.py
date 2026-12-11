@@ -19,6 +19,7 @@ Covers plan items (a)-(f):
 
 import contextlib
 import json
+import logging
 import xml.etree.ElementTree as ET
 from datetime import datetime
 from pathlib import Path
@@ -222,6 +223,36 @@ class TestNormalizeDrawioDocument:
         with pytest.raises(ValueError):
             diagram_render.normalize_drawio_document("<not xml at all")
 
+    def test_broken_fragment_is_repaired_not_rejected(self):
+        # T7 E2E drift: mxCell fragment with an unclosed tag — repair must
+        # wrap it instead of raising.
+        broken = (
+            '<mxCell id="2" value="Lambda" style="rounded=1">'
+            '<mxCell id="3" edge="1" source="2" target="4"/>'
+        )
+        result = diagram_render.normalize_drawio_document(broken)
+        assert "<mxfile" in result
+        assert 'value="Lambda"' in result
+        ET.fromstring(result)  # full document parses
+
+    def test_broken_full_document_is_repaired(self):
+        broken = '<mxGraphModel><root><mxCell id="0"/><mxCell id="1"></root>'
+        result = diagram_render.normalize_drawio_document(broken)
+        ET.fromstring(result)  # must parse now
+
+    def test_bare_ampersand_document_is_repaired(self):
+        broken = (
+            '<mxGraphModel><root>'
+            '<mxCell id="1" value="Requests & Responses"/>'
+            "</root></mxGraphModel>"
+        )
+        result = diagram_render.normalize_drawio_document(broken)
+        assert "Requests &amp; Responses" in result
+
+    def test_unrepairable_garbage_still_raises_unparseable(self):
+        with pytest.raises(ValueError, match="unparseable diagram xml"):
+            diagram_render.normalize_drawio_document("<mxGraphModel is not really xml")
+
 
 class TestRenderSvg:
     def test_fixture_renders_parseable_preview_svg(self):
@@ -252,6 +283,54 @@ class TestRenderSvg:
         assert diagram_render.render_svg(FIXTURE_XML) == (
             diagram_render.render_svg(FIXTURE_XML)
         )
+
+
+class TestRepairMxgraphXml:
+    def test_unclosed_tags_are_closed(self):
+        broken = '<mxCell id="2" value="Lambda"><mxCell id="3" edge="1"/>'
+        fixed = diagram_render.repair_mxgraph_xml(broken)
+        root = ET.fromstring("<root>" + fixed + "</root>")
+        assert [c.get("id") for c in root.iter("mxCell")] == ["2", "3"]
+
+    def test_mismatched_close_implicitly_closes_intermediates(self):
+        assert diagram_render.repair_mxgraph_xml("<a><b></a>") == "<a><b></b></a>"
+
+    def test_stray_close_tag_is_dropped(self):
+        assert diagram_render.repair_mxgraph_xml("<a></b></a>") == "<a></a>"
+
+    def test_markdown_fences_are_stripped(self):
+        fixed = diagram_render.repair_mxgraph_xml("```xml\n<a><b>\n```")
+        assert fixed == "<a><b></b></a>"
+
+    def test_trailing_partial_tag_and_prose_are_dropped(self):
+        assert diagram_render.repair_mxgraph_xml('<a><b/></a> Hope this helps!') == "<a><b/></a>"
+        # Truncated at the final '>': the incomplete <b ...> tail is junk.
+        assert diagram_render.repair_mxgraph_xml('<a><b id="x"') == "<a></a>"
+
+    def test_leading_prose_is_dropped(self):
+        assert diagram_render.repair_mxgraph_xml('Sure!\n<a><b/></a>') == "<a><b/></a>"
+
+    def test_bare_ampersand_is_escaped(self):
+        fixed = diagram_render.repair_mxgraph_xml('<a v="R&D">x & y</a>')
+        root = ET.fromstring(fixed)
+        assert root.get("v") == "R&D"
+        assert root.text == "x & y"
+
+    def test_existing_entities_are_not_double_escaped(self):
+        doc = '<a v="A &amp; B">&#38;</a>'
+        assert diagram_render.repair_mxgraph_xml(doc) == doc
+
+    def test_quoted_gt_in_attribute_survives(self):
+        doc = '<a t="x>y"><b/></a>'
+        assert diagram_render.repair_mxgraph_xml(doc) == doc
+
+    def test_wellformed_input_passes_through_unchanged(self):
+        doc = '<mxGraphModel><root><mxCell id="0"/></root></mxGraphModel>'
+        assert diagram_render.repair_mxgraph_xml(doc) == doc
+
+    def test_no_xml_content_raises(self):
+        with pytest.raises(ValueError):
+            diagram_render.repair_mxgraph_xml("sorry, I cannot draw that")
 
 
 # ============================================================================
@@ -502,6 +581,96 @@ class TestGenerateDiagramTaskFailurePaths:
         assert metadata["diagram_status"] == "error"
         assert "diagram_artifact_key" not in metadata
         assert "diagram_svg_key" not in metadata
+
+
+class TestGenerateDiagramTaskContentRetry:
+    """CONTENT failures (missing/malformed diagram) get one inline retry
+    with a fresh sidecar request before degrading (kanban t_23bc199b)."""
+
+    # Duplicate attribute: structurally balanced, so the repair pass cannot
+    # save it — exercises the retry ladder end to end.
+    UNREPAIRABLE_XML = (
+        '<mxGraphModel><root><mxCell id="0"/><mxCell id="1" id="2"/>'
+        "</root></mxGraphModel>"
+    )
+
+    def test_unrepairable_then_valid_succeeds_with_two_calls(self):
+        job = {"id": SID, "refined_spec": {"stack": "vpc"}, "metadata": {}}
+        with stubbed_diagram_deps(job) as deps:
+            deps.minio.upload_artifact = AsyncMock(
+                side_effect=[ARTIFACT_KEY, SVG_KEY]
+            )
+            with patch.object(
+                diagram_sidecar,
+                "request_diagram",
+                MagicMock(side_effect=[self.UNREPAIRABLE_XML, DIAGRAM_XML]),
+            ) as rd:
+                result = run_diagram_task()
+        assert result["status"] == "success"
+        assert rd.call_count == 2
+        metadata = written_metadata(deps)
+        assert metadata["diagram_status"] == "ready"
+
+    def test_unrepairable_twice_stamps_error_without_upload(self):
+        job = {"id": SID, "refined_spec": {"stack": "vpc"}, "metadata": {}}
+        with stubbed_diagram_deps(job) as deps:
+            with patch.object(
+                diagram_sidecar,
+                "request_diagram",
+                MagicMock(side_effect=[self.UNREPAIRABLE_XML, self.UNREPAIRABLE_XML]),
+            ) as rd:
+                result = run_diagram_task()
+        assert result["status"] == "error"
+        assert rd.call_count == 2
+        metadata = written_metadata(deps)
+        assert metadata["diagram_status"] == "error"
+        assert "unparseable diagram xml" in metadata["diagram_error"]
+        deps.minio.upload_artifact.assert_not_awaited()
+
+    def test_none_then_valid_recovers(self):
+        job = {"id": SID, "refined_spec": {"stack": "vpc"}, "metadata": {}}
+        with stubbed_diagram_deps(job) as deps:
+            deps.minio.upload_artifact = AsyncMock(
+                side_effect=[ARTIFACT_KEY, SVG_KEY]
+            )
+            with patch.object(
+                diagram_sidecar,
+                "request_diagram",
+                MagicMock(side_effect=[None, DIAGRAM_XML]),
+            ) as rd:
+                result = run_diagram_task()
+        assert result["status"] == "success"
+        assert rd.call_count == 2
+
+    def test_repairable_garbage_never_hits_the_retry_ladder(self):
+        """Unclosed-tag drift is FIXED by the repair pass — one call only."""
+        job = {"id": SID, "refined_spec": {"stack": "vpc"}, "metadata": {}}
+        broken = '<mxGraphModel><root><mxCell id="0"/><mxCell id="1">'
+        with stubbed_diagram_deps(job) as deps:
+            deps.minio.upload_artifact = AsyncMock(
+                side_effect=[ARTIFACT_KEY, SVG_KEY]
+            )
+            with patch.object(
+                diagram_sidecar,
+                "request_diagram",
+                MagicMock(return_value=broken),
+            ) as rd:
+                result = run_diagram_task()
+        assert result["status"] == "success"
+        assert rd.call_count == 1
+
+    def test_raw_xml_is_logged_for_prompt_tuning(self, caplog):
+        job = {"id": SID, "refined_spec": {"stack": "vpc"}, "metadata": {}}
+        with stubbed_diagram_deps(job):
+            with patch.object(
+                diagram_sidecar,
+                "request_diagram",
+                MagicMock(return_value=None),
+            ):
+                with caplog.at_level(logging.WARNING):
+                    run_diagram_task()
+        # Card ask #4: rejected/missing output must be visible in the log.
+        assert "content attempt 2/2" in caplog.text
 
 
 class TestGenerateDiagramTaskSvgDegradation:

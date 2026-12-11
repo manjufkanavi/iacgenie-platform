@@ -2006,7 +2006,9 @@ def generate_diagram_task(
     stamps the generation-job metadata (read-modify-write!), and broadcasts a
     ``diagram_ready`` WS event. HARD REQUIREMENT: a dead sidecar must NEVER
     fail or stall the session — degrade to ``diagram_status="error"`` and
-    return normally.
+    return normally. Content-level failures (missing/malformed diagram XML)
+    additionally get one inline re-request of the sidecar before degrading
+    (see step 4).
     """
     import httpx
     from datetime import datetime, timezone
@@ -2164,41 +2166,83 @@ def generate_diagram_task(
     if not spec:
         return _stamp_error("no refined_spec available")
 
-    # ── 4. Generate via the sidecar (retries on transport errors only) ──
+    # ── 4. Generate via the sidecar ──
+    # TRANSPORT failures ride the Celery retry ladder (unchanged). CONTENT
+    # failures — no display_diagram tool call, or XML that still fails
+    # structural validation after the repair pass — get ONE inline
+    # re-request before degrading: the local diagrammer drifts on ~1/3 of
+    # runs (bare mxCell fragments, unclosed/mismatched tags; T7 E2E finding,
+    # kanban card t_23bc199b). request_diagram mints a fresh chat id per
+    # call, so the retry is a genuinely independent sample.
+    from services.diagram_render import normalize_drawio_document
     from services.diagram_sidecar import build_diagram_prompt, request_diagram
 
     timeout = float(os.getenv("DIAGRAM_TIMEOUT_SECONDS", "300"))
-    xml: Optional[str] = None
     try:
-        xml = request_diagram(build_diagram_prompt(spec), timeout_seconds=timeout)
-    except (httpx.ConnectError, httpx.TimeoutException, httpx.TransportError) as exc:
-        retries = self.request.retries
-        if retries < self.max_retries:
-            logger.warning(
-                "generate_diagram_task: sidecar unreachable for %s (retry %d): %s",
-                session_id,
-                retries,
-                exc,
-            )
-            raise self.retry(exc=exc)
-        # Retries exhausted — degrade gracefully, never raise.
-        return _stamp_error(f"diagrammer unreachable: {exc}")
-    except Exception as exc:
-        return _stamp_error(str(exc))
+        content_attempts = max(1, int(os.getenv("DIAGRAM_CONTENT_ATTEMPTS", "2")))
+    except ValueError:
+        content_attempts = 2
+    prompt = build_diagram_prompt(spec)
+    document: Optional[str] = None
+    content_error: Optional[str] = None
+    for attempt in range(1, content_attempts + 1):
+        xml: Optional[str] = None
+        try:
+            xml = request_diagram(prompt, timeout_seconds=timeout)
+        except (httpx.ConnectError, httpx.TimeoutException, httpx.TransportError) as exc:
+            retries = self.request.retries
+            if retries < self.max_retries:
+                logger.warning(
+                    "generate_diagram_task: sidecar unreachable for %s (retry %d): %s",
+                    session_id,
+                    retries,
+                    exc,
+                )
+                raise self.retry(exc=exc)
+            # Retries exhausted — degrade gracefully, never raise.
+            return _stamp_error(f"diagrammer unreachable: {exc}")
+        except Exception as exc:
+            return _stamp_error(str(exc))
 
-    if not xml:
-        return _stamp_error("diagrammer returned no diagram")
+        if not xml:
+            content_error = "diagrammer returned no diagram"
+            logger.warning(
+                "generate_diagram_task: sidecar produced no diagram for %s "
+                "(content attempt %d/%d)",
+                session_id,
+                attempt,
+                content_attempts,
+            )
+            continue
+        try:
+            document = normalize_drawio_document(xml)
+            content_error = None
+            break
+        except Exception as exc:
+            content_error = str(exc)
+            # The raw rejected output lands in the task log for prompt
+            # tuning — previously only the parse error survived (card ask
+            # #4). Bounded so a pathological stream cannot flood logs.
+            logger.warning(
+                "generate_diagram_task: rejected diagram xml for %s "
+                "(content attempt %d/%d): %s\n--- raw sidecar xml ---\n%s"
+                "\n--- end raw xml ---",
+                session_id,
+                attempt,
+                content_attempts,
+                exc,
+                xml[:4000],
+            )
+
+    if document is None:
+        return _stamp_error(content_error or "diagram generation failed")
 
     # ── 5. Store in MinIO (direct minio_client singleton — the persister
-    # forces its own sessions/... path scheme and artifact_type whitelist) ──
+    # forces its own sessions/... path scheme and artifact_type whitelist).
+    # Structural validation already happened in step 4 (content retry). ──
     try:
         from modules.artifact_store.minio_client import minio_client
         from config.storage_config import storage_config
-        from services.diagram_render import normalize_drawio_document, render_svg
-
-        # A sidecar fragment needs the full mxfile wrapper before it is a
-        # valid .drawio artifact; a ValueError degrades via _stamp_error.
-        document = normalize_drawio_document(xml)
 
         artifact_key = async_to_sync(minio_client.upload_artifact)(
             bucket_name=storage_config.MINIO_ARTIFACTS_BUCKET,
@@ -2213,6 +2257,8 @@ def generate_diagram_task(
     # block has its OWN try/except and can never fail the task.
     svg_key: Optional[str] = None
     try:
+        from services.diagram_render import render_svg
+
         svg_bytes = render_svg(document)
         svg_key = async_to_sync(minio_client.upload_artifact)(
             bucket_name=storage_config.MINIO_ARTIFACTS_BUCKET,
