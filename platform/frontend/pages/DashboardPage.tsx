@@ -560,7 +560,8 @@ const DashboardPage: React.FC = () => {
                   <Button variant="secondary" size="sm" onClick={() => window.location.reload()}>Retry</Button>
                 </div>
               ) : (
-                <div className="overflow-x-auto">
+                <>
+                <div className="hidden sm:block overflow-x-auto">
                   <table data-testid="recent-generations-table" className="min-w-full divide-y divide-slate-200 dark:divide-slate-600">
                     <thead className="bg-slate-50 dark:bg-slate-800/50">
                       <tr>
@@ -673,6 +674,97 @@ const DashboardPage: React.FC = () => {
                     </tbody>
                   </table>
                 </div>
+                {/* UX13 — mobile stacked cards replace the table under `sm`.
+                    jsdom ignores Tailwind `hidden`, so this list coexists with
+                    the table in tests: every testid here is `mobile-`/card
+                    prefixed to keep the desktop queries collision-free. */}
+                <div className="sm:hidden" data-testid="recent-runs-mobile-list">
+                  {recentGenerations.length === 0 ? (
+                    <EmptyState
+                      icon={Sparkles}
+                      title="No runs yet"
+                      description="Describe the infrastructure you want and Iacgenie turns it into reviewable, deployable code."
+                      actionLabel="Start your first run"
+                      onAction={() => navigate('/generator')}
+                      className="py-10"
+                    />
+                  ) : (
+                    <ul>
+                      {recentGenerations.map(gen => {
+                        const displayGen = convertGenerationToDisplay(gen);
+                        // Same bucket caveat as the desktop rows above: treat
+                        // the generation domain's 'IN_PROGRESS' as 'running'.
+                        const rawStatus = String(gen.status ?? '').trim().toUpperCase();
+                        const bucket = rawStatus === 'IN_PROGRESS' ? 'running' : bucketFromRunStatus(rawStatus);
+                        const isRetrying = retryingGenerationId === gen.id;
+                        return (
+                          <li key={gen.id} data-testid={`recent-generation-card-${gen.id}`} className="p-4 space-y-3 border-b border-slate-100 dark:border-slate-700 last:border-b-0">
+                            <div className="flex items-center justify-between gap-2">
+                              <Badge variant={getStatusVariant(displayGen.status)} className="normal-case">
+                                <span data-testid={`mobile-generation-status-badge-${gen.id}`}>{humanizeRunStatus(displayGen.status)}</span>
+                              </Badge>
+                              <span className="text-xs text-slate-400 dark:text-slate-500">{displayGen.timestamp}</span>
+                            </div>
+                            <div className="text-sm font-medium text-slate-900 dark:text-slate-50" title={gen.prompt}>{truncateAtWordBoundary(gen.prompt)}</div>
+                            <div className="text-xs text-slate-400 dark:text-slate-500 font-mono" title={gen.id}>
+                              {gen.id.slice(0, 8)}...
+                            </div>
+                            <div className="flex items-center gap-2 pt-1">
+                              {bucket === 'awaiting_human' && (
+                                <Button
+                                  variant="secondary"
+                                  size="sm"
+                                  data-testid={`mobile-review-generation-button-${gen.id}`}
+                                  onClick={() => navigate(runDetailPath(gen.id))}
+                                >
+                                  Review
+                                </Button>
+                              )}
+                              {bucket === 'failed' && (
+                                <Button
+                                  variant="secondary"
+                                  size="sm"
+                                  isLoading={isRetrying}
+                                  data-testid={`mobile-retry-generation-button-${gen.id}`}
+                                  onClick={() => { void handleRetryGeneration(gen); }}
+                                >
+                                  {isRetrying ? 'Retrying…' : 'Retry'}
+                                </Button>
+                              )}
+                              {bucket === 'completed' && (
+                                <Button
+                                  variant="secondary"
+                                  size="sm"
+                                  data-testid={`mobile-deploy-generation-button-${gen.id}`}
+                                  onClick={() => navigate('/deployments')}
+                                >
+                                  Deploy
+                                </Button>
+                              )}
+                              {bucket === 'running' && (
+                                <span
+                                  className="text-xs text-slate-400 dark:text-slate-500"
+                                  data-testid={`mobile-row-running-label-${gen.id}`}
+                                >
+                                  Running…
+                                </span>
+                              )}
+                              <Button
+                                variant="secondary"
+                                size="sm"
+                                data-testid={`mobile-view-code-button-${gen.id}`}
+                                onClick={() => navigate(runDetailPath(gen.id))}
+                              >
+                                View
+                              </Button>
+                            </div>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                </div>
+                </>
               )}
             </Card>
           </div>

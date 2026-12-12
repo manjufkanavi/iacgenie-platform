@@ -387,9 +387,12 @@ describe('KPI trend context (UX2)', () => {
     (generationService.listGenerations as any).mockResolvedValue({ generations: [] });
     renderDashboard();
 
-    // The empty-state row renders ONLY after the generations load settles,
+    // The empty states render ONLY after the generations load settles,
     // so asserting absence here cannot race the async state update.
-    await screen.findByText('No runs yet');
+    // UX13: 'No runs yet' text now duplicates across the desktop/mobile views
+    // (jsdom ignores `hidden`), so the settlement wait targets the mobile
+    // list testid instead — identical timing guarantee, no weakened assertion.
+    await screen.findByTestId('recent-runs-mobile-list');
     expect(screen.queryByTestId('dashboard-last-activity')).not.toBeInTheDocument();
   });
 });
@@ -638,5 +641,105 @@ describe('recent deployments ghost empty state (UX12)', () => {
     expect(screen.queryByTestId('deployments-ghost-empty')).not.toBeInTheDocument();
     expect(screen.queryByTestId('deployment-ghost-row')).not.toBeInTheDocument();
     expect(screen.queryByTestId('deployments-empty-cta')).not.toBeInTheDocument();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// UX13 — mobile stacked cards for Recent Runs. jsdom ignores Tailwind `hidden`,
+// so BOTH the desktop table and the mobile list render in these tests: query
+// ONLY `mobile-`/card-prefixed testids here, never getByText — duplicated
+// visible strings ('No runs yet', 'View', 'Start your first run') coexist in
+// the DOM (the empty state renders TWO 'Start your first run' buttons, one per
+// view; that duplication is accepted by design). Desktop table testids stay on
+// <tr>/<td> controls only, proven collision-free by the suite staying green.
+// ---------------------------------------------------------------------------
+describe('mobile stacked cards (UX13)', () => {
+  beforeEach(() => {
+    (billingService.getBillingInfo as any).mockResolvedValue({ plan: 'Pro' });
+  });
+
+  it('renders one card per generation with status-matched actions', async () => {
+    (generationService.listGenerations as any).mockResolvedValue({
+      generations: [
+        { id: 'gen-hr', projectId: 'proj-1', prompt: 'Review-bound run', provider: 'aws', status: 'HUMAN_REVIEW', createdAt: '2026-12-08T09:00:00Z' },
+        { id: 'gen-done', projectId: 'proj-1', prompt: 'Finished run', provider: 'aws', status: 'COMPLETED', createdAt: '2026-12-08T09:00:00Z' },
+        { id: 'gen-live', projectId: 'proj-1', prompt: 'Live run', provider: 'aws', status: 'IN_PROGRESS', createdAt: '2026-12-08T09:00:00Z' },
+        { id: 'gen-fd', projectId: 'proj-1', prompt: 'Failed run', provider: 'aws', status: 'FAILED', createdAt: '2026-12-08T09:00:00Z' },
+      ],
+    });
+    renderDashboard();
+
+    expect(await screen.findByTestId('recent-runs-mobile-list')).toBeInTheDocument();
+    for (const id of ['gen-hr', 'gen-done', 'gen-live', 'gen-fd']) {
+      expect(screen.getByTestId(`recent-generation-card-${id}`)).toBeInTheDocument();
+    }
+
+    // HUMAN_REVIEW -> Review (+ View), nothing else.
+    expect(screen.getByTestId('mobile-review-generation-button-gen-hr')).toBeInTheDocument();
+    expect(screen.queryByTestId('mobile-retry-generation-button-gen-hr')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('mobile-deploy-generation-button-gen-hr')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('mobile-row-running-label-gen-hr')).not.toBeInTheDocument();
+
+    // COMPLETED -> Deploy (+ View), nothing else.
+    expect(screen.getByTestId('mobile-deploy-generation-button-gen-done')).toBeInTheDocument();
+    expect(screen.queryByTestId('mobile-review-generation-button-gen-done')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('mobile-retry-generation-button-gen-done')).not.toBeInTheDocument();
+
+    // IN_PROGRESS -> muted Running… label (+ View), no action buttons.
+    expect(screen.getByTestId('mobile-row-running-label-gen-live')).toHaveTextContent('Running…');
+    expect(screen.queryByTestId('mobile-review-generation-button-gen-live')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('mobile-retry-generation-button-gen-live')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('mobile-deploy-generation-button-gen-live')).not.toBeInTheDocument();
+
+    // FAILED -> Retry (+ View), nothing else.
+    expect(screen.getByTestId('mobile-retry-generation-button-gen-fd')).toBeInTheDocument();
+    expect(screen.queryByTestId('mobile-review-generation-button-gen-fd')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('mobile-deploy-generation-button-gen-fd')).not.toBeInTheDocument();
+
+    // View stays on EVERY mobile card regardless of status.
+    for (const id of ['gen-hr', 'gen-done', 'gen-live', 'gen-fd']) {
+      expect(screen.getByTestId(`mobile-view-code-button-${id}`)).toBeInTheDocument();
+    }
+
+    // Humanized status badge text on the mobile cards.
+    expect(screen.getByTestId('mobile-generation-status-badge-gen-fd')).toHaveTextContent('Failed');
+    expect(screen.getByTestId('mobile-generation-status-badge-gen-done')).toHaveTextContent('Completed');
+  });
+
+  it('mobile View deep-links to /pipelines/:id, never the generator', async () => {
+    const user = userEvent.setup();
+    renderDashboardWithProbes();
+
+    await screen.findByTestId('mobile-view-code-button-gen-bad');
+    await user.click(screen.getByTestId('mobile-view-code-button-gen-bad'));
+
+    expect(await screen.findByTestId('run-detail-probe')).toBeInTheDocument();
+  });
+
+  it('mobile Retry calls retryGeneration for the failed generation', async () => {
+    const user = userEvent.setup();
+    (generationService.retryGeneration as any).mockResolvedValue({ id: 'gen-bad' });
+    renderDashboard();
+
+    await screen.findByTestId('mobile-retry-generation-button-gen-bad');
+    await user.click(screen.getByTestId('mobile-retry-generation-button-gen-bad'));
+
+    expect(generationService.retryGeneration).toHaveBeenCalledWith('proj-1', 'gen-bad');
+  });
+
+  it('shows the same empty state inside the mobile list when there are no runs', async () => {
+    (generationService.listGenerations as any).mockResolvedValue({ generations: [] });
+    renderDashboard();
+
+    // Wait for settlement via the freshness line (duplicated texts like
+    // 'No runs yet' must never be queried by text — see header comment).
+    await screen.findByTestId('dashboard-updated-at');
+    const list = screen.getByTestId('recent-runs-mobile-list');
+    expect(list).toBeInTheDocument();
+    // ONE action inside the mobile list (scoped — the desktop empty row has its
+    // own duplicate 'Start your first run' button in jsdom).
+    expect(within(list).getAllByRole('button')).toHaveLength(1);
+    // No cards, only the EmptyState branch.
+    expect(screen.queryByTestId(/^recent-generation-card-/)).not.toBeInTheDocument();
   });
 });
