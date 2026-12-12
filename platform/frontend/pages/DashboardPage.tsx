@@ -19,7 +19,7 @@ import {
   shouldShowBillingUpsell,
 } from '../components/firstRunState';
 import toast from 'react-hot-toast';
-import { bucketFromRunStatus, formatRunDateStamp, humanizeRunStatus, parseRunTimestamp, runDetailPath } from '../utils/runLabels';
+import { bucketFromRunStatus, formatRunDateStamp, humanizeRunStatus, parseRunTimestamp, runDetailPath, truncateAtWordBoundary } from '../utils/runLabels';
 import { workflowService } from '../services/workflowService';
 import { driftService } from '../services/driftService';
 import { EmptyState } from '../ui/EmptyState';
@@ -599,9 +599,9 @@ const DashboardPage: React.FC = () => {
                                 </Badge>
                               </td>
                               <td className="px-4 py-3">
-                                <div className="text-sm font-medium text-slate-900 dark:text-slate-50 truncate max-w-xs">{displayGen.prompt}</div>
-                                <div className="text-xs text-slate-400 dark:text-slate-500 truncate max-w-xs" title={gen.id}>
-                                  {gen.id}
+                                <div className="text-sm font-medium text-slate-900 dark:text-slate-50 truncate max-w-xs" title={gen.prompt}>{truncateAtWordBoundary(gen.prompt)}</div>
+                                <div className="text-xs text-slate-400 dark:text-slate-500 truncate max-w-xs font-mono" title={gen.id}>
+                                  {gen.id.slice(0, 8)}...
                                 </div>
                               </td>
                               <td className="px-4 py-3 whitespace-nowrap text-sm text-slate-500 dark:text-slate-400">

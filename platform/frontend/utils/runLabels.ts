@@ -117,6 +117,18 @@ function truncateSubject(subject: string): string {
   return `${collapsed.slice(0, RUN_LABEL_SUBJECT_LIMIT).replace(/\s+$/u, '')}…`;
 }
 
+/** Display cap for prompts in dense tables (word-boundary safe). */
+export const PROMPT_DISPLAY_LIMIT = 48;
+
+/** Truncate at a word boundary <= limit chars; ellipsis marks the cut. */
+export function truncateAtWordBoundary(value: unknown, limit = PROMPT_DISPLAY_LIMIT): string {
+  const collapsed = String(value ?? '').replace(/\s+/g, ' ').trim();
+  if (collapsed.length <= limit) return collapsed;
+  const head = collapsed.slice(0, limit);
+  const lastSpace = head.lastIndexOf(' ');
+  return `${lastSpace > 0 ? head.slice(0, lastSpace) : head}…`;
+}
+
 /**
  * Builds the human label for a run.
  *

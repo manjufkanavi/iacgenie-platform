@@ -15,6 +15,7 @@ import {
   matchesRunQuery,
   runDetailPath,
   sanitizeIdDisplay,
+  truncateAtWordBoundary,
 } from '../utils/runLabels';
 
 describe('formatRunLabel', () => {
@@ -166,5 +167,40 @@ describe('humanizeRunStatus', () => {
     expect(humanizeRunStatus('')).toBe('');
     expect(humanizeRunStatus(null)).toBe('');
     expect(humanizeRunStatus(undefined)).toBe('');
+  });
+});
+
+
+describe('truncateAtWordBoundary', () => {
+  it('leaves a short prompt unchanged', () => {
+    expect(truncateAtWordBoundary('Attach an IAM policy to the lambda'))
+      .toBe('Attach an IAM policy to the lambda');
+  });
+
+  it('cuts a 60-char multi-word prompt at the last space <= 48 and ends with an ellipsis', () => {
+    const prompt = 'Attach an IAM policy to the lambda function that reads images from S3 and writes them back';
+    expect(prompt.length).toBeGreaterThan(48);
+    const out = truncateAtWordBoundary(prompt);
+    expect(out.endsWith('…')).toBe(true);
+    expect(out.length).toBeLessThanOrEqual(48);
+    // The cut is word-boundary safe: no partial trailing word.
+    expect(prompt.startsWith(out.slice(0, -1))).toBe(true);
+    expect(/\s$/.test(out.slice(0, -1))).toBe(false);
+  });
+
+  it('hard-cuts an 80-char single word at exactly 48 chars plus an ellipsis', () => {
+    const word = 'a'.repeat(80);
+    expect(truncateAtWordBoundary(word)).toBe(`${'a'.repeat(48)}…`);
+  });
+
+  it('collapses whitespace before measuring', () => {
+    expect(truncateAtWordBoundary('  Ship   an\nS3\t bucket  for   blog  images  '))
+      .toBe('Ship an S3 bucket for blog images');
+  });
+
+  it('returns an empty string for null or empty input', () => {
+    expect(truncateAtWordBoundary(null)).toBe('');
+    expect(truncateAtWordBoundary(undefined)).toBe('');
+    expect(truncateAtWordBoundary('')).toBe('');
   });
 });
