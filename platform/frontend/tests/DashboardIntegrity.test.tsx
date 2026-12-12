@@ -144,10 +144,11 @@ describe('metric cards are doorways', () => {
 
     await screen.findAllByTestId('dashboard-stats-card');
     const links = screen.getAllByTestId('dashboard-stat-link');
-    expect(links).toHaveLength(3);
+    // UX2: the "Last Run" tile was removed — two doorways remain, no invented params.
+    expect(links).toHaveLength(2);
 
     const hrefs = links.map((link) => link.getAttribute('href'));
-    expect(hrefs).toEqual(['/pipelines', '/deployments', '/pipelines?sort=newest']);
+    expect(hrefs).toEqual(['/pipelines', '/deployments']);
     links.forEach((link) => expect(link.getAttribute('aria-label')).toBeTruthy());
   });
 
@@ -293,5 +294,98 @@ describe('View deep-links to the run detail', () => {
     await user.click(screen.getByTestId('view-code-button-gen-bad'));
 
     expect(await screen.findByTestId('run-detail-probe')).toBeInTheDocument();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// UX2 — KPI trend context; retired "Last Run" tile lives on as a header line.
+// Fixtures use Date.now()-relative timestamps so the assertions never depend
+// on wall-clock drift against the fixed 2026-12-08 GENERATIONS fixture.
+// ---------------------------------------------------------------------------
+describe('KPI trend context (UX2)', () => {
+  beforeEach(() => {
+    (billingService.getBillingInfo as any).mockResolvedValue({ plan: 'Pro' });
+  });
+
+  it('shows "+1 this week" under the Runs tile for a generation created yesterday', async () => {
+    (generationService.listGenerations as any).mockResolvedValue({
+      generations: [{
+        id: 'gen-recent',
+        projectId: 'proj-1',
+        prompt: 'Fresh run',
+        provider: 'aws',
+        status: 'COMPLETED',
+        createdAt: new Date(Date.now() - 86_400_000).toISOString(),
+      }],
+    });
+    renderDashboard();
+
+    // Wait for the load to settle, then the weekly delta must be visible.
+    await screen.findByTestId('recent-generation-row-gen-recent');
+    expect(screen.getByText('+1 this week')).toBeInTheDocument();
+  });
+
+  it('omits the weekly delta entirely when nothing ran in the last 7 days', async () => {
+    (generationService.listGenerations as any).mockResolvedValue({
+      generations: [{
+        id: 'gen-old',
+        projectId: 'proj-1',
+        prompt: 'Ancient run',
+        provider: 'aws',
+        status: 'COMPLETED',
+        createdAt: '2020-01-01T00:00:00Z',
+      }],
+    });
+    renderDashboard();
+
+    // Row rendered => loadGenerations has settled and setRunsThisWeek(0) applied.
+    await screen.findByTestId('recent-generation-row-gen-old');
+    expect(screen.queryByText(/^\+\d+ this week$/)).not.toBeInTheDocument();
+  });
+
+  it('shows "none yet" under the Deployments tile when there are no deployments', async () => {
+    renderDashboard();
+
+    // Default fixture: listDeployments resolves []. Loading finishes => "none yet".
+    expect(await screen.findByText('none yet')).toBeInTheDocument();
+  });
+
+  it('shows a "last:" stamp under the Deployments tile for a recent deployment', async () => {
+    (deploymentService.listDeployments as any).mockResolvedValue([{
+      id: 'dep-1',
+      userId: 'user-1',
+      projectId: 'proj-1',
+      generationId: 'gen-ok',
+      provider: 'aws',
+      region: 'us-east-1',
+      credentialsId: 'cred-1',
+      status: 'Active',
+      logs: [],
+      outputs: {},
+      createdAt: new Date(Date.now() - 86_400_000).toISOString(),
+      updatedAt: new Date().toISOString(),
+    }]);
+    renderDashboard();
+
+    // The exact day label depends on wall clock, so assert the prefix only.
+    expect(await screen.findByText(/^last: /)).toBeInTheDocument();
+    expect(screen.queryByText('none yet')).not.toBeInTheDocument();
+  });
+
+  it('shows the header "Last activity" line once any generation exists', async () => {
+    renderDashboard();
+
+    const line = await screen.findByTestId('dashboard-last-activity');
+    expect(line).toHaveTextContent('Last activity');
+  });
+
+  it('hides the "Last activity" line when the generations list is empty (Never)', async () => {
+    (generationService.listGenerations as any).mockResolvedValue({ generations: [] });
+    renderDashboard();
+
+    // The empty-state row renders ONLY after the generations load settles,
+    // so asserting absence here cannot race the async state update.
+    await screen.findByText('No runs yet');
+    expect(screen.queryByTestId('dashboard-last-activity')).not.toBeInTheDocument();
   });
 });

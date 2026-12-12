@@ -20,7 +20,7 @@ import {
   shouldShowBillingUpsell,
 } from '../components/firstRunState';
 import toast from 'react-hot-toast';
-import { bucketFromRunStatus, formatRunDateStamp, runDetailPath } from '../utils/runLabels';
+import { bucketFromRunStatus, formatRunDateStamp, parseRunTimestamp, runDetailPath } from '../utils/runLabels';
 import { workflowService } from '../services/workflowService';
 import { driftService } from '../services/driftService';
 import { EmptyState } from '../ui/EmptyState';
@@ -77,7 +77,8 @@ const SummaryCard: React.FC<{
   title: string,
   value: string | number,
   href?: string,
-}> = ({ icon, title, value, href }) => {
+  sub?: React.ReactNode,
+}> = ({ icon, title, value, href, sub }) => {
     const tile = (
         <Card data-testid="dashboard-stats-card" className="flex items-center p-4 sm:p-5 transition hover:shadow-md">
             <div className="p-2.5 sm:p-3 rounded-xl bg-slate-100 text-slate-500 dark:bg-slate-700/60 dark:text-slate-400 flex-shrink-0">
@@ -86,6 +87,7 @@ const SummaryCard: React.FC<{
             <div className="ml-4 min-w-0 flex-1">
                 <p className="text-xs font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider truncate">{title}</p>
                 <p className="text-lg sm:text-xl font-bold text-slate-900 dark:text-slate-50 mt-0.5 truncate">{value}</p>
+                {sub != null && (<p className="mt-0.5 text-xs text-slate-400 dark:text-slate-500 truncate">{sub}</p>)}
             </div>
         </Card>
     );
@@ -152,6 +154,9 @@ const DashboardPage: React.FC = () => {
   // P0.4: honest totals, independent of the 5-row display slices below.
   const [generationTotal, setGenerationTotal] = useState(0);
   const [deploymentTotal, setDeploymentTotal] = useState(0);
+  // UX2 — trend context rendered under the KPI tiles (Runs weekly delta, last deployment).
+  const [runsThisWeek, setRunsThisWeek] = useState(0);
+  const [lastDeploymentAt, setLastDeploymentAt] = useState<string | null>(null);
   // P3.1 — attention counts for the "Needs attention" strip (zero = chip omitted).
   const [awaitingReviewCount, setAwaitingReviewCount] = useState(0);
   const [openDriftCount, setOpenDriftCount] = useState(0);
@@ -172,6 +177,9 @@ const DashboardPage: React.FC = () => {
     try {
       const res = await generationService.listGenerations(projectId);
       const all = Array.isArray(res?.generations) ? res!.generations : [];
+      // UX2 — how many generations landed in the last 7 days (trend context for the Runs tile).
+      const weekAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
+      setRunsThisWeek(all.filter(g => { const ts = parseRunTimestamp((g as any).createdAt ?? (g as any).created_at); return ts !== null && ts.getTime() >= weekAgo; }).length);
       // Mounted GET /api/generations/{id} (crud.py) returns the COMPLETE list
       // (no server pagination), so the pre-slice length IS the true total.
       // If the backend ever paginates, its totalItems wins.
@@ -221,6 +229,14 @@ const DashboardPage: React.FC = () => {
         setDeploymentTotal(all.length);
         // P3.1: counted BEFORE the 5-row slice — the strip must never lie.
         setFailedDeploymentCount(all.filter(d => String(d.status).toLowerCase() === 'failed').length);
+        // UX2 — latest deployment timestamp over the FULL list (max ISO string or null).
+        const latest = all.reduce<string | null>((acc, d) => {
+          const ts = parseRunTimestamp((d as any).createdAt ?? (d as any).created_at);
+          if (!ts) return acc;
+          const iso = ts.toISOString();
+          return acc === null || iso > acc ? iso : acc;
+        }, null);
+        setLastDeploymentAt(latest);
         setRecentDeployments(all.slice(0, 5));
       })
       .catch(err => {
@@ -411,6 +427,10 @@ const DashboardPage: React.FC = () => {
               </Button>
             }
           />
+          {/* UX2 — the retired "Last Run" tile lives on here as an honest header line. */}
+          {dashboardStats.lastRun !== 'Never' && (
+            <p className="mt-1 text-xs text-slate-400 dark:text-slate-500" data-testid="dashboard-last-activity">Last activity {dashboardStats.lastRun}</p>
+          )}
         </div>
 
         {/* U1.1 secondary CTA — projects exist, but nothing has been generated yet */}
@@ -431,16 +451,13 @@ const DashboardPage: React.FC = () => {
         {/* Summary Cards Grid — U1.7: every tile links somewhere real.
             · Generations -> the Runs board (the unified surface for generation work).
             · Deployments -> the deployments page.
-            · Last Run    -> the Runs board sorted newest-first (a param that page honours).
-            No invented query params: only `sort=newest` is passed, because
-            PipelineDashboardPage actually reads it.
-            P0.4: the hardcoded "Status: Active" tile was REMOVED — nothing in
-            the product edits project status, so it would show a constant. */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 md:gap-6">
+            UX2: two doorways now — the old "Last Run" tile duplicated information;
+            its value moved to the header "Last activity" line above, and each
+            remaining tile carries honest trend context underneath. */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 md:gap-6">
           {/* generations ≡ runs: one workflow session IS one generation row */}
-          <SummaryCard icon={<ICONS.GENERATOR size={20} />} title="Runs" value={dashboardStats.totalGenerations} href="/pipelines" />
-          <SummaryCard icon={<ICONS.DEPLOYMENTS size={20} />} title="Deployments" value={dashboardStats.totalDeployments} href="/deployments" />
-          <SummaryCard icon={<ICONS.CLOCK size={20} />} title="Last Run" value={dashboardStats.lastRun} href="/pipelines?sort=newest" />
+          <SummaryCard icon={<ICONS.GENERATOR size={20} />} title="Runs" value={dashboardStats.totalGenerations} href="/pipelines" sub={runsThisWeek > 0 ? `+${runsThisWeek} this week` : undefined} />
+          <SummaryCard icon={<ICONS.DEPLOYMENTS size={20} />} title="Deployments" value={dashboardStats.totalDeployments} href="/deployments" sub={isLoadingDeployments ? undefined : (lastDeploymentAt ? `last: ${formatRunDateStamp(lastDeploymentAt) || lastDeploymentAt.slice(0, 10)}` : 'none yet')} />
         </div>
 
         {/* P3.1 — "What needs me?" strip. Rendered ONLY when a verified count > 0:
