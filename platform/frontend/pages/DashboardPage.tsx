@@ -433,6 +433,43 @@ const DashboardPage: React.FC = () => {
           )}
         </div>
 
+        {/* UX1 — "Needs attention" strip, always above the fold. The strip now
+            ALWAYS renders: action chips when a verified count > 0 (each chip
+            deep-links to the surface that owns the queue — the runs chip uses the
+            same bucket predicate as the Runs board's "Needs you" chip, so landing
+            rows == strip count), and a calm all-clear line when every count is
+            zero. Counts still come from the full-list effects — never the slice. */}
+        {(() => {
+          const attentionChips = [
+            awaitingReviewCount > 0 && { key: 'runs', testId: 'attention-chip-runs', count: awaitingReviewCount, label: 'Runs awaiting review', href: '/pipelines?status=awaiting_human', icon: <AlertTriangle size={16} /> },
+            openDriftCount > 0 && { key: 'drift', testId: 'attention-chip-drift', count: openDriftCount, label: 'Open drift events', href: '/drift-inbox', icon: <Radar size={16} /> },
+            failedDeploymentCount > 0 && { key: 'deployments', testId: 'attention-chip-deployments', count: failedDeploymentCount, label: 'Failed deployments', href: '/deployments', icon: <Box size={16} /> },
+          ].filter(Boolean) as Array<{key:string;testId:string;count:number;label:string;href:string;icon:React.ReactNode}>;
+
+          const showStrip = attentionChips.length > 0;
+          return (
+            <Card data-testid="needs-attention-strip" className={showStrip ? 'border-amber-200 bg-amber-50/60 dark:border-amber-900/40 dark:bg-amber-950/20 p-4 sm:p-5' : 'border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-800 p-4 sm:p-5'}>
+              {showStrip ? (
+                <>
+                  <h2 className="text-sm font-bold uppercase tracking-wider text-amber-700 dark:text-amber-400 mb-3">Needs attention</h2>
+                  <div className="flex flex-wrap gap-3">
+                    {attentionChips.map(chip => (
+                      <Link key={chip.key} to={chip.href} data-testid={chip.testId}
+                        className="flex items-center gap-2 rounded-lg border border-amber-200 bg-white px-3 py-2 text-sm font-semibold text-slate-800 hover:shadow-sm transition dark:border-amber-900/40 dark:bg-slate-800 dark:text-slate-100">
+                        {chip.icon}
+                        <span className="font-bold">{chip.count}</span>
+                        <span className="text-slate-600 dark:text-slate-300">{chip.label}</span>
+                      </Link>
+                    ))}
+                  </div>
+                </>
+              ) : (
+                <p className="text-sm font-medium text-slate-600 dark:text-slate-300" data-testid="attention-all-clear">All clear - nothing needs your attention</p>
+              )}
+            </Card>
+          );
+        })()}
+
         {/* U1.1 secondary CTA — projects exist, but nothing has been generated yet */}
         {!hasProducedAnything && (
           <Card data-testid="dashboard-first-generation-cta" className="p-5 border-brand-primary/20 bg-brand-primary/5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
@@ -459,35 +496,6 @@ const DashboardPage: React.FC = () => {
           <SummaryCard icon={<ICONS.GENERATOR size={20} />} title="Runs" value={dashboardStats.totalGenerations} href="/pipelines" sub={runsThisWeek > 0 ? `+${runsThisWeek} this week` : undefined} />
           <SummaryCard icon={<ICONS.DEPLOYMENTS size={20} />} title="Deployments" value={dashboardStats.totalDeployments} href="/deployments" sub={isLoadingDeployments ? undefined : (lastDeploymentAt ? `last: ${formatRunDateStamp(lastDeploymentAt) || lastDeploymentAt.slice(0, 10)}` : 'none yet')} />
         </div>
-
-        {/* P3.1 — "What needs me?" strip. Rendered ONLY when a verified count > 0:
-            each chip deep-links to the surface that owns the queue (the runs chip
-            uses the same bucket predicate as the Runs board's "Needs you" chip, so
-            landing rows == strip count). Zero across the board ⇒ no strip at all. */}
-        {(() => {
-          const attentionChips = [
-            awaitingReviewCount > 0 && { key: 'runs', testId: 'attention-chip-runs', count: awaitingReviewCount, label: 'Runs awaiting review', href: '/pipelines?status=awaiting_human', icon: <AlertTriangle size={16} /> },
-            openDriftCount > 0 && { key: 'drift', testId: 'attention-chip-drift', count: openDriftCount, label: 'Open drift events', href: '/drift-inbox', icon: <Radar size={16} /> },
-            failedDeploymentCount > 0 && { key: 'deployments', testId: 'attention-chip-deployments', count: failedDeploymentCount, label: 'Failed deployments', href: '/deployments', icon: <Box size={16} /> },
-          ].filter(Boolean) as Array<{key:string;testId:string;count:number;label:string;href:string;icon:React.ReactNode}>;
-
-          if (attentionChips.length === 0) return null;
-          return (
-            <Card data-testid="needs-attention-strip" className="border-amber-200 bg-amber-50/60 dark:border-amber-900/40 dark:bg-amber-950/20 p-4 sm:p-5">
-              <h2 className="text-sm font-bold uppercase tracking-wider text-amber-700 dark:text-amber-400 mb-3">Needs attention</h2>
-              <div className="flex flex-wrap gap-3">
-                {attentionChips.map(chip => (
-                  <Link key={chip.key} to={chip.href} data-testid={chip.testId}
-                    className="flex items-center gap-2 rounded-lg border border-amber-200 bg-white px-3 py-2 text-sm font-semibold text-slate-800 hover:shadow-sm transition dark:border-amber-900/40 dark:bg-slate-800 dark:text-slate-100">
-                    {chip.icon}
-                    <span className="font-bold">{chip.count}</span>
-                    <span className="text-slate-600 dark:text-slate-300">{chip.label}</span>
-                  </Link>
-                ))}
-              </div>
-            </Card>
-          );
-        })()}
 
         {/* Main Content Grid */}
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">

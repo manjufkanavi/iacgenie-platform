@@ -211,14 +211,16 @@ describe('recent generations lead with the outcome', () => {
 // ---------------------------------------------------------------------------
 
 describe('needs-attention strip', () => {
-  it('hides the needs-attention strip when every count is zero', async () => {
+  it('shows a calm all-clear line when every count is zero', async () => {
     (billingService.getBillingInfo as any).mockResolvedValue({ plan: 'Pro' });
     renderDashboard();
 
     await screen.findAllByTestId('dashboard-stats-card');
     // Counts settle after the effects resolve; give the tiles a beat first.
     await screen.findByText('Runs');
-    expect(screen.queryByTestId('needs-attention-strip')).not.toBeInTheDocument();
+    const strip = await screen.findByTestId('needs-attention-strip');
+    expect(screen.getByTestId('attention-all-clear')).toHaveTextContent('All clear - nothing needs your attention');
+    expect(within(strip).queryAllByRole('link')).toHaveLength(0);
   });
 
   it('shows honest counts and filtered-surface links', async () => {
