@@ -281,12 +281,24 @@ describe('DashboardPage onboarding CTAs', () => {
 
   it('offers the secondary CTA while nothing has been generated yet', async () => {
     listProjects.mockResolvedValue([{ id: 'proj-1', name: 'demo' }]);
-    listGenerations.mockResolvedValue({ generations: [makeGeneration('g1', 'IN_PROGRESS')] });
+    listGenerations.mockResolvedValue({ generations: [] });
 
     renderDashboard();
 
     await waitFor(() => expect(screen.getByTestId('dashboard-first-generation-cta')).toBeInTheDocument());
     expect(screen.queryByTestId('upgrade-card')).not.toBeInTheDocument();
+  });
+
+  // UX3 regression: an IN_PROGRESS/HUMAN_REVIEW run means the user is past
+  // first-run — the first-generation CTA must be hidden, not lying.
+  it('hides the first-generation CTA once any generation exists (UX3)', async () => {
+    listProjects.mockResolvedValue([{ id: 'proj-1', name: 'demo' }]);
+    listGenerations.mockResolvedValue({ generations: [makeGeneration('g1', 'HUMAN_REVIEW')] });
+
+    renderDashboard();
+
+    await waitFor(() => expect(screen.getByTestId('recent-generations-table')).toBeInTheDocument());
+    expect(screen.queryByTestId('dashboard-first-generation-cta')).not.toBeInTheDocument();
   });
 
   it('suppresses the Upgrade-to-Pro chip before the first success and shows it after', async () => {

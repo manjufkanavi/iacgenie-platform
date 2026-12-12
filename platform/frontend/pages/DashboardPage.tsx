@@ -14,7 +14,6 @@ import { billingService, BillingInfo } from '../services/billingService';
 import { projectService } from '../services/projectService';
 import FirstRunWizard from '../components/FirstRunWizard';
 import {
-  hasSuccessfulGeneration,
   markFirstRunCompleted,
   shouldAutoOpenFirstRun,
   shouldShowBillingUpsell,
@@ -313,9 +312,6 @@ const DashboardPage: React.FC = () => {
   }, [projectIds]);
 
   const hasNoProjects = projectIds !== null && projectIds.length === 0;
-  // Secondary CTA rides on the SAME honesty predicate as the upsell: it appears
-  // until a generation has actually succeeded (unknown data counts as "not yet").
-  const hasProducedAnything = hasSuccessfulGeneration(recentGenerations);
   const showBillingUpsell = shouldShowBillingUpsell(recentGenerations);
 
   const lastRunCandidate = recentGenerations && recentGenerations.length > 0
@@ -470,8 +466,11 @@ const DashboardPage: React.FC = () => {
           );
         })()}
 
-        {/* U1.1 secondary CTA — projects exist, but nothing has been generated yet */}
-        {!hasProducedAnything && (
+        {/* UX3 — single primary CTA: appears only when the account verifiably has
+            zero generations AND zero deployments (honest totals, not a display slice).
+            Runs in HUMAN_REVIEW/IN_PROGRESS mean the user is past first-run. The
+            loading guard prevents a flash of the CTA before counts settle. */}
+        {!isLoadingGenerations && !isLoadingDeployments && generationTotal === 0 && deploymentTotal === 0 && (
           <Card data-testid="dashboard-first-generation-cta" className="p-5 border-brand-primary/20 bg-brand-primary/5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
             <div>
               <h3 className="text-base font-bold text-slate-900 dark:text-slate-50">Run your first generation</h3>
@@ -666,8 +665,8 @@ const DashboardPage: React.FC = () => {
                   icon={Box}
                   title="No deployments yet"
                   description="Once a generation succeeds you can deploy it to your cloud from the Runs board."
-                  actionLabel="Start a generation"
-                  onAction={() => navigate('/generator')}
+                  actionLabel="View runs"
+                  onAction={() => navigate('/pipelines')}
                   className="py-8"
                 />
               ) : (
