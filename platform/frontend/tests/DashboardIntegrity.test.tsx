@@ -84,6 +84,7 @@ function renderDashboardWithProbes() {
         <Route path="/pipelines/:id" element={<div data-testid="run-detail-probe" />} />
         <Route path="/deployments" element={<div data-testid="deployments-probe" />} />
         <Route path="/settings/billing" element={<div data-testid="billing-page-probe" />} />
+        <Route path="/generator" element={<div data-testid="generator-probe" />} />
       </Routes>
     </MemoryRouter>,
   );
@@ -584,5 +585,58 @@ describe('state-matched row actions', () => {
     for (const id of ['gen-hr', 'gen-cp', 'gen-run', 'gen-fd']) {
       await screen.findByTestId(`view-code-button-${id}`);
     }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// UX12 — ghost-row empty state for Recent Deployments: the empty branch shows
+// placeholder rows mimicking the populated markup plus ONE honest CTA into the
+// generator. Note: the ghost <ul> is aria-hidden but still in the DOM (jsdom
+// ignores Tailwind opacity/pointer-events), so query ghosts by testid only.
+describe('recent deployments ghost empty state (UX12)', () => {
+  it('renders three ghost rows and one CTA when there are no deployments', async () => {
+    // Default fixture: listDeployments resolves [].
+    renderDashboard();
+
+    const ghostBlock = await screen.findByTestId('deployments-ghost-empty');
+    expect(ghostBlock).toHaveTextContent(
+      'Deployments appear here once a generation succeeds. Yours will look like this:',
+    );
+    expect(screen.getAllByTestId('deployment-ghost-row')).toHaveLength(3);
+    // ONE button only, per ticket.
+    expect(within(ghostBlock).getAllByRole('button')).toHaveLength(1);
+    expect(screen.getByTestId('deployments-empty-cta')).toBeInTheDocument();
+  });
+
+  it('CTA navigates to /generator', async () => {
+    renderDashboardWithProbes();
+
+    userEvent.setup().click(await screen.findByTestId('deployments-empty-cta'));
+
+    expect(await screen.findByTestId('generator-probe')).toBeInTheDocument();
+  });
+
+  it('replaces the ghost block with real rows once a deployment exists', async () => {
+    (deploymentService.listDeployments as any).mockResolvedValue([{
+      id: 'dep-1',
+      userId: 'user-1',
+      projectId: 'proj-1',
+      generationId: 'gen-ok',
+      provider: 'aws',
+      region: 'us-east-1',
+      credentialsId: 'cred-1',
+      status: 'Active',
+      logs: [],
+      outputs: {},
+      createdAt: new Date(Date.now() - 86_400_000).toISOString(),
+      updatedAt: new Date().toISOString(),
+    }]);
+    renderDashboard();
+
+    // Real row renders (badge text humanized from 'Active') => load settled.
+    await screen.findByText('Active');
+    expect(screen.queryByTestId('deployments-ghost-empty')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('deployment-ghost-row')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('deployments-empty-cta')).not.toBeInTheDocument();
   });
 });

@@ -738,14 +738,25 @@ const DashboardPage: React.FC = () => {
                   <Button variant="secondary" size="sm" onClick={() => window.location.reload()}>Retry</Button>
                 </div>
               ) : recentDeployments.length === 0 ? (
-                <EmptyState
-                  icon={Box}
-                  title="No deployments yet"
-                  description="Once a generation succeeds you can deploy it to your cloud from the Runs board."
-                  actionLabel="View runs"
-                  onAction={() => navigate('/pipelines')}
-                  className="py-8"
-                />
+                <div className="space-y-4" data-testid="deployments-ghost-empty">
+                  <p className="text-sm text-slate-500 dark:text-slate-400">
+                    Deployments appear here once a generation succeeds. Yours will look like this:
+                  </p>
+                  <ul className="space-y-4 opacity-40 select-none pointer-events-none" aria-hidden="true">
+                    {[0, 1, 2].map(i => (
+                      <li key={i} className="flex items-center justify-between" data-testid="deployment-ghost-row">
+                        <div className="space-y-1.5">
+                          <div className="h-3.5 w-40 rounded bg-slate-200 dark:bg-slate-600" />
+                          <div className="h-3 w-24 rounded bg-slate-200 dark:bg-slate-600" />
+                        </div>
+                        <div className="h-6 w-20 rounded-full bg-slate-200 dark:bg-slate-600" />
+                      </li>
+                    ))}
+                  </ul>
+                  <Button variant="primary" size="md" data-testid="deployments-empty-cta" onClick={() => navigate('/generator')}>
+                    Start a generation
+                  </Button>
+                </div>
               ) : (
                 <ul className="space-y-4">
                   {recentDeployments.map(dep => {
