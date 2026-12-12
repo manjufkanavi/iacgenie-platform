@@ -160,6 +160,10 @@ const DashboardPage: React.FC = () => {
   const [awaitingReviewCount, setAwaitingReviewCount] = useState(0);
   const [openDriftCount, setOpenDriftCount] = useState(0);
   const [failedDeploymentCount, setFailedDeploymentCount] = useState(0);
+  // UX11 — freshness: when did the last fetch settle, and how many runs are still moving?
+  const [lastLoadedAt, setLastLoadedAt] = useState<number | null>(null);
+  const [runsInProgress, setRunsInProgress] = useState(0);
+  const [, setFreshTick] = useState(0);
 
   // U1.1 onboarding signals.
   // `knownProjects === null` means "we have not heard back yet" — every CTA
@@ -167,6 +171,25 @@ const DashboardPage: React.FC = () => {
   const [projectIds, setProjectIds] = useState<string[] | null>(null);
   const [isWizardOpen, setIsWizardOpen] = useState(false);
   const wizardAutoOpened = React.useRef(false);
+
+  // UX11 — freshness means "we looked": every fetch SETTLEMENT (success OR
+  // failure) marks the timestamp; error banners remain the signal for failure.
+  const markLoaded = useCallback(() => setLastLoadedAt(Date.now()), []);
+
+  // UX11 — relative-time refresher: without a tick, "2 min ago" goes stale.
+  useEffect(() => {
+    const id = setInterval(() => setFreshTick(t => t + 1), 60_000);
+    return () => clearInterval(id);
+  }, []);
+
+  // UX11 — component-local formatter for the header freshness line.
+  const formatUpdatedAgo = (): string => {
+    if (lastLoadedAt === null) return '';
+    const mins = Math.floor((Date.now() - lastLoadedAt) / 60_000);
+    if (mins < 1) return 'just now';
+    if (mins < 60) return `${mins} min ago`;
+    return formatRunDateStamp(new Date(lastLoadedAt));
+  };
 
   // Data loading hooks (granular, robust)
   const loadGenerations = useCallback(async () => {
@@ -179,6 +202,13 @@ const DashboardPage: React.FC = () => {
       // UX2 — how many generations landed in the last 7 days (trend context for the Runs tile).
       const weekAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
       setRunsThisWeek(all.filter(g => { const ts = parseRunTimestamp((g as any).createdAt ?? (g as any).created_at); return ts !== null && ts.getTime() >= weekAgo; }).length);
+      // UX11 — in-progress count from the FULL list. bucketFromRunStatus is the
+      // Runs board predicate; the generation domain's own 'IN_PROGRESS' status
+      // degrades to 'unknown' there, so count it as running too.
+      setRunsInProgress(all.filter(g => {
+        const status = String((g as any).status ?? '').trim().toUpperCase();
+        return bucketFromRunStatus(status) === 'running' || status === 'IN_PROGRESS';
+      }).length);
       // Mounted GET /api/generations/{id} (crud.py) returns the COMPLETE list
       // (no server pagination), so the pre-slice length IS the true total.
       // If the backend ever paginates, its totalItems wins.
@@ -190,8 +220,9 @@ const DashboardPage: React.FC = () => {
       toast.error(msg);
     } finally {
       setIsLoadingGenerations(false);
+      markLoaded();
     }
-  }, [projectId, noProject]);
+  }, [projectId, noProject, markLoaded]);
 
   useEffect(() => {
     void loadGenerations();
@@ -243,7 +274,7 @@ const DashboardPage: React.FC = () => {
         setErrorDeployments(msg);
         toast.error(msg);
       })
-      .finally(() => setIsLoadingDeployments(false));
+      .finally(() => { setIsLoadingDeployments(false); markLoaded(); });
   }, [projectId, noProject]);
 
   // P3.1 — attention counts for the "Needs attention" strip.
@@ -257,16 +288,17 @@ const DashboardPage: React.FC = () => {
     // chip is omitted: we never print a number we could not verify.
     workflowService.getPipelines({ limit: 100 })
       .then(res => {
+        markLoaded();
         if (cancelled) return;
         const sessions = Array.isArray(res?.data?.sessions) ? res.data.sessions : [];
         setAwaitingReviewCount(
           sessions.filter(s => bucketFromRunStatus((s as any)?.status) === 'awaiting_human').length
         );
       })
-      .catch(() => { if (!cancelled) setAwaitingReviewCount(0); });
+      .catch(() => { markLoaded(); if (!cancelled) setAwaitingReviewCount(0); });
     driftService.listEvents({ project_id: projectId, status: ['open'], limit: 1 })
-      .then(page => { if (!cancelled) setOpenDriftCount(Number(page?.total ?? 0)); })
-      .catch(() => { if (!cancelled) setOpenDriftCount(0); });
+      .then(page => { markLoaded(); if (!cancelled) setOpenDriftCount(Number(page?.total ?? 0)); })
+      .catch(() => { markLoaded(); if (!cancelled) setOpenDriftCount(0); });
     return () => { cancelled = true; };
   }, [projectId, noProject]);
 
@@ -281,7 +313,7 @@ const DashboardPage: React.FC = () => {
     billingService.getBillingInfo(projectId)
       .then(billing => { if (!cancelled) setBillingInfo(billing ?? null); })
       .catch(() => { if (!cancelled) setBillingInfo(null); })
-      .finally(() => { if (!cancelled) setIsLoadingBilling(false); });
+      .finally(() => { markLoaded(); if (!cancelled) setIsLoadingBilling(false); });
     return () => { cancelled = true; };
   }, [projectId, noProject]);
 
@@ -426,6 +458,18 @@ const DashboardPage: React.FC = () => {
           {/* UX2 — the retired "Last Run" tile lives on here as an honest header line. */}
           {dashboardStats.lastRun !== 'Never' && (
             <p className="mt-1 text-xs text-slate-400 dark:text-slate-500" data-testid="dashboard-last-activity">Last activity {dashboardStats.lastRun}</p>
+          )}
+          {/* UX11 — freshness line + live in-progress indicator, under the header. */}
+          {lastLoadedAt !== null && (
+            <p className="mt-0.5 text-xs text-slate-400 dark:text-slate-500" data-testid="dashboard-updated-at">
+              Updated {formatUpdatedAgo()}
+            </p>
+          )}
+          {runsInProgress > 0 && (
+            <p className="mt-1 flex items-center gap-2 text-xs font-medium text-slate-500 dark:text-slate-400" data-testid="dashboard-in-progress">
+              <span className="h-2 w-2 rounded-full bg-brand-primary animate-pulse" aria-hidden="true" />
+              {runsInProgress} run{runsInProgress === 1 ? '' : 's'} in progress…
+            </p>
           )}
         </div>
 

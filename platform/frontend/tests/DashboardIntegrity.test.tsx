@@ -391,3 +391,83 @@ describe('KPI trend context (UX2)', () => {
     expect(screen.queryByTestId('dashboard-last-activity')).not.toBeInTheDocument();
   });
 });
+
+// ---------------------------------------------------------------------------
+// UX11 — freshness: an honest "Updated …" line once a fetch settles, plus a
+// live in-progress indicator counted from the FULL generations list using the
+// same bucket predicate as the Runs board. The default GENERATIONS fixture
+// (COMPLETED + FAILED) must NOT trip the indicator; IN_PROGRESS must.
+// ---------------------------------------------------------------------------
+describe('freshness line and in-progress indicator (UX11)', () => {
+  beforeEach(() => {
+    (billingService.getBillingInfo as any).mockResolvedValue({ plan: 'Pro' });
+  });
+
+  it('shows the "Updated just now" line once a fetch has settled', async () => {
+    renderDashboard();
+
+    // lastLoadedAt only flips after the first settlement — wait for the line.
+    const line = await screen.findByTestId('dashboard-updated-at');
+    expect(line).toHaveTextContent(/^Updated just now$/);
+  });
+
+  it('omits the in-progress line when no generation is running', async () => {
+    renderDashboard();
+
+    // Default fixture: COMPLETED + FAILED. Wait for settlement via the
+    // freshness line before asserting absence (no race with async state).
+    await screen.findByTestId('dashboard-updated-at');
+    expect(screen.queryByTestId('dashboard-in-progress')).not.toBeInTheDocument();
+  });
+
+  it('shows "1 run in progress…" (singular) for a single IN_PROGRESS generation', async () => {
+    (generationService.listGenerations as any).mockResolvedValue({
+      generations: [
+        ...GENERATIONS.generations,
+        {
+          id: 'gen-running',
+          projectId: 'proj-1',
+          prompt: 'Provision a VPC for batch jobs',
+          provider: 'aws',
+          status: 'IN_PROGRESS',
+          createdAt: '2026-12-10T09:00:00Z',
+        },
+      ],
+    });
+    renderDashboard();
+
+    await screen.findByTestId('recent-generation-row-gen-running');
+    const indicator = screen.getByTestId('dashboard-in-progress');
+    expect(indicator).toHaveTextContent('1 run in progress…');
+    expect(indicator).not.toHaveTextContent('runs');
+  });
+
+  it('shows "2 runs in progress…" (plural) for two running generations', async () => {
+    (generationService.listGenerations as any).mockResolvedValue({
+      generations: [
+        ...GENERATIONS.generations,
+        {
+          id: 'gen-running-1',
+          projectId: 'proj-1',
+          prompt: 'Provision a VPC for batch jobs',
+          provider: 'aws',
+          status: 'IN_PROGRESS',
+          createdAt: '2026-12-10T09:00:00Z',
+        },
+        {
+          id: 'gen-queued',
+          projectId: 'proj-1',
+          prompt: 'Attach a firewall rule',
+          provider: 'aws',
+          status: 'QUEUED',
+          createdAt: '2026-12-10T10:00:00Z',
+        },
+      ],
+    });
+    renderDashboard();
+
+    await screen.findByTestId('recent-generation-row-gen-running-1');
+    const indicator = screen.getByTestId('dashboard-in-progress');
+    expect(indicator).toHaveTextContent('2 runs in progress…');
+  });
+});
