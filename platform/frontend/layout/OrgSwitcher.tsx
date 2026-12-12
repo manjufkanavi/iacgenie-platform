@@ -66,7 +66,7 @@ const OrgSwitcher: React.FC = () => {
         aria-haspopup="menu"
         aria-expanded={isOpen}
         aria-label="Switch organization"
-        className="flex items-center gap-2 px-3 py-1.5 rounded-lg border border-gray-200 hover:border-gray-300 hover:bg-gray-50 transition-all text-sm font-medium text-gray-700 bg-white disabled:opacity-60 disabled:cursor-not-allowed"
+        className="flex items-center gap-2 px-3 py-1.5 rounded-lg border border-transparent hover:border-slate-300 hover:bg-gray-50 transition-all text-sm font-medium text-gray-700 bg-white disabled:opacity-60 disabled:cursor-not-allowed"
       >
         <Building2 className="h-4 w-4 text-brand-primary" />
         <span className="max-w-[150px] truncate">{currentOrg?.name || 'Select Organization'}</span>

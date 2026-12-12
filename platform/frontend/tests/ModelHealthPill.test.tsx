@@ -140,3 +140,28 @@ describe('ModelHealthPill config-state machine (P0.4)', () => {
     expect(screen.getByText('No model')).toBeInTheDocument();
   });
 });
+
+describe('ModelHealthPill hideWhenHealthy (UX7 alert-only mode)', () => {
+  it('(7) hideWhenHealthy + probe ok:true paints nothing', async () => {
+    useAppStore.setState({ currentProject: { id: 'proj-1', name: 'Atlas' } as any });
+    (modelConfigService.listModelConfigs as any).mockResolvedValue(ONE_CONFIG);
+    (probeModelHealth as any).mockResolvedValue({ ok: true, latencyMs: 12, detail: 'Reached' });
+    renderPill({ hideWhenHealthy: true });
+
+    // The config fetch + probe still run (component stays mounted)...
+    await waitFor(() => expect(probeModelHealth).toHaveBeenCalled());
+    // ...but once health is 'ok' the pill paints nothing.
+    await waitFor(() => expect(screen.queryByTestId('model-health-pill')).not.toBeInTheDocument());
+  });
+
+  it('(8) hideWhenHealthy + probe ok:false renders the alert pill (unreachable)', async () => {
+    useAppStore.setState({ currentProject: { id: 'proj-1', name: 'Atlas' } as any });
+    (modelConfigService.listModelConfigs as any).mockResolvedValue(ONE_CONFIG);
+    (probeModelHealth as any).mockResolvedValue({ ok: false, latencyMs: null, detail: 'Unreachable' });
+    renderPill({ hideWhenHealthy: true });
+
+    await waitFor(() => expect(probeModelHealth).toHaveBeenCalled());
+    const pill = await screen.findByTestId('model-health-pill');
+    expect(pill).toHaveAttribute('data-health', 'unreachable');
+  });
+});

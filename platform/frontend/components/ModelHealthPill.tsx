@@ -46,9 +46,11 @@ export interface ModelHealthPillProps {
   /** Overrides the model shown/probed (defaults to the project's config). */
   model?: string;
   baseUrl?: string | null;
+  /** Alert-only mode (UX7): paint nothing while health is 'ok'; reappear on regression. */
+  hideWhenHealthy?: boolean;
 }
 
-const ModelHealthPill: React.FC<ModelHealthPillProps> = ({ model, baseUrl }) => {
+const ModelHealthPill: React.FC<ModelHealthPillProps> = ({ model, baseUrl, hideWhenHealthy = false }) => {
   const navigate = useNavigate();
   const currentProject = useAppStore((state) => state.currentProject);
   const projectId = currentProject?.id;
@@ -144,6 +146,10 @@ const ModelHealthPill: React.FC<ModelHealthPillProps> = ({ model, baseUrl }) => 
     ? `AI model health: ${dotState}. ${tooltip}`
     : `AI model health: not configured. ${tooltip}`;
   const label = isConfigured ? (effectiveModel || 'Unknown model') : 'No model';
+
+  // UX7: opt-in alert-only rendering. The component stays MOUNTED (config
+  // fetch + probe lifecycle untouched); it merely paints nothing when healthy.
+  if (hideWhenHealthy && dotState === 'ok') return null;
 
   return (
     <div className="relative hidden lg:block">

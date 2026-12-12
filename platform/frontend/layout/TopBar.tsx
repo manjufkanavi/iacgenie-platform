@@ -60,24 +60,17 @@ const TopBar: React.FC<TopBarProps> = ({ onToggleMobileSidebar }) => {
           {/* F8.6 — the org switcher is mounted HERE and nowhere else (U0.7:
               one component for both the phone and desktop chrome). Tenant first,
               project second: a project only means something inside an org. */}
-          <OrgSwitcher />
+          <div className="flex items-center gap-1 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-800/60 p-1" data-testid="top-bar-switcher-group">
+            <OrgSwitcher />
 
-          <ProjectDropdown />
+            <ProjectDropdown />
+          </div>
         </div>
 
         {/* Right Side: Theme, Notifications, User Menu */}
         <div className="flex items-center gap-2">
           {/* U1.2 — model health dot; opens the existing model config panel */}
-          <ModelHealthPill />
-
-          {/* Theme toggler */}
-          <button
-            onClick={toggleDark}
-            className="p-2 rounded-lg text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 border border-transparent hover:border-slate-200 dark:hover:border-slate-600 transition"
-            aria-label="Toggle theme mode"
-          >
-            {isDark ? <Sun className="h-5 w-5" /> : <Moon className="h-5 w-5" />}
-          </button>
+          <ModelHealthPill hideWhenHealthy />
 
           {/* Alert Notification System */}
           <NotificationBell />
@@ -143,6 +136,15 @@ const TopBar: React.FC<TopBarProps> = ({ onToggleMobileSidebar }) => {
                   >
                     <FileCode className="h-4 w-4 text-slate-400 dark:text-slate-500" />
                     <span>API Reference</span>
+                  </button>
+                  <button
+                    onClick={toggleDark}
+                    role="menuitem"
+                    data-testid="theme-toggle-menuitem"
+                    className="w-full flex items-center gap-2 px-4 py-2 text-sm text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 transition"
+                  >
+                    {isDark ? <Sun className="h-4 w-4 text-slate-400" /> : <Moon className="h-4 w-4 text-slate-400" />}
+                    <span>{isDark ? 'Light mode' : 'Dark mode'}</span>
                   </button>
                 </div>
 
