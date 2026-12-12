@@ -51,7 +51,7 @@ class DashboardErrorBoundary extends React.Component<any, { hasError: boolean, e
           <Card className="p-6 border-red-200 bg-red-50">
             <div className="flex items-center space-x-3">
               <div className="flex-shrink-0">
-                <div className="w-10 h-10 bg-red-500 rounded-lg flex items-center justify-center text-white">⚠️</div>
+                <div className="w-10 h-10 bg-red-500 rounded-lg flex items-center justify-center text-white"><AlertTriangle className="h-5 w-5" aria-hidden="true" /></div>
               </div>
               <div className="flex-1">
                 <h4 className="font-semibold text-red-800">Dashboard Error</h4>
@@ -381,7 +381,7 @@ const DashboardPage: React.FC = () => {
         <Card data-testid="no-project-alert" className="p-6 border-orange-200 bg-orange-50">
           <div className="flex items-center space-x-3">
             <div className="flex-shrink-0">
-              <div className="w-10 h-10 bg-orange-500 rounded-lg flex items-center justify-center text-white font-bold">⚠️</div>
+              <div className="w-10 h-10 bg-orange-500 rounded-lg flex items-center justify-center text-white"><AlertTriangle className="h-5 w-5" aria-hidden="true" /></div>
             </div>
             <div className="flex-1">
               <h4 className="font-semibold text-orange-850">No Project Selected</h4>
