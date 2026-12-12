@@ -43,7 +43,7 @@ class DashboardErrorBoundary extends React.Component<any, { hasError: boolean, e
   render() {
     if (this.state.hasError) {
       return (
-        <div className="space-y-8">
+        <div className="space-y-6">
           <div>
             <h1 className="text-3xl font-bold text-slate-900 dark:text-slate-50">Dashboard</h1>
             <p className="mt-1 text-slate-600 dark:text-slate-400">A dashboard error occurred.</p>
@@ -353,7 +353,7 @@ const DashboardPage: React.FC = () => {
   // Fallback for missing project
   if (noProject) {
     return (
-      <div className="space-y-8" data-testid="dashboard-page">
+      <div className="space-y-6" data-testid="dashboard-page">
         <PageHeader 
           title="Dashboard" 
           subtitle={hasNoProjects ? 'Nothing here yet — let’s set up your first project.' : 'No project selected.'} 
@@ -399,7 +399,7 @@ const DashboardPage: React.FC = () => {
   // Main dashboard UI with error boundaries and skeletons
   return (
     <DashboardErrorBoundary>
-      <div className="space-y-8" data-testid="dashboard-page">
+      <div className="space-y-6" data-testid="dashboard-page">
         {/* Page Header */}
         <div data-testid="welcome-message">
           <PageHeader
@@ -473,7 +473,7 @@ const DashboardPage: React.FC = () => {
         })()}
 
         {/* Main Content Grid */}
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-8 items-start">
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
           {/* Recent Generations Table */}
           <div className="lg:col-span-2">
             <Card padding="none">
@@ -498,16 +498,16 @@ const DashboardPage: React.FC = () => {
                       <tr>
                         {/* U1.7 — OUTCOME FIRST: the eye lands on succeeded/failed/running
                             before it reads a prompt, and the timestamp sinks to muted detail. */}
-                        <th scope="col" className="px-6 py-3 text-left text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">Outcome</th>
-                        <th scope="col" className="px-6 py-3 text-left text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">Request</th>
-                        <th scope="col" className="px-6 py-3 text-left text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">Details</th>
-                        <th scope="col" className="relative px-6 py-3"><span className="sr-only">Actions</span></th>
+                        <th scope="col" className="px-4 py-3 text-left text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">Outcome</th>
+                        <th scope="col" className="px-4 py-3 text-left text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">Request</th>
+                        <th scope="col" className="px-4 py-3 text-left text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">Details</th>
+                        <th scope="col" className="relative px-4 py-3"><span className="sr-only">Actions</span></th>
                       </tr>
                     </thead>
                     <tbody className="bg-white dark:bg-slate-800 divide-y divide-slate-200 dark:divide-slate-600">
                       {recentGenerations.length === 0 ? (
                         <tr>
-                          <td colSpan={4} className="px-6 py-4">
+                          <td colSpan={4} className="px-4 py-3">
                             <EmptyState
                               icon={Sparkles}
                               title="No runs yet"
@@ -525,24 +525,24 @@ const DashboardPage: React.FC = () => {
                           const isRetrying = retryingGenerationId === gen.id;
                           return (
                             <tr key={gen.id} data-testid={`recent-generation-row-${gen.id}`}>
-                              <td className="px-6 py-4 whitespace-nowrap">
+                              <td className="px-4 py-3 whitespace-nowrap">
                                 <Badge variant={getStatusVariant(displayGen.status)}>
                                   <span data-testid={`generation-status-badge-${gen.id}`}>{displayGen.status}</span>
                                 </Badge>
                               </td>
-                              <td className="px-6 py-4">
+                              <td className="px-4 py-3">
                                 <div className="text-sm font-medium text-slate-900 dark:text-slate-50 truncate max-w-xs">{displayGen.prompt}</div>
                                 <div className="text-xs text-slate-400 dark:text-slate-500 truncate max-w-xs" title={gen.id}>
                                   {gen.id}
                                 </div>
                               </td>
-                              <td className="px-6 py-4 whitespace-nowrap text-sm text-slate-500 dark:text-slate-400">
+                              <td className="px-4 py-3 whitespace-nowrap text-sm text-slate-500 dark:text-slate-400">
                                 <div>{displayGen.timestamp}</div>
                                 <div className="text-xs text-slate-400 dark:text-slate-500">
                                   {(displayGen.provider || '').toUpperCase()} · {displayGen.output}
                                 </div>
                               </td>
-                              <td className="px-6 py-4 whitespace-nowrap text-right text-sm font-medium">
+                              <td className="px-4 py-3 whitespace-nowrap text-right text-sm font-medium">
                                 <div className="flex items-center justify-end gap-2">
                                   {isFailed && (
                                     <Button
@@ -577,7 +577,7 @@ const DashboardPage: React.FC = () => {
           </div>
  
           {/* Side Column */}
-          <div className="lg:col-span-1 space-y-8">
+          <div className="lg:col-span-1 space-y-6">
             {/* P3.1 — ONE billing surface: combined usage & plan card, or a single
                 calm line when the subscription simply does not exist yet (404 is
                 swallowed above — an absent setup, not a malfunction). */}
