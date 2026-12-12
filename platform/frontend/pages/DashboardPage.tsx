@@ -589,7 +589,12 @@ const DashboardPage: React.FC = () => {
                       ) : (
                         recentGenerations.map(gen => {
                           const displayGen = convertGenerationToDisplay(gen);
-                          const isFailed = String(gen.status).toUpperCase() === 'FAILED';
+                          // UX6 — state-matched actions. Same caveat as UX11 above:
+                          // the generation domain's 'IN_PROGRESS' degrades to
+                          // 'unknown' in the shared bucket predicate, so treat it
+                          // as 'running' for the row action mapping.
+                          const rawStatus = String(gen.status ?? '').trim().toUpperCase();
+                          const bucket = rawStatus === 'IN_PROGRESS' ? 'running' : bucketFromRunStatus(rawStatus);
                           const isRetrying = retryingGenerationId === gen.id;
                           return (
                             <tr key={gen.id} data-testid={`recent-generation-row-${gen.id}`}>
@@ -612,7 +617,17 @@ const DashboardPage: React.FC = () => {
                               </td>
                               <td className="px-4 py-3 whitespace-nowrap text-right text-sm font-medium">
                                 <div className="flex items-center justify-end gap-2">
-                                  {isFailed && (
+                                  {bucket === 'awaiting_human' && (
+                                    <Button
+                                      variant="secondary"
+                                      size="sm"
+                                      data-testid={`review-generation-button-${gen.id}`}
+                                      onClick={() => navigate(runDetailPath(gen.id))}
+                                    >
+                                      Review
+                                    </Button>
+                                  )}
+                                  {bucket === 'failed' && (
                                     <Button
                                       variant="secondary"
                                       size="sm"
@@ -622,6 +637,24 @@ const DashboardPage: React.FC = () => {
                                     >
                                       {isRetrying ? 'Retrying…' : 'Retry'}
                                     </Button>
+                                  )}
+                                  {bucket === 'completed' && (
+                                    <Button
+                                      variant="secondary"
+                                      size="sm"
+                                      data-testid={`deploy-generation-button-${gen.id}`}
+                                      onClick={() => navigate('/deployments')}
+                                    >
+                                      Deploy
+                                    </Button>
+                                  )}
+                                  {bucket === 'running' && (
+                                    <span
+                                      className="text-xs text-slate-400 dark:text-slate-500"
+                                      data-testid={`row-running-label-${gen.id}`}
+                                    >
+                                      Running…
+                                    </span>
                                   )}
                                   <Button 
                                     variant="secondary" 

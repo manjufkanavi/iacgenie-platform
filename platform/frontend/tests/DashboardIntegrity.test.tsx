@@ -82,6 +82,7 @@ function renderDashboardWithProbes() {
       <Routes>
         <Route path="/dashboard" element={<DashboardPage />} />
         <Route path="/pipelines/:id" element={<div data-testid="run-detail-probe" />} />
+        <Route path="/deployments" element={<div data-testid="deployments-probe" />} />
         <Route path="/settings/billing" element={<div data-testid="billing-page-probe" />} />
       </Routes>
     </MemoryRouter>,
@@ -469,5 +470,119 @@ describe('freshness line and in-progress indicator (UX11)', () => {
     await screen.findByTestId('recent-generation-row-gen-running-1');
     const indicator = screen.getByTestId('dashboard-in-progress');
     expect(indicator).toHaveTextContent('2 runs in progress…');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// UX6 — state-matched row actions on Recent Runs. Each run status bucket gets
+// the ONE action that matches its state; View stays on every row. jsdom renders
+// hidden nodes, so all assertions here are desktop testids from this card.
+// ---------------------------------------------------------------------------
+describe('state-matched row actions', () => {
+  beforeEach(() => {
+    (billingService.getBillingInfo as any).mockResolvedValue({ plan: 'Pro' });
+  });
+
+  it('offers Review for HUMAN_REVIEW rows and clicks through to /pipelines/:id', async () => {
+    const user = userEvent.setup();
+    (generationService.listGenerations as any).mockResolvedValue({
+      generations: [{
+        id: 'gen-review',
+        projectId: 'proj-1',
+        prompt: 'Review-bound run',
+        provider: 'aws',
+        status: 'HUMAN_REVIEW',
+        createdAt: '2026-12-08T09:00:00Z',
+      }],
+    });
+    renderDashboardWithProbes();
+
+    await screen.findByTestId('recent-generation-row-gen-review');
+    expect(screen.getByTestId('review-generation-button-gen-review')).toBeInTheDocument();
+    // No Retry/Deploy/running-label for a row awaiting human review.
+    expect(screen.queryByTestId('retry-generation-button-gen-review')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('deploy-generation-button-gen-review')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('row-running-label-gen-review')).not.toBeInTheDocument();
+
+    await user.click(screen.getByTestId('review-generation-button-gen-review'));
+    expect(await screen.findByTestId('run-detail-probe')).toBeInTheDocument();
+  });
+
+  it('offers Deploy for COMPLETED rows and never Retry', async () => {
+    (generationService.listGenerations as any).mockResolvedValue({
+      generations: [{
+        id: 'gen-done',
+        projectId: 'proj-1',
+        prompt: 'Finished run',
+        provider: 'aws',
+        status: 'COMPLETED',
+        createdAt: '2026-12-08T09:00:00Z',
+      }],
+    });
+    renderDashboard();
+
+    await screen.findByTestId('recent-generation-row-gen-done');
+    expect(screen.getByTestId('deploy-generation-button-gen-done')).toBeInTheDocument();
+    expect(screen.queryByTestId('retry-generation-button-gen-done')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('review-generation-button-gen-done')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('row-running-label-gen-done')).not.toBeInTheDocument();
+  });
+
+  it('Deploy navigates to /deployments, where the creation flow lives', async () => {
+    const user = userEvent.setup();
+    (generationService.listGenerations as any).mockResolvedValue({
+      generations: [{
+        id: 'gen-done',
+        projectId: 'proj-1',
+        prompt: 'Finished run',
+        provider: 'aws',
+        status: 'COMPLETED',
+        createdAt: '2026-12-08T09:00:00Z',
+      }],
+    });
+    renderDashboardWithProbes();
+
+    await screen.findByTestId('deploy-generation-button-gen-done');
+    await user.click(screen.getByTestId('deploy-generation-button-gen-done'));
+    expect(await screen.findByTestId('deployments-probe')).toBeInTheDocument();
+  });
+
+  it('shows only a muted Running… label for IN_PROGRESS rows — no action buttons besides View', async () => {
+    (generationService.listGenerations as any).mockResolvedValue({
+      generations: [{
+        id: 'gen-live',
+        projectId: 'proj-1',
+        prompt: 'Live run',
+        provider: 'aws',
+        status: 'IN_PROGRESS',
+        createdAt: '2026-12-08T09:00:00Z',
+      }],
+    });
+    renderDashboard();
+
+    await screen.findByTestId('recent-generation-row-gen-live');
+    const label = screen.getByTestId('row-running-label-gen-live');
+    expect(label).toHaveTextContent('Running…');
+    expect(screen.queryByTestId('retry-generation-button-gen-live')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('deploy-generation-button-gen-live')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('review-generation-button-gen-live')).not.toBeInTheDocument();
+    // View is still there for a running row.
+    expect(screen.getByTestId('view-code-button-gen-live')).toBeInTheDocument();
+  });
+
+  it('keeps view-code-button-* on every row regardless of status', async () => {
+    (generationService.listGenerations as any).mockResolvedValue({
+      generations: [
+        { id: 'gen-hr', projectId: 'proj-1', prompt: 'Review', provider: 'aws', status: 'HUMAN_REVIEW', createdAt: '2026-12-08T09:00:00Z' },
+        { id: 'gen-cp', projectId: 'proj-1', prompt: 'Done', provider: 'aws', status: 'COMPLETED', createdAt: '2026-12-08T09:00:00Z' },
+        { id: 'gen-run', projectId: 'proj-1', prompt: 'Live', provider: 'aws', status: 'IN_PROGRESS', createdAt: '2026-12-08T09:00:00Z' },
+        { id: 'gen-fd', projectId: 'proj-1', prompt: 'Failed', provider: 'aws', status: 'FAILED', createdAt: '2026-12-08T09:00:00Z' },
+      ],
+    });
+    renderDashboard();
+
+    for (const id of ['gen-hr', 'gen-cp', 'gen-run', 'gen-fd']) {
+      await screen.findByTestId(`view-code-button-${id}`);
+    }
   });
 });
