@@ -80,7 +80,7 @@ const SummaryCard: React.FC<{
 }> = ({ icon, title, value, href }) => {
     const tile = (
         <Card data-testid="dashboard-stats-card" className="flex items-center p-4 sm:p-5 transition hover:shadow-md">
-            <div className="p-2.5 sm:p-3 rounded-xl bg-orange-50 text-orange-500 flex-shrink-0">
+            <div className="p-2.5 sm:p-3 rounded-xl bg-slate-100 text-slate-500 dark:bg-slate-700/60 dark:text-slate-400 flex-shrink-0">
                 {icon}
             </div>
             <div className="ml-4 min-w-0 flex-1">
@@ -611,7 +611,7 @@ const DashboardPage: React.FC = () => {
             {/* Upgrade to Pro — suppressed until a generation actually succeeded
                 (unknown data hides it too: no fabricated success). */}
             {showBillingUpsell && (
-            <Card data-testid="upgrade-card" className="bg-gradient-to-br from-orange-100 to-white">
+            <Card data-testid="upgrade-card">
               <div className="flex items-center mb-4">
                 <div className="p-2 rounded-full bg-orange-500 text-white"><ICONS.UPGRADE size={16} /></div>
                 <h2 className="ml-3 text-lg font-semibold text-slate-900 dark:text-slate-50">Unlock More Power</h2>
