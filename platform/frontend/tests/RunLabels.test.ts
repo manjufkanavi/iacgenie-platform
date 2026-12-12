@@ -11,6 +11,7 @@ import {
   filterAndSortRuns,
   formatRunDateStamp,
   formatRunLabel,
+  humanizeRunStatus,
   matchesRunQuery,
   runDetailPath,
   sanitizeIdDisplay,
@@ -141,5 +142,29 @@ describe('runDetailPath', () => {
     expect(runDetailPath('')).toBe('/pipelines');
     expect(runDetailPath('a/b')).toBe('/pipelines/a-b');
     expect(runDetailPath('has space')).toBe('/pipelines/has%20space');
+  });
+});
+
+describe('humanizeRunStatus', () => {
+  it('maps known backend enums to sentence-form copy', () => {
+    expect(humanizeRunStatus('HUMAN_REVIEW')).toBe('Awaiting review');
+    expect(humanizeRunStatus('RUNNING')).toBe('Running');
+    expect(humanizeRunStatus('IN_PROGRESS')).toBe('Running');
+    expect(humanizeRunStatus('in progress')).toBe('Running');
+    expect(humanizeRunStatus('COMPLETED')).toBe('Completed');
+    expect(humanizeRunStatus('SUCCESS')).toBe('Completed');
+    expect(humanizeRunStatus('FAILED')).toBe('Failed');
+    expect(humanizeRunStatus('QUEUED')).toBe('Queued');
+    expect(humanizeRunStatus('PENDING')).toBe('Queued');
+  });
+
+  it('falls back to title-cased words for unknown statuses', () => {
+    expect(humanizeRunStatus('Weird_State')).toBe('Weird state');
+  });
+
+  it('returns an empty string for empty/null/undefined input', () => {
+    expect(humanizeRunStatus('')).toBe('');
+    expect(humanizeRunStatus(null)).toBe('');
+    expect(humanizeRunStatus(undefined)).toBe('');
   });
 });

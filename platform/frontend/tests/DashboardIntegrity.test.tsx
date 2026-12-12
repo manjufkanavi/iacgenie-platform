@@ -185,7 +185,7 @@ describe('recent generations lead with the outcome', () => {
 
     const row = await screen.findByTestId('recent-generation-row-gen-bad');
     const cells = within(row).getAllByRole('cell');
-    expect(cells[0]).toHaveTextContent('FAILED');
+    expect(cells[0]).toHaveTextContent('Failed');
     expect(within(cells[0]).getByTestId('generation-status-badge-gen-bad')).toBeInTheDocument();
     expect(cells[1]).toHaveTextContent('Attach an IAM policy to the lambda');
     expect(cells[2]).toHaveTextContent(/Dec/u);

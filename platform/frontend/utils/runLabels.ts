@@ -93,6 +93,24 @@ export function formatRunStatusWord(status: unknown): string {
     .toLowerCase();
 }
 
+/** Human sentence-form of a backend status enum, for badges and rows. */
+export function humanizeRunStatus(status: unknown): string {
+  const raw = String(status ?? '').trim();
+  if (!raw) return '';
+  const key = raw.toUpperCase().replace(/[\s-]+/g, '_');
+  switch (key) {
+    case 'HUMAN_REVIEW': return 'Awaiting review';
+    case 'RUNNING': case 'IN_PROGRESS': return 'Running';
+    case 'COMPLETED': case 'SUCCESS': return 'Completed';
+    case 'FAILED': return 'Failed';
+    case 'QUEUED': case 'PENDING': return 'Queued';
+    default: {
+      const word = formatRunStatusWord(raw);
+      return word.charAt(0).toUpperCase() + word.slice(1);
+    }
+  }
+}
+
 function truncateSubject(subject: string): string {
   const collapsed = subject.replace(/\s+/g, ' ').trim();
   if (collapsed.length <= RUN_LABEL_SUBJECT_LIMIT) return collapsed;

@@ -19,7 +19,7 @@ import {
   shouldShowBillingUpsell,
 } from '../components/firstRunState';
 import toast from 'react-hot-toast';
-import { bucketFromRunStatus, formatRunDateStamp, parseRunTimestamp, runDetailPath } from '../utils/runLabels';
+import { bucketFromRunStatus, formatRunDateStamp, humanizeRunStatus, parseRunTimestamp, runDetailPath } from '../utils/runLabels';
 import { workflowService } from '../services/workflowService';
 import { driftService } from '../services/driftService';
 import { EmptyState } from '../ui/EmptyState';
@@ -594,8 +594,8 @@ const DashboardPage: React.FC = () => {
                           return (
                             <tr key={gen.id} data-testid={`recent-generation-row-${gen.id}`}>
                               <td className="px-4 py-3 whitespace-nowrap">
-                                <Badge variant={getStatusVariant(displayGen.status)}>
-                                  <span data-testid={`generation-status-badge-${gen.id}`}>{displayGen.status}</span>
+                                <Badge variant={getStatusVariant(displayGen.status)} className="normal-case">
+                                  <span data-testid={`generation-status-badge-${gen.id}`}>{humanizeRunStatus(displayGen.status)}</span>
                                 </Badge>
                               </td>
                               <td className="px-4 py-3">
@@ -723,7 +723,7 @@ const DashboardPage: React.FC = () => {
                           <p className="text-sm font-medium text-slate-900 dark:text-slate-50">{displayDep.projectName}</p>
                           <p className="text-xs text-slate-500 dark:text-slate-400">{displayDep.timestamp}</p>
                         </div>
-                        <Badge variant={getStatusVariant(displayDep.status)}>{displayDep.status}</Badge>
+                        <Badge variant={getStatusVariant(displayDep.status)} className="normal-case">{humanizeRunStatus(displayDep.status)}</Badge>
                       </li>
                     );
                   })}
