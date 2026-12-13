@@ -50,7 +50,10 @@ def build_diagram_prompt(refined_spec: Any) -> str:
     Normalises the spec (dict -> JSON, str used as-is, junk -> ``str()``),
     truncates with an explicit marker, then wraps in fixed instructions: an
     AWS architecture diagram using official AWS icons, one consolidated
-    mxGraphModel XML, emitted via the ``display_diagram`` tool.
+    mxGraphModel XML, emitted via the ``display_diagram`` tool. The wrapper
+    also mandates exhaustive connections (one edge per interaction) and
+    short labels -- both measured root causes of missing-link and
+    overlapping-label diagrams when left to model discretion.
     """
     if isinstance(refined_spec, dict) or isinstance(refined_spec, (list, tuple)):
         try:
@@ -110,6 +113,22 @@ def build_diagram_prompt(refined_spec: Any) -> str:
         "spacingLeft=30;container=1;collapsible=0;pointerEvents=0;\n"
         "6. Give every icon vertex width=78 height=78 (icons are square); "
         "labels render below the icon automatically.\n\n"
+        "CONNECTION AND LABEL RULES (mandatory):\n"
+        '7. CONNECTIONS ARE MANDATORY: emit an edge (mxCell edge="1" with '
+        "source/target referencing vertex ids) for EVERY interaction in the "
+        "specification: data flows, API calls, auth/JWT validation, triggers, "
+        "subscriptions, alerting fan-out, and routing (IGW/NAT/route tables). "
+        "Infer connections from service roles and spec details when not stated "
+        "explicitly (stream -> consumer lambda -> search index; ALB -> targets; "
+        "SNS/SQS -> subscribers; CloudWatch alarms -> SNS; Lambda -> DLQ). "
+        "A diagram whose icons are mostly unconnected is WRONG even if every "
+        "icon looks right. Edge style template: "
+        "edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeWidth=2;fontSize=10;"
+        "endArrow=classic;\n"
+        "8. LABELS MUST BE SHORT: icon label = service name only, optionally "
+        "ONE parenthetical of <= 25 characters, maximum 2 lines (at most one "
+        "<br>). Never put instance counts, sizes, retention periods, or "
+        "version details in labels.\n\n"
         f"Infrastructure specification:\n{spec_text}\n"
     )
 

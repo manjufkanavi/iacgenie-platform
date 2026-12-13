@@ -136,3 +136,145 @@ class TestIconLabelSeparation:
         doc = normalize_drawio_document(fragment)
         assert _geo_x(doc, "a") == 10.0
         assert _geo_x(doc, "b") == 500.0
+
+class TestLabelStyleNormalization:
+    """Bug B (horizontal): bottom-label styles must carry whiteSpace=wrap and
+    labelWidth so wrapped labels stay inside their own column lane."""
+
+    def test_bottom_label_icons_get_wrap_and_label_width(self):
+        fragment = (
+            f'<mxCell id="a" value="X" style="{_ICON_STYLE}"'
+            ' x="100" y="100" w="78" h="78" vertex="1" parent="1"/>'
+            f'<mxCell id="b" value="Y" style="{_ICON_STYLE}"'
+            ' x="400" y="100" w="78" h="78" vertex="1" parent="1"/>'
+        )
+        doc = normalize_drawio_document(fragment)
+        icons = [
+            c
+            for c in ET.fromstring(doc).iter("mxCell")
+            if "shape=mxgraph.aws4.resourceIcon" in c.get("style", "")
+        ]
+        assert len(icons) == 2
+        for cell in icons:
+            style = cell.get("style", "")
+            assert "whiteSpace=wrap" in style, style
+            assert "labelWidth=160" in style, style
+
+    def test_model_supplied_label_width_preserved(self):
+        style = _ICON_STYLE + ";labelWidth=200"
+        fragment = (
+            f'<mxCell id="a" value="X" style="{style}"'
+            ' x="100" y="100" w="78" h="78" vertex="1" parent="1"/>'
+        )
+        doc = normalize_drawio_document(fragment)
+        root = ET.fromstring(doc)
+        cell_a = next(c for c in root.iter("mxCell") if c.get("id") == "a")
+        out_style = cell_a.get("style", "")
+        # Model-supplied value kept exactly once; wrap token still added.
+        assert out_style.count("labelWidth=") == 1
+        assert "labelWidth=200" in out_style
+        assert "whiteSpace=wrap" in out_style
+
+    def test_style_normalization_idempotent(self):
+        fragment = (
+            f'<mxCell id="a" value="X" style="{_ICON_STYLE}"'
+            ' x="100" y="100" w="78" h="78" vertex="1" parent="1"/>'
+            f'<mxCell id="b" value="Y" style="{_ICON_STYLE}"'
+            ' x="400" y="100" w="78" h="78" vertex="1" parent="1"/>'
+        )
+        once = normalize_drawio_document(fragment)
+        twice = normalize_drawio_document(once)
+        assert twice == once
+        for cell in ET.fromstring(twice).iter("mxCell"):
+            style = cell.get("style", "")
+            if "whiteSpace=" in style:
+                assert style.count("whiteSpace=") == 1, style
+
+    def test_full_document_path_normalizes_styles(self):
+        doc_in = (
+            '<mxfile host="t" type="device"><diagram id="d" name="Page-1">'
+            '<mxGraphModel dx="800" dy="600" grid="1" gridSize="10" guides="1" '
+            'tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" '
+            'pageWidth="1600" pageHeight="1200" math="0" shadow="0"><root>'
+            '<mxCell id="0"/>'
+            '<mxCell id="1" parent="0"/>'
+            f'<mxCell id="a" value="RDS app" style="{_ICON_STYLE}"'
+            ' vertex="1" parent="1">'
+            '<mxGeometry x="10" y="20" width="78" height="78" as="geometry"/>'
+            "</mxCell>"
+            "</root></mxGraphModel></diagram></mxfile>"
+        )
+        out = normalize_drawio_document(doc_in)
+        assert "whiteSpace=wrap" in out
+        assert "labelWidth=160" in out
+        # Still a valid document (exercises _repair_full_document).
+        assert ET.fromstring(out).tag == "mxfile"
+
+
+class TestDynamicLabelReserve:
+    """Bug B (vertical): the reserve below an icon grows with its wrapped
+    label height instead of the fixed 56px floor."""
+
+    def test_dynamic_reserve_multiline_label(self):
+        # Four ~30-char segments -> 2 wrapped lines each at labelWidth=160
+        # / fontSize=14 (21 chars/line) => 8 lines * 16.8px + 8px = 142.4px,
+        # strictly more than the old 56px floor.
+        seg = "abcdefghijklmnopqrstuvwxyz012345"[:30]
+        long_label = "&lt;br&gt;".join([seg] * 4)
+        fragment = (
+            f'<mxCell id="a" value="{long_label}" style="{_ICON_STYLE}"'
+            ' x="476" y="100" w="78" h="78" vertex="1" parent="1"/>'
+            f'<mxCell id="b" value="Lower" style="{_ICON_STYLE}"'
+            ' x="476" y="100" w="78" h="78" vertex="1" parent="1"/>'
+        )
+        doc = normalize_drawio_document(fragment)
+        y_a = _geo_y(doc, "a")
+        y_b = _geo_y(doc, "b")
+        expected = 8 * 14 * 1.2 + 8.0  # 142.4
+        gap = y_b - (y_a + 78)
+        assert gap >= expected - 1, f"reserve too small: {gap} < {expected}"
+        assert gap > 56, "dynamic reserve did not exceed the fixed floor"
+
+    def test_short_label_keeps_floor_reserve(self):
+        # Single short segment -> estimated 24.8px clamps to the 56px floor:
+        # push distance stays exactly 56 (byte-identical legacy behaviour).
+        fragment = (
+            f'<mxCell id="a" value="ALB" style="{_ICON_STYLE}"'
+            ' x="476" y="100" w="78" h="78" vertex="1" parent="1"/>'
+            f'<mxCell id="b" value="API" style="{_ICON_STYLE}"'
+            ' x="476" y="100" w="78" h="78" vertex="1" parent="1"/>'
+        )
+        doc = normalize_drawio_document(fragment)
+        assert _geo_y(doc, "b") == _geo_y(doc, "a") + 78 + 56
+
+    def test_label_width_consistent_with_column_gap(self):
+        # Bottom labels center on the icon (+/- labelWidth/2); adjacent
+        # column centers are >= _MIN_COL_GAP_PX apart, so keeping the label
+        # box at most gap-40 wide guarantees >=60px clearance.
+        from services.diagram_render import _LABEL_WIDTH_PX, _MIN_COL_GAP_PX
+
+        assert _LABEL_WIDTH_PX <= _MIN_COL_GAP_PX - 40
+
+
+class TestEdgeParentDefaulting:
+    """Step 5 hardening: parentless fragment edges default to the layer root."""
+
+    def test_edge_without_parent_gets_root_parent(self):
+        fragment = (
+            f'<mxCell id="a" value="A" style="{_ICON_STYLE}"'
+            ' x="100" y="100" w="78" h="78" vertex="1" parent="1"/>'
+            f'<mxCell id="b" value="B" style="{_ICON_STYLE}"'
+            ' x="400" y="100" w="78" h="78" vertex="1" parent="1"/>'
+            '<mxCell id="e1" edge="1" source="a" target="b"'
+            ' style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;"/>'
+            '<mxCell id="e2" edge="1" source="a" target="b" parent="vpc"'
+            ' style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;"/>'
+        )
+        doc = normalize_drawio_document(fragment)
+        parents = {
+            c.get("id"): c.get("parent")
+            for c in ET.fromstring(doc).iter("mxCell")
+        }
+        assert parents["e1"] == "1"
+        # Explicit parents are never touched.
+        assert parents["e2"] == "vpc"

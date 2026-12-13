@@ -247,14 +247,23 @@ def _cell_geometry(cell: ET.Element) -> tuple[float, float, float, float] | None
         return None
 
 
-# Bottom-positioned labels render BELOW the icon and overflow the cell's
-# declared height; reserve this many px so they never land on the next icon.
+# FLOOR for the vertical reserve below bottom-positioned labels: labels
+# render BELOW the icon and overflow the cell's declared height; short
+# labels reserve this many px so they never land on the next icon (longer
+# wrapped labels get a dynamically estimated reserve -- see
+# _estimate_label_reserve).
 _LABEL_RESERVE_PX = 56.0
 
 # Minimum horizontal gap between column x-origins of bottom-labelled icons
 # in the same parent: labels at fontSize=14 run 150-200px wide, so columns
 # closer than this bleed into each other horizontally.
 _MIN_COL_GAP_PX = 220.0
+
+# Label-box width (px) forced onto bottom-labelled icon styles: labels
+# center on the icon (align=center), so the footprint is +/-80px -- with
+# column centers >=220px apart (_MIN_COL_GAP_PX) that leaves >=60px of
+# clearance between neighbouring label boxes.
+_LABEL_WIDTH_PX = 160.0
 
 
 def _is_bottom_label_icon(cell: ET.Element) -> bool:
@@ -268,6 +277,73 @@ def _is_bottom_label_icon(cell: ET.Element) -> bool:
     )
 
 
+def _normalize_bottom_label_styles(root_element: ET.Element) -> bool:
+    """Add ``whiteSpace=wrap`` / ``labelWidth`` to bottom-label icon styles.
+
+    Long ``<br>`` label segments render at natural width and bleed into
+    neighbouring columns even when the inter-column spacing pass works.
+    Wrapping each label in a fixed-width box (see ``_LABEL_WIDTH_PX``)
+    keeps it inside its own lane. Model-supplied token values are
+    preserved; missing tokens are appended at most once, so running the
+    pass twice never duplicates style tokens. Returns True when any
+    style was modified.
+    """
+    changed = False
+    for cell in root_element.iter("mxCell"):
+        if not _is_bottom_label_icon(cell):
+            continue
+        style = cell.get("style", "")
+        keys = {
+            token.split("=", 1)[0].strip()
+            for token in style.split(";")
+            if "=" in token
+        }
+        additions = []
+        if "whiteSpace" not in keys:
+            additions.append("whiteSpace=wrap")
+        if "labelWidth" not in keys:
+            additions.append(f"labelWidth={int(_LABEL_WIDTH_PX)}")
+        if not additions:
+            continue
+        tokens = [t for t in style.split(";") if t.strip()]
+        cell.set("style", ";".join(tokens + additions))
+        changed = True
+    return changed
+
+
+def _estimate_label_reserve(cell: ET.Element) -> float:
+    """Vertical px to reserve below a cell for its bottom-positioned label.
+
+    Estimates the wrapped label height from the style font-size /
+    label-width tokens and the cell text: chars-per-line ~=
+    ``label_width / (font_size * 0.52)``, lines counted from the
+    ``<br>``/newline-separated segments, line-height factor 1.2 plus 8px
+    padding. The result never drops below the ``_LABEL_RESERVE_PX`` floor,
+    so short-label behaviour stays byte-identical to the fixed reserve.
+    """
+    style = style_dict(cell.get("style", ""))
+    try:
+        font_size = float(style.get("fontSize", "14"))
+    except ValueError:
+        font_size = 14.0
+    raw_width = style.get("labelWidth", "")
+    try:
+        label_width = float(raw_width) if raw_width else _LABEL_WIDTH_PX
+    except ValueError:
+        label_width = _LABEL_WIDTH_PX
+    chars_per_line = max(8, int(label_width / (font_size * 0.52)))
+    text = _sanitize_label(cell.get("value", "") or "")
+    lines = sum(
+        max(1, (len(seg) + chars_per_line - 1) // chars_per_line)
+        for seg in text.split("\n")
+        if seg.strip()
+    )
+    if lines == 0:
+        lines = 1
+    estimated = lines * font_size * 1.2 + 8.0
+    return max(_LABEL_RESERVE_PX, estimated)
+
+
 def _separate_overlapping_icons(root_element: ET.Element) -> bool:
     """Push bottom-labelled icons apart so their labels never overlap.
 
@@ -278,9 +354,12 @@ def _separate_overlapping_icons(root_element: ET.Element) -> bool:
     walks same-column icon pairs top-to-bottom and enforces a minimum
     vertical gap that reserves room for the label block. Coordinates are
     relative to each cell's parent, so only cells sharing a parent are
-    compared. Also widens inter-column spacing so labels (which can be
-    150-200px wide at fontSize=14) don't bleed into adjacent columns.
-    Returns True when any geometry was modified.
+    compared. The vertical gap uses a DYNAMIC label reserve estimated
+    from each upper icon's wrapped-label height (_estimate_label_reserve),
+    floored at the historical fixed _LABEL_RESERVE_PX. Also widens
+    inter-column spacing so labels (which can be 150-200px wide at
+    fontSize=14) don't bleed into adjacent columns. Returns True when
+    any geometry was modified.
     """
     # Group bottom-label icons by (parent, absolute-ish column via x).
     from collections import defaultdict
@@ -314,7 +393,7 @@ def _separate_overlapping_icons(root_element: ET.Element) -> bool:
                 continue
             up_x, up_y, up_w, up_h = g_up
             lo_x, lo_y, lo_w, lo_h = g_lo
-            needed = up_y + up_h + _LABEL_RESERVE_PX
+            needed = up_y + up_h + _estimate_label_reserve(upper)
             if lo_y < needed:
                 lower_geo = next(
                     c
@@ -392,6 +471,8 @@ def _repair_full_document(xml: str) -> str:
     for cell in parsed.iter("mxCell"):
         if _lift_geometry_to_child(cell):
             changed = True
+    if _normalize_bottom_label_styles(parsed):
+        changed = True
     if _separate_overlapping_icons(parsed):
         changed = True
     if not changed:
@@ -462,6 +543,10 @@ def normalize_drawio_document(xml: str) -> str:
         )
         if is_edge:
             cell.set("edge", "1")
+            # Defensive: parentless edges render fine in today's draw.io,
+            # but defaulting to the layer root insures against codec drift.
+            if not cell.get("parent"):
+                cell.set("parent", "1")
         else:
             # Shape default: top-level parent unless one was declared, and
             # HTML labels (draw.io's default rendering for shape values).
@@ -471,6 +556,10 @@ def normalize_drawio_document(xml: str) -> str:
             if "html" not in cell.attrib:
                 cell.set("html", "1")
             _lift_geometry_to_child(cell)
+
+    # Wrap bottom-label text into fixed-width boxes BEFORE the separation
+    # pass: its reserve estimator reads labelWidth from the style.
+    _normalize_bottom_label_styles(parsed)
 
     # Separate bottom-labelled icons so their below-glyph labels never land
     # on the icon beneath (same fix the full-document path gets).
@@ -496,6 +585,36 @@ def normalize_drawio_document(xml: str) -> str:
         lines.append(f"        {ET.tostring(cell, encoding='unicode')}\n")
     lines.append("      </root>\n    </mxGraphModel>\n  </diagram>\n</mxfile>")
     return "".join(lines)
+
+
+def count_diagram_connections(document: str) -> tuple[int, int]:
+    """Return ``(component_count, edge_count)`` of a normalized document.
+
+    Components = non-edge mxCells excluding the implicit roots ("0"/"1")
+    and container/group shapes (style contains "container=1" or
+    "shape=mxgraph.aws4.group"); edges = cells with ``edge="1"`` or both
+    ``source`` and ``target`` present. Raises ValueError on unparseable
+    input (callers normalize first). Used by the Celery worker as an
+    under-connection backstop for structurally valid but link-sparse
+    diagrams.
+    """
+    try:
+        parsed = ET.fromstring(document)
+    except ET.ParseError as exc:
+        raise ValueError(f"unparseable diagram xml: {exc}") from exc
+    components = 0
+    edges = 0
+    for cell in parsed.iter("mxCell"):
+        if cell.get("edge") == "1" or (cell.get("source") and cell.get("target")):
+            edges += 1
+            continue
+        if cell.get("id") in ("0", "1"):
+            continue
+        style = cell.get("style", "")
+        if "container=1" in style or "shape=mxgraph.aws4.group" in style:
+            continue
+        components += 1
+    return components, edges
 
 
 # ---------------------------------------------------------------------------

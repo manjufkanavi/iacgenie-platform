@@ -2164,7 +2164,10 @@ def generate_diagram_task(
     # kanban card t_23bc199b). request_diagram mints a fresh chat id per
     # call, so the retry is a genuinely independent sample.
     from services.aws4_styles import upgrade_aws4_xml
-    from services.diagram_render import normalize_drawio_document
+    from services.diagram_render import (
+        count_diagram_connections,
+        normalize_drawio_document,
+    )
     from services.diagram_sidecar import build_diagram_prompt, request_diagram
 
     timeout = float(os.getenv("DIAGRAM_TIMEOUT_SECONDS", "300"))
@@ -2175,6 +2178,10 @@ def generate_diagram_task(
     prompt = build_diagram_prompt(spec)
     document: Optional[str] = None
     content_error: Optional[str] = None
+    # Best under-connected sample across attempts: (sufficient, edges,
+    # document). Sufficiency dominates raw edge count -- a sufficient
+    # 8-component/4-edge doc must beat a poor 24-component/10-edge one.
+    best: Optional[tuple[bool, int, str]] = None
     for attempt in range(1, content_attempts + 1):
         xml: Optional[str] = None
         try:
@@ -2211,8 +2218,6 @@ def generate_diagram_task(
             # ``resourceIcon;resIcon=`` wrapper form before normalizing.
             xml = upgrade_aws4_xml(xml)
             document = normalize_drawio_document(xml)
-            content_error = None
-            break
         except Exception as exc:
             content_error = str(exc)
             # The raw rejected output lands in the task log for prompt
@@ -2228,9 +2233,39 @@ def generate_diagram_task(
                 exc,
                 xml[:4000],
             )
+            continue
+
+        # Under-connection post-check (Bug A backstop): a structurally
+        # valid document can still omit most interactions (measured: 6
+        # edges for a 24-component stack). Heuristic: diagrams with >=8
+        # components need edges*2 >= components; smaller diagrams are
+        # exempt to avoid noise on legitimately sparse stacks.
+        components, edges = count_diagram_connections(document)
+        sufficient = not (components >= 8 and edges * 2 < components)
+        if best is None or (sufficient, edges) > (best[0], best[1]):
+            best = (sufficient, edges, document)
+        if sufficient:
+            content_error = None
+            break
+        # Never fail the task on content: keep sampling while budget
+        # remains, then accept the best document anyway (the T3 hard
+        # requirement -- worst case equals today's structural-retry cap).
+        content_error = None
+        logger.warning(
+            "generate_diagram_task: under-connected diagram for %s "
+            "(%d edges / %d components, content attempt %d/%d)",
+            session_id,
+            edges,
+            components,
+            attempt,
+            content_attempts,
+        )
 
     if document is None:
         return _stamp_error(content_error or "diagram generation failed")
+    if best is not None:
+        # All samples were under-connected: store the best one, not the last.
+        document = best[2]
 
     # ── 5. Store in MinIO (direct minio_client singleton — the persister
     # forces its own sessions/... path scheme and artifact_type whitelist).
@@ -2286,11 +2321,17 @@ def generate_diagram_task(
     _stamp(ready_updates, pops=tuple(ready_pops))
     extra = {"svg_key": svg_key} if svg_key else {}
     _notify("ready", artifact_key=artifact_key, **extra)
+    try:
+        result_components, result_edges = count_diagram_connections(document)
+    except ValueError:
+        result_components, result_edges = 0, 0
     return {
         "status": "success",
         "session_id": session_id,
         "artifact_key": artifact_key,
         "svg_key": svg_key,
+        "edges": result_edges,
+        "components": result_components,
     }
 
 

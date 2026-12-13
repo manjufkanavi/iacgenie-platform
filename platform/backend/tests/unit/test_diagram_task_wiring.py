@@ -72,10 +72,12 @@ class TestBuildDiagramPrompt:
         huge = {"blob": "x" * (diagram_sidecar.PROMPT_MAX_CHARS * 2)}
         prompt = diagram_sidecar.build_diagram_prompt(huge)
         # The fixed instruction wrapper carries the AWS icon style guide
-        # (~2.8k chars: canonical resourceIcon template, tile colors, valid
-        # service names); the spec part itself is capped at PROMPT_MAX_CHARS
-        # (incl. truncation marker). Bound = cap + wrapper headroom.
-        assert len(prompt) < diagram_sidecar.PROMPT_MAX_CHARS + 4_000
+        # plus the mandatory CONNECTION AND LABEL rules (~4.1k chars:
+        # canonical resourceIcon template, tile colors, valid service
+        # names, edge template); the spec part itself is capped at
+        # PROMPT_MAX_CHARS (incl. truncation marker). Bound = cap +
+        # wrapper headroom.
+        assert len(prompt) < diagram_sidecar.PROMPT_MAX_CHARS + 6_000
         assert "[truncated]" in prompt
         assert "x" * diagram_sidecar.PROMPT_MAX_CHARS not in prompt
 
@@ -416,6 +418,10 @@ class TestGenerateDiagramTaskHappyPath:
             "session_id": SID,
             "artifact_key": ARTIFACT_KEY,
             "svg_key": SVG_KEY,
+            # Additive observability keys from the under-connected backstop
+            # (DIAGRAM_XML has no cells -> 0 components / 0 edges).
+            "edges": 0,
+            "components": 0,
         }
         # Sidecar was asked with a prompt built from the payload spec.
         prompt_arg = rd.call_args.args[0]
