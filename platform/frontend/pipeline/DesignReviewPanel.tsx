@@ -52,7 +52,11 @@ async function buildEditorPreviewUrl(
       binary += String.fromCharCode(...buf.subarray(i, i + CHUNK));
     }
     const base = editorBase.replace(/\/+$/, '');
-    return `${base}/drawio/index.html?splash=0&chrome=0&edit=_none#R${btoa(binary)}`;
+    // lightbox=1 selects draw.io's chromeless viewer, which auto-fits AND
+    // centres the diagram in the frame (chromelessResize). Without it the
+    // full editor renders at the content's native top-left origin, so the
+    // diagram sits off-centre whenever the LLM places it away from (0,0).
+    return `${base}/drawio/index.html?splash=0&chrome=0&edit=_none&lightbox=1#R${btoa(binary)}`;
   } catch {
     return null;
   }
