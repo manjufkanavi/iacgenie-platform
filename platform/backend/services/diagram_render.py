@@ -222,6 +222,105 @@ def _lift_geometry_to_child(cell: ET.Element) -> bool:
     return True
 
 
+def _cell_geometry(cell: ET.Element) -> tuple[float, float, float, float] | None:
+    """Return (x, y, w, h) for a cell's geometry child, or None if absent."""
+    geo = next(
+        (
+            c
+            for c in cell
+            if isinstance(c.tag, str)
+            and c.tag.split("}")[-1] == "mxGeometry"
+            and c.get("as") == "geometry"
+        ),
+        None,
+    )
+    if geo is None:
+        return None
+    try:
+        return (
+            float(geo.get("x", 0) or 0),
+            float(geo.get("y", 0) or 0),
+            float(geo.get("width", 0) or 0),
+            float(geo.get("height", 0) or 0),
+        )
+    except ValueError:
+        return None
+
+
+# Bottom-positioned labels render BELOW the icon and overflow the cell's
+# declared height; reserve this many px so they never land on the next icon.
+_LABEL_RESERVE_PX = 56.0
+
+
+def _is_bottom_label_icon(cell: ET.Element) -> bool:
+    """True for AWS resource icons whose label sits below the glyph."""
+    if cell.get("edge") == "1":
+        return False
+    style = cell.get("style", "")
+    return (
+        "verticalLabelPosition=bottom" in style
+        and "shape=mxgraph.aws4.resourceIcon" in style
+    )
+
+
+def _separate_overlapping_icons(root_element: ET.Element) -> bool:
+    """Push bottom-labelled icons apart so their labels never overlap.
+
+    LLM-emitted geometry frequently stacks 78px icons only ~62px (or less)
+    apart vertically. Because ``verticalLabelPosition=bottom`` renders the
+    label BELOW the glyph — outside the cell's declared height — the label of
+    an upper icon lands on top of the icon (or label) beneath it. This pass
+    walks same-column icon pairs top-to-bottom and enforces a minimum
+    vertical gap that reserves room for the label block. Coordinates are
+    relative to each cell's parent, so only cells sharing a parent are
+    compared. Returns True when any geometry was modified.
+    """
+    # Group bottom-label icons by (parent, absolute-ish column via x).
+    from collections import defaultdict
+
+    columns: dict[tuple[str, float], list[ET.Element]] = defaultdict(list)
+    for cell in root_element.iter("mxCell"):
+        if not _is_bottom_label_icon(cell):
+            continue
+        geo = _cell_geometry(cell)
+        if geo is None:
+            continue
+        x, y, w, h = geo
+        # Bucket by parent id + rounded x so near-aligned columns group
+        # together; a 40px tolerance keeps hand-placed offsets intact.
+        columns[(cell.get("parent") or "", round(x / 40.0))].append(cell)
+
+    changed = False
+    for cells in columns.values():
+        if len(cells) < 2:
+            continue
+        # Sort top-to-bottom by current y.
+        def _y(cell: ET.Element) -> float:
+            geo = _cell_geometry(cell)
+            return geo[1] if geo else 0.0
+
+        cells.sort(key=_y)
+        for upper, lower in zip(cells, cells[1:]):
+            g_up = _cell_geometry(upper)
+            g_lo = _cell_geometry(lower)
+            if g_up is None or g_lo is None:
+                continue
+            up_x, up_y, up_w, up_h = g_up
+            lo_x, lo_y, lo_w, lo_h = g_lo
+            needed = up_y + up_h + _LABEL_RESERVE_PX
+            if lo_y < needed:
+                lower_geo = next(
+                    c
+                    for c in lower
+                    if isinstance(c.tag, str)
+                    and c.tag.split("}")[-1] == "mxGeometry"
+                    and c.get("as") == "geometry"
+                )
+                lower_geo.set("y", str(int(needed)))
+                changed = True
+    return changed
+
+
 def _repair_full_document(xml: str) -> str:
     """Geometry-lift an existing full mxfile/mxGraphModel document in place.
 
@@ -236,6 +335,8 @@ def _repair_full_document(xml: str) -> str:
     for cell in parsed.iter("mxCell"):
         if _lift_geometry_to_child(cell):
             changed = True
+    if _separate_overlapping_icons(parsed):
+        changed = True
     if not changed:
         return xml
     # Rebuild preserving the original wrapper lines around <root>.
@@ -313,6 +414,10 @@ def normalize_drawio_document(xml: str) -> str:
             if "html" not in cell.attrib:
                 cell.set("html", "1")
             _lift_geometry_to_child(cell)
+
+    # Separate bottom-labelled icons so their below-glyph labels never land
+    # on the icon beneath (same fix the full-document path gets).
+    _separate_overlapping_icons(parsed)
 
     iso_utc = datetime.now(UTC).isoformat(timespec="seconds")
     header = (
