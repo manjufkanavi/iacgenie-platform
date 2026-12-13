@@ -2165,6 +2165,7 @@ def generate_diagram_task(
     # call, so the retry is a genuinely independent sample.
     from services.aws4_styles import upgrade_aws4_xml
     from services.diagram_render import (
+        audit_edge_overlaps,
         count_diagram_connections,
         normalize_drawio_document,
     )
@@ -2178,10 +2179,13 @@ def generate_diagram_task(
     prompt = build_diagram_prompt(spec)
     document: Optional[str] = None
     content_error: Optional[str] = None
-    # Best under-connected sample across attempts: (sufficient, edges,
-    # document). Sufficiency dominates raw edge count -- a sufficient
-    # 8-component/4-edge doc must beat a poor 24-component/10-edge one.
-    best: Optional[tuple[bool, int, str]] = None
+    # Best under-connected sample across attempts: (sufficient,
+    # -edge_violations, edges, document). Sufficiency dominates raw edge
+    # count -- a sufficient 8-component/4-edge doc must beat a poor
+    # 24-component/10-edge one -- and among equally-sufficient samples the
+    # one violating the hard rule least often wins (fewer overlapping
+    # arrows beats more arrows).
+    best: Optional[tuple[bool, int, int, str]] = None
     for attempt in range(1, content_attempts + 1):
         xml: Optional[str] = None
         try:
@@ -2218,6 +2222,13 @@ def generate_diagram_task(
             # ``resourceIcon;resIcon=`` wrapper form before normalizing.
             xml = upgrade_aws4_xml(xml)
             document = normalize_drawio_document(xml)
+            # Hard-rule bookkeeping: count edge-overlap violations for the
+            # retry-best comparison. Guarded so audit trouble never kills
+            # the task (same philosophy as _stamp best-effort helpers).
+            try:
+                attempt_violations = len(audit_edge_overlaps(document))
+            except Exception:
+                attempt_violations = 0
         except Exception as exc:
             content_error = str(exc)
             # The raw rejected output lands in the task log for prompt
@@ -2242,8 +2253,12 @@ def generate_diagram_task(
         # exempt to avoid noise on legitimately sparse stacks.
         components, edges = count_diagram_connections(document)
         sufficient = not (components >= 8 and edges * 2 < components)
-        if best is None or (sufficient, edges) > (best[0], best[1]):
-            best = (sufficient, edges, document)
+        if best is None or (
+            sufficient,
+            -attempt_violations,
+            edges,
+        ) > (best[0], best[1], best[2]):
+            best = (sufficient, -attempt_violations, edges, document)
         if sufficient:
             content_error = None
             break
@@ -2265,7 +2280,21 @@ def generate_diagram_task(
         return _stamp_error(content_error or "diagram generation failed")
     if best is not None:
         # All samples were under-connected: store the best one, not the last.
-        document = best[2]
+        document = best[3]
+
+    # ── Final edge-overlap audit on the SELECTED document (hard rule:
+    # arrows never overlap icons or labels). Logged, never fatal -- a
+    # pathological dense diagram keeps its best-effort routes. ──
+    try:
+        edge_violations = len(audit_edge_overlaps(document))
+    except Exception:
+        edge_violations = -1
+    if edge_violations > 0:
+        logger.warning(
+            "generate_diagram_task: diagram edge-overlap audit: %d violations for %s",
+            edge_violations,
+            session_id,
+        )
 
     # ── 5. Store in MinIO (direct minio_client singleton — the persister
     # forces its own sessions/... path scheme and artifact_type whitelist).
@@ -2332,6 +2361,9 @@ def generate_diagram_task(
         "svg_key": svg_key,
         "edges": result_edges,
         "components": result_components,
+        # Additive observability: edge-overlap audit count on the stored
+        # document (-1 when the audit itself failed).
+        "edge_violations": edge_violations,
     }
 
 

@@ -419,9 +419,11 @@ class TestGenerateDiagramTaskHappyPath:
             "artifact_key": ARTIFACT_KEY,
             "svg_key": SVG_KEY,
             # Additive observability keys from the under-connected backstop
-            # (DIAGRAM_XML has no cells -> 0 components / 0 edges).
+            # (DIAGRAM_XML has no cells -> 0 components / 0 edges) and from
+            # the edge-overlap audit (no edges -> 0 violations).
             "edges": 0,
             "components": 0,
+            "edge_violations": 0,
         }
         # Sidecar was asked with a prompt built from the payload spec.
         prompt_arg = rd.call_args.args[0]

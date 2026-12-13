@@ -12,9 +12,24 @@ Malformed model output (unclosed/mismatched tags, fences, bare '&') goes through
 from __future__ import annotations
 
 import html
+import logging
 import re
 import xml.etree.ElementTree as ET
 from datetime import UTC, datetime
+from typing import NamedTuple
+
+from services.diagram_routing import (
+    CHANNEL_CLEARANCE_PX,
+    MAX_CORRIDOR_CANDIDATES,
+    ROUTER_MARGIN_PX,
+    ObstacleBox,
+    Rect,
+    Route,
+    plan_route,
+    segment_hits_box,
+)
+
+logger = logging.getLogger(__name__)
 
 _TAG_RE = re.compile(r"<[^>]+>")
 
@@ -475,6 +490,11 @@ def _repair_full_document(xml: str) -> str:
         changed = True
     if _separate_overlapping_icons(parsed):
         changed = True
+    # Positions and label widths are final here -- rewrite edges to
+    # obstacle-clean routes BEFORE the byte-identity check so routing
+    # counts as a change.
+    if _route_edges_obstacle_aware(parsed):
+        changed = True
     if not changed:
         return xml
     # Rebuild preserving the original wrapper lines around <root>.
@@ -564,6 +584,11 @@ def normalize_drawio_document(xml: str) -> str:
     # Separate bottom-labelled icons so their below-glyph labels never land
     # on the icon beneath (same fix the full-document path gets).
     _separate_overlapping_icons(parsed)
+
+    # Positions/label widths final: rewrite edges to obstacle-clean routes
+    # (hard rule: arrows never overlap icons or label text). Fragments are
+    # always re-serialized below, so the return value is unused here.
+    _route_edges_obstacle_aware(parsed)
 
     iso_utc = datetime.now(UTC).isoformat(timespec="seconds")
     header = (
@@ -708,6 +733,371 @@ def _float_attr(
             except ValueError:
                 return default
     return default
+
+
+# ---------------------------------------------------------------------------
+# Obstacle-aware edge routing + overlap audit
+#
+# Hard rule: every edge polyline anchors ON its source/target icon boundary
+# and intersects ZERO other icon boxes and ZERO label boxes. The planner in
+# services.diagram_routing is pure geometry; this section does the ET
+# orchestration -- collect obstacle boxes (single source of truth shared by
+# the router pass and the audit), plan a canonical route per edge, write
+# boundary anchors + axis-aligned waypoints back onto the edge cells, and
+# expose audit_edge_overlaps as the public proof of cleanliness.
+# ---------------------------------------------------------------------------
+
+
+class EdgeOverlap(NamedTuple):
+    """One audited edge whose simulated polyline crosses an obstacle.
+
+    ``overlaps`` holds sorted ``(box owner id, kind)`` pairs; kind is
+    ``"icon"`` or ``"label"``. An edge's own source/target boxes and
+    labels are exempt and never reported.
+    """
+
+    edge_id: str
+    source_id: str
+    target_id: str
+    overlaps: tuple[tuple[str, str], ...]
+
+
+def _collect_obstacle_boxes(root_element: ET.Element) -> list[ObstacleBox]:
+    """Icon + bottom-label obstacle boxes in ABSOLUTE coordinates.
+
+    Mirrors the reference auditor's box collection: every non-edge cell with
+    positive geometry emits an ``"icon"`` box at its absolute origin (parent
+    chain walk via :meth:`_Cell.abs_origin`), minus container/group shapes
+    using the same exclusion rule as :func:`count_diagram_connections`
+    (``container=1`` or ``shape=mxgraph.aws4.group``). Bottom-labelled AWS
+    icons additionally emit a ``"label"`` box: label width centered on the
+    icon, top edge 4px below the icon bottom, height from
+    :func:`_estimate_label_reserve`.
+    """
+    cells = [_Cell(elem) for elem in root_element.iter("mxCell")]
+    by_id = {cell.id: cell for cell in cells if cell.id}
+    origins = {cell.id: cell.abs_origin(by_id) for cell in cells}
+    boxes: list[ObstacleBox] = []
+    for elem in root_element.iter("mxCell"):
+        cell = by_id.get(elem.get("id", ""))
+        if cell is None or cell.is_edge:
+            continue
+        if cell.w <= 0 or cell.h <= 0:
+            continue
+        raw_style = elem.get("style", "")
+        if "container=1" in raw_style or "shape=mxgraph.aws4.group" in raw_style:
+            continue
+        ax, ay = origins[cell.id]
+        boxes.append(ObstacleBox(ax, ay, cell.w, cell.h, cell.id, "icon"))
+        if _is_bottom_label_icon(elem):
+            style = style_dict(raw_style)
+            try:
+                lw = float(style.get("labelWidth", "") or _LABEL_WIDTH_PX)
+            except ValueError:
+                lw = _LABEL_WIDTH_PX
+            lh = _estimate_label_reserve(elem)
+            lx = ax + cell.w / 2.0 - lw / 2.0
+            ly = ay + cell.h + 4.0
+            boxes.append(ObstacleBox(lx, ly, lw, lh, cell.id, "label"))
+    return boxes
+
+
+def _apply_edge_route_style(style: str, route: Route) -> str:
+    """Surgical style update: boundary anchors + orthogonal/rounded tokens.
+
+    Replaces existing ``exitX/exitY/entryX/entryY`` tokens in place
+    (last-wins, like :func:`expand_style`) and appends missing ones plus
+    ``edgeStyle=orthogonalEdgeStyle`` / ``rounded=0``. All other tokens and
+    their order pass through untouched. Idempotent: feeding the output back
+    yields the identical string.
+    """
+    updates = {
+        "exitX": _fmt(route.exit_x),
+        "exitY": _fmt(route.exit_y),
+        "entryX": _fmt(route.entry_x),
+        "entryY": _fmt(route.entry_y),
+        "edgeStyle": "orthogonalEdgeStyle",
+        "rounded": "0",
+    }
+    result: list[str] = []
+    seen: dict[str, int] = {}
+    for token in style.split(";"):
+        if not token.strip():
+            continue
+        if "=" in token:
+            key = token.split("=", 1)[0].strip()
+            if key in updates:
+                if key in seen:
+                    result[seen[key]] = f"{key}={updates[key]}"
+                    continue
+                seen[key] = len(result)
+                result.append(f"{key}={updates[key]}")
+                continue
+        result.append(token)
+    for key, value in updates.items():
+        if key not in seen:
+            result.append(f"{key}={value}")
+    return ";".join(result)
+
+
+def _set_edge_points(
+    edge_cell: ET.Element, route: Route, parent_origin: tuple[float, float]
+) -> bool:
+    """Write the route's waypoints onto the edge's geometry child.
+
+    Absolute waypoints are converted to the edge-parent coordinate space
+    (``wp_abs - parent_origin``; identity for the usual ``parent="1"``).
+    Any existing ``<Array as="points">`` is replaced. Returns True only
+    when the structure actually changed, so a second pass is a no-op.
+    """
+    desired = [
+        (round(wx - parent_origin[0]), round(wy - parent_origin[1]))
+        for wx, wy in route.points
+    ]
+    geo = next(
+        (
+            c
+            for c in edge_cell
+            if isinstance(c.tag, str)
+            and c.tag.split("}")[-1] == "mxGeometry"
+            and c.get("as") == "geometry"
+        ),
+        None,
+    )
+    if geo is not None:
+        arr = next(
+            (
+                c
+                for c in geo
+                if isinstance(c.tag, str)
+                and c.tag.split("}")[-1] == "Array"
+                and c.get("as") == "points"
+            ),
+            None,
+        )
+        current: list[tuple[float, float]] = []
+        if arr is not None:
+            for p in arr.findall("mxPoint"):
+                current.append(
+                    (
+                        float(p.get("x", 0) or 0),
+                        float(p.get("y", 0) or 0),
+                    )
+                )
+        if (
+            geo.get("relative") == "1"
+            and current == [(float(x), float(y)) for x, y in desired]
+        ):
+            return False
+        for c in list(geo):
+            if (
+                isinstance(c.tag, str)
+                and c.tag.split("}")[-1] == "Array"
+                and c.get("as") == "points"
+            ):
+                geo.remove(c)
+    else:
+        geo = ET.SubElement(edge_cell, "mxGeometry")
+        geo.set("as", "geometry")
+    geo.set("relative", "1")
+    if desired:
+        arr = ET.SubElement(geo, "Array")
+        arr.set("as", "points")
+        for x, y in desired:
+            point = ET.SubElement(arr, "mxPoint")
+            point.set("x", str(x))
+            point.set("y", str(y))
+    return True
+
+
+def _route_edges_obstacle_aware(root_element: ET.Element) -> bool:
+    """Rewrite every routable edge to a canonical obstacle-clean route.
+
+    Runs AFTER positions and label widths are final (post separation pass).
+    Obstacles and corridors are computed once per document; edges without
+    resolvable source/target geometry (free-floating arrows) and self-loops
+    are skipped untouched. Pathological edges keep a best-effort route
+    (logged once per edge) -- an edge is never dropped. Returns True when
+    any style or waypoint was written.
+    """
+    boxes = _collect_obstacle_boxes(root_element)
+    cells = [_Cell(elem) for elem in root_element.iter("mxCell")]
+    by_id = {cell.id: cell for cell in cells if cell.id}
+    origins = {cell.id: cell.abs_origin(by_id) for cell in cells}
+
+    changed = False
+    for elem in root_element.iter("mxCell"):
+        if elem.get("edge") != "1" and not (
+            elem.get("source") and elem.get("target")
+        ):
+            continue
+        sid = elem.get("source")
+        tid = elem.get("target")
+        if not sid or not tid or sid == tid:
+            continue
+        src = by_id.get(sid)
+        dst = by_id.get(tid)
+        if src is None or dst is None or src.is_edge or dst.is_edge:
+            continue
+        if src.w <= 0 or src.h <= 0 or dst.w <= 0 or dst.h <= 0:
+            continue
+        sx, sy = origins[sid]
+        tx, ty = origins[tid]
+        route = plan_route(
+            Rect(sx, sy, src.w, src.h),
+            Rect(tx, ty, dst.w, dst.h),
+            sid,
+            tid,
+            boxes,
+            tol=0.0,
+            margin=ROUTER_MARGIN_PX,
+            clearance=CHANNEL_CLEARANCE_PX,
+            max_corridors=MAX_CORRIDOR_CANDIDATES,
+        )
+        old_style = elem.get("style", "")
+        new_style = _apply_edge_route_style(old_style, route)
+        if new_style != old_style:
+            elem.set("style", new_style)
+            changed = True
+        # Waypoints live in the edge's parent coordinate space; real edges
+        # use parent="1" (identity), but container-parented edges resolve.
+        parent_origin = (0.0, 0.0)
+        parent_id = elem.get("parent")
+        if parent_id and parent_id not in ("0", "1") and parent_id in by_id:
+            parent_origin = by_id[parent_id].abs_origin(by_id)
+        if _set_edge_points(elem, route, parent_origin):
+            changed = True
+        if not route.clean:
+            logger.warning(
+                "diagram_render: edge %s (%s->%s) routed best-effort, "
+                "%d overlap(s)",
+                elem.get("id", ""),
+                sid,
+                tid,
+                route.hits,
+            )
+    return changed
+
+
+def _audit_float(style: dict[str, str], key: str) -> float:
+    """Parse an anchor-fraction style token, defaulting to center (0.5)."""
+    try:
+        return float(style.get(key, "0.5"))
+    except ValueError:
+        return 0.5
+
+
+def audit_edge_overlaps(
+    document: str | ET.Element, tolerance_px: float = 0.5
+) -> list[EdgeOverlap]:
+    """Audit a diagram document for edges crossing icons or label text.
+
+    Accepts a full mxfile/mxGraphModel document string (or an already
+    parsed root element). Simulates each edge's route exactly the way draw.io
+    renders it: boundary anchors from ``exitX/exitY/entryX/entryY`` fractions
+    of the source/target geometry, then the stored ``<Array as="points">``
+    waypoints resolved through the edge's PARENT abs-origin, then H-then-V
+    orthogonalization (a no-op for fully axis-aligned polylines). Every
+    segment is tested against every obstacle box (see
+    :func:`_collect_obstacle_boxes`) inflated by ``tolerance_px``; the
+    edge's own source/target boxes and labels are exempt. Edges with
+    unresolvable endpoints are skipped. Raises ValueError on unparseable
+    string input, like :func:`count_diagram_connections`.
+    """
+    if isinstance(document, str):
+        try:
+            parsed = ET.fromstring(document)
+        except ET.ParseError as exc:
+            raise ValueError(f"unparseable diagram xml: {exc}") from exc
+    else:
+        parsed = document
+
+    boxes = _collect_obstacle_boxes(parsed)
+    cells = [_Cell(elem) for elem in parsed.iter("mxCell")]
+    by_id = {cell.id: cell for cell in cells if cell.id}
+    origins = {cell.id: cell.abs_origin(by_id) for cell in cells}
+
+    overlaps: list[EdgeOverlap] = []
+    for elem in parsed.iter("mxCell"):
+        if elem.get("edge") != "1" and not (
+            elem.get("source") and elem.get("target")
+        ):
+            continue
+        sid = elem.get("source")
+        tid = elem.get("target")
+        if not sid or not tid or sid not in by_id or tid not in by_id:
+            continue
+        src = by_id[sid]
+        dst = by_id[tid]
+        if src.w <= 0 or src.h <= 0 or dst.w <= 0 or dst.h <= 0:
+            continue
+        style = style_dict(elem.get("style", ""))
+        sx, sy = origins[sid]
+        tx, ty = origins[tid]
+        pts: list[tuple[float, float]] = [
+            (sx + _audit_float(style, "exitX") * src.w,
+             sy + _audit_float(style, "exitY") * src.h)
+        ]
+        parent_origin = (0.0, 0.0)
+        parent_id = elem.get("parent")
+        if parent_id and parent_id not in ("0", "1") and parent_id in by_id:
+            parent_origin = by_id[parent_id].abs_origin(by_id)
+        geo = next(
+            (
+                c
+                for c in elem
+                if isinstance(c.tag, str)
+                and c.tag.split("}")[-1] == "mxGeometry"
+                and c.get("as") == "geometry"
+            ),
+            None,
+        )
+        arr = (
+            next(
+                (
+                    c
+                    for c in geo
+                    if isinstance(c.tag, str)
+                    and c.tag.split("}")[-1] == "Array"
+                    and c.get("as") == "points"
+                ),
+                None,
+            )
+            if geo is not None
+            else None
+        )
+        if arr is not None:
+            for p in arr.findall("mxPoint"):
+                try:
+                    wx = float(p.get("x", 0) or 0) + parent_origin[0]
+                    wy = float(p.get("y", 0) or 0) + parent_origin[1]
+                except ValueError:
+                    continue
+                pts.append((wx, wy))
+        pts.append(
+            (tx + _audit_float(style, "entryX") * dst.w,
+             ty + _audit_float(style, "entryY") * dst.h)
+        )
+        # H-then-V orthogonalization (reference-auditor semantics); no-op
+        # for the aligned polylines the router emits.
+        ortho = [pts[0]]
+        for a, b in zip(pts, pts[1:]):
+            if abs(a[0] - b[0]) > 1e-6 and abs(a[1] - b[1]) > 1e-6:
+                ortho.append((b[0], a[1]))
+            ortho.append(b)
+        hits: set[tuple[str, str]] = set()
+        for box in boxes:
+            if box.owner_id in (sid, tid):
+                continue
+            for i in range(len(ortho) - 1):
+                if segment_hits_box(ortho[i], ortho[i + 1], box, tolerance_px):
+                    hits.add((box.owner_id, box.kind))
+                    break
+        if hits:
+            overlaps.append(
+                EdgeOverlap(elem.get("id", ""), sid, tid, tuple(sorted(hits)))
+            )
+    return overlaps
 
 
 def _sanitize_label(value: str) -> str:
@@ -916,6 +1306,8 @@ def _clip_t(
 
 
 __all__ = [
+    "EdgeOverlap",
+    "audit_edge_overlaps",
     "collect_style_definitions",
     "expand_style",
     "normalize_drawio_document",
