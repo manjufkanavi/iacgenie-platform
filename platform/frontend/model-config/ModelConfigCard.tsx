@@ -77,8 +77,8 @@ export const ModelConfigCard: React.FC<ModelConfigCardProps> = ({
             </div>
 
             <div className="text-xs text-slate-500 dark:text-slate-400 grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-1">
-              <p><span className="font-medium text-slate-700 dark:text-slate-300">Base URL:</span> <span className="truncate block max-w-xs sm:inline">{config.base_url}</span></p>
-              <p><span className="font-medium text-slate-700 dark:text-slate-300">Project ID:</span> {config.projectId}</p>
+              <p><span className="font-medium text-slate-700 dark:text-slate-300">Base URL:</span> <span className="truncate block max-w-xs sm:inline">{config.base_url || 'Not configured'}</span></p>
+              <p><span className="font-medium text-slate-700 dark:text-slate-300">Project ID:</span> {config.project_id}</p>
               {testResult?.response_time_ms && (
                 <p><span className="font-medium text-slate-700 dark:text-slate-300">Last test:</span> {testResult.response_time_ms}ms response time</p>
               )}

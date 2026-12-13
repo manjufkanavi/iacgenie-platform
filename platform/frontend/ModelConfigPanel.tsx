@@ -127,9 +127,13 @@ const ModelConfigPanel: React.FC = () => {
 
   const [formData, setFormData] = useState<ModelConfigFormData>(initialFormData);
 
+  // Re-fetch when the selected project changes: on first mount the store may
+  // not have restored currentProject yet (transient "No project selected"
+  // error would otherwise stick), and configs are project-scoped so switching
+  // projects must reload the list.
   useEffect(() => {
     fetchModelConfigs();
-  }, [fetchModelConfigs]);
+  }, [fetchModelConfigs, currentProject?.id]);
 
   // SYNC WHILE OPEN: picking a project AFTER the wizard is up must repair the
   // form, not leave it pointed at a stale/absent project (closing and reopening

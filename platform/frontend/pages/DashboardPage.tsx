@@ -450,7 +450,7 @@ const DashboardPage: React.FC = () => {
             title="Dashboard"
             subtitle={`Welcome back! Here's an overview of your ${project?.name || 'project'}.`}
             actions={
-              <Button variant="primary" size="md" data-testid="dashboard-new-run-button" onClick={() => navigate('/pipelines/new')}>
+              <Button variant="primary" size="md" data-testid="dashboard-new-run-button" onClick={() => navigate('/generator')}>
                 New run
               </Button>
             }

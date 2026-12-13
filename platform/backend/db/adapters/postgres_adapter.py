@@ -1156,6 +1156,7 @@ class PostgreSQLAdapter:
                                 "max_tokens": row.max_tokens,
                             },
                         ),
+                        "base_url": metadata.get("config", {}).get("base_url", ""),
                         "api_key": api_key,
                         "max_tokens": row.max_tokens,
                         "temperature": row.temperature,
