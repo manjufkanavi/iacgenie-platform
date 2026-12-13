@@ -251,6 +251,11 @@ def _cell_geometry(cell: ET.Element) -> tuple[float, float, float, float] | None
 # declared height; reserve this many px so they never land on the next icon.
 _LABEL_RESERVE_PX = 56.0
 
+# Minimum horizontal gap between column x-origins of bottom-labelled icons
+# in the same parent: labels at fontSize=14 run 150-200px wide, so columns
+# closer than this bleed into each other horizontally.
+_MIN_COL_GAP_PX = 220.0
+
 
 def _is_bottom_label_icon(cell: ET.Element) -> bool:
     """True for AWS resource icons whose label sits below the glyph."""
@@ -322,45 +327,53 @@ def _separate_overlapping_icons(root_element: ET.Element) -> bool:
                 changed = True
 
     # Widen inter-column spacing: labels at fontSize=14 can be 150-200px
-    # wide; columns spaced only ~180px apart cause horizontal bleed. Enforce
-    # 220px minimum between column x-origins within the same parent.
-    col_buckets: dict[str, list[float]] = defaultdict(list)
+    # wide; columns spaced less than that apart cause horizontal bleed.
+    # Enforce a minimum gap between column x-origins within the same
+    # parent. Columns are processed left-to-right and each column's final
+    # x becomes max(original_x, previous_final_x + min_gap). Shifting
+    # everything right of a threshold instead would just translate the
+    # whole cluster and preserve its internal gaps.
+    col_xs: dict[str, set[float]] = defaultdict(set)
     for cell in root_element.iter("mxCell"):
         if not _is_bottom_label_icon(cell):
             continue
         geo = _cell_geometry(cell)
         if geo is None:
             continue
-        x, y, w, h = geo
-        parent = cell.get("parent") or ""
-        col_buckets[parent].append(x)
+        col_xs[cell.get("parent") or ""].add(geo[0])
 
-    for parent, xs in col_buckets.items():
-        if len(xs) < 2:
+    for parent, xs in col_xs.items():
+        uniq = sorted(xs)
+        if len(uniq) < 2:
             continue
-        xs_sorted = sorted(set(xs))
-        for i in range(len(xs_sorted) - 1):
-            gap = xs_sorted[i + 1] - xs_sorted[i]
-            if gap < 220:
-                # Shift all icons in the rightward column(s) to enforce spacing.
-                shift = 220 - gap
-                for cell in root_element.iter("mxCell"):
-                    if not _is_bottom_label_icon(cell):
-                        continue
-                    geo = _cell_geometry(cell)
-                    if geo is None:
-                        continue
-                    x, y, w, h = geo
-                    if cell.get("parent") == parent and x >= xs_sorted[i + 1]:
-                        geo_elem = next(
-                            c
-                            for c in cell
-                            if isinstance(c.tag, str)
-                            and c.tag.split("}")[-1] == "mxGeometry"
-                            and c.get("as") == "geometry"
-                        )
-                        geo_elem.set("x", str(int(x + shift)))
-                        changed = True
+        targets: dict[float, float] = {}
+        prev_final: float | None = None
+        for x in uniq:
+            final_x = x if prev_final is None else max(x, prev_final + _MIN_COL_GAP_PX)
+            targets[x] = final_x
+            prev_final = final_x
+        if all(targets[x] == x for x in uniq):
+            continue
+        for cell in root_element.iter("mxCell"):
+            if not _is_bottom_label_icon(cell):
+                continue
+            if (cell.get("parent") or "") != parent:
+                continue
+            geo = _cell_geometry(cell)
+            if geo is None:
+                continue
+            x = geo[0]
+            final_x = targets.get(x)
+            if final_x is not None and final_x != x:
+                geo_elem = next(
+                    c
+                    for c in cell
+                    if isinstance(c.tag, str)
+                    and c.tag.split("}")[-1] == "mxGeometry"
+                    and c.get("as") == "geometry"
+                )
+                geo_elem.set("x", str(int(final_x)))
+                changed = True
 
     return changed
 

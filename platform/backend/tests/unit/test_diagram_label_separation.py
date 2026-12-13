@@ -35,6 +35,20 @@ def _geo_y(doc: str, cell_id: str) -> float:
     raise AssertionError(f"cell {cell_id} not found")
 
 
+def _geo_x(doc: str, cell_id: str) -> float:
+    root = ET.fromstring(doc)
+    for cell in root.iter("mxCell"):
+        if cell.get("id") == cell_id:
+            for child in cell:
+                if (
+                    isinstance(child.tag, str)
+                    and child.tag.split("}")[-1] == "mxGeometry"
+                    and child.get("as") == "geometry"
+                ):
+                    return float(child.get("x", 0))
+    raise AssertionError(f"cell {cell_id} not found")
+
+
 class TestIconLabelSeparation:
     def test_tight_column_icons_pushed_apart(self):
         # Two 78px icons 62px apart vertically (the real-world failure case).
@@ -90,3 +104,35 @@ class TestIconLabelSeparation:
         )
         doc = normalize_drawio_document(fragment)
         assert _geo_y(doc, "vpc") == 20.0
+
+    def test_tight_columns_widened_independently(self):
+        # Regression: the first horizontal pass shifted everything right of
+        # a threshold, which translated the whole cluster and preserved its
+        # internal gaps (30/80/70px stayed tight). Columns must be separated
+        # one-by-one so EVERY consecutive gap reaches the minimum.
+        fragment = (
+            f'<mxCell id="a" value="S3" style="{_ICON_STYLE}"'
+            ' x="1230" y="40" w="78" h="78" vertex="1" parent="region"/>'
+            f'<mxCell id="b" value="Crawler" style="{_ICON_STYLE}"'
+            ' x="1350" y="40" w="78" h="78" vertex="1" parent="region"/>'
+            f'<mxCell id="c" value="Catalog" style="{_ICON_STYLE}"'
+            ' x="1380" y="40" w="78" h="78" vertex="1" parent="region"/>'
+            f'<mxCell id="d" value="KMS" style="{_ICON_STYLE}"'
+            ' x="1460" y="40" w="78" h="78" vertex="1" parent="region"/>'
+        )
+        doc = normalize_drawio_document(fragment)
+        xs = sorted(_geo_x(doc, cid) for cid in ("a", "b", "c", "d"))
+        gaps = [xs[i + 1] - xs[i] for i in range(len(xs) - 1)]
+        assert all(g >= 220 for g in gaps), f"column gaps not widened: {xs} gaps={gaps}"
+
+    def test_wide_columns_untouched_horizontally(self):
+        # Columns already >= 220px apart must not move at all.
+        fragment = (
+            f'<mxCell id="a" value="X" style="{_ICON_STYLE}"'
+            ' x="10" y="40" w="78" h="78" vertex="1" parent="region"/>'
+            f'<mxCell id="b" value="Y" style="{_ICON_STYLE}"'
+            ' x="500" y="40" w="78" h="78" vertex="1" parent="region"/>'
+        )
+        doc = normalize_drawio_document(fragment)
+        assert _geo_x(doc, "a") == 10.0
+        assert _geo_x(doc, "b") == 500.0
