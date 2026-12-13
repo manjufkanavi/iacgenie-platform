@@ -140,6 +140,36 @@ def free_corridor_xs(boxes: Iterable[ObstacleBox], margin: float) -> list[float]
     what makes corridor descents/ascents provably clean on that leg.
     """
     intervals = sorted((b.x - margin, b.x + b.w + margin) for b in boxes)
+    return _free_gap_mids(intervals)
+
+
+def free_channel_ys(
+    boxes: Iterable[ObstacleBox],
+    margin: float,
+    x_lo: float | None = None,
+    x_hi: float | None = None,
+) -> list[float]:
+    """Midpoints of y-gaps free of margin-inflated obstacle boxes.
+
+    Mirror image of :func:`free_corridor_xs` on the other axis: when
+    ``x_lo``/``x_hi`` bound a horizontal run, only boxes overlapping that
+    x-span constrain the channel -- the dense-grid refinement that keeps
+    inter-row bands usable even when a global y-merge says every band is
+    blocked somewhere else on the page. A horizontal run at such a y
+    intersects no box vertically over the span, which is what makes
+    row-channel traversals provably clean on that leg.
+    """
+    relevant = [
+        b
+        for b in boxes
+        if x_lo is None or (b.x <= x_hi and b.x + b.w >= x_lo)  # type: ignore[operator]
+    ]
+    intervals = sorted((b.y - margin, b.y + b.h + margin) for b in relevant)
+    return _free_gap_mids(intervals)
+
+
+def _free_gap_mids(intervals: list[tuple[float, float]]) -> list[float]:
+    """Merge closed intervals; midpoint of each gap, ascending order."""
     merged: list[list[float]] = []
     for lo, hi in intervals:
         if merged and lo <= merged[-1][1]:
@@ -169,6 +199,20 @@ def _corridor_side(corridor_x: float, rect: Rect, margin: float) -> str | None:
     return None
 
 
+def _channel_side(channel_y: float, rect: Rect, margin: float) -> str | None:
+    """Which side of ``rect`` faces ``channel_y`` (or None if inside).
+
+    Y-axis mirror of :func:`_corridor_side`: the channel must lie OUTSIDE
+    the rect's inflated y-span so the boundary anchors' outward normals
+    match the first / last segment directions.
+    """
+    if channel_y <= rect.y - margin:
+        return "above"
+    if channel_y >= rect.y + rect.h + margin:
+        return "below"
+    return None
+
+
 def _candidates(
     src: Rect,
     tgt: Rect,
@@ -181,12 +225,15 @@ def _candidates(
 
     Priority order (first CLEAN candidate wins during evaluation):
     E same-row direct, D same-column direct, A corridor Z-routes
-    (nearest-first), B exterior TOP channel, C exterior BOTTOM channel,
-    then hybrid corridor+channel routes H1-H4. The hybrids combine a
-    corridor descent with an exterior channel run: they cover layouts
-    where BOTH the plain Z's target-row approach and the plain channel's
-    endpoint-column descents are blocked (measured on live artifacts --
-    without them a handful of edges stay best-effort).
+    (nearest-first), R row-channel Z-routes along free inter-row bands,
+    B exterior TOP channel, C exterior BOTTOM channel, hybrid
+    corridor+channel routes H1-H4, then stepped double-corridor routes
+    S. The hybrids combine a corridor descent with an exterior channel
+    run: they cover layouts where BOTH the plain Z's target-row approach
+    and the plain channel's endpoint-column descents are blocked. The
+    stepped routes exit through one corridor AND enter through another,
+    joined by a channel run -- the measured edge-35 dense-grid shape
+    where every single-axis route clips some box.
     """
     src_cx, src_cy = _center(src)
     tgt_cx, tgt_cy = _center(tgt)
@@ -226,6 +273,29 @@ def _candidates(
         yield exit_x, 0.5, entry_x, 0.5, [
             (corridor_x, src_cy),
             (corridor_x, tgt_cy),
+        ]
+
+    # R -- row-channel Z: horizontal ride along a FREE ROW BAND between
+    # the endpoints. Mirrors the corridor Z on the y-axis; the x-span
+    # filter keeps inter-row bands usable over just the needed range in
+    # dense grids where a global y-merge reports no free band at all.
+    mid_y = (src_cy + tgt_cy) / 2.0
+    span_lo = min(src_cx, tgt_cx)
+    span_hi = max(src_cx, tgt_cx)
+    channels_raw = free_channel_ys(boxes, margin, span_lo, span_hi)
+    channels = sorted(channels_raw, key=lambda c: (abs(c - mid_y), c))[
+        :max_corridors
+    ]
+    for channel_y in channels:
+        src_side = _channel_side(channel_y, src, margin)
+        tgt_side = _channel_side(channel_y, tgt, margin)
+        if src_side is None or tgt_side is None:
+            continue
+        exit_y = 0.0 if src_side == "above" else 1.0
+        entry_y = 0.0 if tgt_side == "above" else 1.0
+        yield 0.5, exit_y, 0.5, entry_y, [
+            (src_cx, channel_y),
+            (tgt_cx, channel_y),
         ]
 
     if not boxes:
@@ -272,6 +342,30 @@ def _candidates(
             (corridor_x, y_top),
             (corridor_x, tgt_cy),
         ]
+
+    # S -- stepped double-corridor via a channel: side anchor -> corridor
+    # c1 -> channel run -> corridor c2 -> target side anchor. Every H1-H4
+    # hybrid reuses ONE corridor and enters/exits through an endpoint
+    # COLUMN, which dense grids block from both above AND below (the
+    # measured edge-35 shape). Corridor verticals are provably clean;
+    # exterior channels are clear of all boxes by construction; interior
+    # free row bands join them when they exist.
+    s_channels = [y_top, y_bot]
+    s_interior = free_channel_ys(boxes, margin)
+    s_channels.extend(
+        sorted(s_interior, key=lambda c: (abs(c - mid_y), c))[:max_corridors]
+    )
+    for channel_y in s_channels:
+        for c1, src_side, _ in valid:
+            exit_x = 0.0 if src_side == "left" else 1.0
+            for c2, _, tgt_side in valid:
+                entry_x = 0.0 if tgt_side == "left" else 1.0
+                yield exit_x, 0.5, entry_x, 0.5, [
+                    (c1, src_cy),
+                    (c1, channel_y),
+                    (c2, channel_y),
+                    (c2, tgt_cy),
+                ]
 
 
 def plan_route(

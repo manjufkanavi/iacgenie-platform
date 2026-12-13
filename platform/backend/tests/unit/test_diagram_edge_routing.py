@@ -424,3 +424,107 @@ class TestPlanRoutePure:
         )
         assert not route.clean
         assert route.hits > 0
+
+
+# Dense-grid regression geometry (the measured live edge-35 shape): grid
+# columns x=40,170,390,610,830; rows y=100,234,368,502; 78x78 icons with
+# 160-wide bottom labels (band per row). Every straight corridor-Z clips
+# some box and the exterior channels cannot reach the target side column,
+# so only the stepped double-corridor candidates come out clean.
+_GRID_COLS = (40, 170, 390, 610, 830)
+_GRID_ROWS = (100, 234, 368, 502)
+
+
+def _dense_grid_boxes() -> list[diagram_routing.ObstacleBox]:
+    """Icon + label obstacle set mirroring the live artifact's layout."""
+    boxes: list[diagram_routing.ObstacleBox] = []
+    for r, y in enumerate(_GRID_ROWS):
+        for c, x in enumerate(_GRID_COLS):
+            owner = f"i{r}{c}"
+            boxes.append(diagram_routing.ObstacleBox(x, y, 78, 78, owner, "icon"))
+            boxes.append(
+                diagram_routing.ObstacleBox(x - 41, y + 82, 160, 56, owner, "label")
+            )
+    return boxes
+
+
+def _dense_grid_fragment() -> str:
+    """Full 5x4 icon grid plus the edge-35 pair (row1 col1 -> row2 col4)."""
+    cells = []
+    n = 0
+    for _y in _GRID_ROWS:
+        for _x in _GRID_COLS:
+            cells.append(_icon(f"n{n}", _x, _y, f"Node {n}"))
+            n += 1
+    # n6 = row 1, col 1 (abs 170,234); n14 = row 2, col 4 (abs 830,368).
+    cells.append(_edge("e35", "n6", "n14"))
+    return "".join(cells)
+
+
+class TestDenseGridCandidates:
+    def _plan(self, src, tgt, boxes):
+        return diagram_routing.plan_route(src, tgt, "s", "t", boxes, **_PLANNER_KWARGS)
+
+    def test_edge35_dense_grid_routes_clean(self):
+        # The reproducing case: every single-axis candidate (corridor Z,
+        # row-channel Z, exterior channels, hybrids) clips some box; the
+        # stepped double-corridor route must come out zero-hit.
+        src = diagram_routing.Rect(170, 234, 78, 78)
+        tgt = diagram_routing.Rect(830, 368, 78, 78)
+        route = self._plan(src, tgt, _dense_grid_boxes())
+        assert route.clean, f"best-effort route leaked hits={route.hits}"
+        assert route.hits == 0
+        assert len(route.points) == 4, f"expected stepped route: {route.points}"
+        (p0, p1, p2, p3) = route.points
+        assert p0[0] == p1[0], "first leg must be a corridor vertical"
+        assert p1[1] == p2[1], "middle leg must ride one channel y"
+        assert p2[0] == p3[0], "last leg must be a corridor vertical"
+
+    def test_edge35_normalize_audit_clean(self):
+        # End-to-end regression through normalize: no best-effort path,
+        # audit reports zero violations on the dense grid.
+        doc = normalize_drawio_document(_dense_grid_fragment())
+        assert audit_edge_overlaps(doc) == []
+        style = _edge_style(doc, "e35")
+        for key in ("exitX", "exitY", "entryX", "entryY"):
+            assert style[key] in {"0", "0.5", "1"}, f"{key}={style[key]}"
+        _assert_axis_aligned(_waypoints(doc, "e35"))
+
+    def test_row_channel_selected_when_corridor_blocked(self):
+        # Corridors exist but the corridor-Z stubs clip the blocker; the
+        # free inter-row band between the source row and target row is
+        # the only clean axis -> the row-channel Z must win.
+        route = self._plan(
+            diagram_routing.Rect(0, 0, 78, 78),
+            diagram_routing.Rect(400, 200, 78, 78),
+            [
+                # Endpoints participate as obstacles (exempt by owner id),
+                # exactly like _collect_obstacle_boxes output.
+                diagram_routing.ObstacleBox(0, 0, 78, 78, "s", "icon"),
+                diagram_routing.ObstacleBox(400, 200, 78, 78, "t", "icon"),
+                diagram_routing.ObstacleBox(90, 20, 190, 100, "blk", "icon"),
+            ],
+        )
+        assert route.clean
+        assert len(route.points) == 2
+        (p0, p1) = route.points
+        assert p0[1] == p1[1], "row-channel run must be horizontal"
+        # Free band midpoint between the inflated blocker bottom (126)
+        # and the inflated target top (194): computed, not hardcoded.
+        assert p0[1] == 160
+        assert route.exit_y == 1.0 and route.entry_y == 0.0
+
+    def test_stepped_route_determinism(self):
+        # Same inputs twice => byte-identical Route (no clock/random).
+        boxes = _dense_grid_boxes()
+        src = diagram_routing.Rect(170, 234, 78, 78)
+        tgt = diagram_routing.Rect(830, 368, 78, 78)
+        first = self._plan(src, tgt, boxes)
+        second = self._plan(src, tgt, boxes)
+        assert first == second
+
+    def test_normalize_dense_grid_idempotent(self):
+        fragment = _dense_grid_fragment()
+        once = normalize_drawio_document(fragment)
+        twice = normalize_drawio_document(once)
+        assert twice == once
