@@ -273,7 +273,9 @@ def _separate_overlapping_icons(root_element: ET.Element) -> bool:
     walks same-column icon pairs top-to-bottom and enforces a minimum
     vertical gap that reserves room for the label block. Coordinates are
     relative to each cell's parent, so only cells sharing a parent are
-    compared. Returns True when any geometry was modified.
+    compared. Also widens inter-column spacing so labels (which can be
+    150-200px wide at fontSize=14) don't bleed into adjacent columns.
+    Returns True when any geometry was modified.
     """
     # Group bottom-label icons by (parent, absolute-ish column via x).
     from collections import defaultdict
@@ -318,6 +320,48 @@ def _separate_overlapping_icons(root_element: ET.Element) -> bool:
                 )
                 lower_geo.set("y", str(int(needed)))
                 changed = True
+
+    # Widen inter-column spacing: labels at fontSize=14 can be 150-200px
+    # wide; columns spaced only ~180px apart cause horizontal bleed. Enforce
+    # 220px minimum between column x-origins within the same parent.
+    col_buckets: dict[str, list[float]] = defaultdict(list)
+    for cell in root_element.iter("mxCell"):
+        if not _is_bottom_label_icon(cell):
+            continue
+        geo = _cell_geometry(cell)
+        if geo is None:
+            continue
+        x, y, w, h = geo
+        parent = cell.get("parent") or ""
+        col_buckets[parent].append(x)
+
+    for parent, xs in col_buckets.items():
+        if len(xs) < 2:
+            continue
+        xs_sorted = sorted(set(xs))
+        for i in range(len(xs_sorted) - 1):
+            gap = xs_sorted[i + 1] - xs_sorted[i]
+            if gap < 220:
+                # Shift all icons in the rightward column(s) to enforce spacing.
+                shift = 220 - gap
+                for cell in root_element.iter("mxCell"):
+                    if not _is_bottom_label_icon(cell):
+                        continue
+                    geo = _cell_geometry(cell)
+                    if geo is None:
+                        continue
+                    x, y, w, h = geo
+                    if cell.get("parent") == parent and x >= xs_sorted[i + 1]:
+                        geo_elem = next(
+                            c
+                            for c in cell
+                            if isinstance(c.tag, str)
+                            and c.tag.split("}")[-1] == "mxGeometry"
+                            and c.get("as") == "geometry"
+                        )
+                        geo_elem.set("x", str(int(x + shift)))
+                        changed = True
+
     return changed
 
 
