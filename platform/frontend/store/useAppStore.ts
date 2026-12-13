@@ -447,7 +447,6 @@ export const useAppStore = create<AppState>((set, get) => ({
             'recipe-gallery': '/recipes',
             'license': '/license',
             'pipeline-dashboard': '/pipelines',
-            'clarify-agent': '/pipelines/new',
             'generator-agent': '/pipelines/:id/generate',
             'static-analysis': '/pipelines/:id/static-analysis',
             'plan-review': '/pipelines/:id/plan-review',

@@ -34,7 +34,6 @@ import RetiredRouteRedirects from './routes/RetiredRouteRedirects';
 import ArchitectPage from './pages/ArchitectPage';
 import RecipeGalleryPage from './pages/RecipeGalleryPage';
 import ImportWizardPage from './pages/ImportWizardPage';
-import ClarifyAgentPanel from './pipeline/ClarifyAgentPanel';
 import AppErrorBoundary from './common/AppErrorBoundary';
 import MonacoWorkspacePanel from './ui/MonacoWorkspacePanel';
 import { localAuthService } from './services/localAuthService';
@@ -74,7 +73,6 @@ const LocationSyncer: React.FC = () => {
       '/workspace-manager': 'workspace-manager',
       // Pipeline agentic loop routes
       '/pipelines': 'pipeline-dashboard',
-      '/pipelines/new': 'clarify-agent',
       '/pipelines/:id/generate': 'generator-agent',
       '/pipelines/:id/static-analysis': 'static-analysis',
       '/pipelines/:id/plan-review': 'plan-review',
@@ -237,7 +235,6 @@ const App: React.FC = () => {
       'license': 'Licensing',
       // Pipeline agentic loop views
       'pipeline-dashboard': 'Runs',
-      'clarify-agent': 'Clarify Agent',
       'generator-agent': 'Generator Agent',
       'static-analysis': 'Static Analysis',
       'plan-review': 'Plan Review',
@@ -298,7 +295,6 @@ const App: React.FC = () => {
       case 'recipe-gallery': return <RecipeGalleryPage />;
       // Pipeline agentic loop pages (placeholder - to be implemented)
       case 'pipeline-dashboard': return <PipelineDashboardPage />;
-      case 'clarify-agent': return <ClarifyAgentPanel />;
       case 'generator-agent': return <PipelineDetailView />;
       case 'static-analysis': return <PipelineDetailView />;
       case 'plan-review': return <PipelineDetailView />;
@@ -374,7 +370,6 @@ const App: React.FC = () => {
         <Route path="/import" element={<ProtectedRoute><LayoutShell><ImportWizardPage /></LayoutShell></ProtectedRoute>} />
         {/* Pipeline agentic loop routes */}
         <Route path="/pipelines" element={<ProtectedRoute>{renderDashboardLayout()}</ProtectedRoute>} />
-        <Route path="/pipelines/new" element={<ProtectedRoute>{renderDashboardLayout()}</ProtectedRoute>} />
         <Route path="/pipelines/:id/generate" element={<ProtectedRoute>{renderDashboardLayout()}</ProtectedRoute>} />
         <Route path="/pipelines/:id/static-analysis" element={<ProtectedRoute>{renderDashboardLayout()}</ProtectedRoute>} />
         <Route path="/pipelines/:id/plan-review" element={<ProtectedRoute>{renderDashboardLayout()}</ProtectedRoute>} />

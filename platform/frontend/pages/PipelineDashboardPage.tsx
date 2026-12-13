@@ -200,7 +200,7 @@ const PipelineDashboardPage: React.FC = () => {
             Monitor and manage your runs — each one streams a generation session.
           </p>
         </div>
-        <Button onClick={() => navigate('/pipelines/new')}>
+        <Button onClick={() => navigate('/generator')}>
           <Play className="h-4 w-4 mr-2" /> New run
         </Button>
       </div>
@@ -285,7 +285,7 @@ const PipelineDashboardPage: React.FC = () => {
               A <GlossaryTooltip term="Run" /> is one end-to-end pipeline execution. Start one and watch its{' '}
               <GlossaryTooltip term="Session" /> stream the <GlossaryTooltip term="Generation" /> here.
             </p>
-            <Button onClick={() => navigate('/pipelines/new')}>Start a run</Button>
+            <Button onClick={() => navigate('/generator')}>Start a run</Button>
           </div>
         </Card>
       ) : visibleRuns.length === 0 ? (

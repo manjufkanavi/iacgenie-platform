@@ -54,6 +54,9 @@ export const RETIRED_ROUTE_REDIRECTS: ReadonlyArray<{ from: string; to: string }
   { from: '/audit-log', to: '/settings/audit-log' },
   { from: '/team-members', to: '/settings/team' },
   { from: '/license', to: '/settings/license' },
+  // The clarify-agent wizard page was redundant with the Generator; new runs
+  // start at /generator like every other entry point.
+  { from: '/pipelines/new', to: '/generator' },
 ];
 
 /** Maps the table to one keyed `<Route>`/`<Navigate replace />` pair per retired path. */
