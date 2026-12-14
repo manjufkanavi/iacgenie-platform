@@ -15,6 +15,7 @@ import html
 import logging
 import re
 import xml.etree.ElementTree as ET
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import NamedTuple
 
@@ -495,6 +496,10 @@ def _repair_full_document(xml: str) -> str:
     # counts as a change.
     if _route_edges_obstacle_aware(parsed):
         changed = True
+    # Routes are final: place edge LABELS collision-free (hard rule:
+    # label text never overlaps icons, labels, other labels or lines).
+    if _place_edge_labels(parsed):
+        changed = True
     if not changed:
         return xml
     # Rebuild preserving the original wrapper lines around <root>.
@@ -586,9 +591,11 @@ def normalize_drawio_document(xml: str) -> str:
     _separate_overlapping_icons(parsed)
 
     # Positions/label widths final: rewrite edges to obstacle-clean routes
-    # (hard rule: arrows never overlap icons or label text). Fragments are
-    # always re-serialized below, so the return value is unused here.
+    # (hard rule: arrows never overlap icons or label text), then place
+    # edge labels collision-free. Fragments are always re-serialized
+    # below, so the return values are unused here.
     _route_edges_obstacle_aware(parsed)
+    _place_edge_labels(parsed)
 
     iso_utc = datetime.now(UTC).isoformat(timespec="seconds")
     header = (
@@ -749,11 +756,15 @@ def _float_attr(
 
 
 class EdgeOverlap(NamedTuple):
-    """One audited edge whose simulated polyline crosses an obstacle.
+    """One audited edge whose polyline or label text crosses an obstacle.
 
-    ``overlaps`` holds sorted ``(box owner id, kind)`` pairs; kind is
-    ``"icon"`` or ``"label"``. An edge's own source/target boxes and
-    labels are exempt and never reported.
+    ``overlaps`` holds sorted ``(id, kind)`` pairs: polyline hits carry
+    the crossed box's owner id with kind ``"icon"`` or ``"label"``; label
+    violations carry the offending box owner (``"icon"``/``"label"``),
+    another edge's id with kind ``"elabel"`` (label-on-label) or
+    ``"eline"`` (label within LINE_CLEARANCE of another edge's polyline).
+    An edge's own source/target boxes and labels are exempt from the
+    POLYLINE check and never reported.
     """
 
     edge_id: str
@@ -979,6 +990,382 @@ def _route_edges_obstacle_aware(root_element: ET.Element) -> bool:
     return changed
 
 
+# Label-placement geometry constants: ONE source of truth shared by the
+# placement pass (:func:`_place_edge_labels`) and the audit
+# (:func:`audit_edge_overlaps`), so placement-clean implies audit-clean.
+# The label box is inflated by ELABEL_PAD_* before intersection tests
+# (conservative text-metric slack); LINE_CLEARANCE_PX is the minimum
+# gap between a label box and any OTHER edge's polyline.
+ELABEL_PAD_X = 8.0
+ELABEL_PAD_Y = 6.0
+LINE_CLEARANCE_PX = 6.0
+
+
+def _geometry_child(cell: ET.Element) -> ET.Element | None:
+    """The ``<mxGeometry as="geometry">`` child of a cell, if present."""
+    return next(
+        (
+            c
+            for c in cell
+            if isinstance(c.tag, str)
+            and c.tag.split("}")[-1] == "mxGeometry"
+            and c.get("as") == "geometry"
+        ),
+        None,
+    )
+
+
+def _edge_label_offset(cell: ET.Element) -> tuple[float, float]:
+    """Read the ``<mxPoint as="offset">`` label shift written by placement.
+
+    draw.io shifts the rendered edge label from its default path midpoint
+    by this integer offset; absent/malformed children mean (0, 0).
+    """
+    geo = _geometry_child(cell)
+    if geo is None:
+        return (0.0, 0.0)
+    for c in geo:
+        if (
+            isinstance(c.tag, str)
+            and c.tag.split("}")[-1] == "mxPoint"
+            and c.get("as") == "offset"
+        ):
+            try:
+                return (
+                    float(c.get("x", 0) or 0),
+                    float(c.get("y", 0) or 0),
+                )
+            except ValueError:
+                return (0.0, 0.0)
+    return (0.0, 0.0)
+
+
+def _edge_route_points(
+    elem: ET.Element,
+    by_id: dict[str, "_Cell"],
+    origins: dict[str, tuple[float, float]],
+) -> list[tuple[float, float]] | None:
+    """Simulate the absolute polyline draw.io renders for an edge cell.
+
+    Boundary anchors from ``exitX/exitY/entryX/entryY`` fractions of the
+    source/target geometry, then the stored ``<Array as="points">``
+    waypoints resolved through the edge's PARENT abs-origin, then H-then-V
+    orthogonalization (a no-op for fully axis-aligned polylines). Returns
+    None when the endpoints (or their geometry) are unresolvable -- the
+    single shared route simulation behind both the router-adjacent label
+    placement and :func:`audit_edge_overlaps`.
+    """
+    sid = elem.get("source")
+    tid = elem.get("target")
+    if not sid or not tid or sid not in by_id or tid not in by_id:
+        return None
+    src = by_id[sid]
+    dst = by_id[tid]
+    if src.w <= 0 or src.h <= 0 or dst.w <= 0 or dst.h <= 0:
+        return None
+    style = style_dict(elem.get("style", ""))
+    sx, sy = origins[sid]
+    tx, ty = origins[tid]
+    pts: list[tuple[float, float]] = [
+        (sx + _audit_float(style, "exitX") * src.w,
+         sy + _audit_float(style, "exitY") * src.h)
+    ]
+    parent_origin = (0.0, 0.0)
+    parent_id = elem.get("parent")
+    if parent_id and parent_id not in ("0", "1") and parent_id in by_id:
+        parent_origin = by_id[parent_id].abs_origin(by_id)
+    geo = _geometry_child(elem)
+    arr = (
+        next(
+            (
+                c
+                for c in geo
+                if isinstance(c.tag, str)
+                and c.tag.split("}")[-1] == "Array"
+                and c.get("as") == "points"
+            ),
+            None,
+        )
+        if geo is not None
+        else None
+    )
+    if arr is not None:
+        for p in arr.findall("mxPoint"):
+            try:
+                wx = float(p.get("x", 0) or 0) + parent_origin[0]
+                wy = float(p.get("y", 0) or 0) + parent_origin[1]
+            except ValueError:
+                continue
+            pts.append((wx, wy))
+    pts.append(
+        (tx + _audit_float(style, "entryX") * dst.w,
+         ty + _audit_float(style, "entryY") * dst.h)
+    )
+    ortho = [pts[0]]
+    for a, b in zip(pts, pts[1:]):
+        if abs(a[0] - b[0]) > 1e-6 and abs(a[1] - b[1]) > 1e-6:
+            ortho.append((b[0], a[1]))
+        ortho.append(b)
+    return ortho
+
+
+def _polyline_midpoint(
+    points: Sequence[tuple[float, float]]
+) -> tuple[float, float]:
+    """The point at HALF the total polyline length (draw.io's label spot).
+
+    Walks the segments accumulating length; degenerate (zero-length)
+    polylines yield the first point.
+    """
+    seglens: list[float] = []
+    total = 0.0
+    for (x1, y1), (x2, y2) in zip(points, points[1:]):
+        seg = ((x2 - x1) ** 2 + (y2 - y1) ** 2) ** 0.5
+        seglens.append(seg)
+        total += seg
+    if total <= 0.0 or not points:
+        return points[0]
+    target = total / 2.0
+    walked = 0.0
+    for (x1, y1), (x2, y2), seg in zip(points, points[1:], seglens):
+        if walked + seg >= target:
+            frac = 0.0 if seg <= 0.0 else (target - walked) / seg
+            return (x1 + (x2 - x1) * frac, y1 + (y2 - y1) * frac)
+        walked += seg
+    return points[-1]
+
+
+def _edge_label_box(
+    cell: ET.Element, route_points: Sequence[tuple[float, float]]
+) -> tuple[float, float, float, float]:
+    """Estimated rendered edge-label footprint ``(cx, cy, w, h)``.
+
+    Conservative text metrics shared by placement AND audit (single source
+    of truth): HTML tags stripped, ``<br>`` split into lines, width from
+    the LONGEST line at ``fontSize * 0.62`` per char plus 12px padding,
+    height ``fontSize * 1.5`` (fontSize from the edge style, default 10).
+    ``(cx, cy)`` is the DEFAULT draw.io position: the path midpoint at
+    half the total polyline length along :func:`_polyline_midpoint`.
+    """
+    style = style_dict(cell.get("style", ""))
+    try:
+        font_size = float(style.get("fontSize", "10"))
+    except ValueError:
+        font_size = 10.0
+    text = _sanitize_label(cell.get("value", "") or "")
+    max_line = max((len(line) for line in text.split("\n")), default=0)
+    w = max_line * font_size * 0.62 + 12.0
+    h = font_size * 1.5
+    cx, cy = _polyline_midpoint(route_points)
+    return (cx, cy, w, h)
+
+
+def _rect_intersects(
+    a: tuple[float, float, float, float],
+    b: tuple[float, float, float, float],
+) -> bool:
+    """True when two (x, y, w, h) rectangles overlap (touching = clear)."""
+    ax, ay, aw, ah = a
+    bx, by, bw, bh = b
+    return ax < bx + bw and bx < ax + aw and ay < by + bh and by < ay + ah
+
+
+def _label_padded_box(
+    cx: float, cy: float, w: float, h: float
+) -> tuple[float, float, float, float]:
+    """Label footprint inflated by the conservative placement paddings."""
+    return (
+        cx - w / 2.0 - ELABEL_PAD_X,
+        cy - h / 2.0 - ELABEL_PAD_Y,
+        w + 2.0 * ELABEL_PAD_X,
+        h + 2.0 * ELABEL_PAD_Y,
+    )
+
+
+def _label_position_clear(
+    cx: float,
+    cy: float,
+    w: float,
+    h: float,
+    boxes: Sequence[ObstacleBox],
+    placed_boxes: Sequence[tuple[float, float, float, float]],
+    other_polylines: Sequence[tuple[str, Sequence[tuple[float, float]]]],
+    own_edge_id: str,
+) -> bool:
+    """Is a label centered at ``(cx, cy)`` collision-free?
+
+    The pad-inflated label box must intersect NO icon box, NO icon label
+    box, NO already-placed edge label box, and stay at least
+    ``LINE_CLEARANCE_PX`` clear of every OTHER edge's polyline (the label
+    rides its OWN edge, which is exempt). Identical semantics to the
+    label branch of :func:`audit_edge_overlaps`.
+    """
+    padded = _label_padded_box(cx, cy, w, h)
+    for box in boxes:
+        if _rect_intersects(padded, (box.x, box.y, box.w, box.h)):
+            return False
+    for placed in placed_boxes:
+        if _rect_intersects(padded, placed):
+            return False
+    label_obstacle = ObstacleBox(padded[0], padded[1], padded[2], padded[3], "", "")
+    for edge_id, pts in other_polylines:
+        if edge_id == own_edge_id:
+            continue
+        for i in range(len(pts) - 1):
+            if segment_hits_box(pts[i], pts[i + 1], label_obstacle, LINE_CLEARANCE_PX):
+                return False
+    return True
+
+
+def _label_candidate_centers(
+    route_points: Sequence[tuple[float, float]], w: float, h: float
+) -> list[tuple[float, float]]:
+    """Ordered candidate label centers along the edge route.
+
+    Spec order: (1) the midpoint of the LONGEST segment, (2) the
+    midpoints of the remaining segments ordered by proximity to the path
+    midpoint, (3) the path midpoint itself. Because a coincident route
+    (two parallel edges routed onto the SAME polyline) puts every on-path
+    candidate within ``LINE_CLEARANCE_PX`` of the other edge's line, a
+    deterministic lateral fallback -- each segment midpoint shifted
+    perpendicular by the padded half-height plus the line clearance --
+    is appended after the on-path candidates. Duplicates collapse.
+    """
+    segments = list(zip(route_points, route_points[1:]))
+    segmids: list[tuple[float, float]] = []
+    lengths: list[float] = []
+    for (x1, y1), (x2, y2) in segments:
+        segmids.append(((x1 + x2) / 2.0, (y1 + y2) / 2.0))
+        lengths.append(((x2 - x1) ** 2 + (y2 - y1) ** 2) ** 0.5)
+    path_mid = _polyline_midpoint(route_points)
+    # (1) longest segment first; (2) the rest by proximity to path midpoint.
+    longest = max(range(len(lengths)), key=lambda i: (lengths[i], -i))
+    rest = sorted(
+        (i for i in range(len(lengths)) if i != longest),
+        key=lambda i: (
+            (segmids[i][0] - path_mid[0]) ** 2 + (segmids[i][1] - path_mid[1]) ** 2,
+            i,
+        ),
+    )
+    ordered = [longest, *rest]
+    centers = [segmids[i] for i in ordered]
+    # Lateral fallback for coincident parallel routes (see docstring):
+    # progressively farther perpendicular rings, nearest first.
+    base_shift = h / 2.0 + ELABEL_PAD_Y + LINE_CLEARANCE_PX + 2.0
+    for i in ordered:
+        (x1, y1), (x2, y2) = segments[i]
+        mx, my = segmids[i]
+        if abs(y1 - y2) < 1e-6:  # horizontal run -> shift above, then below
+            signs = ((0.0, -1.0), (0.0, 1.0))
+        else:  # vertical run -> shift left, then right
+            signs = ((-1.0, 0.0), (1.0, 0.0))
+        for ring in (1, 2, 3):
+            shift = base_shift * ring
+            centers.extend((mx + nx * shift, my + ny * shift) for nx, ny in signs)
+    deduped: list[tuple[float, float]] = []
+    seen: set[tuple[int, int]] = set()
+    for cx, cy in centers:
+        key = (round(cx, 3), round(cy, 3))
+        if key not in seen:
+            seen.add(key)
+            deduped.append((cx, cy))
+    return deduped
+
+
+def _place_edge_labels(root_element: ET.Element) -> bool:
+    """Position every edge LABEL collision-free (hard rule: zero overlaps).
+
+    Runs AFTER :func:`_route_edges_obstacle_aware` (routes are final here)
+    in both normalize paths. Edges are processed in DOCUMENT ORDER; for
+    each label-bearing edge the candidate centers from
+    :func:`_label_candidate_centers` are tested with
+    :func:`_label_position_clear` (single estimator
+    :func:`_edge_label_box`, shared with the audit). The first clean
+    candidate is written as draw.io's standard label-offset mechanism:
+    an integer ``<mxPoint as="offset">`` child of the edge's mxGeometry
+    shifting the label from its default path midpoint (any pre-existing
+    offset child is replaced -- idempotent). When NO candidate is clean
+    the value is stripped as the last-resort fallback (logged, never
+    crashing, never leaving an overlapping label). Returns True when any
+    offset was written/removed or a value suppressed.
+    """
+    boxes = _collect_obstacle_boxes(root_element)
+    cells = [_Cell(elem) for elem in root_element.iter("mxCell")]
+    by_id = {cell.id: cell for cell in cells if cell.id}
+    origins = {cell.id: cell.abs_origin(by_id) for cell in cells}
+
+    edge_routes: list[tuple[ET.Element, list[tuple[float, float]]]] = []
+    for elem in root_element.iter("mxCell"):
+        if elem.get("edge") != "1" and not (
+            elem.get("source") and elem.get("target")
+        ):
+            continue
+        pts = _edge_route_points(elem, by_id, origins)
+        if pts is None:
+            continue
+        edge_routes.append((elem, pts))
+    other_polylines = [
+        (elem.get("id", ""), pts) for elem, pts in edge_routes
+    ]
+
+    placed_boxes: list[tuple[float, float, float, float]] = []
+    changed = False
+    for elem, pts in edge_routes:
+        value = elem.get("value", "") or ""
+        if not value.strip():
+            continue
+        edge_id = elem.get("id", "")
+        cx0, cy0, w, h = _edge_label_box(elem, pts)
+        chosen: tuple[int, int] | None = None
+        for cx, cy in _label_candidate_centers(pts, w, h):
+            # Snap to the integer offset draw.io will actually apply so
+            # the cleanness test matches the audit byte-for-byte.
+            dx = round(cx - cx0)
+            dy = round(cy - cy0)
+            if _label_position_clear(
+                cx0 + dx, cy0 + dy, w, h, boxes, placed_boxes,
+                other_polylines, edge_id,
+            ):
+                chosen = (dx, dy)
+                break
+        if chosen is None:
+            elem.set("value", "")
+            logger.warning(
+                "diagram_render: edge %s label suppressed — no clean position",
+                edge_id,
+            )
+            changed = True
+            continue
+        if _edge_label_offset(elem) == (float(chosen[0]), float(chosen[1])):
+            # Already at the winning position -- leave the bytes untouched.
+            placed_boxes.append(
+                (cx0 + chosen[0] - w / 2.0, cy0 + chosen[1] - h / 2.0, w, h)
+            )
+            continue
+        geo = _geometry_child(elem)
+        if geo is None:
+            geo = ET.SubElement(elem, "mxGeometry")
+            geo.set("as", "geometry")
+        for c in list(geo):
+            if (
+                isinstance(c.tag, str)
+                and c.tag.split("}")[-1] == "mxPoint"
+                and c.get("as") == "offset"
+            ):
+                geo.remove(c)
+        if chosen != (0, 0):
+            offset = ET.SubElement(geo, "mxPoint")
+            offset.set("as", "offset")
+            offset.set("x", str(chosen[0]))
+            offset.set("y", str(chosen[1]))
+        changed = True
+        placed_boxes.append(
+            (cx0 + chosen[0] - w / 2.0, cy0 + chosen[1] - h / 2.0, w, h)
+        )
+    return changed
+
+
+
 def _audit_float(style: dict[str, str], key: str) -> float:
     """Parse an anchor-fraction style token, defaulting to center (0.5)."""
     try:
@@ -990,19 +1377,30 @@ def _audit_float(style: dict[str, str], key: str) -> float:
 def audit_edge_overlaps(
     document: str | ET.Element, tolerance_px: float = 0.5
 ) -> list[EdgeOverlap]:
-    """Audit a diagram document for edges crossing icons or label text.
+    """Audit a diagram for edge polylines AND edge labels crossing obstacles.
 
     Accepts a full mxfile/mxGraphModel document string (or an already
     parsed root element). Simulates each edge's route exactly the way draw.io
-    renders it: boundary anchors from ``exitX/exitY/entryX/entryY`` fractions
-    of the source/target geometry, then the stored ``<Array as="points">``
-    waypoints resolved through the edge's PARENT abs-origin, then H-then-V
-    orthogonalization (a no-op for fully axis-aligned polylines). Every
-    segment is tested against every obstacle box (see
-    :func:`_collect_obstacle_boxes`) inflated by ``tolerance_px``; the
-    edge's own source/target boxes and labels are exempt. Edges with
-    unresolvable endpoints are skipped. Raises ValueError on unparseable
-    string input, like :func:`count_diagram_connections`.
+    renders it (:func:`_edge_route_points`): boundary anchors from
+    ``exitX/exitY/entryX/entryY`` fractions of the source/target geometry,
+    the stored ``<Array as="points">`` waypoints resolved through the edge's
+    PARENT abs-origin, then H-then-V orthogonalization. Every segment is
+    tested against every obstacle box (see :func:`_collect_obstacle_boxes`)
+    inflated by ``tolerance_px``; the edge's own source/target boxes and
+    labels are exempt.
+
+    Label branch (hard rule: NO label overlaps anything): for each edge
+    with a value, the label footprint is estimated with the SAME estimator
+    the placement pass uses (:func:`_edge_label_box`, default path midpoint)
+    plus any ``<mxPoint as="offset">`` child shift. Violations are reported
+    when the pad-inflated label box intersects any icon box / icon label
+    box (kinds ``"icon"``/``"label"``) or another edge's label box (kind
+    ``"elabel"``), or comes within ``LINE_CLEARANCE_PX`` of another edge's
+    polyline (kind ``"eline"``, own edge exempt). Placement-clean implies
+    audit-clean: identical estimator, paddings and clearance.
+
+    Edges with unresolvable endpoints are skipped. Raises ValueError on
+    unparseable string input, like :func:`count_diagram_connections`.
     """
     if isinstance(document, str):
         try:
@@ -1017,74 +1415,38 @@ def audit_edge_overlaps(
     by_id = {cell.id: cell for cell in cells if cell.id}
     origins = {cell.id: cell.abs_origin(by_id) for cell in cells}
 
-    overlaps: list[EdgeOverlap] = []
+    # Resolved routes once; polylines double as clearance references for
+    # the label branch, so every edge is simulated exactly once.
+    edge_infos: list[
+        tuple[ET.Element, str, str, list[tuple[float, float]]]
+    ] = []
     for elem in parsed.iter("mxCell"):
         if elem.get("edge") != "1" and not (
             elem.get("source") and elem.get("target")
         ):
             continue
-        sid = elem.get("source")
-        tid = elem.get("target")
-        if not sid or not tid or sid not in by_id or tid not in by_id:
+        pts = _edge_route_points(elem, by_id, origins)
+        if pts is None:
             continue
-        src = by_id[sid]
-        dst = by_id[tid]
-        if src.w <= 0 or src.h <= 0 or dst.w <= 0 or dst.h <= 0:
+        edge_infos.append(
+            (elem, elem.get("source", ""), elem.get("target", ""), pts)
+        )
+
+    # Label footprints parallel to edge_infos (None for valueless edges).
+    label_rects: list[tuple[tuple[float, float, float, float],
+                             tuple[float, float, float, float]] | None] = []
+    for elem, _sid, _tid, pts in edge_infos:
+        value = elem.get("value", "") or ""
+        if not value.strip():
+            label_rects.append(None)
             continue
-        style = style_dict(elem.get("style", ""))
-        sx, sy = origins[sid]
-        tx, ty = origins[tid]
-        pts: list[tuple[float, float]] = [
-            (sx + _audit_float(style, "exitX") * src.w,
-             sy + _audit_float(style, "exitY") * src.h)
-        ]
-        parent_origin = (0.0, 0.0)
-        parent_id = elem.get("parent")
-        if parent_id and parent_id not in ("0", "1") and parent_id in by_id:
-            parent_origin = by_id[parent_id].abs_origin(by_id)
-        geo = next(
-            (
-                c
-                for c in elem
-                if isinstance(c.tag, str)
-                and c.tag.split("}")[-1] == "mxGeometry"
-                and c.get("as") == "geometry"
-            ),
-            None,
-        )
-        arr = (
-            next(
-                (
-                    c
-                    for c in geo
-                    if isinstance(c.tag, str)
-                    and c.tag.split("}")[-1] == "Array"
-                    and c.get("as") == "points"
-                ),
-                None,
-            )
-            if geo is not None
-            else None
-        )
-        if arr is not None:
-            for p in arr.findall("mxPoint"):
-                try:
-                    wx = float(p.get("x", 0) or 0) + parent_origin[0]
-                    wy = float(p.get("y", 0) or 0) + parent_origin[1]
-                except ValueError:
-                    continue
-                pts.append((wx, wy))
-        pts.append(
-            (tx + _audit_float(style, "entryX") * dst.w,
-             ty + _audit_float(style, "entryY") * dst.h)
-        )
-        # H-then-V orthogonalization (reference-auditor semantics); no-op
-        # for the aligned polylines the router emits.
-        ortho = [pts[0]]
-        for a, b in zip(pts, pts[1:]):
-            if abs(a[0] - b[0]) > 1e-6 and abs(a[1] - b[1]) > 1e-6:
-                ortho.append((b[0], a[1]))
-            ortho.append(b)
+        cx, cy, w, h = _edge_label_box(elem, pts)
+        ox, oy = _edge_label_offset(elem)
+        raw = (cx + ox - w / 2.0, cy + oy - h / 2.0, w, h)
+        label_rects.append((raw, _label_padded_box(cx + ox, cy + oy, w, h)))
+
+    overlaps: list[EdgeOverlap] = []
+    for idx, (elem, sid, tid, ortho) in enumerate(edge_infos):
         hits: set[tuple[str, str]] = set()
         for box in boxes:
             if box.owner_id in (sid, tid):
@@ -1093,6 +1455,30 @@ def audit_edge_overlaps(
                 if segment_hits_box(ortho[i], ortho[i + 1], box, tolerance_px):
                     hits.add((box.owner_id, box.kind))
                     break
+        label = label_rects[idx]
+        if label is not None:
+            _raw, padded = label
+            label_obstacle = ObstacleBox(
+                padded[0], padded[1], padded[2], padded[3], "", ""
+            )
+            for box in boxes:
+                if _rect_intersects(padded, (box.x, box.y, box.w, box.h)):
+                    hits.add((box.owner_id, box.kind))
+            for jdx, (other_elem, _osid, _otid, oortho) in enumerate(edge_infos):
+                if jdx == idx:
+                    continue
+                other_id = other_elem.get("id", "")
+                other_label = label_rects[jdx]
+                if other_label is not None and _rect_intersects(
+                    padded, other_label[0]
+                ):
+                    hits.add((other_id, "elabel"))
+                for i in range(len(oortho) - 1):
+                    if segment_hits_box(
+                        oortho[i], oortho[i + 1], label_obstacle, LINE_CLEARANCE_PX
+                    ):
+                        hits.add((other_id, "eline"))
+                        break
         if hits:
             overlaps.append(
                 EdgeOverlap(elem.get("id", ""), sid, tid, tuple(sorted(hits)))
