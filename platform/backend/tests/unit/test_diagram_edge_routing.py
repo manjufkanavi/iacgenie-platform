@@ -158,12 +158,22 @@ class TestRouterRewrites:
         assert audit_edge_overlaps(doc) == []
 
     def test_same_column_vertical_direct(self):
+        # UPDATED EXPECTATION (kind-aware endpoint exemption): the D
+        # same-column direct candidate exits/enters through the endpoints'
+        # facing anchors -- but a bottom-labelled endpoint hangs a 160px
+        # label DIRECTLY below its icon square, so ANY vertical run between
+        # two same-column labelled icons crosses SOME endpoint's label text.
+        # Labels are never exempt now (no line may cross ANY label), so the
+        # router must detour: side anchors at icon-center height + waypoints.
         fragment = _icon("a", 150, 100) + _icon("b", 150, 300) + _edge("e", "a", "b", "html=1;")
         doc = normalize_drawio_document(fragment)
-        assert _waypoints(doc, "e") == []
+        wps = _waypoints(doc, "e")
+        assert wps, "bare vertical direct route would cross an endpoint label"
+        _assert_axis_aligned(wps)
         style = _edge_style(doc, "e")
-        assert style["exitY"] == "1" and style["entryY"] == "0"
-        assert style["exitX"] == "0.5" and style["entryX"] == "0.5"
+        # Side anchors (exit/entry on left/right at icon-center height).
+        assert style["exitY"] == "0.5" and style["entryY"] == "0.5"
+        assert style["exitX"] in {"0", "1"} and style["entryX"] in {"0", "1"}
         assert audit_edge_overlaps(doc) == []
 
     def test_corridor_route_when_blocked(self):
@@ -247,9 +257,13 @@ class TestRouterRewrites:
         assert "grp" not in owners, "container must not be an obstacle"
         assert "inner" in owners, "nested icon must remain an obstacle"
 
-    def test_own_endpoint_exempt(self):
-        # Hand-built doc: the edge deliberately brushes THROUGH its own
-        # source/target label boxes -- those are exempt, so it audits clean.
+    def test_audit_detects_endpoint_label_crossing(self):
+        # UPDATED SEMANTICS (was test_own_endpoint_exempt): the old audit
+        # exempted an edge's own source/target boxes AND labels, so this
+        # hand-built doc audited clean while rendering a line straight
+        # through both endpoint labels. Under the kind-aware exemption
+        # ONLY the endpoints' ICON squares stay exempt -- label text is
+        # never exempt -- so the audit MUST report the crossings.
         edge = (
             '<mxCell id="e" edge="1" source="a" target="b"'
             ' style="html=1;exitX=0.5;exitY=1;entryX=0.5;entryY=1;">'
@@ -258,8 +272,14 @@ class TestRouterRewrites:
             '<mxPoint x="539" y="300"/></Array></mxGeometry></mxCell>'
         )
         doc = _full_doc(_icon("a", 150, 100, "A") + _icon("b", 500, 100, "B") + edge)
-        # Sanity: the route really does cross both label boxes' area.
-        assert audit_edge_overlaps(doc) == []
+        violations = audit_edge_overlaps(doc)
+        assert len(violations) >= 1
+        kinds = {pair for record in violations for pair in record.overlaps}
+        assert ("a", "label") in kinds
+        assert ("b", "label") in kinds
+        # The endpoint ICON squares remain exempt (no "icon" reports here:
+        # the polyline only touches the endpoints' own footprints).
+        assert not any(kind == "icon" for _owner, kind in kinds)
 
     def test_full_document_path_routes(self):
         # Exercises the _repair_full_document insertion point: a full

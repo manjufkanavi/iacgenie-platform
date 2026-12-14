@@ -13,9 +13,10 @@ from __future__ import annotations
 
 import html
 import logging
+import math
 import re
 import xml.etree.ElementTree as ET
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from datetime import UTC, datetime
 from typing import NamedTuple
 
@@ -514,14 +515,7 @@ def _separate_overlapping_icons(root_element: ET.Element) -> bool:
     # origins differ), processed left-to-right so EVERY consecutive gap
     # reaches the minimum. Each icon shifts by its lane's delta, written
     # back in parent-relative coordinates.
-    lane_targets: dict[float, float] = {}
-    uniq = sorted({rec[2] for rec in records})
-    if len(uniq) > 1:
-        prev_final: float | None = None
-        for x in uniq:
-            final_x = x if prev_final is None else max(x, prev_final + _MIN_COL_GAP_PX)
-            lane_targets[x] = final_x
-            prev_final = final_x
+    lane_targets = _widened_lane_positions(rec[2] for rec in records)
 
     for cell, geo, ax, ay in records:
         final_abs = lane_targets.get(ax)
@@ -553,6 +547,348 @@ def _separate_overlapping_icons(root_element: ET.Element) -> bool:
     return changed
 
 
+# ---------------------------------------------------------------------------
+# Container-border label clearance (pass + shared audit geometry)
+#
+# Wide (160px) bottom labels of icons sitting near/outside a container edge
+# reach back across the container OUTLINE (the measured live shape: the
+# ElastiCache icon outside the VPC frame with its label spanning [219,379]
+# piercing the border at x=240). The pass nudges such icons horizontally
+# so the label clears every border segment; the audit reports any residual
+# violation with kind "cborder". BOTH share the border geometry helpers
+# below (single source of truth), so pass-clean implies audit-clean.
+# ---------------------------------------------------------------------------
+
+# Extra px of clearance beyond the border line after a nudge.
+_BORDER_CLEARANCE_EPS_PX = 2.0
+
+# Hard cap on a single nudge (px): beyond this the layout intent is lost
+# and the pass leaves the icon alone (logged, never crashes).
+_MAX_BORDER_NUDGE_PX = 160.0
+
+
+def _is_container_style(style: str) -> bool:
+    """Container/group detection rule shared with :func:`_collect_obstacle_boxes`."""
+    return "container=1" in style or "shape=mxgraph.aws4.group" in style
+
+
+def container_border_rects(
+    root_element: ET.Element,
+) -> list[tuple[str, float, float, float, float]]:
+    """Absolute ``(id, x, y, w, h)`` border rect of every container/group cell.
+
+    Uses the same exclusion rule as :func:`_collect_obstacle_boxes`
+    (``container=1`` or ``shape=mxgraph.aws4.group``); coordinates are
+    resolved through the parent-chain walk so nested containers land in
+    the page frame. Sorted by id for deterministic iteration.
+    """
+    cells = [_Cell(elem) for elem in root_element.iter("mxCell")]
+    by_id = {cell.id: cell for cell in cells if cell.id}
+    origins = {cell.id: cell.abs_origin(by_id) for cell in cells}
+    rects: list[tuple[str, float, float, float, float]] = []
+    for elem in root_element.iter("mxCell"):
+        if not _is_container_style(elem.get("style", "")):
+            continue
+        cell = by_id.get(elem.get("id", ""))
+        if cell is None or cell.is_edge or cell.w <= 0 or cell.h <= 0:
+            continue
+        ax, ay = origins[cell.id]
+        rects.append((cell.id, ax, ay, cell.w, cell.h))
+    rects.sort(key=lambda item: item[0])
+    return rects
+
+
+def label_crosses_container_border(
+    label_box: tuple[float, float, float, float],
+    border: tuple[float, float, float, float],
+) -> bool:
+    """True when a label box intersects ANY of the container's 4 outline edges.
+
+    The FILLED area is NOT an obstacle -- icons/labels legitimately sit
+    INSIDE containers. Only the four outline segments count: the vertical
+    lines at ``x = bx`` / ``x = bx + bw`` (threatened when the container's
+    y-span overlaps the label's y-band) and the horizontal lines at
+    ``y = by`` / ``y = by + bh`` (threatened when they fall strictly inside
+    the label's y-band while the label overlaps the container's x-span).
+    """
+    lx, ly, lw, lh = label_box
+    bx, by, bw, bh = border
+    if by < ly + lh and ly < by + bh:  # vertical border lines threaten
+        if lx < bx < lx + lw or lx < bx + bw < lx + lw:
+            return True
+    if lx < bx + bw and bx < lx + lw:  # horizontal border lines threaten
+        if ly < by < ly + lh or ly < by + bh < ly + lh:
+            return True
+    return False
+
+
+def _forbidden_lx_intervals(
+    label_box: tuple[float, float, float, float],
+    borders: Sequence[tuple[str, float, float, float, float]],
+) -> list[tuple[float, float]]:
+    """Open x-intervals of the label's LEFT edge that pierce some border.
+
+    Analytic mirror of :func:`label_crosses_container_border`: for every
+    threatened vertical line at ``X`` the crossing window for the left
+    edge is ``(X - lw, X)``; for every threatened horizontal line it is
+    ``(bx - lw, bx + bw)``. Used only by the nudge pass to compute the
+    minimal clearance deltas.
+    """
+    lx, ly, lw, lh = label_box
+    intervals: list[tuple[float, float]] = []
+    for _cid, bx, by, bw, bh in borders:
+        if by < ly + lh and ly < by + bh:  # vertical lines threaten
+            intervals.append((bx - lw, bx))
+            intervals.append((bx + bw - lw, bx + bw))
+        if lx < bx + bw and bx < lx + lw:  # horizontal lines threaten
+            if ly < by < ly + lh or ly < by + bh < ly + lh:
+                intervals.append((bx - lw, bx + bw))
+    return intervals
+
+
+def _clear_delta_for_direction(
+    label_box: tuple[float, float, float, float],
+    borders: Sequence[tuple[str, float, float, float, float]],
+    direction: int,
+) -> int | None:
+    """Minimal integer px shift clearing the border chain in ``direction``.
+
+    ``direction`` +1 shifts RIGHT (left edge past the blocked chain's
+    upper bound + eps), -1 shifts LEFT (left edge below the chain's lower
+    bound - eps). Returns 0 when the label already clears every border.
+    """
+    lx, _ly, _lw, _lh = label_box
+    intervals = _forbidden_lx_intervals(label_box, borders)
+    containing = [(lo, hi) for lo, hi in intervals if lo < lx < hi]
+    if not containing:
+        return 0
+    # Merge transitively: the label must jump the WHOLE blocked run.
+    chain_lo = min(lo for lo, _hi in containing)
+    chain_hi = max(hi for _lo, hi in containing)
+    grew = True
+    while grew:
+        grew = False
+        for lo, hi in intervals:
+            if lo < chain_hi and chain_lo < hi:
+                nlo, nhi = min(chain_lo, lo), max(chain_hi, hi)
+                if (nlo, nhi) != (chain_lo, chain_hi):
+                    chain_lo, chain_hi = nlo, nhi
+                    grew = True
+    if direction > 0:
+        return int(math.ceil(chain_hi + _BORDER_CLEARANCE_EPS_PX - lx))
+    return int(math.floor(chain_lo - _BORDER_CLEARANCE_EPS_PX - lx))
+
+
+def _free_runway(
+    label_box: tuple[float, float, float, float],
+    obstacles: Sequence[ObstacleBox],
+    direction: int,
+    delta: float,
+) -> float:
+    """Clear runway (px) beyond the shifted label box in ``direction``.
+
+    Distance to the NEAREST obstacle box overlapping the label's y-band on
+    the far side; unbounded (huge) when nothing sits there. Only used as a
+    deterministic tie-breaker between equal-magnitude shift candidates.
+    """
+    lx, ly, lw, lh = label_box
+    new_left = lx + delta
+    new_right = new_left + lw
+    best: float | None = None
+    for ob in obstacles:
+        if not (ob.y < ly + lh and ly < ob.y + ob.h):
+            continue
+        if direction > 0 and ob.x >= new_right - 1e-9:
+            gap = ob.x - new_right
+        elif direction < 0 and ob.x + ob.w <= new_left + 1e-9:
+            gap = new_left - (ob.x + ob.w)
+        else:
+            continue
+        if best is None or gap < best:
+            best = gap
+    return 1e9 if best is None else best
+
+
+def _widened_lane_positions(xs: Iterable[float]) -> dict[float, float]:
+    """Left-to-right min-gap enforcement over distinct absolute x-lanes.
+
+    Shared by the separation pass and the border-clearance cascade: each
+    lane keeps its position unless the previous finalized lane pushes it
+    right by the deficit needed to restore ``_MIN_COL_GAP_PX`` (the
+    cascade pattern -- movement only ever propagates RIGHTWARD).
+    """
+    targets: dict[float, float] = {}
+    prev_final: float | None = None
+    for x in sorted(set(xs)):
+        final_x = x if prev_final is None else max(x, prev_final + _MIN_COL_GAP_PX)
+        targets[x] = final_x
+        prev_final = final_x
+    return targets
+
+
+def _bottom_label_records(
+    root_element: ET.Element,
+) -> list[tuple[ET.Element, tuple[float, float, float, float], float, float,
+              tuple[float, float, float, float]]]:
+    """Every bottom-label icon as ``(cell, rel_geo, abs_x, abs_y, label_box)``.
+
+    Label geometry mirrors :func:`_collect_obstacle_boxes` exactly (width
+    centered on the icon, top edge 4px below the icon bottom, reserve
+    height from :func:`_estimate_label_reserve`). Sorted by cell id for
+    deterministic processing.
+    """
+    origins, _parent_of = _absolute_offset_maps(root_element)
+    records: list[
+        tuple[ET.Element, tuple[float, float, float, float], float, float,
+              tuple[float, float, float, float]]
+    ] = []
+    for elem in root_element.iter("mxCell"):
+        if not _is_bottom_label_icon(elem):
+            continue
+        geo = _cell_geometry(elem)
+        if geo is None:
+            continue
+        ax, ay = origins.get(elem.get("id", ""), (0.0, 0.0))
+        raw_width = style_dict(elem.get("style", "")).get("labelWidth", "")
+        try:
+            lw = float(raw_width) if raw_width else _LABEL_WIDTH_PX
+        except ValueError:
+            lw = _LABEL_WIDTH_PX
+        lh = _estimate_label_reserve(elem)
+        label_box = (ax + geo[2] / 2.0 - lw / 2.0, ay + geo[3] + 4.0, lw, lh)
+        records.append((elem, geo, ax, ay, label_box))
+    records.sort(key=lambda rec: rec[0].get("id", ""))
+    return records
+
+
+def _clear_container_border_labels(root_element: ET.Element) -> bool:
+    """Nudge border-piercing bottom-label icons clear of container outlines.
+
+    For every container/group cell the four OUTLINE segments are computed
+    (shared helpers :func:`container_border_rects` +
+    :func:`label_crosses_container_border`, identical geometry to the
+    audit's "cborder" check). Each bottom-label icon whose label box
+    crosses a border shifts horizontally AWAY from it by the minimal
+    delta (+2px eps) that clears the whole blocked run; the direction with
+    more free runway wins equal-magnitude ties. The lane cascade
+    (:func:`_widened_lane_positions`, shared with the separation pass)
+    then enforces ``_MIN_COL_GAP_PX`` across ALL bottom-label lanes, so a
+    nudge that would crowd a neighbouring column shifts the whole affected
+    column group rightward by the deficit instead. Nudges beyond
+    ``_MAX_BORDER_NUDGE_PX`` are refused; icons that cannot be cleared are
+    left as-is with a warning (never crashes). Writes only on actual
+    change, so a second normalize is a byte-identical no-op.
+    """
+    borders = container_border_rects(root_element)
+    if not borders:
+        return False
+    all_records = _bottom_label_records(root_element)
+    if not all_records:
+        return False
+    crossed = [
+        rec
+        for rec in all_records
+        if any(label_crosses_container_border(rec[4], rect[1:]) for rect in borders)
+    ]
+    if not crossed:
+        return False
+    obstacles = _collect_obstacle_boxes(root_element)
+
+    # Per-icon minimal shift candidates (deterministic ranking).
+    deltas: dict[str, int] = {}
+    for cell, _geo, _ax, _ay, label_box in crossed:
+        cid = cell.get("id", "")
+        candidates: list[tuple[float, float, int]] = []
+        for direction in (1, -1):
+            delta = _clear_delta_for_direction(label_box, borders, direction)
+            if delta is None or delta == 0:
+                continue
+            if (direction > 0 and delta < 0) or (direction < 0 and delta > 0):
+                continue
+            if abs(delta) > _MAX_BORDER_NUDGE_PX:
+                continue
+            runway = _free_runway(label_box, obstacles, direction, delta)
+            candidates.append((-float(abs(delta)), -runway, delta))
+        if not candidates:
+            logger.warning(
+                "diagram_render: icon %s label crosses a container border "
+                "but no shift within %gpx resolves it -- left as-is",
+                cid,
+                _MAX_BORDER_NUDGE_PX,
+            )
+            continue
+        candidates.sort(key=lambda item: item)
+        deltas[cid] = candidates[0][2]
+    if not deltas:
+        return False
+
+    # Apply + validate over ALL lanes (the cascade may move untouched
+    # columns too), dropping (with a warning) any crossed icon whose final
+    # position still crosses a border after the widening.
+    finals: dict[str, float] = {}
+    for _attempt in range(len(crossed) + 2):
+        active = {cid: d for cid, d in deltas.items() if d != 0}
+        new_xs = [
+            ax + active.get(cell.get("id", ""), 0)
+            for cell, _geo, ax, _ay, _lb in all_records
+        ]
+        if not active:
+            finals = {
+                cell.get("id", ""): ax
+                for cell, _geo, ax, _ay, _lb in all_records
+            }
+            break
+        targets = _widened_lane_positions(new_xs)
+        finals = {
+            cell.get("id", ""): targets[nx]
+            for (cell, _geo, _ax, _ay, _lb), nx in zip(all_records, new_xs)
+        }
+        unresolved = []
+        for cell, _geo, ax, _ay, label_box in crossed:
+            cid = cell.get("id", "")
+            delta = finals[cid] - ax
+            if delta == 0:
+                continue
+            moved = (
+                label_box[0] + delta,
+                label_box[1],
+                label_box[2],
+                label_box[3],
+            )
+            if any(
+                label_crosses_container_border(moved, rect[1:])
+                for rect in borders
+            ):
+                unresolved.append(cid)
+        if not unresolved:
+            break
+        for cid in unresolved:
+            logger.warning(
+                "diagram_render: icon %s label still crosses a container "
+                "border after the minimal shift -- left as-is",
+                cid,
+            )
+            deltas[cid] = 0
+
+    # Write back (parent-relative coordinates), only on actual change.
+    changed = False
+    for cell, geo, ax, _ay, _label_box in all_records:
+        cid = cell.get("id", "")
+        delta = int(round(finals.get(cid, ax) - ax))
+        if delta == 0:
+            continue
+        geo_elem = _geometry_child(cell)
+        if geo_elem is None:
+            continue
+        try:
+            rel_x = int(float(geo_elem.get("x", "0") or 0))
+        except ValueError:
+            rel_x = int(geo[0])
+        geo_elem.set("x", str(rel_x + delta))
+        changed = True
+    return changed
+
+
 def _repair_full_document(xml: str) -> str:
     """Geometry-lift an existing full mxfile/mxGraphModel document in place.
 
@@ -570,6 +906,10 @@ def _repair_full_document(xml: str) -> str:
     if _normalize_bottom_label_styles(parsed):
         changed = True
     if _separate_overlapping_icons(parsed):
+        changed = True
+    # Wide bottom labels of icons near/outside container edges pierce the
+    # container OUTLINE: nudge them clear BEFORE positions go final.
+    if _clear_container_border_labels(parsed):
         changed = True
     # Positions and label widths are final here -- rewrite edges to
     # obstacle-clean routes BEFORE the byte-identity check so routing
@@ -669,6 +1009,10 @@ def normalize_drawio_document(xml: str) -> str:
     # Separate bottom-labelled icons so their below-glyph labels never land
     # on the icon beneath (same fix the full-document path gets).
     _separate_overlapping_icons(parsed)
+
+    # Container-border label clearance (same pass the full-document path
+    # runs): border-piercing wide labels get nudged clear pre-routing.
+    _clear_container_border_labels(parsed)
 
     # Positions/label widths final: rewrite edges to obstacle-clean routes
     # (hard rule: arrows never overlap icons or label text), then place
@@ -842,9 +1186,13 @@ class EdgeOverlap(NamedTuple):
     the crossed box's owner id with kind ``"icon"`` or ``"label"``; label
     violations carry the offending box owner (``"icon"``/``"label"``),
     another edge's id with kind ``"elabel"`` (label-on-label) or
-    ``"eline"`` (label within LINE_CLEARANCE of another edge's polyline).
-    An edge's own source/target boxes and labels are exempt from the
-    POLYLINE check and never reported.
+    ``"eline"`` (label within LINE_CLEARANCE of another edge's polyline),
+    or a container id with kind ``"cborder"`` (a bottom-label icon's label
+    box pierces one of that container's four outline border segments --
+    reported as a standalone record with empty edge/source/target ids).
+    An edge's own source/target ICON squares are exempt from the POLYLINE
+    check and never reported; their LABEL boxes are NOT exempt (no line may
+    cross ANY label text, matching the router's kind-aware exemption).
     """
 
     edge_id: str
@@ -1622,7 +1970,12 @@ def audit_edge_overlaps(
     for idx, (elem, sid, tid, ortho) in enumerate(edge_infos):
         hits: set[tuple[str, str]] = set()
         for box in boxes:
-            if box.owner_id in (sid, tid):
+            # Kind-aware exemption mirroring services.diagram_routing.
+            # polyline_hit_count: ONLY the endpoints' own ICON squares are
+            # exempt; label boxes are NEVER exempt -- a line must not run
+            # over ANY label text, including an endpoint's own hanging
+            # label (router-clean => audit-clean stays an implication).
+            if box.kind == "icon" and box.owner_id in (sid, tid):
                 continue
             for i in range(len(ortho) - 1):
                 if segment_hits_box(ortho[i], ortho[i + 1], box, tolerance_px):
@@ -1656,6 +2009,23 @@ def audit_edge_overlaps(
             overlaps.append(
                 EdgeOverlap(elem.get("id", ""), sid, tid, tuple(sorted(hits)))
             )
+
+    # Container-border-vs-label-box checks (kind "cborder"): a bottom-label
+    # icon's label box must not pierce any container outline segment. The
+    # border geometry is the SAME helper pair the _clear_container_border_labels
+    # pass uses, so pass-clean implies audit-clean here too. Reported as
+    # standalone records (empty edge/source/target ids), deterministic order.
+    borders = container_border_rects(parsed)
+    if borders:
+        for box in boxes:
+            if box.kind != "label":
+                continue
+            for cid, bx, by, bw, bh in borders:
+                if label_crosses_container_border(
+                    (box.x, box.y, box.w, box.h), (bx, by, bw, bh)
+                ):
+                    overlaps.append(EdgeOverlap("", "", "", ((cid, "cborder"),)))
+                    break
     return overlaps
 
 

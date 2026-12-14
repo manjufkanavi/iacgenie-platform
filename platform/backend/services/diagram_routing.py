@@ -115,14 +115,18 @@ def polyline_hit_count(
 ) -> int:
     """Count DISTINCT obstacle boxes hit by a polyline (each counted once).
 
-    Boxes owned by ``exempt_owner_ids`` (the edge's own source/target icon
-    and label boxes) are exempt -- an arrow may legitimately leave and
-    enter through its endpoints' own footprint.
+    KIND-AWARE exemption: ONLY boxes with ``kind == "icon"`` whose
+    ``owner_id`` is in ``exempt_owner_ids`` (the edge's own source/target
+    icons) are exempt -- an arrow may legitimately touch/leave its
+    endpoints' own ICON squares. Boxes with ``kind == "label"`` are NEVER
+    exempt: no line may run over ANY label text, including an endpoint's
+    own hanging label (the measured live shape: a same-column direct D
+    route ran straight through the target's 160px-wide label).
     """
     exempt = set(exempt_owner_ids)
     count = 0
     for box in boxes:
-        if box.owner_id in exempt:
+        if box.kind == "icon" and box.owner_id in exempt:
             continue
         for i in range(len(points) - 1):
             if segment_hits_box(points[i], points[i + 1], box, tol):

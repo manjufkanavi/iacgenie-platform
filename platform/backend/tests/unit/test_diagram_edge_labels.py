@@ -137,10 +137,15 @@ class TestEdgeLabelPlacement:
             "clean default label must not be shifted"
         )
 
-    def test_dense_case_suppresses_label(self):
-        # Short edge wedged between two bottom-labelled icons: EVERY
-        # candidate position (on-path + lateral rings) collides with the
-        # source icon's label box => last-resort suppression, never crash.
+    def test_dense_case_label_kept_via_detour(self):
+        # UPDATED EXPECTATION (kind-aware endpoint exemption): this short
+        # same-column edge used to route as a bare vertical THROUGH the
+        # source's own hanging label (exempt under the old rule), wedging
+        # every label candidate inside that box and forcing suppression.
+        # Lines may no longer cross ANY label text, so the router now
+        # detours around the endpoint labels (side anchors at icon-center
+        # height); a clean label position EXISTS on the new route => the
+        # value is kept and the result audits clean.
         fragment = (
             _icon("s", 200, 100, "Source")
             + _icon("t", 200, 240, "Target")
@@ -148,7 +153,7 @@ class TestEdgeLabelPlacement:
         )
         doc = normalize_drawio_document(fragment)
         assert audit_edge_overlaps(doc) == []
-        assert _cell_value(doc, "e3") == "", "uncleanable label must be stripped"
+        assert _cell_value(doc, "e3") == "go", "clean detour exists: keep label"
 
     def test_idempotent(self):
         # Placement writes the offset once; a second normalize pass
@@ -336,11 +341,14 @@ class TestSuppressionMinimization:
                 cx + dx, cy + dy, w, h, boxes, [], others, "e_st"
             ), "old candidate set unexpectedly found a clean spot"
 
-    def test_suppression_still_last_resort(self):
-        # Fully packed comb: three stacked labeled-icon pairs, ONLY short
-        # vertical edges -- no horizontal runs (no exterior channels), no
-        # wide band gaps near any route, every on-path/lateral position
-        # wedged inside the source icon's label box => suppression.
+    def test_packed_comb_labels_kept_via_detours(self):
+        # UPDATED EXPECTATION (kind-aware endpoint exemption): the packed
+        # comb of stacked labelled pairs used to force suppression because
+        # each bare-vertical route ran through its source's own exempt
+        # label, wedging every candidate position. With labels no longer
+        # exempt the router detours around the endpoint labels; each edge
+        # label finds a clean position on the detoured route => values
+        # kept, audit clean.
         cells = ""
         for i, x in enumerate((200, 420, 640)):
             cells += _icon(f"s{i}", x, 100, f"Src{i}&lt;br&gt;line2")
@@ -349,6 +357,6 @@ class TestSuppressionMinimization:
         doc = normalize_drawio_document(_full_doc(cells))
         assert audit_edge_overlaps(doc) == []
         for i in range(3):
-            assert _cell_value(doc, f"e{i}") == "", (
-                "packed-layout label must be stripped (last resort)"
+            assert _cell_value(doc, f"e{i}") == ("alpha", "beta", "gamma")[i], (
+                "detoured route leaves a clean label position: keep value"
             )
