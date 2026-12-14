@@ -1217,8 +1217,90 @@ def _label_position_clear(
     return True
 
 
+def _label_exterior_channel_candidates(
+    route_points: Sequence[tuple[float, float]],
+    w: float,
+    h: float,
+    boxes: Sequence[ObstacleBox],
+) -> list[tuple[float, float]]:
+    """Exterior-channel candidates ABOVE the topmost and BELOW the bottom box.
+
+    Layouts reserve wide empty bands above the top obstacle row and below
+    the bottom label row; every horizontal run of the route contributes a
+    candidate at its x-midpoint in each band (above first, then below).
+    The vertical clearance mirrors the placement pad chain plus a 4px
+    safety slack so the padded label box cannot touch any obstacle box.
+    Pure geometry over the obstacle boxes -- deterministic and bounded by
+    the number of horizontal runs.
+    """
+    if not boxes:
+        return []
+    min_box_y = min(box.y for box in boxes)
+    label_bottoms = [
+        box.y + box.h for box in boxes if box.kind == "label"
+    ] or [box.y + box.h for box in boxes]
+    max_label_bottom = max(label_bottoms)
+    margin = h / 2.0 + ELABEL_PAD_Y + LINE_CLEARANCE_PX + 4.0
+    centers: list[tuple[float, float]] = []
+    for (x1, y1), (x2, y2) in zip(route_points, route_points[1:]):
+        if abs(y1 - y2) >= 1e-6:  # vertical run -> no exterior channel
+            continue
+        mid_x = (x1 + x2) / 2.0
+        centers.append((mid_x, min_box_y - margin))
+        centers.append((mid_x, max_label_bottom + margin))
+    return centers
+
+
+def _label_band_gap_candidates(
+    route_points: Sequence[tuple[float, float]],
+    w: float,
+    h: float,
+    boxes: Sequence[ObstacleBox],
+) -> list[tuple[float, float]]:
+    """Free-band candidates between adjacent icon-label boxes of one row.
+
+    Label boxes sharing a y-band are sorted by x; each horizontal gap wide
+    enough for the padded label yields ONE candidate at the gap's x-center
+    and the band's vertical center -- but only when the edge route actually
+    passes near that x-range (route bounding box expanded by the label's
+    padded half-width). Bands run top-to-bottom, gaps left-to-right:
+    deterministic and bounded by the label-box count.
+    """
+    label_boxes = [box for box in boxes if box.kind == "label"]
+    if len(label_boxes) < 2:
+        return []
+    bands: list[list[ObstacleBox]] = []
+    for box in sorted(label_boxes, key=lambda b: (b.y, b.x)):
+        for band in bands:
+            head = band[0]
+            if abs(head.y - box.y) < 1e-6 and abs(head.h - box.h) < 1e-6:
+                band.append(box)
+                break
+        else:
+            bands.append([box])
+    xs = [p[0] for p in route_points]
+    reach = w / 2.0 + ELABEL_PAD_X + LINE_CLEARANCE_PX
+    centers: list[tuple[float, float]] = []
+    for band in bands:
+        band.sort(key=lambda b: b.x)
+        band_cy = band[0].y + band[0].h / 2.0
+        for left, right in zip(band, band[1:]):
+            gap_left = left.x + left.w
+            gap_right = right.x
+            if gap_right - gap_left < w + 2.0 * ELABEL_PAD_X:
+                continue  # too narrow for this label ever to fit cleanly
+            gap_mid = (gap_left + gap_right) / 2.0
+            if min(xs) > gap_mid + reach or max(xs) < gap_mid - reach:
+                continue  # route does not pass near this band gap
+            centers.append((gap_mid, band_cy))
+    return centers
+
+
 def _label_candidate_centers(
-    route_points: Sequence[tuple[float, float]], w: float, h: float
+    route_points: Sequence[tuple[float, float]],
+    w: float,
+    h: float,
+    boxes: Sequence[ObstacleBox] = (),
 ) -> list[tuple[float, float]]:
     """Ordered candidate label centers along the edge route.
 
@@ -1229,7 +1311,14 @@ def _label_candidate_centers(
     candidate within ``LINE_CLEARANCE_PX`` of the other edge's line, a
     deterministic lateral fallback -- each segment midpoint shifted
     perpendicular by the padded half-height plus the line clearance --
-    is appended after the on-path candidates. Duplicates collapse.
+    is appended after the on-path candidates. Two further bounded,
+    deterministic fallback families are appended AFTER the lateral rings
+    and BEFORE suppression: exterior-channel centers above the topmost /
+    below the bottommost obstacle boxes (:func:`_label_exterior_channel_candidates`)
+    and free-band centers between adjacent icon-label boxes when the route
+    passes near the gap (:func:`_label_band_gap_candidates`). The obstacle
+    boxes feed those two families; an empty ``boxes`` degrades to the
+    historical candidate set. Duplicates collapse.
     """
     segments = list(zip(route_points, route_points[1:]))
     segmids: list[tuple[float, float]] = []
@@ -1259,9 +1348,13 @@ def _label_candidate_centers(
             signs = ((0.0, -1.0), (0.0, 1.0))
         else:  # vertical run -> shift left, then right
             signs = ((-1.0, 0.0), (1.0, 0.0))
-        for ring in (1, 2, 3):
+        for ring in (1, 2, 3, 4):
             shift = base_shift * ring
             centers.extend((mx + nx * shift, my + ny * shift) for nx, ny in signs)
+    # Open-region fallbacks (exterior channels, then label-band gaps):
+    # tried AFTER all on-path + lateral candidates, BEFORE suppression.
+    centers.extend(_label_exterior_channel_candidates(route_points, w, h, boxes))
+    centers.extend(_label_band_gap_candidates(route_points, w, h, boxes))
     deduped: list[tuple[float, float]] = []
     seen: set[tuple[int, int]] = set()
     for cx, cy in centers:
@@ -1317,7 +1410,7 @@ def _place_edge_labels(root_element: ET.Element) -> bool:
         edge_id = elem.get("id", "")
         cx0, cy0, w, h = _edge_label_box(elem, pts)
         chosen: tuple[int, int] | None = None
-        for cx, cy in _label_candidate_centers(pts, w, h):
+        for cx, cy in _label_candidate_centers(pts, w, h, boxes):
             # Snap to the integer offset draw.io will actually apply so
             # the cleanness test matches the audit byte-for-byte.
             dx = round(cx - cx0)

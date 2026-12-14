@@ -204,3 +204,151 @@ class TestEdgeLabelAudit:
             "parallel-edge labels must both be positioned"
         )
         assert off_a[1] * off_b[1] < 0, "labels must sit on opposite sides"
+
+
+class TestSuppressionMinimization:
+    """Exterior-channel + band-gap candidates minimize label suppression.
+
+    The hard rule (zero overlaps after normalize) is unchanged; these tests
+    prove labels are KEPT whenever an open region exists (above the topmost
+    obstacle row / below the bottom label row / free bands between adjacent
+    icon-label boxes) and that suppression remains the LAST resort only.
+    """
+
+    def _sparse_grid_doc(self) -> str:
+        # Compact replica of the real artifact's sparse layout: 5 columns
+        # at 220px pitch, rows at y=[60,220,400], bottom-labelled icons,
+        # 12 labeled edges mimicking the final_diagram.drawio topology.
+        cells = (
+            _icon("n2", 40, 220, "User")
+            + _icon("n3", 260, 220, "S3&lt;br&gt;(image-upload)")
+            + _icon("n4", 480, 220, "Lambda&lt;br&gt;(image-resize)")
+            + _icon("n5", 260, 400, "S3&lt;br&gt;(processed)")
+            + _icon("n6", 700, 60, "Step Functions&lt;br&gt;(pipeline)")
+            + _icon("n7", 700, 220, "DynamoDB&lt;br&gt;(image_jobs)")
+            + _icon("n8", 700, 400, "SNS&lt;br&gt;(completion)")
+            + _icon("n9", 920, 400, "CloudWatch Logs")
+            + _icon("n10", 260, 60, "IAM Role&lt;br&gt;(Lambda exec)")
+            + _icon("n11", 920, 220, "IAM Role&lt;br&gt;(Step Functions)")
+            + _edge("m20", "n2", "n3", "upload image")
+            + _edge("m21", "n3", "n4", "ObjectCreated")
+            + _edge("m22", "n4", "n5", "save processed")
+            + _edge("m23", "n6", "n4", "invoke tasks")
+            + _edge("m24", "n6", "n7", "update status")
+            + _edge("m25", "n4", "n7", "track job")
+            + _edge("m26", "n4", "n8", "notify done")
+            + _edge("m27", "n6", "n8", "failure alert")
+            + _edge("m28", "n4", "n9", "logs")
+            + _edge("m29", "n6", "n9", "logs (ALL)")
+            + _edge("m30", "n10", "n4", "execution role")
+            + _edge("m31", "n11", "n6", "execution role")
+        )
+        return _full_doc(cells)
+
+    def test_sparse_grid_keeps_all_labels(self):
+        from services.diagram_render import normalize_drawio_document
+
+        doc = normalize_drawio_document(self._sparse_grid_doc())
+        assert audit_edge_overlaps(doc) == []
+        labeled = [
+            c
+            for c in ET.fromstring(doc).iter("mxCell")
+            if c.get("edge") == "1" and c.get("source")
+        ]
+        assert len(labeled) == 12
+        kept = sum(
+            1 for c in labeled if (c.get("value") or "").strip()
+        )
+        # Baseline (on-path + lateral rings only) suppressed 4 of 12 here;
+        # the exterior-channel candidates must recover the open regions.
+        assert kept >= 10, f"only {kept}/12 labels kept -- suppression regressed"
+        # "ObjectCreated" (real-artifact edge 21 shape) is one of the edges
+        # the OLD candidate set suppressed; it must now be KEPT.
+        assert _cell_value(doc, "m21") == "ObjectCreated"
+        # Determinism / idempotence: second pass byte-identical.
+        assert normalize_drawio_document(doc) == doc
+
+    def _exterior_case_doc(self) -> str:
+        # Horizontal labeled edge s->t whose default midpoint AND every
+        # lateral ring position sit on the shared vertical corridor x=409
+        # (edges top->t and t->d both run through it) -- only the exterior
+        # channel ABOVE the topmost obstacle row stays clean.
+        return (
+            _icon("top", 260, 60, "IAM Role&lt;br&gt;(exec)")
+            + _icon("s", 260, 220, "S3&lt;br&gt;(upload)")
+            + _icon("t", 480, 220, "Lambda&lt;br&gt;(resize)")
+            + _icon("d", 260, 400, "S3&lt;br&gt;(processed)")
+            + _edge("e_top", "top", "t", "execution role")
+            + _edge("e_st", "s", "t", "ObjectCreated")
+            + _edge("e_td", "t", "d")
+        )
+
+    def test_exterior_channel_candidate_used(self):
+        from services import diagram_render as dr
+
+        fragment = self._exterior_case_doc()
+        doc = normalize_drawio_document(fragment)
+        assert audit_edge_overlaps(doc) == []
+        assert _cell_value(doc, "e_st") == "ObjectCreated", (
+            "exterior channel must rescue the colliding label"
+        )
+        offset = _label_offset(doc, "e_st")
+        assert offset is not None
+        # The winning spot is the exterior channel far ABOVE the top icon
+        # row (y=60): a large negative dy shift, unreachable by rings 1-3.
+        assert offset[1] < -100, f"label not placed via exterior channel: {offset}"
+
+        # Proof the OLD candidate set (segment midpoints + lateral rings
+        # 1-3) had NO clean position for e_st: replay it against the same
+        # obstacle boxes and other-edge polylines. Monotonicity holds --
+        # ignoring already-placed labels can only make positions CLEANER,
+        # so failing here implies failing during the real placement run.
+        root = ET.fromstring(doc)
+        boxes = dr._collect_obstacle_boxes(root)
+        cells = [dr._Cell(e) for e in root.iter("mxCell")]
+        by_id = {c.id: c for c in cells if c.id}
+        origins = {c.id: c.abs_origin(by_id) for c in cells}
+        routes = {}
+        for e in root.iter("mxCell"):
+            if e.get("edge") == "1":
+                routes[e.get("id", "")] = dr._edge_route_points(e, by_id, origins)
+        elem = next(c for c in root.iter("mxCell") if c.get("id") == "e_st")
+        pts = routes["e_st"]
+        cx, cy, w, h = dr._edge_label_box(elem, pts)
+        old_centers = []
+        segments = list(zip(pts, pts[1:]))
+        old_centers += [((a[0] + b[0]) / 2, (a[1] + b[1]) / 2) for a, b in segments]
+        base_shift = h / 2.0 + dr.ELABEL_PAD_Y + dr.LINE_CLEARANCE_PX + 2.0
+        for (x1, y1), (x2, y2) in segments:
+            mx, my = (x1 + x2) / 2.0, (y1 + y2) / 2.0
+            signs = ((0.0, -1.0), (0.0, 1.0)) if abs(y1 - y2) < 1e-6 else (
+                (-1.0, 0.0), (1.0, 0.0)
+            )
+            for ring in (1, 2, 3):
+                shift = base_shift * ring
+                old_centers += [
+                    (mx + nx * shift, my + ny * shift) for nx, ny in signs
+                ]
+        others = [(eid, p) for eid, p in routes.items()]
+        for ox, oy in old_centers:
+            dx, dy = round(ox - cx), round(oy - cy)
+            assert not dr._label_position_clear(
+                cx + dx, cy + dy, w, h, boxes, [], others, "e_st"
+            ), "old candidate set unexpectedly found a clean spot"
+
+    def test_suppression_still_last_resort(self):
+        # Fully packed comb: three stacked labeled-icon pairs, ONLY short
+        # vertical edges -- no horizontal runs (no exterior channels), no
+        # wide band gaps near any route, every on-path/lateral position
+        # wedged inside the source icon's label box => suppression.
+        cells = ""
+        for i, x in enumerate((200, 420, 640)):
+            cells += _icon(f"s{i}", x, 100, f"Src{i}&lt;br&gt;line2")
+            cells += _icon(f"t{i}", x, 240, f"Tgt{i}&lt;br&gt;line2")
+            cells += _edge(f"e{i}", f"s{i}", f"t{i}", ("alpha", "beta", "gamma")[i])
+        doc = normalize_drawio_document(_full_doc(cells))
+        assert audit_edge_overlaps(doc) == []
+        for i in range(3):
+            assert _cell_value(doc, f"e{i}") == "", (
+                "packed-layout label must be stripped (last resort)"
+            )
