@@ -291,6 +291,12 @@ _LABEL_WIDTH_PX = 160.0
 _COL_ALIGN_EPS_PX = 120.0
 
 
+# Padding (px) added on the RIGHT and BOTTOM sides when a container/group
+# rect is grown by _contain_icons_in_containers so the outline sits just
+# outside the enclosed icon/label boxes instead of flush against them.
+_CONTAINER_PAD_PX = 24.0
+
+
 def _is_bottom_label_icon(cell: ET.Element) -> bool:
     """True for AWS resource icons whose label sits below the glyph."""
     if cell.get("edge") == "1":
@@ -889,6 +895,258 @@ def _clear_container_border_labels(root_element: ET.Element) -> bool:
     return changed
 
 
+def _grow_containers_once(
+    root_element: ET.Element,
+    warned: set[str] | None = None,
+) -> bool:
+    """Grow every container rect once so it encloses its descendants.
+
+    Single deepest-first sweep of :func:`_contain_icons_in_containers`:
+    each container grows to the UNION bounding box of all its
+    descendants' absolute boxes (icon rects plus bottom-label boxes with
+    the same geometry as :func:`_collect_obstacle_boxes`) plus
+    ``_CONTAINER_PAD_PX`` on the right and bottom only. Cell models are
+    re-read before EVERY container so an outer container sees the
+    already-grown inner boxes written earlier in this same sweep. A
+    descendant box left of / above the container origin (should not occur
+    -- widening only moves icons RIGHT/DOWN) is warned about once (ids in
+    ``warned`` are never warned twice) and left as-is; the union max()
+    simply ignores left/top extents. Returns True when any container grew.
+    """
+    cells = {
+        elem.get("id", ""): elem
+        for elem in root_element.iter("mxCell")
+        if elem.get("id", "")
+    }
+    if warned is None:
+        warned = set()
+    parent_of = {cid: (elem.get("parent") or "") for cid, elem in cells.items()}
+    children: dict[str, list[str]] = {}
+    for cid, parent_id in parent_of.items():
+        if parent_id and parent_id in cells:
+            children.setdefault(parent_id, []).append(cid)
+
+    def _depth(cid: str) -> int:
+        depth = 0
+        seen = {cid}
+        cur = parent_of.get(cid, "")
+        while cur and cur not in ("0", "1") and cur not in seen:
+            depth += 1
+            seen.add(cur)
+            cur = parent_of.get(cur, "")
+        return depth
+
+    def _descendants(cid: str) -> list[str]:
+        out: list[str] = []
+        stack = sorted(children.get(cid, []))
+        while stack:
+            cur = stack.pop()
+            out.append(cur)
+            stack.extend(sorted(children.get(cur, [])))
+        return out
+
+    container_ids = [
+        cid
+        for cid, elem in cells.items()
+        if not _Cell(elem).is_edge and _is_container_style(elem.get("style", ""))
+    ]
+    # Deepest first (ties by id): outer containers see grown inner boxes.
+    container_ids.sort(key=lambda cid: (-_depth(cid), cid))
+
+    changed = False
+    for cid in container_ids:
+        elem = cells[cid]
+        # Fresh model snapshot per container: inner containers grown
+        # earlier in THIS sweep must feed the outer container's union.
+        models = {cid2: _Cell(cells[cid2]) for cid2 in cells}
+        origins = {cid2: m.abs_origin(models) for cid2, m in models.items()}
+        model = models[cid]
+        geo_elem = _geometry_child(elem)
+        if geo_elem is None:
+            continue
+        abs_x, abs_y = origins[cid]
+        union_right: float | None = None
+        union_bottom: float | None = None
+        escaped = False
+        for did in _descendants(cid):
+            dem = models.get(did)
+            delem = cells.get(did)
+            if dem is None or delem is None or dem.is_edge:
+                continue
+            if dem.w <= 0 or dem.h <= 0:
+                continue
+            dax, day = origins[did]
+            boxes = [(dax, day, dax + dem.w, day + dem.h)]
+            if _is_bottom_label_icon(delem):
+                raw_style = delem.get("style", "")
+                try:
+                    lw = float(
+                        style_dict(raw_style).get("labelWidth", "")
+                        or _LABEL_WIDTH_PX
+                    )
+                except ValueError:
+                    lw = _LABEL_WIDTH_PX
+                lh = _estimate_label_reserve(delem)
+                lx = dax + dem.w / 2.0 - lw / 2.0
+                ly = day + dem.h + 4.0
+                boxes.append((lx, ly, lx + lw, ly + lh))
+            for bx0, by0, bx1, by1 in boxes:
+                if union_right is None:
+                    union_right, union_bottom = bx1, by1
+                else:
+                    union_right = max(union_right, bx1)
+                    union_bottom = max(union_bottom, by1)
+                if bx0 < abs_x or by0 < abs_y:
+                    escaped = True
+        if union_right is None:
+            continue
+        if escaped and cid not in warned:
+            warned.add(cid)
+            logger.warning(
+                "diagram_render: container %s has a descendant box left of "
+                "or above its origin -- that descendant is left as-is",
+                cid,
+            )
+        new_w = max(model.w, (union_right - abs_x) + _CONTAINER_PAD_PX)
+        new_h = max(model.h, (union_bottom - abs_y) + _CONTAINER_PAD_PX)
+        if new_w > model.w + 1e-9 or new_h > model.h + 1e-9:
+            geo_elem.set("width", _fmt(max(new_w, model.w)))
+            geo_elem.set("height", _fmt(max(new_h, model.h)))
+            changed = True
+    return changed
+
+
+def _nudge_label_border_straddlers_once(root_element: ET.Element) -> bool:
+    """Nudge border-straddling bottom labels VERTICALLY clear, one round.
+
+    Residual cleanup for :func:`_contain_icons_in_containers`: after the
+    growth sweeps, a wide hanging label may still pierce a container
+    outline's horizontal border line -- an icon whose label dips across a
+    lower neighbour's TOP edge, or a grown right edge sliding under a
+    floating icon's label. Growing cannot fix those (the crossing line is
+    above/left of the container's own extent); the minimal vertical shift
+    that puts the whole label clear of every threatened horizontal line
+    wins. DOWNWARD shifts are preferred over upward ones (the whole
+    pipeline only ever moves icons right/down); ties and fallbacks are
+    ranked by magnitude. Candidates that still cross ANY border after the
+    move are rejected; an unresolvable label is warned about and left
+    as-is (never crashes). Returns True when any icon moved.
+    """
+    borders = container_border_rects(root_element)
+    if not borders:
+        return False
+    crossed = [
+        rec
+        for rec in _bottom_label_records(root_element)
+        if any(label_crosses_container_border(rec[4], rect[1:]) for rect in borders)
+    ]
+    if not crossed:
+        return False
+
+    deltas: dict[str, int] = {}
+    for cell, _geo, _ax, _ay, label_box in crossed:
+        cid = cell.get("id", "")
+        lx, ly, lw, lh = label_box
+        candidates: list[float] = []
+        for _bid, bx, by, bw, bh in borders:
+            if not (lx < bx + bw and bx < lx + lw):
+                continue
+            # Both horizontal outline lines (top AND bottom) can threaten
+            # the label band: clear each by moving the whole label below
+            # (down) or above (up) it.
+            for line_y in (by, by + bh):
+                if ly < line_y < ly + lh:
+                    candidates.append(line_y + _BORDER_CLEARANCE_EPS_PX - ly)
+                    candidates.append(line_y - _BORDER_CLEARANCE_EPS_PX - (ly + lh))
+        if not candidates:
+            # Only vertical-line crossings remain: those belong to the
+            # horizontal nudge pass (_clear_container_border_labels).
+            continue
+        best: float | None = None
+        for delta in sorted(set(candidates), key=lambda d: (d < 0, abs(d))):
+            moved = (lx, ly + delta, lw, lh)
+            if any(
+                label_crosses_container_border(moved, rect[1:])
+                for rect in borders
+            ):
+                continue
+            best = delta
+            break
+        if best is None:
+            logger.warning(
+                "diagram_render: icon %s label straddles a container "
+                "border with no clean vertical shift -- left as-is",
+                cid,
+            )
+            continue
+        deltas[cid] = int(round(best))
+
+    changed = False
+    for cell, geo, _ax, _ay, _label_box in crossed:
+        delta = deltas.get(cell.get("id", ""), 0)
+        if delta == 0:
+            continue
+        geo_elem = _geometry_child(cell)
+        if geo_elem is None:
+            continue
+        try:
+            rel_y = int(float(geo_elem.get("y", "0") or 0))
+        except ValueError:
+            rel_y = int(geo[1])
+        geo_elem.set("y", str(rel_y + delta))
+        changed = True
+    return changed
+
+
+def _contain_icons_in_containers(root_element: ET.Element) -> bool:
+    """Grow container/group rects so their outlines never cross icons/labels.
+
+    The horizontal-widening passes (:func:`_separate_overlapping_icons`
+    and :func:`_clear_container_border_labels`) spread bottom-label icons
+    along ABSOLUTE x-lanes across ALL parents, so an icon can be pushed
+    out past its parent container's LLM-set fixed width -- the container
+    border then crosses the icon square and its wide hanging label
+    (audit kind ``"cborder"``). Growing a container's width/height does
+    NOT move its descendants (they are positioned relative to the
+    container origin and x/y stay untouched here), and the widening
+    passes only ever move icons RIGHT and DOWN, so growing right/bottom
+    always encloses them.
+
+    Two alternating phases run to a fixed point (bounded at 4 rounds):
+
+    1. :func:`_grow_containers_once` -- deepest-first sweep growing each
+       container to the union of its descendants' absolute boxes plus
+       ``_CONTAINER_PAD_PX`` on the right/bottom only, so an outer
+       container sees already-grown inner boxes.
+    2. :func:`_nudge_label_border_straddlers_once` -- residual cleanup
+       for labels that still straddle a container's horizontal border
+       line after growth (a label dipping across a lower neighbour's top
+       edge, or a grown edge sliding under a floating label); these get
+       the minimal validated VERTICAL shift (down preferred).
+
+    Idempotent: a second invocation finds every container already
+    enclosing and every label already clear, changes nothing, and the
+    document stays byte-identical. Returns True when anything changed.
+    """
+    changed = False
+    warned: set[str] = set()
+    for _round in range(4):
+        grew = _grow_containers_once(root_element, warned)
+        nudged = _nudge_label_border_straddlers_once(root_element)
+        # A vertical nudge can re-violate the column stacking the
+        # separation pass established (a nudged-down icon crowding the
+        # icon beneath it in the same lane): restore the stack INSIDE
+        # this pass so the next normalize invocation stays byte-identical.
+        restacked = _separate_overlapping_icons(root_element)
+        changed = changed or grew or nudged or restacked
+        if not (grew or nudged or restacked):
+            break
+    return changed
+
+
+    return changed
+
+
 def _repair_full_document(xml: str) -> str:
     """Geometry-lift an existing full mxfile/mxGraphModel document in place.
 
@@ -907,9 +1165,19 @@ def _repair_full_document(xml: str) -> str:
         changed = True
     if _separate_overlapping_icons(parsed):
         changed = True
+    # Icon positions are final after widening: grow container rects so no
+    # outline ever crosses a pushed-out icon/label BEFORE the border-clear
+    # and edge-routing passes see FINAL container geometry.
+    if _contain_icons_in_containers(parsed):
+        changed = True
     # Wide bottom labels of icons near/outside container edges pierce the
     # container OUTLINE: nudge them clear BEFORE positions go final.
     if _clear_container_border_labels(parsed):
+        changed = True
+    # The border-clear nudges can shift icons RIGHT again (lane cascade):
+    # re-run containment so the FINAL container geometry handed to the
+    # edge router still encloses every descendant.
+    if _contain_icons_in_containers(parsed):
         changed = True
     # Positions and label widths are final here -- rewrite edges to
     # obstacle-clean routes BEFORE the byte-identity check so routing
@@ -1010,9 +1278,19 @@ def normalize_drawio_document(xml: str) -> str:
     # on the icon beneath (same fix the full-document path gets).
     _separate_overlapping_icons(parsed)
 
+    # Icon positions are final after widening: grow container rects so no
+    # outline ever crosses a pushed-out icon/label (return value unused --
+    # fragments are always re-serialized below).
+    _contain_icons_in_containers(parsed)
+
     # Container-border label clearance (same pass the full-document path
     # runs): border-piercing wide labels get nudged clear pre-routing.
     _clear_container_border_labels(parsed)
+
+    # The border-clear nudges can shift icons RIGHT again (lane cascade):
+    # re-run containment so the final container geometry still encloses
+    # every descendant (return values unused -- fragments are re-serialized).
+    _contain_icons_in_containers(parsed)
 
     # Positions/label widths final: rewrite edges to obstacle-clean routes
     # (hard rule: arrows never overlap icons or label text), then place
