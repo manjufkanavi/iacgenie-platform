@@ -4,7 +4,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import Card from '../ui/Card';
 import Button from '../ui/Button';
 import Textarea from '../ui/Textarea';
-import { Bot, User, Send, X, CheckCircle2 } from 'lucide-react';
+import { Bot, Send, Loader2, MessageCircleQuestion } from 'lucide-react';
 
 export interface ClarifyOption {
   label: string;
@@ -28,46 +28,18 @@ type Message = {
   options?: ClarifyOption[];
 };
 
-// Custom hook for typewriter effect
-const useTypewriter = (text: string, speed: number = 30) => {
-  const [displayedText, setDisplayedText] = useState('');
-  const [isTyping, setIsTyping] = useState(true);
-
-  useEffect(() => {
-    let index = 0;
-    setDisplayedText('');
-    setIsTyping(true);
-
-    const timer = setInterval(() => {
-      setDisplayedText((prev) => prev + text.charAt(index));
-      index++;
-      if (index >= text.length) {
-        clearInterval(timer);
-        setIsTyping(false);
-      }
-    }, speed);
-
-    return () => clearInterval(timer);
-  }, [text, speed]);
-
-  return { displayedText, isTyping };
-};
-
-const TypewriterMessage: React.FC<{ content: string; onComplete?: () => void }> = ({ content, onComplete }) => {
-  const { displayedText, isTyping } = useTypewriter(content, 20);
-
-  useEffect(() => {
-    if (!isTyping && onComplete) {
-      onComplete();
-    }
-  }, [isTyping, onComplete]);
-
-  return (
-    <span>
-      {displayedText}
-      {isTyping && <span className="inline-block w-1 h-4 ml-1 bg-amber-600 animate-pulse" />}
-    </span>
-  );
+/** Coerce a backend option (string or object) into value/label/description. */
+const normalizeOption = (opt: ClarifyOption | string, index: number) => {
+  const value =
+    typeof opt === 'string'
+      ? opt
+      : String(opt.value || opt.id || opt.name || opt.label || opt.option || '');
+  const label =
+    typeof opt === 'string'
+      ? opt
+      : String(opt.label || opt.name || opt.title || opt.option || opt.value || '');
+  const description = typeof opt === 'string' ? undefined : opt.description;
+  return { value: value || String(index), label, description, index };
 };
 
 const ConversationalClarifyAgent: React.FC<ConversationalClarifyAgentProps> = ({
@@ -79,7 +51,6 @@ const ConversationalClarifyAgent: React.FC<ConversationalClarifyAgentProps> = ({
 }) => {
   const [chatHistory, setChatHistory] = useState<Message[]>([]);
   const [inputValue, setInputValue] = useState('');
-  const [isAgentTyping, setIsAgentTyping] = useState(true);
   const scrollRef = useRef<HTMLDivElement>(null);
 
   // Auto-scroll to bottom
@@ -87,40 +58,48 @@ const ConversationalClarifyAgent: React.FC<ConversationalClarifyAgentProps> = ({
     if (scrollRef.current) {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
-  }, [chatHistory, isAgentTyping, inputValue]);
+  }, [chatHistory, inputValue]);
 
-  // Initial load: Add first question
+  // Initial load: add the newest question INSTANTLY (150ms fade-in). The old
+  // typewriter locked the input for seconds — decoration must never block the
+  // critical path, so questions render immediately and options stay live.
   useEffect(() => {
     if (questions.length > 0) {
-      // If questions prop changes (new question from backend)
       let latestQuestion = questions[questions.length - 1];
-      
+
       // Strip out <think> blocks if any made it through to the frontend
       latestQuestion = latestQuestion.replace(/<think>[\s\S]*?<\/think>/g, '').trim();
-      
-      setChatHistory(prev => {
-        // Only add if it's not already the last message
+
+      setChatHistory((prev) => {
         const isDuplicate = prev.length > 0 && prev[prev.length - 1].content === latestQuestion;
         if (!isDuplicate) {
           return [...prev, { id: `q-${Date.now()}`, role: 'agent', content: latestQuestion, options }];
         }
         return prev;
       });
-      // Allow user to answer
-      setIsAgentTyping(true); // Will turn off when typewriter finishes
     }
   }, [questions, options]);
 
+  const lastAgentMessage = [...chatHistory].reverse().find((msg) => msg.role === 'agent');
+  const normalizedOptions = (lastAgentMessage?.options ?? options).map(normalizeOption);
+  const waitingForFirstQuestion = !lastAgentMessage;
+  const agentRoundCount = chatHistory.filter((msg) => msg.role === 'agent').length;
+
   const handleSend = (text: string, optionValue?: string) => {
-    if ((!text.trim() && !optionValue) || isAgentTyping) return;
+    if ((!text.trim() && !optionValue) || isLoading) return;
 
     setInputValue('');
 
-    const displayContent = optionValue ? `Selected option: ${optionValue}` : text.trim();
+    // Show the user's OWN words: resolve an option pick back to its label.
+    let displayContent = text.trim();
+    if (optionValue) {
+      const picked = normalizedOptions.find((opt) => opt.value === optionValue);
+      displayContent = picked?.label || optionValue;
+    }
 
-    setChatHistory(prev => [
+    setChatHistory((prev) => [
       ...prev,
-      { id: `a-${Date.now()}`, role: 'user', content: displayContent }
+      { id: `a-${Date.now()}`, role: 'user', content: displayContent },
     ]);
 
     // Submit single message to backend for conversational AI
@@ -134,6 +113,29 @@ const ConversationalClarifyAgent: React.FC<ConversationalClarifyAgentProps> = ({
     }
   };
 
+  // Digits 1–9 select the nth option while the input is empty and idle.
+  useEffect(() => {
+    const handleGlobalKey = (event: KeyboardEvent) => {
+      if (isLoading || waitingForFirstQuestion) return;
+      if (inputValue !== '') return;
+      // Never hijack digits typed into ANOTHER control (editor, prompt bar…).
+      const keyTarget = event.target as HTMLElement | null;
+      if (keyTarget) {
+        const tag = keyTarget.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || keyTarget.isContentEditable) return;
+      }
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      const digit = Number(event.key);
+      if (!Number.isInteger(digit) || digit < 1 || digit > 9) return;
+      const target = normalizedOptions[digit - 1];
+      if (!target || !target.label.trim()) return;
+      handleSend('', target.value);
+    };
+    window.addEventListener('keydown', handleGlobalKey);
+    return () => window.removeEventListener('keydown', handleGlobalKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isLoading, waitingForFirstQuestion, inputValue, normalizedOptions]);
+
   return (
     <motion.div
       initial={{ opacity: 0, height: 0 }}
@@ -142,106 +144,112 @@ const ConversationalClarifyAgent: React.FC<ConversationalClarifyAgentProps> = ({
       transition={{ type: 'spring', stiffness: 300, damping: 30 }}
       className="w-full overflow-hidden"
     >
-      <Card className="w-full border-amber-200 dark:border-amber-900/50 bg-white dark:bg-slate-900 mb-6 rounded-[var(--radius-xl)] shadow-lg flex flex-col">
-        
-        {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-amber-100 dark:border-amber-900/30 bg-amber-50/50 dark:bg-amber-950/20">
+      <Card
+        className="w-full border-amber-200 dark:border-amber-900/50 bg-white dark:bg-slate-900 mb-6 rounded-[var(--radius-xl)] shadow-lg flex flex-col"
+        aria-busy={isLoading}
+      >
+        {/* Header — framed around the user's task, not the agent */}
+        <div className="flex items-center justify-between px-5 py-3.5 border-b border-[#fde68a]/60 dark:border-[#78350f]/40 bg-[#fffbeb]/60 dark:bg-[#451a03]/20">
           <div className="flex items-center space-x-3">
-            <div className="w-8 h-8 rounded-full bg-amber-100 dark:bg-amber-900/50 flex items-center justify-center text-amber-600 dark:text-amber-400">
-              <Bot size={18} />
+            <div className="w-8 h-8 rounded-lg bg-[#fef3c7] dark:bg-[#78350f]/40 flex items-center justify-center text-[#b45309] dark:text-[#fbbf24]">
+              <MessageCircleQuestion size={16} />
             </div>
             <div>
-              <h3 className="text-sm font-bold text-gray-900 dark:text-gray-100">Clarify Agent</h3>
-              <p className="text-xs text-amber-600 dark:text-amber-500 font-medium">
-                Refining specifications...
+              <h3 className="text-sm font-bold text-[#0f172a] dark:text-[#f8fafc]">A few quick questions</h3>
+              <p className="text-xs font-medium text-[#b45309] dark:text-[#fbbf24]">
+                Answer to refine your infrastructure plan
               </p>
             </div>
+            {questions.length > 1 && (
+              <span className="rounded-full bg-[#fef3c7] dark:bg-[#78350f]/40 px-2 py-0.5 text-[11px] font-bold font-mono text-[#b45309] dark:text-[#fbbf24] tabular-nums">
+                {Math.min(agentRoundCount + (lastAgentMessage ? 1 : 0), questions.length)} / {questions.length}
+              </span>
+            )}
           </div>
-          <button 
+          {/* Honest labeling: this skips clarification — it does NOT cancel. */}
+          <button
+            type="button"
             onClick={onCancel}
-            className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-300 transition-colors"
-            title="Cancel Generation"
+            aria-label="Skip clarification questions and continue"
+            className="h-8 px-3 rounded-lg text-xs font-semibold text-[#64748b] dark:text-[#94a3b8] hover:bg-[#f1f5f9] dark:hover:bg-[#334155] transition-colors"
           >
-            <X size={18} />
+            Skip questions
           </button>
         </div>
 
         {/* Chat Area */}
-        <div 
-          ref={scrollRef}
-          className="flex-1 p-6 space-y-6"
-        >
+        <div ref={scrollRef} className="flex-1 p-6 space-y-6">
           <AnimatePresence initial={false}>
-            {chatHistory.map((msg, idx) => {
-              const isLastAgentMsg = msg.role === 'agent' && idx === chatHistory.length - 1;
+            {chatHistory.map((msg) => {
+              const isLastAgentMsg = msg.role === 'agent' && msg === lastAgentMessage;
+              // Dim everything but the present round — focus what needs action.
+              const dimPastRound = msg.role === 'agent' && !isLastAgentMsg;
               return (
                 <motion.div
                   key={msg.id}
-                  initial={{ opacity: 0, y: 10, scale: 0.95 }}
-                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  initial={{ opacity: 0, y: 4 }}
+                  animate={{ opacity: dimPastRound ? 0.6 : 1, y: 0 }}
+                  transition={{ duration: 0.15, ease: 'easeOut' }}
                   className={`flex items-start space-x-3 ${msg.role === 'user' ? 'flex-row-reverse space-x-reverse' : ''}`}
                 >
-                  <div className={`flex-shrink-0 w-8 h-8 rounded-full flex items-center justify-center mt-1 ${
-                    msg.role === 'agent' 
-                      ? 'bg-slate-100 dark:bg-slate-800 text-slate-500' 
-                      : 'bg-brand-primary text-white'
-                  }`}>
-                    {msg.role === 'agent' ? <Bot size={16} /> : <User size={16} />}
-                  </div>
-                  <div className={`max-w-[80%] flex flex-col gap-3`}>
-                    <div className={`rounded-2xl px-4 py-3 text-sm ${
+                  <div
+                    className={`flex-shrink-0 w-7 h-7 rounded-lg flex items-center justify-center mt-1 ${
                       msg.role === 'agent'
-                        ? 'bg-slate-50 dark:bg-slate-800/50 text-slate-800 dark:text-slate-200 rounded-tl-sm'
-                        : 'bg-brand-primary text-white rounded-tr-sm shadow-md self-end'
-                    }`}>
-                      {isLastAgentMsg ? (
-                        <TypewriterMessage 
-                          content={msg.content} 
-                          onComplete={() => setIsAgentTyping(false)} 
-                        />
-                      ) : (
-                        <span className="whitespace-pre-wrap">{msg.content}</span>
-                      )}
+                        ? 'bg-[#f1f5f9] dark:bg-[#334155] text-[#64748b]'
+                        : 'bg-brand-primary text-white'
+                    }`}
+                  >
+                    {msg.role === 'agent' ? <Bot size={14} /> : null}
+                  </div>
+                  <div className="max-w-[85%] flex flex-col gap-3">
+                    <div
+                      className={`px-4 py-3.5 text-sm leading-relaxed ${
+                        msg.role === 'agent'
+                          ? 'rounded-2xl rounded-tl-sm border border-[#e2e8f0] dark:border-[#334155] bg-white dark:bg-[#1e293b] text-[#1e293b] dark:text-[#e2e8f0]'
+                          : 'bg-[#f97316] text-white rounded-2xl rounded-tr-sm px-4 py-2.5 self-end'
+                      }`}
+                    >
+                      <span className="whitespace-pre-wrap">{msg.content}</span>
                     </div>
-                    {/* Render Options for Last Agent Message */}
-                    {isLastAgentMsg && !isAgentTyping && msg.options && msg.options.length > 0 && (
-                      <motion.div 
-                        initial={{ opacity: 0, y: 10 }}
+
+                    {/* Numbered, keyboard-selectable options for the latest round */}
+                    {isLastAgentMsg && !waitingForFirstQuestion && normalizedOptions.length > 0 && (
+                      <motion.div
+                        initial={{ opacity: 0, y: 4 }}
                         animate={{ opacity: 1, y: 0 }}
-                        transition={{ staggerChildren: 0.1 }}
+                        transition={{ duration: 0.15, ease: 'easeOut' }}
                         className="flex flex-col gap-2 mt-1"
                       >
-                        {msg.options.map((opt, optIdx) => {
-                          const value = typeof opt === 'string' ? opt : (opt.value || opt.id || opt.name || opt.label || opt.option || String(optIdx));
-                          let label = typeof opt === 'string' ? opt : (opt.label || opt.name || opt.title || opt.option || opt.value);
-                          const description = typeof opt === 'string' ? undefined : opt.description;
-                          
+                        {normalizedOptions.map((opt) => {
                           // Avoid rendering completely empty boxes or invalid objects
-                          if (!label || (typeof label === 'string' && label.trim() === '')) {
-                            return null;
-                          }
-                          
+                          if (!opt.label || opt.label.trim() === '') return null;
                           return (
                             <motion.button
-                              key={`opt-${value || optIdx}`}
-                              whileHover={{ scale: 1.02 }}
-                              whileTap={{ scale: 0.98 }}
-                              onClick={() => handleSend('', value)}
+                              key={`opt-${opt.value}-${opt.index}`}
+                              type="button"
+                              whileHover={{ scale: 1.01 }}
+                              whileTap={{ scale: 0.99 }}
+                              onClick={() => handleSend('', opt.value)}
                               disabled={isLoading}
-                              className="flex flex-col text-left border border-amber-200 dark:border-amber-800/50 bg-white dark:bg-slate-900 rounded-xl p-3 hover:border-amber-400 dark:hover:border-amber-600 hover:shadow-md transition-all group disabled:opacity-50 disabled:cursor-not-allowed"
+                              className="w-full flex items-start gap-3 rounded-xl border border-[#e2e8f0] dark:border-[#334155] bg-white dark:bg-[#0f172a] px-4 py-3 text-left transition-colors hover:border-[#fdba74] hover:bg-[#fff7ed]/60 dark:hover:bg-[#431407]/30 disabled:opacity-50 disabled:cursor-not-allowed"
                             >
-                              <div className="flex items-center gap-2">
-                                <CheckCircle2 size={16} className="text-amber-500 opacity-0 group-hover:opacity-100 transition-opacity" />
-                                <span className="font-semibold text-slate-800 dark:text-slate-200">{label}</span>
-                              </div>
-                              {description && (
-                                <span className="text-xs text-slate-500 dark:text-slate-400 mt-1 pl-6">
-                                  {description}
+                              <span className="shrink-0 w-5 h-5 rounded-md bg-[#f1f5f9] dark:bg-[#334155] text-[11px] font-bold font-mono text-[#64748b] flex items-center justify-center mt-0.5">
+                                {opt.index + 1}
+                              </span>
+                              <span className="flex-1">
+                                <span className="block text-sm font-semibold text-[#1e293b] dark:text-[#e2e8f0]">
+                                  {opt.label}
                                 </span>
-                              )}
+                                {opt.description && (
+                                  <span className="block text-xs font-normal text-[#64748b] mt-0.5">
+                                    {opt.description}
+                                  </span>
+                                )}
+                              </span>
                             </motion.button>
                           );
                         })}
+                        <p className="text-[11px] text-[#94a3b8]">Tip: press 1–3 to answer</p>
                       </motion.div>
                     )}
                   </div>
@@ -249,13 +257,16 @@ const ConversationalClarifyAgent: React.FC<ConversationalClarifyAgentProps> = ({
               );
             })}
           </AnimatePresence>
-          {isLoading && (
+
+          {waitingForFirstQuestion && (
             <motion.div
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
-              className="flex items-center space-x-2 text-slate-400 text-sm italic ml-11"
+              className="flex items-center space-x-2 text-[#94a3b8] text-sm italic ml-10"
+              role="status"
+              aria-live="polite"
             >
-              <LoaderDots /> Submitting...
+              <Loader2 size={14} className="animate-spin" /> Thinking…
             </motion.div>
           )}
         </div>
@@ -270,24 +281,31 @@ const ConversationalClarifyAgent: React.FC<ConversationalClarifyAgentProps> = ({
                 value={inputValue}
                 onChange={(e) => setInputValue(e.target.value)}
                 onKeyDown={handleKeyDown}
-                placeholder={isAgentTyping ? "Agent is typing..." : "Type your answer..."}
-                disabled={isAgentTyping || isLoading}
+                placeholder={
+                  waitingForFirstQuestion || isLoading ? 'Waiting for the agent…' : 'Type your answer…'
+                }
+                disabled={isLoading}
                 className="w-full max-h-32 bg-transparent border-0 focus:ring-0 resize-none py-3 px-4 text-sm"
               />
             </div>
+            {/* State lives on the action it affects: spinner inside the send button. */}
             <Button
               variant="primary"
               onClick={() => handleSend(inputValue)}
-              disabled={!inputValue.trim() || isAgentTyping || isLoading}
+              disabled={!inputValue.trim() || isLoading}
               className="h-[46px] w-[46px] rounded-xl flex items-center justify-center p-0 flex-shrink-0"
               aria-label="Send Answer"
             >
-              <Send size={18} className={inputValue.trim() && !isAgentTyping ? "text-white" : "text-white/50"} />
+              {isLoading ? (
+                <Loader2 size={18} className="animate-spin text-white" />
+              ) : (
+                <Send size={18} className={inputValue.trim() ? 'text-white' : 'text-white/50'} />
+              )}
             </Button>
           </div>
           <div className="text-center mt-2">
-            <span className="text-[10px] text-slate-400 font-medium uppercase tracking-wider">
-              Press <kbd className="font-mono bg-slate-100 dark:bg-slate-800 px-1 py-0.5 rounded text-slate-500">Enter</kbd> to send
+            <span className="text-xs text-[#94a3b8]">
+              Enter to send · Shift+Enter for a new line · 1–9 to pick an option
             </span>
           </div>
         </div>
@@ -295,13 +313,5 @@ const ConversationalClarifyAgent: React.FC<ConversationalClarifyAgentProps> = ({
     </motion.div>
   );
 };
-
-const LoaderDots = () => (
-  <span className="inline-flex items-center space-x-1">
-    <span className="w-1.5 h-1.5 bg-slate-400 rounded-full animate-bounce [animation-delay:-0.3s]"></span>
-    <span className="w-1.5 h-1.5 bg-slate-400 rounded-full animate-bounce [animation-delay:-0.15s]"></span>
-    <span className="w-1.5 h-1.5 bg-slate-400 rounded-full animate-bounce"></span>
-  </span>
-);
 
 export default ConversationalClarifyAgent;

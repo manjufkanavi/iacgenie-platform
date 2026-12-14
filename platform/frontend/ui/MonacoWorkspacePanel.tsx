@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertCircle, GitPullRequestArrow, PanelLeftClose, PanelLeftOpen, RefreshCw, ChevronDown, ChevronUp, Loader2, ShieldCheck, Inbox, X } from 'lucide-react';
+import { AlertCircle, GitPullRequestArrow, PanelLeftClose, PanelLeftOpen, RefreshCw, ChevronDown, ChevronUp, Loader2, ShieldCheck, Inbox, X, Clipboard } from 'lucide-react';
 import toast from 'react-hot-toast';
 import * as monaco from 'monaco-editor';
 import Editor, { DiffEditor, loader } from '@monaco-editor/react';
@@ -858,7 +858,7 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
       }}
     >
       {/* Header bar: Explorer/File title + actions */}
-      <div className="flex items-center justify-between px-4 h-11 shrink-0 border-b border-slate-250 dark:border-slate-800 bg-slate-50 dark:bg-[#161b22]/30 select-none">
+      <div className="flex items-center justify-between px-4 h-11 shrink-0 border-b border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#161b22]/30 select-none">
         <div className="flex items-center gap-2">
           <button
             onClick={handleToggleSidebar}
@@ -867,8 +867,8 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
           >
             {sidebarOpen ? <PanelLeftClose size={16} /> : <PanelLeftOpen size={16} />}
           </button>
-          <span className="text-xs font-semibold text-slate-700 dark:text-slate-350">Explorer</span>
-          <span className="text-slate-300 dark:text-slate-750">|</span>
+          <span className="text-xs font-semibold text-slate-700 dark:text-slate-400">Explorer</span>
+          <span className="text-slate-300 dark:text-slate-600">|</span>
           <span className="text-xs font-mono font-bold text-slate-900 dark:text-white truncate max-w-[180px]">
             {activeFile?.name || 'main.tf'}
           </span>
@@ -878,15 +878,15 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
         </div>
         
         <div className="flex items-center gap-2">
-          {/* Problems toggle (VFY-1.4) */}
+          {/* Problems toggle (VFY-1.4) — text button; ACTIVE keeps the orange treatment */}
           <button
             onClick={() => setProblemsOpen(!problemsOpen)}
             aria-label="Problems"
             aria-expanded={problemsOpen}
-            className={`flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-semibold rounded-md border transition-all ${
+            className={`h-8 px-2.5 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 transition-colors ${
               problemsOpen
-                ? 'bg-orange-500/10 border-orange-500 text-orange-500'
-                : 'border-slate-200 dark:border-slate-850 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-400'
+                ? 'bg-orange-500/10 border border-orange-500 text-orange-500'
+                : 'text-[#475569] dark:text-[#94a3b8] hover:bg-[#f1f5f9] dark:hover:bg-[#334155]'
             }`}
           >
             <AlertCircle size={13} />
@@ -901,7 +901,7 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
           {/* Manual repair review (VFY-1.4) */}
           <button
             onClick={() => { void probeRepairDiff(); }}
-            className="flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-semibold rounded-md border border-slate-200 dark:border-slate-850 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-400 transition-all active:scale-95"
+            className="h-8 px-2.5 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 text-[#475569] dark:text-[#94a3b8] hover:bg-[#f1f5f9] dark:hover:bg-[#334155] transition-colors active:scale-95"
           >
             <GitPullRequestArrow size={13} />
             Repairs
@@ -915,24 +915,30 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
           {/* Diff Mode Toggle */}
           <button
             onClick={() => setIsDiffMode(!isDiffMode)}
-            className={`px-2.5 py-1.5 text-[11px] font-semibold rounded-md border transition-all ${
+            className={`h-8 px-2.5 rounded-md text-xs font-semibold transition-colors ${
               isDiffMode
-                ? 'bg-orange-500/10 border-orange-500 text-orange-500'
-                : 'border-slate-200 dark:border-slate-850 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-400'
+                ? 'bg-orange-500/10 border border-orange-500 text-orange-500'
+                : 'text-[#475569] dark:text-[#94a3b8] hover:bg-[#f1f5f9] dark:hover:bg-[#334155]'
             }`}
           >
             {isDiffMode ? 'Show Code' : 'Show Diff'}
           </button>
+
+          <span aria-hidden="true" className="w-px h-5 bg-[#e2e8f0] dark:bg-[#334155] mx-1" />
+
           <button
             onClick={handleCopy}
-            className="px-2.5 py-1.5 text-[11px] font-semibold rounded-md border border-slate-200 dark:border-slate-850 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-400 transition-all active:scale-95"
+            aria-label="Copy file contents"
+            className="h-8 px-2.5 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 text-[#475569] dark:text-[#94a3b8] hover:bg-[#f1f5f9] dark:hover:bg-[#334155] transition-colors active:scale-95"
           >
-            Copy
+            <Clipboard size={13} />
+            <span className="hidden sm:inline">Copy</span>
           </button>
           <div className="relative">
+            {/* The single FILLED action in the toolbar = the primary one. */}
             <button
               onClick={() => setIsGitDropdownOpen(!isGitDropdownOpen)}
-              className="flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-bold rounded-md bg-orange-500 hover:bg-orange-600 active:scale-95 transition-all text-white shadow-sm"
+              className="flex items-center gap-1.5 h-8 px-3 rounded-md text-xs font-bold bg-orange-500 hover:bg-orange-600 active:scale-95 transition-all text-white shadow-sm"
             >
               Push to GitHub
             </button>
@@ -1183,6 +1189,14 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
                 lights it with the shared SIMULATED watermark token. */}
             <SimulatedWatermarkBadge compact className="hidden sm:inline-flex" />
 
+            {/* F7.9 — rollback rides with the plan it reverts (apply-adjacent
+                decision lives beside the plan, not on a dedicated row). */}
+            <RollbackControl
+              sessionId={workspaceId ?? ''}
+              disabled={tofu.isExecuting}
+              onRolledBack={() => { void loadPlan(); }}
+            />
+
             <button
               type="button"
               onClick={() => {
@@ -1327,16 +1341,6 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
         }
         applySimulatedBadge={<SimulatedWatermarkBadge compact />}
       />
-
-      {/* F7.9 — rollback entry point, parked WITH the apply controls (deliberately
-          outside the plan banner): going back is an apply-adjacent decision. */}
-      <div className="shrink-0 flex items-center justify-end gap-2 px-4 pb-2">
-        <RollbackControl
-          sessionId={workspaceId ?? ''}
-          disabled={tofu.isExecuting}
-          onRolledBack={() => { void loadPlan(); }}
-        />
-      </div>
 
       {/* VFY-3.4 — simulated-apply confirmation (enumerates the real planned actions) */}
       <SimApplyConfirmModal

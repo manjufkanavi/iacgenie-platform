@@ -16,6 +16,8 @@ interface CardProps {
   onClick?: () => void;
   /** Forwarded to the root element (test/E2E anchors). */
   'data-testid'?: string;
+  /** Forwarded to the root element (in-page anchors, e.g. scroll targets). */
+  id?: string;
 }
 
 const paddingStyles: Record<CardPadding, string> = {
@@ -44,6 +46,7 @@ const Card: React.FC<CardProps> = ({
   hoverable = false,
   onClick,
   'data-testid': testDataId,
+  id,
 }) => {
   const baseStyles = `rounded-xl overflow-hidden ${variantStyles[variant]} ${paddingStyles[padding]}`;
 
@@ -56,6 +59,7 @@ const Card: React.FC<CardProps> = ({
       style={accentStyle}
       onClick={onClick}
       data-testid={testDataId}
+      id={id}
     >
       {header && <div className="mb-4">{header}</div>}
       <div>{children}</div>

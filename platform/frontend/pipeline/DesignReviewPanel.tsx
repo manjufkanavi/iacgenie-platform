@@ -2,7 +2,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import toast from 'react-hot-toast';
-import { DraftingCompass, ExternalLink, Upload, AlertTriangle } from 'lucide-react';
+import { DraftingCompass, ExternalLink, Upload, Maximize2 } from 'lucide-react';
 import Card from '../ui/Card';
 import Button from '../ui/Button';
 import Spinner from '../ui/Spinner';
@@ -73,6 +73,8 @@ const DesignReviewPanel: React.FC<DesignReviewPanelProps> = ({
   const [showAllLines, setShowAllLines] = useState(false);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const advancedRef = useRef<HTMLDetailsElement>(null);
+  const xmlDraftRef = useRef<HTMLTextAreaElement>(null);
 
   // Visual preview: embed the sidecar's read-only draw.io editor with the
   // diagram loaded via its #R deep-link fragment — renders real AWS icons.
@@ -128,7 +130,60 @@ const DesignReviewPanel: React.FC<DesignReviewPanelProps> = ({
     }
   };
 
-  const renderReadyBody = () => {
+  const openAdvanced = () => {
+    if (advancedRef.current) advancedRef.current.open = true;
+    xmlDraftRef.current?.focus();
+  };
+
+  const statusChip =
+    diagram.status === 'ready'
+      ? 'bg-[#f0fdf4] dark:bg-[#052e16] text-[#15803d] dark:text-[#4ade80] border-[#bbf7d0] dark:border-[#14532d]'
+      : diagram.status === 'pending'
+        ? 'bg-[#fffbeb] dark:bg-[#451a03]/40 text-[#b45309] dark:text-[#fbbf24] border-[#fde68a] dark:border-[#78350f]/40'
+        : 'bg-[#fef2f2] dark:bg-[#450a0a]/40 text-[#b91c1c] dark:text-[#f87171] border-[#fecaca] dark:border-[#7f1d1d]/40';
+
+  const renderPreviewColumn = () => {
+    if (diagram.status === 'pending') {
+      return (
+        <div className="min-w-0">
+          {/* Honest pending skeleton — the shape the preview will occupy. */}
+          <div className="h-[26rem] rounded-xl border border-dashed border-[#e2e8f0] dark:border-[#334155] bg-[#f8fafc] dark:bg-[#1e293b]/40 relative overflow-hidden">
+            <div
+              className="absolute inset-y-0 w-1/3 bg-gradient-to-r from-transparent via-white/60 dark:via-white/10 to-transparent"
+              style={{ animation: 'shimmer 1.6s ease-in-out infinite' }}
+            />
+          </div>
+          <div className="flex items-center gap-2 mt-3">
+            <Spinner size="sm" data-testid="diagram-pending-spinner" />
+            <DraftingCompass size={20} className="text-[#f97316]" />
+            <h3 className="text-base font-semibold text-gray-900 dark:text-gray-100">
+              Generating architecture diagram…
+            </h3>
+          </div>
+          <p className="text-[13px] text-[#64748b] dark:text-[#94a3b8] mt-1">
+            You can approve to proceed — the diagram never blocks generation.
+          </p>
+        </div>
+      );
+    }
+
+    if (diagram.status === 'error') {
+      return (
+        <div className="min-w-0">
+          <h3 className="text-base font-semibold text-gray-900 dark:text-gray-100">
+            Diagram generation failed
+          </h3>
+          {diagram.error && (
+            <p className="text-sm text-[#b91c1c] dark:text-[#f87171] mt-1">{diagram.error}</p>
+          )}
+          <p className="text-sm text-gray-600 dark:text-gray-400 mt-1">
+            Proceeding spec-only — approving will continue without the diagram.
+          </p>
+        </div>
+      );
+    }
+
+    // ready
     const xml = diagram.xml ?? '';
     const hasXml = xml.trim().length > 0;
     const lines = hasXml ? xml.split('\n') : [];
@@ -137,106 +192,105 @@ const DesignReviewPanel: React.FC<DesignReviewPanelProps> = ({
       tooLong && !showAllLines ? lines.slice(0, PREVIEW_LINE_LIMIT) : lines;
 
     return (
-      <>
-        {hasXml && previewUrl && (
-          <div className="mt-4 w-full">
-            <p className="mb-2 text-sm font-medium text-gray-700 dark:text-gray-300">
-              Architecture diagram
-            </p>
+      <div className="min-w-0">
+        <h3 className="text-base font-semibold text-gray-900 dark:text-gray-100">
+          Architecture Design Ready
+        </h3>
+        <p className="text-sm text-gray-600 dark:text-gray-400 mt-1 mb-3">
+          Review the generated infrastructure design before approving. You may approve to proceed even without inspecting the diagram.
+        </p>
+
+        {hasXml && previewUrl ? (
+          <div className="w-full">
+            <div className="flex items-center justify-between mb-2">
+              <p className="text-[13px] font-semibold text-[#334155] dark:text-[#cbd5e1]">
+                Architecture diagram
+              </p>
+              <button
+                type="button"
+                aria-label="Fullscreen"
+                title="Fullscreen"
+                onClick={() => window.open(previewUrl!, '_blank', 'noopener')}
+                className="inline-flex items-center gap-1.5 h-7 px-2 rounded-md text-xs font-medium text-[#64748b] dark:text-[#94a3b8] hover:bg-[#f1f5f9] dark:hover:bg-[#334155] transition-colors"
+              >
+                <Maximize2 size={14} />
+                Fullscreen
+              </button>
+            </div>
             <iframe
               src={previewUrl}
               title={`Architecture diagram preview — ${sessionId}`}
               data-testid="diagram-preview-frame"
-              className="w-full h-[26rem] rounded-lg border border-slate-200 dark:border-slate-700 bg-white"
+              className="w-full h-[26rem] rounded-xl border border-[#e2e8f0] dark:border-[#334155] bg-white"
             />
           </div>
-        )}
-        {hasXml ? (
-          <div className="mt-4 w-full">
-            <details className="w-full">
-              <summary className="cursor-pointer select-none text-sm font-medium text-gray-700 dark:text-gray-300">
-                Diagram preview (mxGraphModel XML)
-              </summary>
-              <div className="mt-2 bg-gray-900 rounded-lg p-4 max-h-96 overflow-y-auto w-full">
-                <pre className="text-xs text-gray-300 whitespace-pre-wrap font-mono break-words">
-                  {visibleLines.join('\n')}
-                </pre>
-                {tooLong && (
-                  <button
-                    type="button"
-                    onClick={() => setShowAllLines((prev) => !prev)}
-                    className="mt-2 text-xs font-medium text-blue-400 hover:text-blue-300"
-                  >
-                    {showAllLines ? 'Show less' : `Show all (${lines.length} lines)`}
-                  </button>
-                )}
-              </div>
-            </details>
-          </div>
         ) : (
-          <p className="mt-4 text-sm text-gray-500 dark:text-gray-400">
+          <p className="rounded-lg bg-[#fffbeb] dark:bg-[#451a03]/30 border border-[#fde68a] dark:border-[#78350f]/40 px-3 py-2 text-xs font-medium text-[#92400e] dark:text-[#fcd34d]">
             Preview unavailable — the diagram artifact could not be read. You can
             still open the editor or re-export a hand-edited file below.
           </p>
         )}
 
-        <div className="mt-4 flex flex-col space-y-2">
-          <a
-            href={editorUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            data-testid="diagram-editor-link"
-            className="inline-flex items-center justify-center px-4 py-2 text-sm font-semibold rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700 transition-colors"
-          >
-            <ExternalLink size={16} className="mr-2 inline" />
-            Open diagram editor
-          </a>
-          <p className="text-xs text-gray-500 dark:text-gray-400">
-            Edits happen in the diagram editor — export the .drawio file there,
-            then re-export it below. (No per-session deep link exists yet.)
-          </p>
-        </div>
-
-        <div className="mt-4 w-full border-t border-slate-100 dark:border-slate-800 pt-4">
-          <label
-            htmlFor={`diagram-reexport-${sessionId}`}
-            className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2"
-          >
-            Re-export hand-edited XML
-          </label>
+        {/* Progressive disclosure — raw XML is expert territory. */}
+        <details ref={advancedRef} className="mt-4 w-full">
+          <summary className="cursor-pointer select-none text-sm font-medium text-gray-700 dark:text-gray-300">
+            Advanced: view / replace XML
+          </summary>
+          {hasXml && (
+            <div className="mt-2 bg-[#0f172a] rounded-lg p-3 max-h-64 overflow-auto w-full">
+              <pre className="text-xs font-mono text-[#e2e8f0] whitespace-pre-wrap break-words">
+                {visibleLines.join('\n')}
+              </pre>
+              {tooLong && (
+                <button
+                  type="button"
+                  onClick={() => setShowAllLines((prev) => !prev)}
+                  className="mt-2 text-xs font-medium text-[#fb923c] hover:text-[#fdba74]"
+                >
+                  {showAllLines ? 'Show less' : `Show all (${lines.length} lines)`}
+                </button>
+              )}
+            </div>
+          )}
           <textarea
+            ref={xmlDraftRef}
             id={`diagram-reexport-${sessionId}`}
             value={xmlDraft}
             onChange={(event) => setXmlDraft(event.target.value)}
             placeholder="Paste mxGraphModel XML here…"
-            rows={6}
-            className="w-full font-mono text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-gray-900 dark:text-gray-100 p-3"
+            rows={4}
+            className="mt-2 font-mono text-xs rounded-lg border border-[#e2e8f0] dark:border-[#334155] bg-white dark:bg-[#0f172a] text-gray-900 dark:text-gray-100 p-3 w-full"
           />
-          <div className="mt-2 flex items-center space-x-3">
+          {/* Styled dropzone — the native input stays sr-only (queryable/clickable). */}
+          <label
+            htmlFor={`diagram-file-input-${sessionId}`}
+            className="mt-2 flex items-center justify-center gap-2 rounded-lg border border-dashed border-[#cbd5e1] dark:border-[#475569] px-4 py-2.5 text-[13px] font-medium text-[#64748b] dark:text-[#94a3b8] hover:border-[#f97316] hover:text-[#ea580c] cursor-pointer transition-colors"
+          >
+            <Upload size={15} />
+            Drop .drawio / .xml or browse
             <input
+              id={`diagram-file-input-${sessionId}`}
               ref={fileInputRef}
               type="file"
               accept=".drawio,.xml"
               data-testid="diagram-file-input"
               onChange={handleFilePick}
-              className="text-xs text-gray-500 dark:text-gray-400"
+              className="sr-only"
             />
+          </label>
+          <div className="mt-2">
             <Button
               variant="primary"
+              size="sm"
               onClick={handleSubmitReexport}
               isLoading={isUploading}
               disabled={isUploading}
             >
-              {isUploading ? 'Re-exporting…' : (
-                <>
-                  <Upload size={16} className="mr-2 inline" />
-                  Re-export diagram
-                </>
-              )}
+              {isUploading ? 'Re-exporting…' : 'Re-export diagram'}
             </Button>
           </div>
-        </div>
-      </>
+        </details>
+      </div>
     );
   };
 
@@ -249,65 +303,64 @@ const DesignReviewPanel: React.FC<DesignReviewPanelProps> = ({
       className="w-full overflow-hidden"
     >
       <Card
-        className="w-full p-6 mb-6 rounded-xl"
+        className="w-full p-6 mb-6 rounded-2xl"
+        id="design-review-panel"
         data-testid="design-review-panel"
       >
-        {diagram.status === 'pending' && (
-          <div className="flex items-start space-x-3">
-            <div className="mt-1 flex-shrink-0 text-brand-primary">
-              <Spinner size="md" data-testid="diagram-pending-spinner" />
-            </div>
-            <div>
-              <h3 className="text-lg font-semibold text-gray-900 dark:text-gray-100">
-                Generating architecture diagram…
-              </h3>
-              <p className="text-sm text-gray-600 dark:text-gray-400 mt-1">
-                You can approve to proceed — the diagram never blocks generation.
-              </p>
-            </div>
-          </div>
-        )}
+        <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_300px] gap-6">
+          {/* LEFT — preview + advanced tools */}
+          {renderPreviewColumn()}
 
-        {diagram.status === 'ready' && (
-          <div className="flex items-start space-x-3">
-            <div className="mt-1 flex-shrink-0">
-              <div className="w-8 h-8 rounded-full bg-blue-100 dark:bg-blue-900/50 flex items-center justify-center text-blue-600 dark:text-blue-400">
-                <DraftingCompass size={18} />
-              </div>
-            </div>
-            <div className="flex-1 w-full overflow-hidden">
-              <h3 className="text-lg font-semibold text-gray-900 dark:text-gray-100">
-                Architecture Design Ready
-              </h3>
-              <p className="text-sm text-gray-600 dark:text-gray-400 mt-1 mb-2">
-                Review the generated infrastructure design before approving. You
-                may approve to proceed even without inspecting the diagram.
-              </p>
-              {renderReadyBody()}
-            </div>
-          </div>
-        )}
+          {/* RIGHT rail — status + actions beside the artifact */}
+          <div className="w-full space-y-2 lg:sticky lg:top-4 self-start">
+            <span
+              className={`inline-flex items-center rounded-full px-2.5 py-1 text-[11px] font-bold uppercase tracking-wide border ${statusChip}`}
+            >
+              {diagram.status === 'ready'
+                ? 'Diagram ready'
+                : diagram.status === 'pending'
+                  ? 'Rendering'
+                  : 'Diagram failed'}
+            </span>
 
-        {diagram.status === 'error' && (
-          <div className="flex items-start space-x-3">
-            <div className="mt-1 flex-shrink-0 text-amber-500">
-              <AlertTriangle size={20} />
-            </div>
-            <div>
-              <h3 className="text-lg font-semibold text-gray-900 dark:text-gray-100">
-                Diagram generation failed
-              </h3>
-              {diagram.error && (
-                <p className="text-sm text-amber-700 dark:text-amber-400 mt-1">
-                  {diagram.error}
-                </p>
+            <div className="w-full space-y-2 pt-2">
+              <a
+                href={editorUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                data-testid="diagram-editor-link"
+                className="h-9 px-3 rounded-lg text-[13px] font-semibold border border-[#e2e8f0] dark:border-[#334155] text-[#334155] dark:text-[#cbd5e1] hover:border-[#fdba74] hover:text-[#ea580c] inline-flex items-center gap-2 transition-colors w-full justify-center"
+              >
+                <ExternalLink size={15} />
+                Open diagram editor
+              </a>
+
+              {diagram.status === 'ready' && (
+                <button
+                  type="button"
+                  onClick={openAdvanced}
+                  className="w-full h-9 px-3 rounded-lg text-[13px] font-semibold text-[#64748b] dark:text-[#94a3b8] hover:bg-[#f1f5f9] dark:hover:bg-[#334155] transition-colors"
+                >
+                  Replace diagram…
+                </button>
               )}
-              <p className="text-sm text-gray-600 dark:text-gray-400 mt-1">
-                Proceeding spec-only — approving will continue without the diagram.
-              </p>
+
+              {diagram.status === 'error' && (
+                <button
+                  type="button"
+                  onClick={() => onReexported?.()}
+                  className="w-full h-9 px-3 rounded-lg text-[13px] font-semibold text-[#64748b] dark:text-[#94a3b8] hover:bg-[#f1f5f9] dark:hover:bg-[#334155] transition-colors"
+                >
+                  Try again
+                </button>
+              )}
             </div>
+
+            <p className="text-xs font-normal text-[#94a3b8]">
+              Approving continues generation even while the diagram renders.
+            </p>
           </div>
-        )}
+        </div>
       </Card>
     </motion.div>
   );

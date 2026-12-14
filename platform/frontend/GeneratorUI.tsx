@@ -3,7 +3,6 @@ import React, { useState, useCallback, useEffect, useRef } from 'react';
 import { CloudProvider, GeneratedCode, GeneratedFile, LogEntry, GenerationStatus, ValidationStepLog, PipelinePhase, PhaseStatus, DiagramInfo } from './types';
 import { startGeneration, pollGenerationStatus, downloadProject, submitClarifyAnswer } from './services/geminiService';
 import Button from './ui/Button';
-import Card from './ui/Card';
 import { AVAILABLE_MODELS } from './constants.ts';
 import { useAppStore } from './store/useAppStore';
 import { useProjectStore } from './store/useProjectStore';
@@ -20,6 +19,11 @@ import InlineReviewPanel from './pipeline/InlineReviewPanel';
 import DesignReviewPanel from './pipeline/DesignReviewPanel';
 import UnifiedAgentLog from './pipeline/UnifiedAgentLog';
 import { motion, AnimatePresence } from 'framer-motion';
+import {
+  GitBranch, X, AlertTriangle, MessageSquareText, BookOpen, Compass, Upload,
+  CircleAlert, Check,
+} from 'lucide-react';
+import GeneratingPlaceholder from './pipeline/GeneratingPlaceholder';
 import { workflowService } from './services/workflowService';
 // U1.1/U1.2 — first-run starter prompt hand-off + provider pre-flight gate.
 import ProviderUnreachableDialog from './components/ProviderUnreachableDialog';
@@ -174,17 +178,45 @@ const pickMostRecentResumableSession = (rows: unknown): string | null => {
   return pickedId;
 };
 
+/** Friendly labels for the honest generating checklist (rail-parity naming). */
+const PHASE_LABELS: Record<string, string> = {
+  clarify: 'Clarification',
+  init: 'Initialization',
+  generate: 'AI generation',
+  format: 'Formatting',
+  static_analysis: 'Static analysis',
+  validate: 'Validation',
+  plan_review: 'Plan review',
+  plan: 'Planning',
+  apply_review: 'Apply review',
+  apply: 'Apply',
+  escalate: 'Escalation',
+  complete: 'Complete',
+  configure: 'Configuration',
+  verify: 'Verification',
+};
+
+/** Defensive submit fallback: the textarea now starts EMPTY (starter chips),
+ *  but a blank submit must never fire an empty job — fall back to the historic
+ *  default example prompt instead of sending nothing. */
+const FALLBACK_STARTER_PROMPT =
+  'Deploy an EKS cluster with Redis and install OpenLiteSpeed with Helm and cert-manager in us-west-2';
+
+/** Compact token counts for the success banner chips (12400 -> "12.4k"). */
+const compactTokenCount = (value: number): string =>
+  value >= 1000 ? `${(value / 1000).toFixed(1)}k` : String(value);
+
 const GeneratorUI: React.FC = () => {
   const { generatorConfig, setGeneratorConfig, modelConfigs, lastGenerationMetadata } = useAppStore();
   const { currentProjectId } = useProjectStore();
   const { model, provider } = generatorConfig;
 
-  const [prompt, setPrompt] = useState<string>(() => takeStarterPrompt() || 'Deploy an EKS cluster with Redis and install OpenLiteSpeed with Helm and cert-manager in us-west-2');
+  const [prompt, setPrompt] = useState<string>(() => takeStarterPrompt() || '');
   
   const [generationStatus, setGenerationStatus] = useState<GenerationStatus>('pending');
   const [validationLogs, setValidationLogs] = useState<ValidationStepLog[]>([]);
   const [generatedCode, setGeneratedCode] = useState<GeneratedCode | null>(null);
-  const [_error, setError] = useState<string | null>(null);
+  const [errorMessage, setError] = useState<string | null>(null);
   const [lastCompletedJobId, setLastCompletedJobId] = useState<string | null>(null);
   const [generationElapsedMs, setGenerationElapsedMs] = useState(0);
   const [jobId, setJobId] = useState<string | null>(null);
@@ -195,6 +227,14 @@ const GeneratorUI: React.FC = () => {
 
   const [gitRepos, setGitRepos] = useState<any[]>([]);
   const [loadingGitRepos, setLoadingGitRepos] = useState(false);
+  // Slim-banner progressive disclosure: one dismissal per session.
+  const [gitBannerDismissed, setGitBannerDismissed] = useState<boolean>(() => {
+    try {
+      return sessionStorage.getItem('iacgenie_git_banner_dismissed') === '1';
+    } catch {
+      return false;
+    }
+  });
   const [promptValue, setPromptValue] = useState('');
 
   const addLog = useCallback((newLog: Omit<LogEntry, 'timestamp'>) => {
@@ -811,7 +851,7 @@ const GeneratorUI: React.FC = () => {
     setValidationLogs([]);
     setIsLogConsoleOpen(true);
 
-    const activePrompt = iterationPrompt || prompt;
+    const activePrompt = (iterationPrompt || prompt).trim() || FALLBACK_STARTER_PROMPT;
     const modelName = AVAILABLE_MODELS.find(m => m.id === model)?.name || 'AI model';
     addLog({ stage: 'generate', status: 'running', message: `Queueing generation job for ${modelName}...` });
 
@@ -1011,144 +1051,153 @@ const GeneratorUI: React.FC = () => {
     return states;
   }, [phaseHistory, wsRawStatus, currentPhase]);
 
+  // Honest generating checklist — same data as the rail (real phase entries +
+  // durations), rendered by pipeline/GeneratingPlaceholder.
+  const generatingStages = React.useMemo(() => {
+    const byPhase = new Map(phaseHistory.map((entry) => [entry.phase, entry]));
+    return pipelinePhaseOrder
+      .filter((phase) => byPhase.has(phase))
+      .map((phase) => ({
+        label: PHASE_LABELS[phase] ?? phase,
+        state: railPhaseStates[phase] ?? ('pending' as const),
+        durationMs: byPhase.get(phase)?.duration,
+      }));
+  }, [phaseHistory, railPhaseStates]);
+
+  // Verbatim failure detail for the recovery block: last errored validation
+  // log, falling back to the error string captured at generation time.
+  const lastErrorDetail = React.useMemo(() => {
+    const failed = [...validationLogs].reverse().find((log) => log.status === 'error');
+    return failed?.message || errorMessage || null;
+  }, [validationLogs, errorMessage]);
+
+  // Recovery affordances for the failure state.
+  const aiBarRef = useRef<HTMLDivElement | null>(null);
+  const agentLogRef = useRef<HTMLDivElement | null>(null);
+
+  const handleIterateFocus = () => {
+    const node = aiBarRef.current;
+    if (!node) return;
+    node.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    (node.querySelector('input') as HTMLInputElement | null)?.focus();
+  };
+
+  const handleViewReasoningStream = () => {
+    agentLogRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  };
+
   return (
     <div className="space-y-6 pb-32 relative">
-      {/* Floating Live Update Connection Indicator */}
+      {/* Floating Live Update Connection Indicator — honest, low-noise: a
+          single soft pulse, no ping halos, no decorative latency ring. */}
       {jobId && (
-        <div className="absolute top-4 right-4 z-50 flex items-center space-x-2 bg-white/90 backdrop-blur px-3.5 py-2 rounded-full border border-gray-200/80 shadow-md transition-all duration-300 animate-fadeIn hover:shadow-lg">
-          <span className="relative flex h-2.5 w-2.5">
-            {wsConnected ? (
-              <>
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-                {/* Latency ring — grows with elapsed time */}
-                <svg
-                  className="absolute -inset-[2px] w-[calc(100%+8px)] h-[calc(100%+8px)]"
-                  viewBox="0 0 24 24"
-                >
-                  <circle
-                    cx="12" cy="12" r="10"
-                    fill="none"
-                    stroke={generationElapsedMs > 15000 ? '#f59e0b' : '#10b981'}
-                    strokeWidth="1.5"
-                    strokeDasharray={`${Math.min((generationElapsedMs % 30000) / 300, 62.83)} 62.83`}
-                    className="transition-all duration-500"
-                  />
-                </svg>
-                <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500"></span>
-              </>
-            ) : (
-              <>
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75"></span>
-                <svg
-                  className="absolute -inset-[2px] w-[calc(100%+8px)] h-[calc(100%+8px)]"
-                  viewBox="0 0 24 24"
-                >
-                  <circle
-                    cx="12" cy="12" r="10"
-                    fill="none"
-                    stroke="#f59e0b"
-                    strokeWidth="1.5"
-                    strokeDasharray={`${Math.min((generationElapsedMs % 30000) / 300, 62.83)} 62.83`}
-                    className="transition-all duration-500"
-                  />
-                </svg>
-                <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-amber-500"></span>
-              </>
-            )}
+        <div
+          role="status"
+          aria-live="polite"
+          className="absolute top-4 right-4 z-50 rounded-full border border-[#e2e8f0]/80 dark:border-[#334155] bg-white/95 dark:bg-[#1e293b]/95 backdrop-blur px-3 py-1.5 shadow-md flex items-center gap-2"
+        >
+          <span
+            className={`w-2 h-2 rounded-full animate-pulse ${wsConnected ? 'bg-[#10b981]' : 'bg-[#f59e0b]'}`}
+          />
+          <span className="text-xs font-semibold text-[#334155] dark:text-[#e2e8f0]">
+            {wsConnected ? 'Live' : 'Reconnecting…'}
           </span>
-          <span className="text-[10px] font-extrabold text-gray-700 tracking-wider uppercase">
-            {wsConnected ? 'Live Updates' : 'Reconnecting...'}
-          </span>
-          <span className="text-[10px] font-mono text-gray-500 tabular-nums">
+          <span className="text-xs font-mono text-[#64748b] tabular-nums">
             {Math.floor(generationElapsedMs / 60000)}:{String(Math.floor((generationElapsedMs % 60000) / 1000)).padStart(2, '0')}
           </span>
         </div>
       )}
 
-       <div className="text-center mt-8 mb-6">
-        <h1 className="text-4xl font-bold text-gray-900 tracking-tight">Design your infrastructure</h1>
-        <p className="mt-2 text-lg text-gray-600">Start with a detailed prompt to generate reliable IaC instantly.</p>
+      <div className="text-center mt-10 mb-6 max-w-2xl mx-auto">
+        <h1 className="text-3xl font-bold tracking-tight text-[#0f172a] dark:text-[#f8fafc]">Design your infrastructure</h1>
+        <p className="mt-2 text-base font-normal text-[#64748b]">Describe the infrastructure you want — IaCGenie plans, generates, and validates it.</p>
       </div>
 
       {/* P3.1 — ways to start a build. Prompt is the CURRENT surface (aria-current);
           the others SPA-navigate via the router bridge (no Router needed in tests). */}
-      <div className="flex flex-wrap items-center justify-center gap-2 mb-6" data-testid="generator-entry-modes" role="group" aria-label="Ways to start a build">
-        <span aria-current="page" data-testid="generator-entry-prompt"
-          className="rounded-full border border-brand-primary/30 bg-brand-primary-subtle px-3.5 py-1.5 text-sm font-semibold text-brand-primary">
-          Prompt
-        </span>
-        <button type="button" data-testid="generator-entry-recipes" onClick={() => navigateInternal('/recipes')}
-          className="rounded-full border border-gray-200 px-3.5 py-1.5 text-sm font-medium text-gray-600 hover:border-brand-primary/40 hover:text-brand-primary transition">
-          Recipes
-        </button>
-        <button type="button" data-testid="generator-entry-architect" onClick={() => navigateInternal('/architect')}
-          className="rounded-full border border-gray-200 px-3.5 py-1.5 text-sm font-medium text-gray-600 hover:border-brand-primary/40 hover:text-brand-primary transition">
-          Architect
-        </button>
-        <button type="button" data-testid="generator-entry-import" onClick={() => navigateInternal('/import')}
-          className="rounded-full border border-gray-200 px-3.5 py-1.5 text-sm font-medium text-gray-600 hover:border-brand-primary/40 hover:text-brand-primary transition">
-          Import
-        </button>
+      <div className="flex justify-center mb-6">
+        <div className="inline-flex items-center gap-1 rounded-full border border-[#e2e8f0] dark:border-[#334155] bg-white dark:bg-[#1e293b] p-1 shadow-sm" data-testid="generator-entry-modes" role="group" aria-label="Ways to start a build">
+          <span aria-current="page" data-testid="generator-entry-prompt"
+            className="h-9 px-4 rounded-full text-[13px] inline-flex items-center gap-1.5 bg-[#f97316] text-white font-semibold">
+            <MessageSquareText size={15} />
+            Prompt
+          </span>
+          <button type="button" data-testid="generator-entry-recipes" onClick={() => navigateInternal('/recipes')}
+            className="h-9 px-4 rounded-full text-[13px] font-medium inline-flex items-center gap-1.5 text-[#475569] dark:text-[#cbd5e1] hover:bg-[#f1f5f9] dark:hover:bg-[#334155] transition-colors">
+            <BookOpen size={15} />
+            Recipes
+          </button>
+          <button type="button" data-testid="generator-entry-architect" onClick={() => navigateInternal('/architect')}
+            className="h-9 px-4 rounded-full text-[13px] font-medium inline-flex items-center gap-1.5 text-[#475569] dark:text-[#cbd5e1] hover:bg-[#f1f5f9] dark:hover:bg-[#334155] transition-colors">
+            <Compass size={15} />
+            Architect
+          </button>
+          <button type="button" data-testid="generator-entry-import" onClick={() => navigateInternal('/import')}
+            className="h-9 px-4 rounded-full text-[13px] font-medium inline-flex items-center gap-1.5 text-[#475569] dark:text-[#cbd5e1] hover:bg-[#f1f5f9] dark:hover:bg-[#334155] transition-colors">
+            <Upload size={15} />
+            Import
+          </button>
+        </div>
       </div>
 
-      {/* Git Repository Configuration Alert Banner */}
-      {!loadingGitRepos && gitRepos.length === 0 && (
-        <Card className="max-w-4xl mx-auto p-6 border-blue-200 bg-blue-50/50 hover:bg-blue-50/70 transition-all duration-300 rounded-2xl shadow-sm border animate-fadeIn">
-          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-            <div className="flex items-start space-x-3">
-              <div className="flex-shrink-0 mt-0.5">
-                <div className="w-10 h-10 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-xl flex items-center justify-center text-white shadow-md shadow-blue-500/20 text-lg">
-                  🐱
-                </div>
-              </div>
-              <div>
-                <h4 className="font-bold text-blue-900">Git Repository Integration Recommended</h4>
-                <p className="text-sm text-blue-700 mt-0.5 leading-relaxed">
-                  No active Git repository is configured for this project. Connect your GitHub repository to enable automated versioning, peer reviews, and secure code sync.
-                </p>
-              </div>
-            </div>
-            <Button 
-              variant="primary" 
-              size="sm"
-              onClick={() => {
-                window.location.hash = 'git';
-                useAppStore.getState().navigate('settings');
-              }}
-              className="bg-indigo-600 hover:bg-indigo-700 text-white font-semibold shadow-md shrink-0 self-end sm:self-center"
-            >
-              Configure Git Integration
-            </Button>
+      {/* Git suggestion — slim neutral strip (a secondary suggestion must not
+          outrank the primary task); dismissible for the session. */}
+      {!loadingGitRepos && gitRepos.length === 0 && !gitBannerDismissed && (
+        <div className="max-w-3xl mx-auto flex items-center gap-3 rounded-xl border border-[#e2e8f0] dark:border-[#334155] bg-white dark:bg-[#1e293b] px-4 py-3 shadow-sm animate-fadeIn">
+          <div className="flex-shrink-0 w-8 h-8 rounded-lg bg-[#f1f5f9] dark:bg-[#334155] text-[#475569] dark:text-[#94a3b8] flex items-center justify-center">
+            <GitBranch size={16} />
           </div>
-        </Card>
+          <p className="flex-1 text-[13px] font-medium text-[#475569] dark:text-[#cbd5e1]">
+            Connect a Git repository to version, review, and sync generated code.
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              window.location.hash = 'git';
+              useAppStore.getState().navigate('settings');
+            }}
+            className="shrink-0 text-[13px] font-semibold text-[#f97316] hover:underline"
+          >
+            Connect
+          </button>
+          <button
+            type="button"
+            aria-label="Dismiss Git suggestion"
+            onClick={() => {
+              try {
+                sessionStorage.setItem('iacgenie_git_banner_dismissed', '1');
+              } catch {
+                // Storage unavailable — dismissal stays in-memory for this mount.
+              }
+              setGitBannerDismissed(true);
+            }}
+            className="shrink-0 text-[#94a3b8] hover:text-[#64748b] dark:hover:text-[#cbd5e1] transition-colors"
+          >
+            <X size={15} />
+          </button>
+        </div>
       )}
 
-      {/* Model Configuration Status Warning - Bypassed for local Ollama development */}
+      {/* Model configuration required — amber strip (input-needed semantics) */}
       {!canGenerate && (
-        <Card className="max-w-4xl mx-auto p-6 border-brand-primary/20 bg-brand-primary/5 animate-fadeIn rounded-2xl">
-          <div className="flex items-center space-x-3">
-            <div className="flex-shrink-0">
-              <div className="w-10 h-10 bg-brand-primary rounded-xl flex items-center justify-center text-white shadow-md shadow-brand-primary/20 text-lg">
-                ⚠️
-              </div>
-            </div>
-            <div className="flex-1">
-              <h4 className="font-bold text-brand-primary">Model Configuration Required</h4>
-              <p className="text-sm text-brand-primary/80 mt-0.5">You need to configure an AI model in Project Settings, or select a local Ollama model to generate infrastructure.</p>
-            </div>
-            <Button 
-              variant="secondary" 
-              size="sm"
-              onClick={() => {
-                window.location.hash = 'model-config';
-                useAppStore.getState().navigate('settings');
-              }}
-              className="border-brand-primary/30 hover:bg-brand-primary/10 text-brand-primary font-semibold"
-            >
-              Configure Model
-            </Button>
+        <div className="max-w-3xl mx-auto flex items-center gap-3 rounded-xl border border-[#fde68a] dark:border-[#78350f]/40 bg-white dark:bg-[#1e293b] px-4 py-3 shadow-sm animate-fadeIn">
+          <div className="flex-shrink-0 w-8 h-8 rounded-lg bg-[#fffbeb] dark:bg-[#451a03]/40 text-[#f59e0b] flex items-center justify-center">
+            <AlertTriangle size={16} />
           </div>
-        </Card>
+          <p className="flex-1 text-[13px] font-medium text-[#92400e] dark:text-[#fcd34d]">
+            Model configuration required — configure an AI model or pick a local Ollama model to generate.
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              window.location.hash = 'model-config';
+              useAppStore.getState().navigate('settings');
+            }}
+            className="shrink-0 h-8 px-3 rounded-lg bg-[#f97316] hover:bg-[#ea580c] text-white text-[13px] font-semibold transition-colors"
+          >
+            Configure model
+          </button>
+        </div>
       )}
 
       {generationStatus === 'pending' || generationStatus === 'failed' ? (
@@ -1269,7 +1318,7 @@ const GeneratorUI: React.FC = () => {
               key="workspace"
               initial={{ opacity: 0, y: 20 }}
               animate={{ opacity: 1, y: 0 }}
-              className="h-[65vh] w-full overflow-hidden rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xl bg-slate-50 dark:bg-[#0d1117] flex flex-col"
+              className="h-[calc(100vh-240px)] min-h-[520px] max-h-[860px] w-full overflow-hidden rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm bg-slate-50 dark:bg-[#0d1117] flex flex-col"
             >
               {generatedCode && generatedCode.length > 0 ? (
                 <MonacoWorkspacePanel
@@ -1299,62 +1348,49 @@ const GeneratorUI: React.FC = () => {
                   gitRepos={gitRepos}
                 />
               ) : (generationStatus === 'failed' || (generationStatus === 'completed' && (!generatedCode || generatedCode.length === 0))) ? (
-                <div className="flex-1 flex flex-col items-center justify-center text-slate-400 p-8 text-center">
-                  <div className="w-16 h-16 bg-red-500/10 text-red-500 rounded-full flex items-center justify-center mb-4">
-                    <svg className="w-8 h-8" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
-                    </svg>
+                <div className="flex-1 flex flex-col items-center justify-center text-slate-400 p-8 text-center overflow-auto">
+                  <div className="w-16 h-16 bg-red-500/10 text-red-500 rounded-2xl flex items-center justify-center mb-4">
+                    <CircleAlert size={20} className="text-[#ef4444]" />
                   </div>
-                  <p className="text-lg font-medium text-slate-800 dark:text-slate-200">Generation Failed</p>
-                  <p className="text-sm mt-2 max-w-md text-slate-500">The AI model failed to generate valid code or encountered an error. Please check the reasoning stream below for details and try iterating.</p>
+                  <h2 className="text-lg font-bold text-slate-800 dark:text-slate-200">Generation Failed</h2>
+                  {lastErrorDetail && (
+                    <>
+                      <p className="mt-3 text-[11px] font-bold uppercase tracking-wide text-[#94a3b8]">Last error</p>
+                      <div className="max-w-lg w-full mt-2 rounded-lg bg-[#f8fafc] dark:bg-[#1e293b] border border-[#e2e8f0] dark:border-[#334155] p-3 text-left font-mono text-xs leading-relaxed text-[#b91c1c] dark:text-[#f87171] max-h-28 overflow-auto whitespace-pre-wrap">
+                        {lastErrorDetail}
+                      </div>
+                    </>
+                  )}
+                  <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                    <button
+                      type="button"
+                      onClick={requestGeneration}
+                      className="h-9 px-4 rounded-lg bg-[#f97316] hover:bg-[#ea580c] text-white text-[13px] font-semibold shadow-sm transition-colors"
+                    >
+                      Try again
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleIterateFocus}
+                      className="h-9 px-4 rounded-lg border border-[#e2e8f0] dark:border-[#334155] text-[13px] font-semibold text-[#475569] dark:text-[#cbd5e1] hover:border-[#fdba74] hover:text-[#ea580c] transition-colors"
+                    >
+                      Iterate with AI
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleViewReasoningStream}
+                      className="text-xs underline text-[#64748b] hover:text-[#475569] dark:hover:text-[#94a3b8] ml-1"
+                    >
+                      View reasoning stream
+                    </button>
+                  </div>
                 </div>
               ) : (
-                <div className="flex-1 flex flex-col items-center justify-center p-8 bg-slate-50 dark:bg-[#0d1117] relative overflow-hidden">
-                  <div className="absolute inset-0 pointer-events-none bg-[url('https://www.transparenttextures.com/patterns/cubes.png')] opacity-5 dark:opacity-10 mix-blend-overlay"></div>
-                  
-                  <motion.div 
-                    initial={{ opacity: 0, scale: 0.9 }}
-                    animate={{ opacity: 1, scale: 1 }}
-                    transition={{ duration: 0.5 }}
-                    className="w-full max-w-xl z-10 flex flex-col items-center"
-                  >
-                    <div className="relative mb-8">
-                      <div className="w-20 h-20 bg-blue-500/10 rounded-2xl flex items-center justify-center mb-2 animate-pulse shadow-[0_0_30px_rgba(59,130,246,0.3)]">
-                        <svg className="w-10 h-10 text-blue-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M19.428 15.428a2 2 0 00-1.022-.547l-2.387-.477a6 6 0 00-3.86.517l-.318.158a6 6 0 01-3.86.517L6.05 15.21a2 2 0 00-1.806.547M8 4h8l-1 1v5.172a2 2 0 00.586 1.414l5 5c1.26 1.26.367 3.414-1.415 3.414H4.828c-1.782 0-2.674-2.154-1.414-3.414l5-5A2 2 0 009 10.172V5L8 4z" />
-                        </svg>
-                      </div>
-                      <div className="absolute -bottom-1 -right-1 w-6 h-6 bg-brand-primary rounded-full flex items-center justify-center border-2 border-white dark:border-[#0d1117]">
-                        <div className="w-3 h-3 border-2 border-white border-t-transparent rounded-full animate-spin"></div>
-                      </div>
-                    </div>
-                    
-                    <h3 className="text-2xl font-bold text-slate-800 dark:text-white mb-3 text-center tracking-tight">
-                      Generating Infrastructure Code
-                    </h3>
-                    
-                    <p className="text-slate-500 dark:text-slate-400 text-center mb-8 max-w-md">
-                      Our AI agents are analyzing your requirements and synthesizing industry-standard Terraform modules. This typically takes 30-60 seconds.
-                    </p>
-                    
-                    <div className="w-full relative">
-                      <div className="flex justify-between text-xs font-medium text-slate-500 dark:text-slate-400 mb-2 px-1">
-                        <span>Initialization</span>
-                        <span className="text-blue-500 font-semibold animate-pulse">Synthesis</span>
-                        <span>Validation</span>
-                      </div>
-                      <div className="h-3 w-full bg-slate-200 dark:bg-slate-800 rounded-full overflow-hidden shadow-inner relative">
-                        <motion.div
-                          className="absolute top-0 bottom-0 left-0 bg-gradient-to-r from-blue-600 via-brand-primary to-purple-500"
-                          initial={{ width: '0%' }}
-                          animate={{ width: '85%' }}
-                          transition={{ duration: 45, ease: "easeOut" }}
-                        >
-                          <div className="absolute inset-0 bg-white/20 w-full" style={{ backgroundImage: 'linear-gradient(45deg,rgba(255,255,255,.15) 25%,transparent 25%,transparent 50%,rgba(255,255,255,.15) 50%,rgba(255,255,255,.15) 75%,transparent 75%,transparent)', backgroundSize: '1rem 1rem', animation: 'progress-stripes 1s linear infinite' }}></div>
-                        </motion.div>
-                      </div>
-                    </div>
-                  </motion.div>
+                <div className="flex-1 flex flex-col items-center justify-center p-8 bg-slate-50 dark:bg-[#0d1117]">
+                  <GeneratingPlaceholder
+                    stages={generatingStages}
+                    elapsedMs={generationElapsedMs}
+                  />
                 </div>
               )}
             </motion.div>
@@ -1366,6 +1402,7 @@ const GeneratorUI: React.FC = () => {
           {((isLoading && currentPhase !== 'clarify') || generationStatus === 'failed' || generationStatus === 'completed') && generatedCode && generatedCode.length > 0 && (
             <motion.div
               layout
+              ref={aiBarRef}
               key="ai-prompt-bar"
               initial={{ opacity: 0, y: 10 }}
               animate={{ opacity: 1, y: 0 }}
@@ -1388,6 +1425,7 @@ const GeneratorUI: React.FC = () => {
           {((isLoading && currentPhase !== 'clarify') || generationStatus === 'failed' || generationStatus === 'completed') && (
             <motion.div
               layout
+              ref={agentLogRef}
               key="agent-log"
               initial={{ opacity: 0, y: 20 }}
               animate={{ opacity: 1, y: 0 }}
@@ -1414,24 +1452,34 @@ const GeneratorUI: React.FC = () => {
               animate={{ opacity: 1, y: 0 }}
               className="w-full"
             >
-              <div className="mt-6 flex items-center justify-between p-4 bg-gradient-to-r from-emerald-500/10 to-teal-500/10 border border-emerald-500/20 rounded-2xl">
+              <div className="mt-6 rounded-2xl border border-[#bbf7d0] dark:border-[#14532d] bg-[#f0fdf4] dark:bg-[#052e16]/40 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div className="flex items-center gap-4">
-                  <div className="w-10 h-10 bg-emerald-500 text-white rounded-full flex items-center justify-center shadow-lg shadow-emerald-500/30">
-                    <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
-                    </svg>
+                  <div className="w-8 h-8 rounded-full bg-[#10b981] text-white flex items-center justify-center shrink-0">
+                    <Check size={16} />
                   </div>
                   <div>
-                    <h3 className="text-base font-bold text-slate-900 dark:text-white">Generation Complete</h3>
-                    <p className="text-sm text-slate-600 dark:text-slate-400">
-                      {generatedCode.length} file{generatedCode.length !== 1 ? 's' : ''} generated • {provider} • {lastGenerationMetadata?.modelUsed || model}
+                    <h2 className="text-base font-bold text-[#052e16] dark:text-[#bbf7d0]">Generation Complete</h2>
+                    <div className="mt-1.5 flex flex-wrap gap-1.5">
+                      <span className="rounded-full bg-white/80 dark:bg-[#052e16] border border-[#bbf7d0]/60 dark:border-[#14532d] px-2.5 py-0.5 text-xs font-semibold text-[#15803d] dark:text-[#4ade80]">
+                        {generatedCode.length} file{generatedCode.length !== 1 ? 's' : ''}
+                      </span>
+                      <span className="rounded-full bg-white/80 dark:bg-[#052e16] border border-[#bbf7d0]/60 dark:border-[#14532d] px-2.5 py-0.5 text-xs font-semibold text-[#15803d] dark:text-[#4ade80]">
+                        {provider}
+                      </span>
+                      <span className="rounded-full bg-white/80 dark:bg-[#052e16] border border-[#bbf7d0]/60 dark:border-[#14532d] px-2.5 py-0.5 text-xs font-semibold text-[#15803d] dark:text-[#4ade80]">
+                        {lastGenerationMetadata?.modelUsed || model}
+                      </span>
                       {lastGenerationMetadata?.totalTokens !== undefined && lastGenerationMetadata.totalTokens > 0 && (
-                        <span> • {lastGenerationMetadata.totalTokens.toLocaleString()} tokens</span>
+                        <span className="rounded-full bg-white/80 dark:bg-[#052e16] border border-[#bbf7d0]/60 dark:border-[#14532d] px-2.5 py-0.5 text-xs font-semibold text-[#15803d] dark:text-[#4ade80]">
+                          {compactTokenCount(lastGenerationMetadata.totalTokens)} tokens
+                        </span>
                       )}
                       {lastGenerationMetadata?.latencyMs !== undefined && lastGenerationMetadata.latencyMs > 0 && (
-                        <span> • {(lastGenerationMetadata.latencyMs / 1000).toFixed(1)}s</span>
+                        <span className="rounded-full bg-white/80 dark:bg-[#052e16] border border-[#bbf7d0]/60 dark:border-[#14532d] px-2.5 py-0.5 text-xs font-semibold text-[#15803d] dark:text-[#4ade80]">
+                          {(lastGenerationMetadata.latencyMs / 1000).toFixed(1)}s
+                        </span>
                       )}
-                    </p>
+                    </div>
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
@@ -1442,7 +1490,7 @@ const GeneratorUI: React.FC = () => {
                     variant="primary"
                     size="sm"
                     onClick={() => useAppStore.getState().navigate('deployments')}
-                    className="bg-emerald-600 hover:bg-emerald-700 text-white border-none"
+                    className="bg-[#f97316] hover:bg-[#ea580c] text-white border-none shadow-sm"
                   >
                     Deploy Now
                   </Button>

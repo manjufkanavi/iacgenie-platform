@@ -48,15 +48,15 @@ const FileTreeItem: React.FC<{
 
   if (isFolder) {
     return (
-      <div style={{ paddingLeft: `${level * 1}rem` }}>
+      <div style={{ paddingLeft: `${level * 0.75}rem` }}>
         <button
           onClick={() => setIsOpen(!isOpen)}
-          className="flex items-center w-full text-left py-1.5 px-2 rounded-md hover:bg-gray-100"
+          className="flex items-center w-full text-left py-1.5 px-2 rounded-md text-[13px] hover:bg-[#f1f5f9] dark:hover:bg-[#334155]/60 transition-colors"
         >
-          <span className="w-5 h-5 text-gray-500 mr-2">
+          <span className="w-5 h-5 text-gray-500 dark:text-slate-400 mr-2">
             {isOpen ? <ICONS.FOLDER_OPEN size={16} /> : <ICONS.FOLDER_CLOSED size={16} />}
           </span>
-          <span className="text-sm font-medium text-gray-800">{name}</span>
+          <span className="text-[13px] font-medium text-[#334155] dark:text-[#cbd5e1]">{name}</span>
         </button>
         {isOpen && (
           <div className="mt-1">
@@ -87,10 +87,10 @@ const FileTreeItem: React.FC<{
   const isSelected = selectedFile?.name === file.name;
 
   return (
-    <div style={{ paddingLeft: `${level * 1}rem` }}>
+    <div style={{ paddingLeft: `${level * 0.75}rem` }}>
       <button
         onClick={() => onFileSelect(file)}
-        className={`flex items-center w-full text-left py-1.5 px-2 transition-all ${
+        className={`flex items-center w-full text-left py-1.5 px-2 rounded-md text-[13px] transition-all ${
           isSelected 
             ? 'bg-orange-500/10 text-slate-900 dark:text-white font-semibold border-l-2 border-orange-500 rounded-r-md pl-1.5' 
             : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/50 rounded-md'
@@ -110,7 +110,7 @@ const FileTree: React.FC<FileTreeProps> = ({ files, onFileSelect, selectedFile }
 
   return (
     <div className="space-y-2">
-      <h3 className="text-sm font-semibold text-gray-500 uppercase tracking-wider px-2">Project Files</h3>
+      <h3 className="text-sm font-semibold text-[#64748b] dark:text-[#94a3b8] uppercase tracking-wider px-2">Project Files</h3>
       {Object.entries(fileTree).map(([name, item]) => (
         <FileTreeItem
           key={name}

@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: MPL-2.0
 import React, { useRef, useEffect } from 'react';
 import { Sparkles, ArrowRight, Loader2 } from 'lucide-react';
-import { motion } from 'framer-motion';
+
+// Teaches the iterate affordance — clicking drops the example into the input.
+const EXAMPLE_PROMPTS = [
+  'Add a security group rule for port 443',
+  'Change region to eu-west-1',
+  'Add an S3 backend for state',
+];
 
 interface AiChatPromptBarProps {
   value: string;
@@ -38,44 +44,33 @@ const AiChatPromptBar: React.FC<AiChatPromptBarProps> = ({
 
   return (
     <div className="w-full max-w-4xl mx-auto px-4 py-2 select-none relative">
+      {/* Example chips — only while the input is empty and actionable. */}
+      {value === '' && !isDisabled && (
+        <div className="flex flex-wrap justify-center gap-2 mb-2">
+          {EXAMPLE_PROMPTS.map((example) => (
+            <button
+              key={example}
+              type="button"
+              onClick={() => onChange(example)}
+              className="rounded-full border border-[#e2e8f0] dark:border-[#334155] bg-white dark:bg-[#1e293b] px-3 py-1 text-xs font-medium text-[#64748b] dark:text-[#94a3b8] hover:border-[#fdba74] hover:text-[#ea580c] transition-colors"
+            >
+              {example}
+            </button>
+          ))}
+        </div>
+      )}
       <form onSubmit={handleSubmit} className="relative group">
-        {/* Animated gradient top border on loading */}
-        {isLoading && (
-          <div className="absolute top-0 left-6 right-6 h-[2px] bg-gradient-to-r from-orange-500 via-red-500 to-orange-500 bg-[length:200%_auto] animate-bgPan rounded-full z-15" />
-        )}
-
         <div
           className={`flex items-center w-full bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 rounded-xl px-4 py-2.5 transition-all duration-200 relative z-10 ${
-            isDisabled ? 'opacity-60 cursor-not-allowed' : 'hover:border-slate-350 dark:hover:border-slate-700'
+            isDisabled ? 'opacity-60 cursor-not-allowed' : 'hover:border-slate-300 dark:hover:border-slate-700'
           } focus-within:border-orange-500 focus-within:ring-2 focus-within:ring-orange-500/20`}
         >
-          {/* Sparkles Icon / Loader */}
-          <div className="shrink-0 mr-3 text-orange-500">
+          {/* Sparkles icon / loader — no decorative pulse loops. */}
+          <div className="shrink-0 mr-3">
             {isLoading ? (
-              <motion.div
-                animate={{ rotate: 360 }}
-                transition={{ repeat: Infinity, duration: 1.5, ease: 'linear' }}
-              >
-                <Loader2 size={18} />
-              </motion.div>
+              <Loader2 size={16} className="text-[#f97316] animate-spin" />
             ) : (
-              <motion.div
-                animate={{
-                  scale: [1, 1.15, 1],
-                  filter: [
-                    'drop-shadow(0 0 0px rgba(249, 115, 22, 0.2))',
-                    'drop-shadow(0 0 4px rgba(249, 115, 22, 0.6))',
-                    'drop-shadow(0 0 0px rgba(249, 115, 22, 0.2))',
-                  ],
-                }}
-                transition={{
-                  repeat: Infinity,
-                  duration: 1.8,
-                  ease: 'easeInOut',
-                }}
-              >
-                <Sparkles size={18} fill="currentColor" />
-              </motion.div>
+              <Sparkles size={16} className="text-[#f97316]" />
             )}
           </div>
 
@@ -98,7 +93,7 @@ const AiChatPromptBar: React.FC<AiChatPromptBarProps> = ({
             data-testid="prompt-bar-submit"
             className={`shrink-0 flex items-center justify-center min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 sm:h-8 sm:w-8 rounded-lg transition-all ${
               !value.trim() || isDisabled || isLoading
-                ? 'bg-slate-100 dark:bg-slate-800 text-slate-400 dark:text-slate-650 cursor-not-allowed'
+                ? 'bg-slate-100 dark:bg-slate-800 text-slate-400 dark:text-slate-500 cursor-not-allowed'
                 : 'bg-orange-500 hover:bg-orange-600 text-white active:scale-95 shadow-sm shadow-orange-500/10'
             }`}
           >
@@ -107,16 +102,6 @@ const AiChatPromptBar: React.FC<AiChatPromptBarProps> = ({
         </div>
       </form>
 
-      {/* Inject custom bgPan styles inline for ease of distribution */}
-      <style>{`
-        @keyframes bg-pan {
-          0% { background-position: 0% 50%; }
-          100% { background-position: 200% 50%; }
-        }
-        .animate-bgPan {
-          animation: bg-pan 3s linear infinite;
-        }
-      `}</style>
     </div>
   );
 };

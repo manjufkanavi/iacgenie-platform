@@ -33,12 +33,59 @@ const ContextPill: React.FC<ContextPillProps> = ({ label, icon: Icon, options, v
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
+  // Keyboard parity for the dropdown: Escape closes (focus returns to the
+  // trigger), ArrowUp/ArrowDown walk the options, Home/End jump to the ends.
+  const moveOptionFocus = (direction: 1 | -1 | 'first' | 'last') => {
+    if (!pillRef.current) return;
+    const items = Array.from(
+      pillRef.current.querySelectorAll<HTMLElement>('[role="option"]')
+    );
+    if (items.length === 0) return;
+    const active = document.activeElement as HTMLElement | null;
+    const currentIndex = active ? items.indexOf(active) : -1;
+    let nextIndex: number;
+    if (direction === 'first') nextIndex = 0;
+    else if (direction === 'last') nextIndex = items.length - 1;
+    else nextIndex = (currentIndex + direction + items.length) % items.length;
+    items[nextIndex]?.focus();
+  };
+
+  const handleKeyDown = (event: React.KeyboardEvent) => {
+    if (!isOpen) {
+      if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && !disabled) {
+        event.preventDefault();
+        setIsOpen(true);
+      }
+      return;
+    }
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      setIsOpen(false);
+      pillRef.current?.querySelector('button')?.focus();
+    } else if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      moveOptionFocus(1);
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      moveOptionFocus(-1);
+    } else if (event.key === 'Home') {
+      event.preventDefault();
+      moveOptionFocus('first');
+    } else if (event.key === 'End') {
+      event.preventDefault();
+      moveOptionFocus('last');
+    }
+  };
+
   return (
     <div className="relative inline-block text-left" ref={pillRef}>
       <button
         type="button"
         disabled={disabled}
         onClick={() => !disabled && setIsOpen(!isOpen)}
+        onKeyDown={handleKeyDown}
+        aria-haspopup="listbox"
+        aria-expanded={isOpen}
         className={`inline-flex min-h-[44px] items-center gap-1.5 px-3 py-1.5 rounded-full text-sm font-medium transition-colors sm:min-h-0
           ${disabled ? 'opacity-50 cursor-not-allowed bg-slate-100 dark:bg-slate-800 text-slate-500' : 
             isOpen ? 'bg-orange-50 text-orange-600 dark:bg-orange-500/10 dark:text-orange-400' : 
@@ -52,11 +99,17 @@ const ContextPill: React.FC<ContextPillProps> = ({ label, icon: Icon, options, v
       </button>
 
       {isOpen && (
-        <div className="absolute z-50 mt-2 w-56 rounded-xl bg-white dark:bg-slate-900 shadow-lg border border-slate-200 dark:border-slate-800 py-1 origin-top-left">
+        <div
+          role="listbox"
+          aria-label={label}
+          className="absolute z-50 mt-2 w-56 rounded-xl bg-white dark:bg-slate-900 shadow-lg border border-slate-200 dark:border-slate-800 py-1 origin-top-left"
+        >
           <div className="max-h-60 overflow-y-auto">
             {options.map((option) => (
               <button
                 key={option.value}
+                role="option"
+                aria-selected={value === option.value}
                 onClick={() => {
                   onChange(option.value);
                   setIsOpen(false);

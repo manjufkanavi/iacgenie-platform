@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 import React, { useEffect, useState } from 'react';
 import { BrowserRouter, Route, Routes } from 'react-router-dom';
+import { MotionConfig } from 'framer-motion';
 import GeneratorUI from './GeneratorUI';
 import LayoutShell from './layout/LayoutShell';
 import Header from './layout/Header';
@@ -322,6 +323,9 @@ const App: React.FC = () => {
 
   return (
     <AppErrorBoundary>
+      {/* Shared motion policy: framer-motion JS animations honour the OS
+          reduced-motion setting (CSS-only coverage lives in tokens.css). */}
+      <MotionConfig reducedMotion="user">
       <BrowserRouter>
         <RouterBridgeRegistrar />
         <LocationSyncer />
@@ -392,6 +396,7 @@ const App: React.FC = () => {
         <Route path="*" element={<ProtectedRoute>{renderDashboardLayout()}</ProtectedRoute>} />
       </Routes>
     </BrowserRouter>
+      </MotionConfig>
   </AppErrorBoundary>
 );
 }

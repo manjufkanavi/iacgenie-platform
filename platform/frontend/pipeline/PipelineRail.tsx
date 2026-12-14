@@ -103,37 +103,37 @@ const PipelineRail: React.FC<PipelineRailProps> = ({
       : 0;
 
   return (
-    <div className="w-full max-w-4xl mx-auto py-8 relative">
-      {/* Background Track */}
-      <div className="absolute top-1/2 left-0 w-full h-1 bg-slate-200 dark:bg-slate-800 -translate-y-1/2 rounded-full overflow-hidden" />
-      
-      {/* Active Progress Track */}
-      <motion.div 
-        className="absolute top-1/2 left-0 h-1 bg-blue-500 -translate-y-1/2 rounded-full"
-        initial={{ width: 0 }}
-        animate={{ width: `${progressPercentage}%` }}
-        transition={{ duration: 0.5, ease: "easeInOut" }}
-      />
+    <div className="w-full max-w-4xl mx-auto py-8">
+      <ol aria-label="Pipeline stages" className="relative flex justify-between items-start w-full">
+        {/* Background Track — aligned with the node row (nodes are h-8). */}
+        <li aria-hidden="true" className="absolute top-4 left-0 w-full h-1 -translate-y-1/2 bg-slate-200 dark:bg-slate-800 rounded-full overflow-hidden list-none" />
 
-      <div className="relative flex justify-between items-center w-full">
+        {/* Active Progress Track */}
+        <motion.li
+          aria-hidden="true"
+          className="absolute top-4 left-0 h-1 -translate-y-1/2 bg-[#f97316] rounded-full list-none"
+          initial={{ width: 0 }}
+          animate={{ width: `${progressPercentage}%` }}
+          transition={{ duration: 0.5, ease: "easeInOut" }}
+        />
+
         {visibleStages.map((stage, idx) => {
           const isPast = idx < activeIndex;
           const isCurrent = idx === activeIndex;
-          
+
           let Icon = Circle;
           let iconClass = 'text-slate-300 dark:text-slate-600';
           let bgClass = 'bg-white dark:bg-[#0d1117] border-2 border-slate-200 dark:border-slate-800';
           let ringClass = '';
-
           if (stage.state === 'completed' || isPast) {
             Icon = Check;
             iconClass = 'text-white';
             bgClass = 'bg-emerald-500 border-2 border-emerald-500';
           } else if (stage.state === 'active') {
             Icon = Loader2;
-            iconClass = 'text-blue-500 animate-spin';
-            bgClass = 'bg-white dark:bg-[#0d1117] border-2 border-blue-500';
-            ringClass = 'ring-4 ring-blue-500/20';
+            iconClass = 'text-[#f97316] animate-spin';
+            bgClass = 'bg-white dark:bg-[#0d1117] border-2 border-[#f97316]';
+            ringClass = 'ring-4 ring-[#f97316]/20';
           } else if (stage.state === 'needs_input') {
             Icon = HelpCircle;
             iconClass = 'text-amber-500';
@@ -147,30 +147,35 @@ const PipelineRail: React.FC<PipelineRailProps> = ({
           }
 
           return (
-            <div key={stage.id} className="flex flex-col items-center relative group">
+            <li
+              key={stage.id}
+              aria-current={isCurrent ? 'step' : undefined}
+              className="flex flex-col items-center gap-1.5 list-none"
+            >
               <motion.div
                 layout
                 initial={{ scale: 0.8, opacity: 0 }}
                 animate={{ scale: 1, opacity: 1 }}
                 transition={{ delay: idx * 0.1 }}
+                title={`${stage.label}: ${stage.state}`}
                 className={`w-8 h-8 rounded-full flex items-center justify-center z-10 transition-all duration-300 ${bgClass} ${ringClass}`}
               >
                 <Icon size={14} className={iconClass} strokeWidth={3} />
               </motion.div>
-              
-              <div className="absolute top-10 flex flex-col items-center">
-                <span className={`text-xs font-semibold whitespace-nowrap transition-colors duration-300 ${
-                  isCurrent ? 'text-blue-600 dark:text-blue-400' : 
-                  (isPast || stage.state === 'completed') ? 'text-slate-700 dark:text-slate-300' : 
-                  'text-slate-400 dark:text-slate-600'
-                }`}>
-                  {stage.label}
-                </span>
-              </div>
-            </div>
+
+              <span
+                className={`text-xs font-semibold whitespace-nowrap transition-colors duration-300 text-center ${
+                  isCurrent ? 'hidden sm:block text-[#ea580c] dark:text-[#fb923c] font-semibold' :
+                  (isPast || stage.state === 'completed') ? 'hidden sm:block text-slate-700 dark:text-slate-300' :
+                  'hidden sm:block text-slate-400 dark:text-slate-600'
+                }`}
+              >
+                {stage.label}
+              </span>
+            </li>
           );
         })}
-      </div>
+      </ol>
     </div>
   );
 };

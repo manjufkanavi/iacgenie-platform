@@ -69,22 +69,24 @@ const UnifiedAgentLog: React.FC<UnifiedAgentLogProps> = ({
 
   return (
     <div className="w-full bg-slate-900 border border-slate-700/50 rounded-xl overflow-hidden shadow-lg flex flex-col font-mono text-[12px] leading-relaxed">
-      {/* Header Toolbar */}
-      <div 
-        className="h-10 px-4 bg-slate-800/80 border-b border-slate-700/50 flex items-center justify-between cursor-pointer select-none"
-        onClick={handleToggle}
-      >
-        <div className="flex items-center space-x-3">
-          <Terminal size={14} className="text-slate-400" />
-          <span className="font-semibold text-slate-200 tracking-wide">Agent Reasoning Stream</span>
-          {!expanded && (
-            <span className="text-slate-500 ml-2">
-              ({logs.length} events)
-            </span>
-          )}
-        </div>
-        
-        <div className="flex items-center space-x-4" onClick={(e) => e.stopPropagation()}>
+      {/* Header Toolbar — the collapse trigger is a real <button> with exposed
+          state; the filter selects live OUTSIDE it (invalid nesting otherwise). */}
+      <div className="bg-slate-800/80 border-b border-slate-700/50 flex items-center">
+        <button
+          type="button"
+          aria-expanded={expanded}
+          aria-controls="agent-log-body"
+          onClick={handleToggle}
+          className="flex-1 min-w-0 h-10 px-4 flex items-center space-x-3 cursor-pointer select-none text-left"
+        >
+          <Terminal size={14} className="text-slate-400 shrink-0" />
+          <span className="font-semibold text-slate-200 tracking-wide truncate">Agent Reasoning Stream</span>
+          <span className="text-slate-500 shrink-0">
+            ({logs.length} events)
+          </span>
+        </button>
+
+        <div className="flex items-center space-x-4 pr-4 shrink-0" onClick={(e) => e.stopPropagation()}>
           {expanded && (
             <>
               <div className="flex items-center space-x-2">
@@ -92,7 +94,9 @@ const UnifiedAgentLog: React.FC<UnifiedAgentLogProps> = ({
                 <select
                   value={severityFilter}
                   onChange={(e) => setSeverityFilter(e.target.value)}
-                  className="bg-slate-900 border border-slate-700 text-slate-300 text-[11px] rounded px-2 py-0.5 outline-none focus:border-blue-500 transition-colors"
+                  aria-label="Filter logs by severity"
+                  title="Filter logs by severity"
+                  className="bg-slate-900 border border-slate-700 text-slate-300 text-[11px] rounded px-2 py-0.5 outline-none focus:border-orange-500 transition-colors"
                 >
                   <option value="all">All Severities</option>
                   <option value="success">Success</option>
@@ -105,7 +109,9 @@ const UnifiedAgentLog: React.FC<UnifiedAgentLogProps> = ({
                 <select
                   value={agentFilter}
                   onChange={(e) => setAgentFilter(e.target.value)}
-                  className="bg-slate-900 border border-slate-700 text-slate-300 text-[11px] rounded px-2 py-0.5 outline-none focus:border-blue-500 transition-colors"
+                  aria-label="Filter logs by agent"
+                  title="Filter logs by agent"
+                  className="bg-slate-900 border border-slate-700 text-slate-300 text-[11px] rounded px-2 py-0.5 outline-none focus:border-orange-500 transition-colors"
                 >
                   <option value="all">All Agents</option>
                   {uniqueAgents.map(agent => (
@@ -115,12 +121,9 @@ const UnifiedAgentLog: React.FC<UnifiedAgentLogProps> = ({
               </div>
             </>
           )}
-          <button 
-            className="text-slate-400 hover:text-slate-200 transition-colors focus:outline-none"
-            aria-label={expanded ? 'Collapse Logs' : 'Expand Logs'}
-          >
+          <span className="text-slate-400" aria-hidden="true">
             {expanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
-          </button>
+          </span>
         </div>
       </div>
 
@@ -132,6 +135,7 @@ const UnifiedAgentLog: React.FC<UnifiedAgentLogProps> = ({
             animate={{ height: 300 }}
             exit={{ height: 0 }}
             transition={{ type: 'spring', stiffness: 300, damping: 30 }}
+            id="agent-log-body"
             className="w-full bg-slate-900"
           >
             <div 
@@ -147,7 +151,7 @@ const UnifiedAgentLog: React.FC<UnifiedAgentLogProps> = ({
                       [{new Date(log.timestamp).toLocaleTimeString([], { hour12: false })}]
                     </span>
                     {log.stage && (
-                      <span className="text-purple-400 shrink-0 font-semibold select-none">
+                      <span className="text-[#94a3b8] shrink-0 font-semibold select-none">
                         [{log.stage}]
                       </span>
                     )}
