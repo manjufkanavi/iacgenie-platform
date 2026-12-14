@@ -16,7 +16,7 @@ import logging
 import math
 import re
 import xml.etree.ElementTree as ET
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import UTC, datetime
 from typing import NamedTuple
 
@@ -574,8 +574,92 @@ _MAX_BORDER_NUDGE_PX = 160.0
 
 
 def _is_container_style(style: str) -> bool:
-    """Container/group detection rule shared with :func:`_collect_obstacle_boxes`."""
+    """Style-marker container rule (a): ``container=1`` or group shape."""
     return "container=1" in style or "shape=mxgraph.aws4.group" in style
+
+
+# Nominal AWS service-icon footprint (px): aws4 resourceIcon cells render
+# 78x78 and every genuine icon square in the corpus obeys it.
+_ICON_SIZE_PX = 78.0
+
+# Structural container minimum span (px): a child-bearing cell must cover
+# at least TWO icon footprints in width or height to count as a container --
+# a genuine service icon is 78x78 and can never qualify.
+_CONTAINER_MIN_SPAN_PX = 2.0 * _ICON_SIZE_PX
+
+# Structural container minimum AREA (px^2): TWO icon footprints by area
+# (2 * 78^2). Catches compact subnet frames (e.g. 132x104 pubsubnet boxes
+# that clear neither single-dimension span threshold) while a genuine
+# 78x78 icon square (6084 px^2) stays far below it.
+_CONTAINER_MIN_AREA_PX2 = 2.0 * _ICON_SIZE_PX ** 2
+
+
+def _child_vertex_ids(root_element: ET.Element) -> dict[str, list[str]]:
+    """``{cell_id: [child vertex ids]}`` feeding the structural container rule.
+
+    A child vertex of a candidate cell is EITHER parent-linked (its
+    ``parent`` attribute names the candidate) OR geometrically contained
+    (a non-edge vertex whose ABSOLUTE origin lands strictly inside the
+    candidate's absolute rect). The geometric branch catches LLM-emitted
+    subnet/group boxes drawn FLAT -- all cells siblings under ``"1"`` with
+    icons merely sitting inside the box outline -- which is the common
+    real-world shape of generated artifacts. Sorted, deduplicated child
+    lists keep iteration deterministic.
+    """
+    cells = [_Cell(elem) for elem in root_element.iter("mxCell")]
+    by_id = {cell.id: cell for cell in cells if cell.id}
+    origins = {cell.id: cell.abs_origin(by_id) for cell in cells}
+    children: dict[str, set[str]] = {}
+    for cid, cell in by_id.items():
+        if cell.is_edge or cid in ("0", "1"):
+            continue
+        if cell.parent and cell.parent in by_id:
+            children.setdefault(cell.parent, set()).add(cid)
+    for cand_id, cand in by_id.items():
+        if cand.is_edge or cand_id in ("0", "1") or cand.w <= 0 or cand.h <= 0:
+            continue
+        cx, cy = origins[cand_id]
+        for vid, vertex in by_id.items():
+            if vid == cand_id or vertex.is_edge or vid in ("0", "1"):
+                continue
+            if vertex.w <= 0 or vertex.h <= 0:
+                continue
+            vx, vy = origins[vid]
+            if cx < vx < cx + cand.w and cy < vy < cy + cand.h:
+                children.setdefault(cand_id, set()).add(vid)
+    return {cid: sorted(ids) for cid, ids in sorted(children.items())}
+
+
+def _is_container_cell(
+    elem: ET.Element, children_by_id: Mapping[str, Sequence[str]]
+) -> bool:
+    """True when ``elem`` is a CONTAINER -- i.e. NEVER an icon obstacle.
+
+    Two independent rules (shared by every obstacle/exclusion site so the
+    router pass and the audit stay consistent):
+
+    (a) STYLE markers: ``container=1`` or ``shape=mxgraph.aws4.group``
+        (:func:`_is_container_style`), the historical detection rule.
+    (b) STRUCTURE: the cell has >=1 child vertex (see
+        :func:`_child_vertex_ids`) AND its geometry spans at least two
+        icon-sized footprints -- ``_CONTAINER_MIN_SPAN_PX`` in width or
+        height, or ``_CONTAINER_MIN_AREA_PX2`` by area. A genuine AWS
+        service icon NEVER contains child vertices, so this catches
+        LLM-emitted subnet boxes regardless of their style strings.
+    """
+    if _is_container_style(elem.get("style", "")):
+        return True
+    if elem.get("edge") == "1":
+        return False
+    children = children_by_id.get(elem.get("id", ""))
+    if not children:
+        return False
+    cell = _Cell(elem)
+    return (
+        cell.w >= _CONTAINER_MIN_SPAN_PX
+        or cell.h >= _CONTAINER_MIN_SPAN_PX
+        or cell.w * cell.h >= _CONTAINER_MIN_AREA_PX2
+    )
 
 
 def container_border_rects(
@@ -583,17 +667,19 @@ def container_border_rects(
 ) -> list[tuple[str, float, float, float, float]]:
     """Absolute ``(id, x, y, w, h)`` border rect of every container/group cell.
 
-    Uses the same exclusion rule as :func:`_collect_obstacle_boxes`
-    (``container=1`` or ``shape=mxgraph.aws4.group``); coordinates are
-    resolved through the parent-chain walk so nested containers land in
-    the page frame. Sorted by id for deterministic iteration.
+    Uses the same classification as :func:`_collect_obstacle_boxes`
+    (:func:`_is_container_cell`: style markers OR structural containment);
+    coordinates are resolved through the parent-chain walk so nested
+    containers land in the page frame. Sorted by id for deterministic
+    iteration.
     """
+    children_by_id = _child_vertex_ids(root_element)
     cells = [_Cell(elem) for elem in root_element.iter("mxCell")]
     by_id = {cell.id: cell for cell in cells if cell.id}
     origins = {cell.id: cell.abs_origin(by_id) for cell in cells}
     rects: list[tuple[str, float, float, float, float]] = []
     for elem in root_element.iter("mxCell"):
-        if not _is_container_style(elem.get("style", "")):
+        if not _is_container_cell(elem, children_by_id):
             continue
         cell = by_id.get(elem.get("id", ""))
         if cell is None or cell.is_edge or cell.w <= 0 or cell.h <= 0:
@@ -945,10 +1031,15 @@ def _grow_containers_once(
             stack.extend(sorted(children.get(cur, [])))
         return out
 
+    # Structural rule needs child-vertex data from the ORIGINAL tree; a
+    # growth step never moves icons, only container rects, so one snapshot
+    # per sweep is sufficient and deterministic.
+    children_by_id = _child_vertex_ids(root_element)
     container_ids = [
         cid
         for cid, elem in cells.items()
-        if not _Cell(elem).is_edge and _is_container_style(elem.get("style", ""))
+        if not _Cell(elem).is_edge
+        and _is_container_cell(elem, children_by_id)
     ]
     # Deepest first (ties by id): outer containers see grown inner boxes.
     container_ids.sort(key=lambda cid: (-_depth(cid), cid))
@@ -1325,17 +1416,18 @@ def count_diagram_connections(document: str) -> tuple[int, int]:
     """Return ``(component_count, edge_count)`` of a normalized document.
 
     Components = non-edge mxCells excluding the implicit roots ("0"/"1")
-    and container/group shapes (style contains "container=1" or
-    "shape=mxgraph.aws4.group"); edges = cells with ``edge="1"`` or both
-    ``source`` and ``target`` present. Raises ValueError on unparseable
-    input (callers normalize first). Used by the Celery worker as an
-    under-connection backstop for structurally valid but link-sparse
-    diagrams.
+    and containers (:func:`_is_container_cell`: style markers or structural
+    containment -- the SAME classification the obstacle/audit passes use);
+    edges = cells with ``edge="1"`` or both ``source`` and ``target``
+    present. Raises ValueError on unparseable input (callers normalize
+    first). Used by the Celery worker as an under-connection backstop for
+    structurally valid but link-sparse diagrams.
     """
     try:
         parsed = ET.fromstring(document)
     except ET.ParseError as exc:
         raise ValueError(f"unparseable diagram xml: {exc}") from exc
+    children_by_id = _child_vertex_ids(parsed)
     components = 0
     edges = 0
     for cell in parsed.iter("mxCell"):
@@ -1344,8 +1436,7 @@ def count_diagram_connections(document: str) -> tuple[int, int]:
             continue
         if cell.get("id") in ("0", "1"):
             continue
-        style = cell.get("style", "")
-        if "container=1" in style or "shape=mxgraph.aws4.group" in style:
+        if _is_container_cell(cell, children_by_id):
             continue
         components += 1
     return components, edges
@@ -1484,13 +1575,18 @@ def _collect_obstacle_boxes(root_element: ET.Element) -> list[ObstacleBox]:
 
     Mirrors the reference auditor's box collection: every non-edge cell with
     positive geometry emits an ``"icon"`` box at its absolute origin (parent
-    chain walk via :meth:`_Cell.abs_origin`), minus container/group shapes
-    using the same exclusion rule as :func:`count_diagram_connections`
-    (``container=1`` or ``shape=mxgraph.aws4.group``). Bottom-labelled AWS
-    icons additionally emit a ``"label"`` box: label width centered on the
-    icon, top edge 4px below the icon bottom, height from
+    chain walk via :meth:`_Cell.abs_origin`), minus CONTAINERS classified by
+    :func:`_is_container_cell` -- the SAME rule shared with
+    :func:`count_diagram_connections` and :func:`container_border_rects`.
+    A subnet/group box is therefore NEVER an icon obstacle: edges routing
+    inside a subnet no longer trip phantom "crossing an icon" violations
+    and the router stops avoiding them. Icons nested inside still get
+    their own boxes (they are separate cells). Bottom-labelled AWS icons
+    additionally emit a ``"label"`` box: label width centered on the icon,
+    top edge 4px below the icon bottom, height from
     :func:`_estimate_label_reserve`.
     """
+    children_by_id = _child_vertex_ids(root_element)
     cells = [_Cell(elem) for elem in root_element.iter("mxCell")]
     by_id = {cell.id: cell for cell in cells if cell.id}
     origins = {cell.id: cell.abs_origin(by_id) for cell in cells}
@@ -1502,7 +1598,7 @@ def _collect_obstacle_boxes(root_element: ET.Element) -> list[ObstacleBox]:
         if cell.w <= 0 or cell.h <= 0:
             continue
         raw_style = elem.get("style", "")
-        if "container=1" in raw_style or "shape=mxgraph.aws4.group" in raw_style:
+        if _is_container_cell(elem, children_by_id):
             continue
         ax, ay = origins[cell.id]
         boxes.append(ObstacleBox(ax, ay, cell.w, cell.h, cell.id, "icon"))
