@@ -281,6 +281,14 @@ _MIN_COL_GAP_PX = 220.0
 # clearance between neighbouring label boxes.
 _LABEL_WIDTH_PX = 160.0
 
+# Column-alignment tolerance for OVERLAP-BASED column grouping: a
+# bottom-labelled icon joins the current column while its x-origin sits
+# within this many px past the column's nominal width extent; beyond it a
+# fresh column starts. Merges near-miss LLM columns (e.g. x=260 vs x=340,
+# which the historical round(x/40) bucketing split) while keeping genuine
+# 220px-pitch columns apart.
+_COL_ALIGN_EPS_PX = 120.0
+
 
 def _is_bottom_label_icon(cell: ET.Element) -> bool:
     """True for AWS resource icons whose label sits below the glyph."""
@@ -360,40 +368,117 @@ def _estimate_label_reserve(cell: ET.Element) -> float:
     return max(_LABEL_RESERVE_PX, estimated)
 
 
+def _absolute_offset_maps(
+    root_element: ET.Element,
+) -> tuple[dict[str, tuple[float, float]], dict[str, str]]:
+    """Per-cell parent id and accumulated ABSOLUTE (x, y) origin.
+
+    Walks each cell's parent chain summing geometry offsets so icons in
+    nested containers can be compared in one coordinate frame. Cyclic
+    parent references degrade gracefully (chain stops at the first repeat).
+    """
+    rel_geo: dict[str, tuple[float, float]] = {}
+    parent_of: dict[str, str] = {}
+    for cell in root_element.iter("mxCell"):
+        cid = cell.get("id", "")
+        parent_of[cid] = cell.get("parent") or ""
+        geo = _cell_geometry(cell)
+        if geo is not None:
+            rel_geo[cid] = (geo[0], geo[1])
+
+    def _abs(cid: str) -> tuple[float, float]:
+        x = 0.0
+        y = 0.0
+        seen: set[str] = set()
+        cur = cid
+        while cur and cur not in seen:
+            seen.add(cur)
+            off = rel_geo.get(cur)
+            if off is not None:
+                x += off[0]
+                y += off[1]
+            cur = parent_of.get(cur, "")
+        return x, y
+
+    origins = {cid: _abs(cid) for cid in parent_of}
+    return origins, parent_of
+
+
 def _separate_overlapping_icons(root_element: ET.Element) -> bool:
     """Push bottom-labelled icons apart so their labels never overlap.
 
     LLM-emitted geometry frequently stacks 78px icons only ~62px (or less)
-    apart vertically. Because ``verticalLabelPosition=bottom`` renders the
-    label BELOW the glyph — outside the cell's declared height — the label of
-    an upper icon lands on top of the icon (or label) beneath it. This pass
-    walks same-column icon pairs top-to-bottom and enforces a minimum
-    vertical gap that reserves room for the label block. Coordinates are
-    relative to each cell's parent, so only cells sharing a parent are
-    compared. The vertical gap uses a DYNAMIC label reserve estimated
-    from each upper icon's wrapped-label height (_estimate_label_reserve),
-    floored at the historical fixed _LABEL_RESERVE_PX. Also widens
-    inter-column spacing so labels (which can be 150-200px wide at
-    fontSize=14) don't bleed into adjacent columns. Returns True when
+    apart vertically AND emits near-miss columns: two lanes meant to align
+    land 15-20px (or up to ~120px) apart, so the historical
+    ``(parent, round(x/40))`` bucketing split them into DIFFERENT columns
+    and neither the vertical push nor the horizontal widening ever saw
+    them as one lane. Column grouping is now OVERLAP-BASED on absolute
+    coordinates: candidates are sorted by x-origin and a fresh column
+    starts once an icon sits beyond ``_COL_ALIGN_EPS_PX`` past the current
+    column's extent; the column's MINIMUM x-origin is its canonical x.
+    The vertical pass buckets by ``(parent, canonical_column)`` instead of
+    the fixed 40px rounding, walking same-column icon pairs top-to-bottom
+    and enforcing a minimum vertical gap that reserves room for the label
+    block (dynamic reserve via _estimate_label_reserve, floored at
+    _LABEL_RESERVE_PX). The widening pass then enforces the _MIN_COL_GAP_PX
+    inter-lane gap on the distinct ABSOLUTE x-lanes across ALL parents, so
+    near-miss columns in different containers (the measured live shape:
+    icon @x=260 in the page layer vs icon @x=340 nested in a subnet) are
+    separated too. Coordinates are written back relative to each cell's
+    parent. Deterministic and idempotent: a second pass finds every lane
+    already >=_MIN_COL_GAP_PX apart and changes nothing. Returns True when
     any geometry was modified.
     """
-    # Group bottom-label icons by (parent, absolute-ish column via x).
-    from collections import defaultdict
-
-    columns: dict[tuple[str, float], list[ET.Element]] = defaultdict(list)
+    # Collect bottom-label icons with geometry, in absolute coordinates.
+    raw: list[tuple[ET.Element, tuple[float, float, float, float]]] = []
     for cell in root_element.iter("mxCell"):
         if not _is_bottom_label_icon(cell):
             continue
         geo = _cell_geometry(cell)
         if geo is None:
             continue
-        x, y, w, h = geo
-        # Bucket by parent id + rounded x so near-aligned columns group
-        # together; a 40px tolerance keeps hand-placed offsets intact.
-        columns[(cell.get("parent") or "", round(x / 40.0))].append(cell)
+        raw.append((cell, geo))
+    if not raw:
+        return False
+    origins, _parent_of = _absolute_offset_maps(root_element)
+    records: list[
+        tuple[ET.Element, tuple[float, float, float, float], float, float]
+    ] = []
+    for cell, geo in raw:
+        ax, ay = origins.get(cell.get("id", ""), (0.0, 0.0))
+        records.append((cell, geo, ax, ay))
 
     changed = False
-    for cells in columns.values():
+
+    # --- Overlap-based column grouping on absolute x ---------------------
+    # Sort by (x, y, id); sweep left-to-right joining the CURRENT column
+    # while the icon starts within _COL_ALIGN_EPS_PX of the column's
+    # extent (canonical min x + widest member width), else open a new one.
+    ordered = sorted(records, key=lambda r: (r[2], r[3], r[0].get("id", "")))
+    columns: list[list[tuple[ET.Element, tuple[float, float, float, float], float, float]]] = []
+    col_meta: list[tuple[float, float]] = []  # (canonical_min_x, max_right)
+    for rec in ordered:
+        _cell, geo, ax, _ay = rec
+        right = ax + geo[2]
+        if columns:
+            canon, max_right = col_meta[-1]
+            if ax < canon + _COL_ALIGN_EPS_PX + geo[2]:
+                columns[-1].append(rec)
+                col_meta[-1] = (canon, max(max_right, right))
+                continue
+        columns.append([rec])
+        col_meta.append((ax, right))
+
+    # --- Vertical pass: (parent, canonical column) buckets ----------------
+    from collections import defaultdict
+
+    buckets: dict[tuple[str, float], list[ET.Element]] = defaultdict(list)
+    for col_index, members in enumerate(columns):
+        canon = col_meta[col_index][0]
+        for cell, _geo, _ax, _ay in members:
+            buckets[(cell.get("parent") or "", canon)].append(cell)
+
+    for cells in buckets.values():
         if len(cells) < 2:
             continue
         # Sort top-to-bottom by current y.
@@ -421,54 +506,49 @@ def _separate_overlapping_icons(root_element: ET.Element) -> bool:
                 lower_geo.set("y", str(int(needed)))
                 changed = True
 
-    # Widen inter-column spacing: labels at fontSize=14 can be 150-200px
-    # wide; columns spaced less than that apart cause horizontal bleed.
-    # Enforce a minimum gap between column x-origins within the same
-    # parent. Columns are processed left-to-right and each column's final
-    # x becomes max(original_x, previous_final_x + min_gap). Shifting
-    # everything right of a threshold instead would just translate the
-    # whole cluster and preserve its internal gaps.
-    col_xs: dict[str, set[float]] = defaultdict(set)
-    for cell in root_element.iter("mxCell"):
-        if not _is_bottom_label_icon(cell):
-            continue
-        geo = _cell_geometry(cell)
-        if geo is None:
-            continue
-        col_xs[cell.get("parent") or ""].add(geo[0])
-
-    for parent, xs in col_xs.items():
-        uniq = sorted(xs)
-        if len(uniq) < 2:
-            continue
-        targets: dict[float, float] = {}
+    # --- Horizontal widening on distinct ABSOLUTE x-lanes -----------------
+    # Labels at fontSize=14 can be 150-200px wide; lanes closer than
+    # _MIN_COL_GAP_PX cause horizontal bleed. Lanes are computed on
+    # ABSOLUTE x across all parents (near-miss columns in different
+    # containers collide in the rendered page even when their relative
+    # origins differ), processed left-to-right so EVERY consecutive gap
+    # reaches the minimum. Each icon shifts by its lane's delta, written
+    # back in parent-relative coordinates.
+    lane_targets: dict[float, float] = {}
+    uniq = sorted({rec[2] for rec in records})
+    if len(uniq) > 1:
         prev_final: float | None = None
         for x in uniq:
             final_x = x if prev_final is None else max(x, prev_final + _MIN_COL_GAP_PX)
-            targets[x] = final_x
+            lane_targets[x] = final_x
             prev_final = final_x
-        if all(targets[x] == x for x in uniq):
+
+    for cell, geo, ax, ay in records:
+        final_abs = lane_targets.get(ax)
+        if final_abs is None or abs(final_abs - ax) < 1e-9:
             continue
-        for cell in root_element.iter("mxCell"):
-            if not _is_bottom_label_icon(cell):
-                continue
-            if (cell.get("parent") or "") != parent:
-                continue
-            geo = _cell_geometry(cell)
-            if geo is None:
-                continue
-            x = geo[0]
-            final_x = targets.get(x)
-            if final_x is not None and final_x != x:
-                geo_elem = next(
-                    c
-                    for c in cell
-                    if isinstance(c.tag, str)
-                    and c.tag.split("}")[-1] == "mxGeometry"
-                    and c.get("as") == "geometry"
-                )
-                geo_elem.set("x", str(int(final_x)))
-                changed = True
+        delta = final_abs - ax
+        geo_elem = next(
+            (
+                c
+                for c in cell
+                if isinstance(c.tag, str)
+                and c.tag.split("}")[-1] == "mxGeometry"
+                and c.get("as") == "geometry"
+            ),
+            None,
+        )
+        if geo_elem is None:
+            # Defensive: geometry only reachable via attributes cannot be
+            # rewritten here (callers lift attributes first, so this never
+            # fires in practice).
+            continue
+        try:
+            rel_x = float(geo_elem.get("x", "0") or 0)
+        except ValueError:
+            rel_x = geo[0]
+        geo_elem.set("x", str(int(rel_x + delta)))
+        changed = True
 
     return changed
 

@@ -168,17 +168,35 @@ def free_channel_ys(
     return _free_gap_mids(intervals)
 
 
-def _free_gap_mids(intervals: list[tuple[float, float]]) -> list[float]:
-    """Merge closed intervals; midpoint of each gap, ascending order."""
+def _merged_spans(intervals: Iterable[tuple[float, float]]) -> list[tuple[float, float]]:
+    """Merge closed intervals; return the FREE gaps between them.
+
+    Each gap is ``(left_edge, right_edge)``: the interval strictly between
+    two consecutive merged obstacle spans. Gaps exist only BETWEEN merged
+    spans (the infinite exterior regions are not reported).
+    """
     merged: list[list[float]] = []
-    for lo, hi in intervals:
+    for lo, hi in sorted(intervals):
         if merged and lo <= merged[-1][1]:
             merged[-1][1] = max(merged[-1][1], hi)
         else:
             merged.append([lo, hi])
-    return [
-        (merged[i][1] + merged[i + 1][0]) / 2.0 for i in range(len(merged) - 1)
-    ]
+    return [(merged[i][1], merged[i + 1][0]) for i in range(len(merged) - 1)]
+
+
+def _free_gap_spans(boxes: Iterable[ObstacleBox], margin: float) -> list[tuple[float, float]]:
+    """Free x-gap spans from margin-inflated obstacle boxes (full height).
+
+    X-axis mirror of the interval merge behind :func:`free_corridor_xs`,
+    but reporting gap EXTENTS instead of midpoints so callers can rank
+    bands by width (the column-detour last resort).
+    """
+    return _merged_spans((b.x - margin, b.x + b.w + margin) for b in boxes)
+
+
+def _free_gap_mids(intervals: list[tuple[float, float]]) -> list[float]:
+    """Merge closed intervals; midpoint of each gap, ascending order."""
+    return [(lo + hi) / 2.0 for lo, hi in _merged_spans(intervals)]
 
 
 def _center(rect: Rect) -> tuple[float, float]:
@@ -227,13 +245,18 @@ def _candidates(
     E same-row direct, D same-column direct, A corridor Z-routes
     (nearest-first), R row-channel Z-routes along free inter-row bands,
     B exterior TOP channel, C exterior BOTTOM channel, hybrid
-    corridor+channel routes H1-H4, then stepped double-corridor routes
-    S. The hybrids combine a corridor descent with an exterior channel
-    run: they cover layouts where BOTH the plain Z's target-row approach
-    and the plain channel's endpoint-column descents are blocked. The
-    stepped routes exit through one corridor AND enter through another,
-    joined by a channel run -- the measured edge-35 dense-grid shape
-    where every single-axis route clips some box.
+    corridor+channel routes H1-H4, stepped double-corridor routes S, and
+    finally the LAST-RESORT classes K (column detour via the widest
+    full-canvas free band outside both endpoints' x-spans) and M
+    (canvas-margin channels left/right of ALL obstacles). The hybrids
+    combine a corridor descent with an exterior channel run: they cover
+    layouts where BOTH the plain Z's target-row approach and the plain
+    channel's endpoint-column descents are blocked. The stepped routes
+    exit through one corridor AND enter through another, joined by a
+    channel run -- the measured edge-35 dense-grid shape where every
+    single-axis route clips some box. K/M only ever get evaluated when
+    everything above them failed (lazy + early-exit), adding at most 7
+    bounded candidates per edge.
     """
     src_cx, src_cy = _center(src)
     tgt_cx, tgt_cy = _center(tgt)
@@ -366,6 +389,69 @@ def _candidates(
                     (c2, channel_y),
                     (c2, tgt_cy),
                 ]
+
+    # K -- column detour (LAST RESORT, evaluated after every other class):
+    # route via the x-midpoint of the WIDEST free vertical band lying
+    # OUTSIDE both endpoints' x-spans. Bands come from the full-canvas
+    # merge of margin-inflated obstacle x-intervals (not just between the
+    # endpoints), so the vertical leg is clean at ANY height. Dense LLM
+    # layouts often leave exactly one such band far from the endpoint
+    # midpoint -- invisible to the nearest-first corridor cap above. The
+    # widest band wins (ties broken by smallest x); anchor normals match
+    # the first/last segment directions by construction (side anchors).
+    widest: tuple[tuple[float, float], float, str, str] | None = None
+    for band_lo, band_hi in _free_gap_spans(boxes, margin):
+        band_x = (band_lo + band_hi) / 2.0
+        k_src_side = _corridor_side(band_x, src, margin)
+        k_tgt_side = _corridor_side(band_x, tgt, margin)
+        if k_src_side is None or k_tgt_side is None:
+            continue
+        rank = (-(band_hi - band_lo), band_x)
+        if widest is None or rank < widest[0]:
+            widest = (rank, band_x, k_src_side, k_tgt_side)
+    if widest is not None:
+        _rank, band_x, k_src_side, k_tgt_side = widest
+        k_exit_x = 0.0 if k_src_side == "left" else 1.0
+        k_entry_x = 0.0 if k_tgt_side == "left" else 1.0
+        yield k_exit_x, 0.5, k_entry_x, 0.5, [
+            (band_x, src_cy),
+            (band_x, tgt_cy),
+        ]
+
+    # M -- canvas-margin channels (LAST RESORT): vertical exterior channels
+    # running left/right of ALL obstacles at x = min(obstacle_x) - (margin
+    # + clearance) / x = max(obstacle_x + w) + (margin + clearance). Their
+    # vertical legs are clean by construction; exit/entry use the endpoint
+    # side FACING that channel so anchor normals match segment directions.
+    # Two straight Z variants plus two kinked variants riding an exterior
+    # horizontal channel (top/bottom) into the target's top/bottom anchor
+    # cover targets whose facing side is itself grazed. Bounded: <= 6.
+    if boxes:
+        chan_left = min(b.x for b in boxes) - (margin + clearance)
+        chan_right = max(b.x + b.w for b in boxes) + (margin + clearance)
+        for chan_x, want in ((chan_left, "left"), (chan_right, "right")):
+            m_src_side = _corridor_side(chan_x, src, margin)
+            m_tgt_side = _corridor_side(chan_x, tgt, margin)
+            if m_src_side != want or m_tgt_side != want:
+                continue
+            m_exit_x = 0.0 if want == "left" else 1.0
+            # Straight channel Z: side anchor -> channel -> target cy.
+            yield m_exit_x, 0.5, m_exit_x, 0.5, [
+                (chan_x, src_cy),
+                (chan_x, tgt_cy),
+            ]
+            # Kinked via the exterior TOP channel into the target top.
+            yield m_exit_x, 0.5, 0.5, 0.0, [
+                (chan_x, src_cy),
+                (chan_x, y_top),
+                (tgt_cx, y_top),
+            ]
+            # Kinked via the exterior BOTTOM channel into the target bottom.
+            yield m_exit_x, 0.5, 0.5, 1.0, [
+                (chan_x, src_cy),
+                (chan_x, y_bot),
+                (tgt_cx, y_bot),
+            ]
 
 
 def plan_route(

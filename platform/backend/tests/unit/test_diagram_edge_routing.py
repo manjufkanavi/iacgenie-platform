@@ -413,12 +413,18 @@ class TestPlanRoutePure:
     def test_plan_route_best_effort_when_all_blocked(self):
         # Every candidate intersects something: the planner must still
         # return a route (never drops the edge) flagged best-effort.
+        # The two full-width caps at the endpoint centre-lines seal the
+        # last-resort classes too (K has no free band; M's channel legs
+        # and kinked variants all cross a cap), keeping the fixture a
+        # genuine all-blocked case.
         route = self._plan(
             diagram_routing.Rect(100, 500, 78, 78),
             diagram_routing.Rect(100, 900, 78, 78),
             [
                 diagram_routing.ObstacleBox(0, 440, 600, 40, "top", "icon"),
+                diagram_routing.ObstacleBox(0, 520, 600, 40, "capS", "icon"),
                 diagram_routing.ObstacleBox(0, 700, 600, 40, "mid", "icon"),
+                diagram_routing.ObstacleBox(0, 920, 600, 40, "capT", "icon"),
                 diagram_routing.ObstacleBox(0, 1000, 600, 40, "bot", "icon"),
             ],
         )
@@ -459,6 +465,211 @@ def _dense_grid_fragment() -> str:
     # n6 = row 1, col 1 (abs 170,234); n14 = row 2, col 4 (abs 830,368).
     cells.append(_edge("e35", "n6", "n14"))
     return "".join(cells)
+
+
+
+# ---------------------------------------------------------------------------
+# Near-miss column regression (the measured live chat_diagram shape): the
+# LLM emits lanes 80-100px apart (x=260 vs x=340, x=470 vs x=560, ...) which
+# the historical round(x/40) bucketing split into different columns, so
+# neither the vertical push nor the horizontal widening ever separated them
+# and dense edges fell back to best-effort with overlaps.
+# ---------------------------------------------------------------------------
+
+_ICON_V = _ICON_STYLE
+
+
+def _placed_icon(cid: str, x: int, y: int, parent: str = "1", value: str = "Svc") -> str:
+    return (
+        f'<mxCell id="{cid}" value="{value}" style="{_ICON_V}"'
+        f' vertex="1" parent="{parent}">'
+        f'<mxGeometry x="{x}" y="{y}" width="78" height="78" as="geometry"/>'
+        "</mxCell>"
+    )
+
+
+def _placed_rect(cid: str, x: int, y: int, w: int, h: int, parent: str = "1") -> str:
+    return (
+        f'<mxCell id="{cid}" value="" style="{_PLAIN_STYLE}"'
+        f' vertex="1" parent="{parent}">'
+        f'<mxGeometry x="{x}" y="{y}" width="{w}" height="{h}" as="geometry"/>'
+        "</mxCell>"
+    )
+
+
+def _container(cid: str, x: int, y: int, w: int, h: int, parent: str = "1") -> str:
+    style = (
+        "shape=mxgraph.aws4.group;grIcon=mxgraph.aws4.group_region;"
+        "strokeColor=#00A4A6;fillColor=none;container=1;verticalAlign=top;align=left;"
+    )
+    return (
+        f'<mxCell id="{cid}" value="grp" style="{style}"'
+        f' vertex="1" parent="{parent}">'
+        f'<mxGeometry x="{x}" y="{y}" width="{w}" height="{h}" as="geometry"/>'
+        "</mxCell>"
+    )
+
+
+class TestNearMissColumns:
+    def test_near_miss_columns_merged(self):
+        # Two bottom-labelled icons 80px apart in the SAME row band: the
+        # near-miss pair must end up sharing a column or >=220px apart,
+        # and the document must audit clean.
+        fragment = (
+            _placed_icon("a", 260, 100, value="API Gateway")
+            + _placed_icon("b", 340, 100, value="Lambda")
+            + _edge("e", "a", "b")
+        )
+        doc = normalize_drawio_document(fragment)
+        xa, xb = _geo_x(doc, "a"), _geo_x(doc, "b")
+        assert xa == xb or abs(xb - xa) >= 220.0, f"near-miss lane kept: {xa}, {xb}"
+        assert audit_edge_overlaps(doc) == []
+
+    def test_near_miss_columns_across_containers(self):
+        # The measured live shape: one icon on the page layer at x=260,
+        # another nested in a container whose absolute x lands at 340.
+        # Per-parent widening used to miss this collision entirely.
+        fragment = (
+            _container("vpc", 300, 40, 560, 420)
+            + _placed_icon("a", 260, 100, value="API Gateway")
+            + _placed_icon("b", 40, 200, parent="vpc", value="Lambda")
+            + _edge("e", "a", "b")
+        )
+        doc = normalize_drawio_document(fragment)
+        root = ET.fromstring(doc)
+        geo = {}
+        for cell in root.iter("mxCell"):
+            g = cell.find('mxGeometry[@as="geometry"]')
+            if g is not None and cell.get("id") in ("a", "b", "vpc"):
+                geo[cell.get("id")] = (float(g.get("x", 0)), float(g.get("y", 0)))
+        vpc_x, vpc_y = geo["vpc"]
+        abs_a = geo["a"][0]
+        abs_b = geo["b"][0] + vpc_x
+        assert abs_a == abs_b or abs(abs_b - abs_a) >= 220.0, f"{abs_a}, {abs_b}"
+        assert audit_edge_overlaps(doc) == []
+
+    def test_chat_artifact_replay(self):
+        # Hand-built compact equivalent of ~/.hermes/cache/scratch/
+        # chat_diagram.drawio (no external file dependency): staggered
+        # rows, near-miss columns (260/340, 470/560, 780/880), a wide
+        # non-square vertex treated as an obstacle, and the full edge set
+        # including the 6->9 crossing of 8 and the 9->17 crossings of
+        # 14/18 that audited at 8 violations pre-fix.
+        cells = [
+            _container("2", 320, 40, 520, 520),
+            _container("3", 10, 45, 500, 270, parent="2"),
+            _placed_icon("4", 40, 240, value="Users"),
+            _placed_icon("5", 40, 80, value="Cognito"),
+            _placed_icon("6", 260, 330, value="API Gateway"),
+            _placed_icon("7", 340, 95, parent="3", value="Lambda connect"),
+            _placed_icon("8", 340, 235, parent="3", value="Lambda disconnect"),
+            _placed_icon("9", 560, 235, parent="3", value="Lambda message"),
+            _placed_icon("10", 780, 235, parent="3", value="Lambda presign"),
+            _placed_icon("11", 560, 95, parent="3", value="DynamoDB connections"),
+            _placed_icon("12", 470, 380, parent="2", value="DynamoDB messages"),
+            _placed_icon("13", 780, 95, parent="3", value="IAM Role"),
+            _placed_rect("14", 470, 500, 330, 35, parent="2"),
+            _placed_icon("15", 880, 110, value="AppSync"),
+            _placed_icon("16", 880, 244, value="S3"),
+            _placed_icon("17", 880, 390, value="CloudWatch Logs"),
+            _placed_icon("18", 880, 530, value="X-Ray"),
+        ]
+        edge_pairs = [
+            ("20", "4", "5"), ("21", "4", "6"), ("22", "4", "15"),
+            ("23", "5", "15"), ("24", "6", "7"), ("25", "6", "8"),
+            ("26", "6", "9"), ("27", "6", "10"), ("28", "7", "11"),
+            ("29", "8", "11"), ("30", "9", "12"), ("31", "9", "15"),
+            ("32", "10", "16"), ("33", "13", "7"), ("34", "13", "8"),
+            ("35", "13", "9"), ("36", "13", "10"), ("37", "9", "17"),
+            ("38", "6", "17"), ("39", "9", "18"),
+        ]
+        for eid, sid, tid in edge_pairs:
+            cells.append(_edge(eid, sid, tid))
+        doc = normalize_drawio_document(_full_doc("".join(cells)))
+        violations = audit_edge_overlaps(doc)
+        assert violations == [], f"replay still violates: {violations}"
+        # The historically failing edges exist, are axis-aligned, and are
+        # NOT best-effort anymore (no residual overlap flags in the audit).
+        _assert_axis_aligned(_waypoints(doc, "26"))
+        _assert_axis_aligned(_waypoints(doc, "37"))
+        # Determinism: a second normalize is byte-identical.
+        assert normalize_drawio_document(doc) == doc
+
+
+class TestLastResortCandidates:
+    """Fix-2 router fallbacks: column detour + canvas-margin channels."""
+
+    def _plan(self, src, tgt, boxes):
+        return diagram_routing.plan_route(src, tgt, "s", "t", boxes, **_PLANNER_KWARGS)
+
+    def test_free_gap_spans_helper(self):
+        boxes = [
+            diagram_routing.ObstacleBox(0, 0, 100, 10, "l", "icon"),
+            diagram_routing.ObstacleBox(300, 0, 100, 10, "r", "icon"),
+        ]
+        spans = diagram_routing._free_gap_spans(boxes, 0.0)
+        assert spans == [(100.0, 300.0)]
+
+    def test_canvas_margin_channel_candidate(self):
+        # Only the exterior LEFT/RIGHT canvas channels are free: every
+        # interior corridor, row band and exterior y-channel clips a wall,
+        # so the margin-channel Z must carry the edge cleanly.
+        boxes = [
+            diagram_routing.ObstacleBox(400, 100, 78, 78, "s", "icon"),
+            diagram_routing.ObstacleBox(400, 600, 78, 78, "t", "icon"),
+            diagram_routing.ObstacleBox(200, 250, 400, 100, "w1", "icon"),
+            diagram_routing.ObstacleBox(200, 450, 400, 100, "w2", "icon"),
+        ]
+        route = self._plan(
+            diagram_routing.Rect(400, 100, 78, 78),
+            diagram_routing.Rect(400, 600, 78, 78),
+            boxes,
+        )
+        assert route.clean, f"margin-channel route leaked hits={route.hits}"
+        chan_x = min(b.x for b in boxes) - (
+            _PLANNER_KWARGS["margin"] + _PLANNER_KWARGS["clearance"]
+        )
+        assert route.points[0][0] == round(chan_x) == route.points[1][0]
+        # Exits/enters through the side FACING the channel.
+        assert route.exit_x == 0.0 and route.entry_x == 0.0
+
+    def test_margin_channel_normalize_audit_clean(self):
+        # End-to-end through normalize: walls block every interior path,
+        # the exterior channel carries the edge, audit stays clean.
+        fragment = (
+            _rect("s", 400, 100, 78, 78)
+            + _rect("t", 400, 600, 78, 78)
+            + _rect("w1", 200, 250, 400, 100)
+            + _rect("w2", 200, 450, 400, 100)
+            + _edge("e", "s", "t")
+        )
+        doc = normalize_drawio_document(fragment)
+        assert audit_edge_overlaps(doc) == []
+        pts = _waypoints(doc, "e")
+        assert pts and pts[0][0] == pts[1][0], f"no channel vertical: {pts}"
+
+    def test_widest_band_outside_endpoint_spans(self):
+        # Column-detour ranking: the widest full-canvas free band OUTSIDE
+        # both endpoints' x-spans wins even when narrower bands sit closer
+        # to the endpoint midpoint... here the wide left band is the ONLY
+        # band outside both spans, so the Z-route must ride it.
+        boxes = [
+            diagram_routing.ObstacleBox(700, 100, 78, 78, "s", "icon"),
+            diagram_routing.ObstacleBox(700, 600, 78, 78, "t", "icon"),
+            diagram_routing.ObstacleBox(400, 250, 500, 100, "w1", "icon"),
+            diagram_routing.ObstacleBox(400, 450, 500, 100, "w2", "icon"),
+            diagram_routing.ObstacleBox(0, 300, 100, 100, "lip", "icon"),
+        ]
+        route = self._plan(
+            diagram_routing.Rect(700, 100, 78, 78),
+            diagram_routing.Rect(700, 600, 78, 78),
+            boxes,
+        )
+        assert route.clean, f"detour route leaked hits={route.hits}"
+        # Band between the lip's inflated right edge (106) and the walls'
+        # inflated left edge (394): midpoint 250 -- outside both endpoint
+        # x-spans (700+).
+        assert route.points[0][0] == 250 == route.points[1][0]
 
 
 class TestDenseGridCandidates:
