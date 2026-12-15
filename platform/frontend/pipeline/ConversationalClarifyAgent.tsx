@@ -149,19 +149,19 @@ const ConversationalClarifyAgent: React.FC<ConversationalClarifyAgentProps> = ({
         aria-busy={isLoading}
       >
         {/* Header — framed around the user's task, not the agent */}
-        <div className="flex items-center justify-between px-5 py-3.5 border-b border-[#fde68a]/60 dark:border-[#78350f]/40 bg-[#fffbeb]/60 dark:bg-[#451a03]/20">
+        <div className="flex items-center justify-between px-5 py-3.5 border-b border-amber-200/60 dark:border-amber-900/40 bg-amber-50/60 dark:bg-amber-950/20">
           <div className="flex items-center space-x-3">
-            <div className="w-8 h-8 rounded-lg bg-[#fef3c7] dark:bg-[#78350f]/40 flex items-center justify-center text-[#b45309] dark:text-[#fbbf24]">
+            <div className="w-8 h-8 rounded-lg bg-amber-100 dark:bg-amber-900/40 flex items-center justify-center text-amber-700 dark:text-amber-400">
               <MessageCircleQuestion size={16} />
             </div>
             <div>
-              <h3 className="text-sm font-bold text-[#0f172a] dark:text-[#f8fafc]">A few quick questions</h3>
-              <p className="text-xs font-medium text-[#b45309] dark:text-[#fbbf24]">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-slate-50">A few quick questions</h3>
+              <p className="text-xs font-medium text-amber-700 dark:text-amber-400">
                 Answer to refine your infrastructure plan
               </p>
             </div>
             {questions.length > 1 && (
-              <span className="rounded-full bg-[#fef3c7] dark:bg-[#78350f]/40 px-2 py-0.5 text-xs font-bold font-mono text-[#b45309] dark:text-[#fbbf24] tabular-nums">
+              <span className="rounded-full bg-amber-100 dark:bg-amber-900/40 px-2 py-0.5 text-xs font-bold font-mono text-amber-700 dark:text-amber-400 tabular-nums">
                 {Math.min(agentRoundCount + (lastAgentMessage ? 1 : 0), questions.length)} / {questions.length}
               </span>
             )}
@@ -171,7 +171,7 @@ const ConversationalClarifyAgent: React.FC<ConversationalClarifyAgentProps> = ({
             type="button"
             onClick={onCancel}
             aria-label="Skip clarification questions and continue"
-            className="h-8 px-3 rounded-lg text-xs font-semibold text-[#64748b] dark:text-[#94a3b8] hover:bg-[#f1f5f9] dark:hover:bg-[#334155] transition-colors"
+            className="h-8 px-3 rounded-lg text-xs font-semibold text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors"
           >
             Skip questions
           </button>
@@ -195,7 +195,7 @@ const ConversationalClarifyAgent: React.FC<ConversationalClarifyAgentProps> = ({
                   <div
                     className={`flex-shrink-0 w-7 h-7 rounded-lg flex items-center justify-center mt-1 ${
                       msg.role === 'agent'
-                        ? 'bg-[#f1f5f9] dark:bg-[#334155] text-[#64748b]'
+                        ? 'bg-slate-100 dark:bg-slate-700 text-slate-500'
                         : 'bg-brand-primary text-white'
                     }`}
                   >
@@ -205,8 +205,8 @@ const ConversationalClarifyAgent: React.FC<ConversationalClarifyAgentProps> = ({
                     <div
                       className={`px-4 py-3.5 text-sm leading-relaxed ${
                         msg.role === 'agent'
-                          ? 'rounded-2xl rounded-tl-sm border border-[#e2e8f0] dark:border-[#334155] bg-white dark:bg-[#1e293b] text-[#1e293b] dark:text-[#e2e8f0]'
-                          : 'bg-[#f97316] text-white rounded-2xl rounded-tr-sm px-4 py-2.5 self-end'
+                          ? 'rounded-2xl rounded-tl-sm border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-200'
+                          : 'bg-brand-primary text-white rounded-2xl rounded-tr-sm px-4 py-2.5 self-end'
                       }`}
                     >
                       <span className="whitespace-pre-wrap">{msg.content}</span>
@@ -231,17 +231,17 @@ const ConversationalClarifyAgent: React.FC<ConversationalClarifyAgentProps> = ({
                               whileTap={{ scale: 0.99 }}
                               onClick={() => handleSend('', opt.value)}
                               disabled={isLoading}
-                              className="w-full flex items-start gap-3 rounded-xl border border-[#e2e8f0] dark:border-[#334155] bg-white dark:bg-[#0f172a] px-4 py-3 text-left transition-colors hover:border-[#fdba74] hover:bg-[#fff7ed]/60 dark:hover:bg-[#431407]/30 disabled:opacity-50 disabled:cursor-not-allowed"
+                              className="w-full flex items-start gap-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-4 py-3 text-left transition-colors hover:border-brand-primary-border hover:bg-orange-100/60 dark:hover:bg-orange-950/30 disabled:opacity-50 disabled:cursor-not-allowed"
                             >
-                              <span className="shrink-0 w-5 h-5 rounded-md bg-[#f1f5f9] dark:bg-[#334155] text-xs font-bold font-mono text-[#64748b] flex items-center justify-center mt-0.5">
+                              <span className="shrink-0 w-5 h-5 rounded-md bg-slate-100 dark:bg-slate-700 text-xs font-bold font-mono text-slate-500 flex items-center justify-center mt-0.5">
                                 {opt.index + 1}
                               </span>
                               <span className="flex-1">
-                                <span className="block text-sm font-semibold text-[#1e293b] dark:text-[#e2e8f0]">
+                                <span className="block text-sm font-semibold text-slate-800 dark:text-slate-200">
                                   {opt.label}
                                 </span>
                                 {opt.description && (
-                                  <span className="block text-xs font-normal text-[#64748b] mt-0.5">
+                                  <span className="block text-xs font-normal text-slate-500 mt-0.5">
                                     {opt.description}
                                   </span>
                                 )}
@@ -249,7 +249,7 @@ const ConversationalClarifyAgent: React.FC<ConversationalClarifyAgentProps> = ({
                             </motion.button>
                           );
                         })}
-                        <p className="text-xs text-[#94a3b8]">Tip: press 1–3 to answer</p>
+                        <p className="text-xs text-slate-400">Tip: press 1–3 to answer</p>
                       </motion.div>
                     )}
                   </div>
@@ -262,7 +262,7 @@ const ConversationalClarifyAgent: React.FC<ConversationalClarifyAgentProps> = ({
             <motion.div
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
-              className="flex items-center space-x-2 text-[#94a3b8] text-sm italic ml-10"
+              className="flex items-center space-x-2 text-slate-400 text-sm italic ml-10"
               role="status"
               aria-live="polite"
             >
@@ -304,7 +304,7 @@ const ConversationalClarifyAgent: React.FC<ConversationalClarifyAgentProps> = ({
             </Button>
           </div>
           <div className="text-center mt-2">
-            <span className="text-xs text-[#94a3b8]">
+            <span className="text-xs text-slate-400">
               Enter to send · Shift+Enter for a new line · 1–9 to pick an option
             </span>
           </div>

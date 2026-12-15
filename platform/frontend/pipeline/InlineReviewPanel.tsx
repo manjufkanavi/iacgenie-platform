@@ -75,7 +75,7 @@ const SpecEntryValue: React.FC<{ value: unknown; depth: number }> = ({ value, de
           {scalars.map((item, idx) => (
             <span
               key={idx}
-              className="rounded-full bg-[#f1f5f9] dark:bg-[#334155] px-2.5 py-1 text-xs font-medium text-[#475569] dark:text-[#cbd5e1]"
+              className="rounded-full bg-slate-100 dark:bg-slate-700 px-2.5 py-1 text-xs font-medium text-slate-600 dark:text-slate-300"
             >
               {String(item)}
             </span>
@@ -86,7 +86,7 @@ const SpecEntryValue: React.FC<{ value: unknown; depth: number }> = ({ value, de
     return (
       <ul className="mt-1 space-y-1 list-disc pl-4">
         {value.map((item, idx) => (
-          <li key={idx} className="text-sm text-[#1e293b] dark:text-[#e2e8f0]">
+          <li key={idx} className="text-sm text-slate-800 dark:text-slate-200">
             {isPlainObject(item) ? <SpecEntryValue value={item} depth={depth} /> : String(item)}
           </li>
         ))}
@@ -96,14 +96,14 @@ const SpecEntryValue: React.FC<{ value: unknown; depth: number }> = ({ value, de
   if (isPlainObject(value)) {
     if (depth >= MAX_DEPTH) {
       return (
-        <p className="text-sm text-[#1e293b] dark:text-[#e2e8f0] mt-1">{JSON.stringify(value)}</p>
+        <p className="text-sm text-slate-800 dark:text-slate-200 mt-1">{JSON.stringify(value)}</p>
       );
     }
     return (
-      <dl className="border-l-2 border-[#fde68a] dark:border-[#78350f]/50 pl-3 mt-1">
+      <dl className="border-l-2 border-amber-200 dark:border-amber-900/50 pl-3 mt-1">
         {Object.entries(value).map(([key, child]) => (
           <div key={key} className="mt-1.5">
-            <dt className="text-xs font-semibold text-[#64748b] dark:text-[#94a3b8]">{key}</dt>
+            <dt className="text-xs font-semibold text-slate-500 dark:text-slate-400">{key}</dt>
             <dd>
               <SpecEntryValue value={child} depth={depth + 1} />
             </dd>
@@ -112,7 +112,7 @@ const SpecEntryValue: React.FC<{ value: unknown; depth: number }> = ({ value, de
       </dl>
     );
   }
-  return <p className="text-sm text-[#1e293b] dark:text-[#e2e8f0] mt-0.5">{String(value)}</p>;
+  return <p className="text-sm text-slate-800 dark:text-slate-200 mt-0.5">{String(value)}</p>;
 };
 
 const SpecSummary: React.FC<{ spec: Record<string, unknown>; rawText: string }> = ({ spec, rawText }) => {
@@ -137,16 +137,16 @@ const SpecSummary: React.FC<{ spec: Record<string, unknown>; rawText: string }> 
           {facts.map((fact) => (
             <div
               key={fact.label}
-              className="rounded-xl border border-[#fde68a]/60 dark:border-[#78350f]/40 bg-white/70 dark:bg-[#1e293b]/60 p-3"
+              className="rounded-xl border border-amber-200/60 dark:border-amber-900/40 bg-white/70 dark:bg-slate-800/60 p-3"
             >
-              <p className="text-xs font-bold uppercase tracking-wide text-[#b45309]">{fact.label}</p>
-              <p className="text-sm font-semibold text-[#0f172a] dark:text-white truncate">{fact.value}</p>
+              <p className="text-xs font-bold uppercase tracking-wide text-amber-700">{fact.label}</p>
+              <p className="text-sm font-semibold text-slate-900 dark:text-white truncate">{fact.value}</p>
             </div>
           ))}
           {resourceCount !== null && (
-            <div className="rounded-xl border border-[#fde68a]/60 dark:border-[#78350f]/40 bg-white/70 dark:bg-[#1e293b]/60 p-3">
-              <p className="text-xs font-bold uppercase tracking-wide text-[#b45309]">Resources</p>
-              <p className="text-sm font-semibold text-[#0f172a] dark:text-white">{resourceCount}</p>
+            <div className="rounded-xl border border-amber-200/60 dark:border-amber-900/40 bg-white/70 dark:bg-slate-800/60 p-3">
+              <p className="text-xs font-bold uppercase tracking-wide text-amber-700">Resources</p>
+              <p className="text-sm font-semibold text-slate-900 dark:text-white">{resourceCount}</p>
             </div>
           )}
         </div>
@@ -155,7 +155,7 @@ const SpecSummary: React.FC<{ spec: Record<string, unknown>; rawText: string }> 
       <dl className="mt-2">
         {visibleEntries.map(([key, value]) => (
           <div key={key}>
-            <dt className="text-xs font-bold uppercase tracking-wide text-[#92400e] dark:text-[#fcd34d] mt-4">
+            <dt className="text-xs font-bold uppercase tracking-wide text-amber-800 dark:text-amber-300 mt-4">
               {key}
             </dt>
             <dd>
@@ -168,17 +168,17 @@ const SpecSummary: React.FC<{ spec: Record<string, unknown>; rawText: string }> 
         <button
           type="button"
           onClick={() => setShowFull(true)}
-          className="mt-3 text-xs font-semibold text-[#ea580c] hover:underline"
+          className="mt-3 text-xs font-semibold text-brand-primary-hover hover:underline"
         >
           Show full specification
         </button>
       )}
 
       <details className="mt-4 w-full">
-        <summary className="cursor-pointer select-none text-xs font-semibold text-[#64748b] dark:text-[#94a3b8] hover:text-[#475569] dark:hover:text-[#cbd5e1]">
+        <summary className="cursor-pointer select-none text-xs font-semibold text-slate-500 dark:text-slate-400 hover:text-slate-600 dark:hover:text-slate-300">
           View raw JSON
         </summary>
-        <pre className="mt-2 bg-[#0f172a] rounded-lg p-3 text-xs font-mono text-[#e2e8f0] max-h-64 overflow-auto whitespace-pre-wrap break-words">
+        <pre className="mt-2 bg-slate-900 rounded-lg p-3 text-xs font-mono text-slate-200 max-h-64 overflow-auto whitespace-pre-wrap break-words">
           {rawText}
         </pre>
       </details>
@@ -226,26 +226,26 @@ const InlineReviewPanel: React.FC<InlineReviewPanelProps> = ({
       <Card className="w-full p-6 border-amber-200 dark:border-amber-900/50 bg-amber-50/30 dark:bg-amber-950/20 mb-6 rounded-2xl">
         <div className="flex items-start space-x-3 mb-6">
           <div className="mt-1 flex-shrink-0">
-            <div className="w-9 h-9 rounded-xl bg-[#fef3c7] dark:bg-[#78350f]/40 flex items-center justify-center text-[#b45309] dark:text-[#fbbf24]">
+            <div className="w-9 h-9 rounded-xl bg-amber-100 dark:bg-amber-900/40 flex items-center justify-center text-amber-700 dark:text-amber-400">
               <ShieldCheck size={18} />
             </div>
           </div>
           <div className="flex-1 w-full overflow-hidden">
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="text-lg font-bold text-gray-900 dark:text-gray-100">Human Review Required</h2>
-              <span className="rounded-full bg-[#fffbeb] dark:bg-[#451a03]/40 border border-[#fde68a] dark:border-[#78350f]/40 text-[#b45309] dark:text-[#fbbf24] px-2.5 py-1 text-xs font-bold uppercase tracking-wide">
+              <span className="rounded-full bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900/40 text-amber-700 dark:text-amber-400 px-2.5 py-1 text-xs font-bold uppercase tracking-wide">
                 Awaiting your approval
               </span>
             </div>
-            <p className="text-sm font-normal text-[#475569] dark:text-[#94a3b8] max-w-2xl mt-1 mb-4">
+            <p className="text-sm font-normal text-slate-600 dark:text-slate-400 max-w-2xl mt-1 mb-4">
               Review the specification below. Approving starts code generation — you can still review every file before deploying.
             </p>
 
             {refinedSpec == null ? (
               // Honest loading state — never render the gate bodyless.
-              <div className="rounded-xl border border-dashed border-[#fde68a] dark:border-[#78350f]/50 bg-white/50 dark:bg-[#1e293b]/40 p-4 flex items-center gap-2.5">
+              <div className="rounded-xl border border-dashed border-amber-200 dark:border-amber-900/50 bg-white/50 dark:bg-slate-800/40 p-4 flex items-center gap-2.5">
                 <Spinner size="sm" />
-                <span className="text-[13px] font-medium text-[#92400e] dark:text-[#fcd34d]">
+                <span className="text-[13px] font-medium text-amber-800 dark:text-amber-300">
                   Specification is still loading…
                 </span>
               </div>
@@ -253,8 +253,8 @@ const InlineReviewPanel: React.FC<InlineReviewPanelProps> = ({
               <SpecSummary spec={parsed} rawText={rawText} />
             ) : (
               // Parse failure escape hatch — show the payload verbatim.
-              <div className="bg-[#0f172a] rounded-lg p-3 max-h-64 overflow-y-auto w-full">
-                <pre className="text-xs font-mono text-[#e2e8f0] whitespace-pre-wrap break-words">{rawText}</pre>
+              <div className="bg-slate-900 rounded-lg p-3 max-h-64 overflow-y-auto w-full">
+                <pre className="text-xs font-mono text-slate-200 whitespace-pre-wrap break-words">{rawText}</pre>
               </div>
             )}
 
@@ -266,7 +266,7 @@ const InlineReviewPanel: React.FC<InlineReviewPanelProps> = ({
                   .getElementById('design-review-panel')
                   ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
               }}
-              className="mt-3 inline-flex items-center gap-1.5 text-xs font-semibold text-[#b45309] dark:text-[#fbbf24] hover:underline"
+              className="mt-3 inline-flex items-center gap-1.5 text-xs font-semibold text-amber-700 dark:text-amber-400 hover:underline"
             >
               <ArrowUp size={14} />
               View architecture diagram
@@ -277,7 +277,7 @@ const InlineReviewPanel: React.FC<InlineReviewPanelProps> = ({
         <div className="border-t border-amber-100 dark:border-amber-900/30 pt-4 mt-6 flex items-center justify-end gap-3">
           {!confirmingAbort ? (
             <>
-              <span className="mr-auto hidden sm:block text-xs font-normal text-[#92400e] dark:text-[#fbbf24]">
+              <span className="mr-auto hidden sm:block text-xs font-normal text-amber-800 dark:text-amber-400">
                 Approval resumes the pipeline automatically.
               </span>
               {/* Destructive actions get friction: two-step inline confirm. */}
@@ -285,7 +285,7 @@ const InlineReviewPanel: React.FC<InlineReviewPanelProps> = ({
                 type="button"
                 onClick={() => setConfirmingAbort(true)}
                 disabled={isLoading}
-                className="text-[#dc2626] hover:bg-[#fef2f2] dark:hover:bg-[#450a0a]/30 rounded-lg h-9 px-3 text-[13px] font-semibold inline-flex items-center gap-2 transition-colors disabled:opacity-50"
+                className="text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 rounded-lg h-9 px-3 text-[13px] font-semibold inline-flex items-center gap-2 transition-colors disabled:opacity-50"
               >
                 <XCircle size={15} />
                 Abort Pipeline
@@ -294,7 +294,7 @@ const InlineReviewPanel: React.FC<InlineReviewPanelProps> = ({
                 variant="primary"
                 onClick={onApprove}
                 disabled={isLoading}
-                className="bg-[#f97316] hover:bg-[#ea580c] text-white border-transparent shadow-sm focus-visible:ring-2 ring-[#f97316] ring-offset-2"
+                className="bg-brand-primary hover:bg-brand-primary-hover text-white border-transparent shadow-sm focus-visible:ring-2 ring-brand-primary ring-offset-2"
               >
                 {isLoading ? (
                   <>
@@ -316,20 +316,20 @@ const InlineReviewPanel: React.FC<InlineReviewPanelProps> = ({
               transition={{ duration: 0.15 }}
               className="w-full flex flex-wrap items-center justify-end gap-3"
             >
-              <span className="mr-auto text-[13px] font-semibold text-[#b91c1c]">
+              <span className="mr-auto text-[13px] font-semibold text-red-700">
                 Abort and discard this run?
               </span>
               <button
                 type="button"
                 onClick={() => setConfirmingAbort(false)}
-                className="rounded-lg h-8 px-3 text-xs font-semibold text-[#64748b] dark:text-[#94a3b8] hover:bg-[#f1f5f9] dark:hover:bg-[#334155] transition-colors"
+                className="rounded-lg h-8 px-3 text-xs font-semibold text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors"
               >
                 Keep reviewing
               </button>
               <button
                 type="button"
                 onClick={onAbort}
-                className="bg-[#dc2626] hover:bg-[#b91c1c] text-white rounded-lg h-8 px-3 text-xs font-semibold transition-colors"
+                className="bg-red-600 hover:bg-red-700 text-white rounded-lg h-8 px-3 text-xs font-semibold transition-colors"
               >
                 Yes, abort
               </button>

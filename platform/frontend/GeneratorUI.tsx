@@ -766,7 +766,7 @@ const GeneratorUI: React.FC = () => {
             if (lastGenerationMetadata?.failoverFrom && lastGenerationMetadata?.failoverTo) {
               toast(
                 `Model switched from ${lastGenerationMetadata.failoverFrom} → ${lastGenerationMetadata.failoverTo} due to primary model failure`,
-                { duration: 6000, icon: '🔄', style: { background: '#f59e0b' } }
+                { duration: 6000, icon: '🔄', className: 'bg-amber-500' }
               );
             }
 
@@ -1098,46 +1098,46 @@ const GeneratorUI: React.FC = () => {
         <div
           role="status"
           aria-live="polite"
-          className="absolute top-4 right-4 z-50 rounded-full border border-[#e2e8f0]/80 dark:border-[#334155] bg-white/95 dark:bg-[#1e293b]/95 backdrop-blur px-3 py-1.5 shadow-md flex items-center gap-2"
+          className="absolute top-4 right-4 z-50 rounded-full border border-slate-200/80 dark:border-slate-700 bg-white/95 dark:bg-slate-800/95 backdrop-blur px-3 py-1.5 shadow-md flex items-center gap-2"
         >
           <span
-            className={`w-2 h-2 rounded-full animate-pulse ${wsConnected ? 'bg-[#10b981]' : 'bg-[#f59e0b]'}`}
+            className={`w-2 h-2 rounded-full animate-pulse ${wsConnected ? 'bg-emerald-500' : 'bg-amber-500'}`}
           />
-          <span className="text-xs font-semibold text-[#334155] dark:text-[#e2e8f0]">
+          <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">
             {wsConnected ? 'Live' : 'Reconnecting…'}
           </span>
-          <span className="text-xs font-mono text-[#64748b] tabular-nums">
+          <span className="text-xs font-mono text-slate-500 tabular-nums">
             {Math.floor(generationElapsedMs / 60000)}:{String(Math.floor((generationElapsedMs % 60000) / 1000)).padStart(2, '0')}
           </span>
         </div>
       )}
 
       <div className="text-center mt-10 mb-6 max-w-2xl mx-auto">
-        <h1 className="text-3xl font-bold tracking-tight text-[#0f172a] dark:text-[#f8fafc]">Design your infrastructure</h1>
-        <p className="mt-2 text-base font-normal text-[#64748b]">Describe the infrastructure you want — IaCGenie plans, generates, and validates it.</p>
+        <h1 className="text-3xl font-bold tracking-tight text-slate-900 dark:text-slate-50">Design your infrastructure</h1>
+        <p className="mt-2 text-base font-normal text-slate-500">Describe the infrastructure you want — IaCGenie plans, generates, and validates it.</p>
       </div>
 
       {/* P3.1 — ways to start a build. Prompt is the CURRENT surface (aria-current);
           the others SPA-navigate via the router bridge (no Router needed in tests). */}
       <div className="flex justify-center mb-6">
-        <div className="inline-flex items-center gap-1 rounded-full border border-[#e2e8f0] dark:border-[#334155] bg-white dark:bg-[#1e293b] p-1 shadow-sm" data-testid="generator-entry-modes" role="group" aria-label="Ways to start a build">
+        <div className="inline-flex items-center gap-1 rounded-full border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-1 shadow-sm" data-testid="generator-entry-modes" role="group" aria-label="Ways to start a build">
           <span aria-current="page" data-testid="generator-entry-prompt"
-            className="h-9 px-4 rounded-full text-[13px] inline-flex items-center gap-1.5 bg-[#f97316] text-white font-semibold">
+            className="h-9 px-4 rounded-full text-[13px] inline-flex items-center gap-1.5 bg-brand-primary text-white font-semibold">
             <MessageSquareText size={15} />
             Prompt
           </span>
           <button type="button" data-testid="generator-entry-recipes" onClick={() => navigateInternal('/recipes')}
-            className="h-9 px-4 rounded-full text-[13px] font-medium inline-flex items-center gap-1.5 text-[#475569] dark:text-[#cbd5e1] hover:bg-[#f1f5f9] dark:hover:bg-[#334155] transition-colors">
+            className="h-9 px-4 rounded-full text-[13px] font-medium inline-flex items-center gap-1.5 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors">
             <BookOpen size={15} />
             Recipes
           </button>
           <button type="button" data-testid="generator-entry-architect" onClick={() => navigateInternal('/architect')}
-            className="h-9 px-4 rounded-full text-[13px] font-medium inline-flex items-center gap-1.5 text-[#475569] dark:text-[#cbd5e1] hover:bg-[#f1f5f9] dark:hover:bg-[#334155] transition-colors">
+            className="h-9 px-4 rounded-full text-[13px] font-medium inline-flex items-center gap-1.5 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors">
             <Compass size={15} />
             Architect
           </button>
           <button type="button" data-testid="generator-entry-import" onClick={() => navigateInternal('/import')}
-            className="h-9 px-4 rounded-full text-[13px] font-medium inline-flex items-center gap-1.5 text-[#475569] dark:text-[#cbd5e1] hover:bg-[#f1f5f9] dark:hover:bg-[#334155] transition-colors">
+            className="h-9 px-4 rounded-full text-[13px] font-medium inline-flex items-center gap-1.5 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors">
             <Upload size={15} />
             Import
           </button>
@@ -1147,11 +1147,11 @@ const GeneratorUI: React.FC = () => {
       {/* Git suggestion — slim neutral strip (a secondary suggestion must not
           outrank the primary task); dismissible for the session. */}
       {!loadingGitRepos && gitRepos.length === 0 && !gitBannerDismissed && (
-        <div className="max-w-3xl mx-auto flex items-center gap-3 rounded-xl border border-[#e2e8f0] dark:border-[#334155] bg-white dark:bg-[#1e293b] px-4 py-3 shadow-sm animate-fadeIn">
-          <div className="flex-shrink-0 w-8 h-8 rounded-lg bg-[#f1f5f9] dark:bg-[#334155] text-[#475569] dark:text-[#94a3b8] flex items-center justify-center">
+        <div className="max-w-3xl mx-auto flex items-center gap-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-4 py-3 shadow-sm animate-fadeIn">
+          <div className="flex-shrink-0 w-8 h-8 rounded-lg bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-400 flex items-center justify-center">
             <GitBranch size={16} />
           </div>
-          <p className="flex-1 text-[13px] font-medium text-[#475569] dark:text-[#cbd5e1]">
+          <p className="flex-1 text-[13px] font-medium text-slate-600 dark:text-slate-300">
             Connect a Git repository to version, review, and sync generated code.
           </p>
           <button
@@ -1160,7 +1160,7 @@ const GeneratorUI: React.FC = () => {
               window.location.hash = 'git';
               useAppStore.getState().navigate('settings');
             }}
-            className="shrink-0 text-[13px] font-semibold text-[#f97316] hover:underline"
+            className="shrink-0 text-[13px] font-semibold text-brand-primary hover:underline"
           >
             Connect
           </button>
@@ -1175,7 +1175,7 @@ const GeneratorUI: React.FC = () => {
               }
               setGitBannerDismissed(true);
             }}
-            className="shrink-0 text-[#94a3b8] hover:text-[#64748b] dark:hover:text-[#cbd5e1] transition-colors"
+            className="shrink-0 text-slate-400 hover:text-slate-500 dark:hover:text-slate-300 transition-colors"
           >
             <X size={15} />
           </button>
@@ -1184,11 +1184,11 @@ const GeneratorUI: React.FC = () => {
 
       {/* Model configuration required — amber strip (input-needed semantics) */}
       {!canGenerate && (
-        <div className="max-w-3xl mx-auto flex items-center gap-3 rounded-xl border border-[#fde68a] dark:border-[#78350f]/40 bg-white dark:bg-[#1e293b] px-4 py-3 shadow-sm animate-fadeIn">
-          <div className="flex-shrink-0 w-8 h-8 rounded-lg bg-[#fffbeb] dark:bg-[#451a03]/40 text-[#f59e0b] flex items-center justify-center">
+        <div className="max-w-3xl mx-auto flex items-center gap-3 rounded-xl border border-amber-200 dark:border-amber-900/40 bg-white dark:bg-slate-800 px-4 py-3 shadow-sm animate-fadeIn">
+          <div className="flex-shrink-0 w-8 h-8 rounded-lg bg-amber-50 dark:bg-amber-950/40 text-amber-500 flex items-center justify-center">
             <AlertTriangle size={16} />
           </div>
-          <p className="flex-1 text-[13px] font-medium text-[#92400e] dark:text-[#fcd34d]">
+          <p className="flex-1 text-[13px] font-medium text-amber-800 dark:text-amber-300">
             Model configuration required — configure an AI model or pick a local Ollama model to generate.
           </p>
           <button
@@ -1197,7 +1197,7 @@ const GeneratorUI: React.FC = () => {
               window.location.hash = 'model-config';
               useAppStore.getState().navigate('settings');
             }}
-            className="shrink-0 h-8 px-3 rounded-lg bg-[#f97316] hover:bg-[#ea580c] text-white text-[13px] font-semibold transition-colors"
+            className="shrink-0 h-8 px-3 rounded-lg bg-brand-primary hover:bg-brand-primary-hover text-white text-[13px] font-semibold transition-colors"
           >
             Configure model
           </button>
@@ -1322,7 +1322,7 @@ const GeneratorUI: React.FC = () => {
               key="workspace"
               initial={{ opacity: 0, y: 20 }}
               animate={{ opacity: 1, y: 0 }}
-              className="h-[calc(100vh-240px)] min-h-[520px] max-h-[860px] w-full overflow-hidden rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm bg-slate-50 dark:bg-[#0d1117] flex flex-col"
+              className="h-[calc(100vh-240px)] min-h-[520px] max-h-[860px] w-full overflow-hidden rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm bg-slate-50 dark:bg-gray-900 flex flex-col"
             >
               {generatedCode && generatedCode.length > 0 ? (
                 <MonacoWorkspacePanel
@@ -1354,13 +1354,13 @@ const GeneratorUI: React.FC = () => {
               ) : (generationStatus === 'failed' || (generationStatus === 'completed' && (!generatedCode || generatedCode.length === 0))) ? (
                 <div className="flex-1 flex flex-col items-center justify-center text-slate-500 dark:text-slate-400 p-8 text-center overflow-auto">
                   <div className="w-16 h-16 bg-red-500/10 text-red-500 rounded-2xl flex items-center justify-center mb-4">
-                    <CircleAlert size={20} className="text-[#ef4444]" />
+                    <CircleAlert size={20} className="text-red-500" />
                   </div>
                   <h2 className="text-lg font-bold text-slate-800 dark:text-slate-200">Generation Failed</h2>
                   {lastErrorDetail && (
                     <>
-                      <p className="mt-3 text-xs font-bold uppercase tracking-wide text-[#94a3b8]">Last error</p>
-                      <div className="max-w-lg w-full mt-2 rounded-lg bg-[#f8fafc] dark:bg-[#1e293b] border border-[#e2e8f0] dark:border-[#334155] p-3 text-left font-mono text-xs leading-relaxed text-[#b91c1c] dark:text-[#f87171] max-h-28 overflow-auto whitespace-pre-wrap">
+                      <p className="mt-3 text-xs font-bold uppercase tracking-wide text-slate-400">Last error</p>
+                      <div className="max-w-lg w-full mt-2 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 p-3 text-left font-mono text-xs leading-relaxed text-red-700 dark:text-red-400 max-h-28 overflow-auto whitespace-pre-wrap">
                         {lastErrorDetail}
                       </div>
                     </>
@@ -1369,28 +1369,28 @@ const GeneratorUI: React.FC = () => {
                     <button
                       type="button"
                       onClick={requestGeneration}
-                      className="h-9 px-4 rounded-lg bg-[#f97316] hover:bg-[#ea580c] text-white text-[13px] font-semibold shadow-sm transition-colors"
+                      className="h-9 px-4 rounded-lg bg-brand-primary hover:bg-brand-primary-hover text-white text-[13px] font-semibold shadow-sm transition-colors"
                     >
                       Try again
                     </button>
                     <button
                       type="button"
                       onClick={handleIterateFocus}
-                      className="h-9 px-4 rounded-lg border border-[#e2e8f0] dark:border-[#334155] text-[13px] font-semibold text-[#475569] dark:text-[#cbd5e1] hover:border-[#fdba74] hover:text-[#ea580c] transition-colors"
+                      className="h-9 px-4 rounded-lg border border-slate-200 dark:border-slate-700 text-[13px] font-semibold text-slate-600 dark:text-slate-300 hover:border-brand-primary-border hover:text-brand-primary-hover transition-colors"
                     >
                       Iterate with AI
                     </button>
                     <button
                       type="button"
                       onClick={handleViewReasoningStream}
-                      className="text-xs underline text-[#64748b] hover:text-[#475569] dark:hover:text-[#94a3b8] ml-1"
+                      className="text-xs underline text-slate-500 hover:text-slate-600 dark:hover:text-slate-400 ml-1"
                     >
                       View reasoning stream
                     </button>
                   </div>
                 </div>
               ) : (
-                <div className="flex-1 flex flex-col items-center justify-center p-8 bg-slate-50 dark:bg-[#0d1117]">
+                <div className="flex-1 flex flex-col items-center justify-center p-8 bg-slate-50 dark:bg-gray-900">
                   <GeneratingPlaceholder
                     stages={generatingStages}
                     elapsedMs={generationElapsedMs}
@@ -1456,30 +1456,30 @@ const GeneratorUI: React.FC = () => {
               animate={{ opacity: 1, y: 0 }}
               className="w-full"
             >
-              <div className="mt-6 rounded-2xl border border-[#bbf7d0] dark:border-[#14532d] bg-[#f0fdf4] dark:bg-[#052e16]/40 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="mt-6 rounded-2xl border border-green-200 dark:border-green-900 bg-green-50 dark:bg-green-950/40 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div className="flex items-center gap-4">
-                  <div className="w-8 h-8 rounded-full bg-[#10b981] text-white flex items-center justify-center shrink-0">
+                  <div className="w-8 h-8 rounded-full bg-emerald-500 text-white flex items-center justify-center shrink-0">
                     <Check size={16} />
                   </div>
                   <div>
-                    <h2 className="text-base font-bold text-[#052e16] dark:text-[#bbf7d0]">Generation Complete</h2>
+                    <h2 className="text-base font-bold text-green-950 dark:text-green-200">Generation Complete</h2>
                     <div className="mt-1.5 flex flex-wrap gap-1.5">
-                      <span className="rounded-full bg-white/80 dark:bg-[#052e16] border border-[#bbf7d0]/60 dark:border-[#14532d] px-2.5 py-0.5 text-xs font-semibold text-[#15803d] dark:text-[#4ade80]">
+                      <span className="rounded-full bg-white/80 dark:bg-green-950 border border-green-200/60 dark:border-green-900 px-2.5 py-0.5 text-xs font-semibold text-green-700 dark:text-green-400">
                         {generatedCode.length} file{generatedCode.length !== 1 ? 's' : ''}
                       </span>
-                      <span className="rounded-full bg-white/80 dark:bg-[#052e16] border border-[#bbf7d0]/60 dark:border-[#14532d] px-2.5 py-0.5 text-xs font-semibold text-[#15803d] dark:text-[#4ade80]">
+                      <span className="rounded-full bg-white/80 dark:bg-green-950 border border-green-200/60 dark:border-green-900 px-2.5 py-0.5 text-xs font-semibold text-green-700 dark:text-green-400">
                         {provider}
                       </span>
-                      <span className="rounded-full bg-white/80 dark:bg-[#052e16] border border-[#bbf7d0]/60 dark:border-[#14532d] px-2.5 py-0.5 text-xs font-semibold text-[#15803d] dark:text-[#4ade80]">
+                      <span className="rounded-full bg-white/80 dark:bg-green-950 border border-green-200/60 dark:border-green-900 px-2.5 py-0.5 text-xs font-semibold text-green-700 dark:text-green-400">
                         {lastGenerationMetadata?.modelUsed || model}
                       </span>
                       {lastGenerationMetadata?.totalTokens !== undefined && lastGenerationMetadata.totalTokens > 0 && (
-                        <span className="rounded-full bg-white/80 dark:bg-[#052e16] border border-[#bbf7d0]/60 dark:border-[#14532d] px-2.5 py-0.5 text-xs font-semibold text-[#15803d] dark:text-[#4ade80]">
+                        <span className="rounded-full bg-white/80 dark:bg-green-950 border border-green-200/60 dark:border-green-900 px-2.5 py-0.5 text-xs font-semibold text-green-700 dark:text-green-400">
                           {compactTokenCount(lastGenerationMetadata.totalTokens)} tokens
                         </span>
                       )}
                       {lastGenerationMetadata?.latencyMs !== undefined && lastGenerationMetadata.latencyMs > 0 && (
-                        <span className="rounded-full bg-white/80 dark:bg-[#052e16] border border-[#bbf7d0]/60 dark:border-[#14532d] px-2.5 py-0.5 text-xs font-semibold text-[#15803d] dark:text-[#4ade80]">
+                        <span className="rounded-full bg-white/80 dark:bg-green-950 border border-green-200/60 dark:border-green-900 px-2.5 py-0.5 text-xs font-semibold text-green-700 dark:text-green-400">
                           {(lastGenerationMetadata.latencyMs / 1000).toFixed(1)}s
                         </span>
                       )}
@@ -1494,7 +1494,7 @@ const GeneratorUI: React.FC = () => {
                     variant="primary"
                     size="sm"
                     onClick={() => useAppStore.getState().navigate('deployments')}
-                    className="bg-[#f97316] hover:bg-[#ea580c] text-white border-none shadow-sm"
+                    className="bg-brand-primary hover:bg-brand-primary-hover text-white border-none shadow-sm"
                   >
                     Deploy Now
                   </Button>

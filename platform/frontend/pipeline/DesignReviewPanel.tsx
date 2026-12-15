@@ -137,17 +137,17 @@ const DesignReviewPanel: React.FC<DesignReviewPanelProps> = ({
 
   const statusChip =
     diagram.status === 'ready'
-      ? 'bg-[#f0fdf4] dark:bg-[#052e16] text-[#15803d] dark:text-[#4ade80] border-[#bbf7d0] dark:border-[#14532d]'
+      ? 'bg-green-50 dark:bg-green-950 text-green-700 dark:text-green-400 border-green-200 dark:border-green-900'
       : diagram.status === 'pending'
-        ? 'bg-[#fffbeb] dark:bg-[#451a03]/40 text-[#b45309] dark:text-[#fbbf24] border-[#fde68a] dark:border-[#78350f]/40'
-        : 'bg-[#fef2f2] dark:bg-[#450a0a]/40 text-[#b91c1c] dark:text-[#f87171] border-[#fecaca] dark:border-[#7f1d1d]/40';
+        ? 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-400 border-amber-200 dark:border-amber-900/40'
+        : 'bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-400 border-red-200 dark:border-red-900/40';
 
   const renderPreviewColumn = () => {
     if (diagram.status === 'pending') {
       return (
         <div className="min-w-0">
           {/* Honest pending skeleton — the shape the preview will occupy. */}
-          <div className="h-[26rem] rounded-xl border border-dashed border-[#e2e8f0] dark:border-[#334155] bg-[#f8fafc] dark:bg-[#1e293b]/40 relative overflow-hidden">
+          <div className="h-[26rem] rounded-xl border border-dashed border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/40 relative overflow-hidden">
             <div
               className="absolute inset-y-0 w-1/3 bg-gradient-to-r from-transparent via-white/60 dark:via-white/10 to-transparent"
               style={{ animation: 'shimmer 1.6s ease-in-out infinite' }}
@@ -155,12 +155,12 @@ const DesignReviewPanel: React.FC<DesignReviewPanelProps> = ({
           </div>
           <div className="flex items-center gap-2 mt-3">
             <Spinner size="sm" data-testid="diagram-pending-spinner" />
-            <DraftingCompass size={20} className="text-[#f97316]" />
+            <DraftingCompass size={20} className="text-brand-primary" />
             <h3 className="text-base font-semibold text-gray-900 dark:text-gray-100">
               Generating architecture diagram…
             </h3>
           </div>
-          <p className="text-[13px] text-[#64748b] dark:text-[#94a3b8] mt-1">
+          <p className="text-[13px] text-slate-500 dark:text-slate-400 mt-1">
             You can approve to proceed — the diagram never blocks generation.
           </p>
         </div>
@@ -174,7 +174,7 @@ const DesignReviewPanel: React.FC<DesignReviewPanelProps> = ({
             Diagram generation failed
           </h3>
           {diagram.error && (
-            <p className="text-sm text-[#b91c1c] dark:text-[#f87171] mt-1">{diagram.error}</p>
+            <p className="text-sm text-red-700 dark:text-red-400 mt-1">{diagram.error}</p>
           )}
           <p className="text-sm text-gray-600 dark:text-gray-400 mt-1">
             Proceeding spec-only — approving will continue without the diagram.
@@ -203,7 +203,7 @@ const DesignReviewPanel: React.FC<DesignReviewPanelProps> = ({
         {hasXml && previewUrl ? (
           <div className="w-full">
             <div className="flex items-center justify-between mb-2">
-              <p className="text-[13px] font-semibold text-[#334155] dark:text-[#cbd5e1]">
+              <p className="text-[13px] font-semibold text-slate-700 dark:text-slate-300">
                 Architecture diagram
               </p>
               <button
@@ -211,7 +211,7 @@ const DesignReviewPanel: React.FC<DesignReviewPanelProps> = ({
                 aria-label="Fullscreen"
                 title="Fullscreen"
                 onClick={() => window.open(previewUrl!, '_blank', 'noopener')}
-                className="inline-flex items-center gap-1.5 h-7 px-2 rounded-md text-xs font-medium text-[#64748b] dark:text-[#94a3b8] hover:bg-[#f1f5f9] dark:hover:bg-[#334155] transition-colors"
+                className="inline-flex items-center gap-1.5 h-7 px-2 rounded-md text-xs font-medium text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors"
               >
                 <Maximize2 size={14} />
                 Fullscreen
@@ -221,11 +221,11 @@ const DesignReviewPanel: React.FC<DesignReviewPanelProps> = ({
               src={previewUrl}
               title={`Architecture diagram preview — ${sessionId}`}
               data-testid="diagram-preview-frame"
-              className="w-full h-[26rem] rounded-xl border border-[#e2e8f0] dark:border-[#334155] bg-white"
+              className="w-full h-[26rem] rounded-xl border border-slate-200 dark:border-slate-700 bg-white"
             />
           </div>
         ) : (
-          <p className="rounded-lg bg-[#fffbeb] dark:bg-[#451a03]/30 border border-[#fde68a] dark:border-[#78350f]/40 px-3 py-2 text-xs font-medium text-[#92400e] dark:text-[#fcd34d]">
+          <p className="rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/40 px-3 py-2 text-xs font-medium text-amber-800 dark:text-amber-300">
             Preview unavailable — the diagram artifact could not be read. You can
             still open the editor or re-export a hand-edited file below.
           </p>
@@ -237,15 +237,15 @@ const DesignReviewPanel: React.FC<DesignReviewPanelProps> = ({
             Advanced: view / replace XML
           </summary>
           {hasXml && (
-            <div className="mt-2 bg-[#0f172a] rounded-lg p-3 max-h-64 overflow-auto w-full">
-              <pre className="text-xs font-mono text-[#e2e8f0] whitespace-pre-wrap break-words">
+            <div className="mt-2 bg-slate-900 rounded-lg p-3 max-h-64 overflow-auto w-full">
+              <pre className="text-xs font-mono text-slate-200 whitespace-pre-wrap break-words">
                 {visibleLines.join('\n')}
               </pre>
               {tooLong && (
                 <button
                   type="button"
                   onClick={() => setShowAllLines((prev) => !prev)}
-                  className="mt-2 text-xs font-medium text-[#fb923c] hover:text-[#fdba74]"
+                  className="mt-2 text-xs font-medium text-brand-primary hover:text-brand-primary-border"
                 >
                   {showAllLines ? 'Show less' : `Show all (${lines.length} lines)`}
                 </button>
@@ -259,12 +259,12 @@ const DesignReviewPanel: React.FC<DesignReviewPanelProps> = ({
             onChange={(event) => setXmlDraft(event.target.value)}
             placeholder="Paste mxGraphModel XML here…"
             rows={4}
-            className="mt-2 font-mono text-xs rounded-lg border border-[#e2e8f0] dark:border-[#334155] bg-white dark:bg-[#0f172a] text-gray-900 dark:text-gray-100 p-3 w-full"
+            className="mt-2 font-mono text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-gray-900 dark:text-gray-100 p-3 w-full"
           />
           {/* Styled dropzone — the native input stays sr-only (queryable/clickable). */}
           <label
             htmlFor={`diagram-file-input-${sessionId}`}
-            className="mt-2 flex items-center justify-center gap-2 rounded-lg border border-dashed border-[#cbd5e1] dark:border-[#475569] px-4 py-2.5 text-[13px] font-medium text-[#64748b] dark:text-[#94a3b8] hover:border-[#f97316] hover:text-[#ea580c] cursor-pointer transition-colors"
+            className="mt-2 flex items-center justify-center gap-2 rounded-lg border border-dashed border-slate-300 dark:border-slate-600 px-4 py-2.5 text-[13px] font-medium text-slate-500 dark:text-slate-400 hover:border-brand-primary hover:text-brand-primary-hover cursor-pointer transition-colors"
           >
             <Upload size={15} />
             Drop .drawio / .xml or browse
@@ -329,7 +329,7 @@ const DesignReviewPanel: React.FC<DesignReviewPanelProps> = ({
                 target="_blank"
                 rel="noopener noreferrer"
                 data-testid="diagram-editor-link"
-                className="h-9 px-3 rounded-lg text-[13px] font-semibold border border-[#e2e8f0] dark:border-[#334155] text-[#334155] dark:text-[#cbd5e1] hover:border-[#fdba74] hover:text-[#ea580c] inline-flex items-center gap-2 transition-colors w-full justify-center"
+                className="h-9 px-3 rounded-lg text-[13px] font-semibold border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:border-brand-primary-border hover:text-brand-primary-hover inline-flex items-center gap-2 transition-colors w-full justify-center"
               >
                 <ExternalLink size={15} />
                 Open diagram editor
@@ -339,7 +339,7 @@ const DesignReviewPanel: React.FC<DesignReviewPanelProps> = ({
                 <button
                   type="button"
                   onClick={openAdvanced}
-                  className="w-full h-9 px-3 rounded-lg text-[13px] font-semibold text-[#64748b] dark:text-[#94a3b8] hover:bg-[#f1f5f9] dark:hover:bg-[#334155] transition-colors"
+                  className="w-full h-9 px-3 rounded-lg text-[13px] font-semibold text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors"
                 >
                   Replace diagram…
                 </button>
@@ -349,14 +349,14 @@ const DesignReviewPanel: React.FC<DesignReviewPanelProps> = ({
                 <button
                   type="button"
                   onClick={() => onReexported?.()}
-                  className="w-full h-9 px-3 rounded-lg text-[13px] font-semibold text-[#64748b] dark:text-[#94a3b8] hover:bg-[#f1f5f9] dark:hover:bg-[#334155] transition-colors"
+                  className="w-full h-9 px-3 rounded-lg text-[13px] font-semibold text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors"
                 >
                   Try again
                 </button>
               )}
             </div>
 
-            <p className="text-xs font-normal text-[#94a3b8]">
+            <p className="text-xs font-normal text-slate-400">
               Approving continues generation even while the diagram renders.
             </p>
           </div>

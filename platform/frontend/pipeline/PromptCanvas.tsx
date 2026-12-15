@@ -62,14 +62,14 @@ const PromptCanvas: React.FC<PromptCanvasProps> = ({
     return (
       <div className="w-full max-w-3xl mx-auto bg-white dark:bg-slate-900 rounded-full px-6 py-3 border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4">
         <div className="flex items-center gap-3 flex-1 min-w-0">
-          <span className="w-2 h-2 rounded-full bg-[#f97316] animate-pulse shrink-0" />
+          <span className="w-2 h-2 rounded-full bg-brand-primary animate-pulse shrink-0" />
           <span className="text-[13px] text-slate-600 dark:text-slate-400 truncate">{prompt}</span>
         </div>
         <div className="flex gap-2 shrink-0">
-          <span className="rounded-full bg-[#f1f5f9] dark:bg-[#334155] px-2.5 py-0.5 text-xs font-semibold text-[#475569] dark:text-[#94a3b8]">
+          <span className="rounded-full bg-slate-100 dark:bg-slate-700 px-2.5 py-0.5 text-xs font-semibold text-slate-600 dark:text-slate-400">
             {provider}
           </span>
-          <span className="rounded-full bg-[#f1f5f9] dark:bg-[#334155] px-2.5 py-0.5 text-xs font-semibold text-[#475569] dark:text-[#94a3b8]">
+          <span className="rounded-full bg-slate-100 dark:bg-slate-700 px-2.5 py-0.5 text-xs font-semibold text-slate-600 dark:text-slate-400">
             {model}
           </span>
         </div>
@@ -91,7 +91,7 @@ const PromptCanvas: React.FC<PromptCanvasProps> = ({
           disabled={isLoading}
         />
 
-        <div className="border-t border-[#f1f5f9] dark:border-[#334155] bg-[#f8fafc]/60 dark:bg-[#0f172a]/40 px-4 py-3 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-4 rounded-b-2xl">
+        <div className="border-t border-slate-100 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-900/40 px-4 py-3 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-4 rounded-b-2xl">
           <div className="flex flex-wrap items-center gap-2">
             <ContextPill
               label="Provider"
@@ -112,7 +112,7 @@ const PromptCanvas: React.FC<PromptCanvasProps> = ({
           </div>
 
           <div className="flex items-center justify-end gap-3">
-            <span className="hidden md:inline text-xs text-[#94a3b8]">
+            <span className="hidden md:inline text-xs text-slate-400">
               Enter to generate · Shift+Enter for a new line
             </span>
             {/* Labeled primary action. The 44px-floor class fragments are
@@ -125,8 +125,8 @@ const PromptCanvas: React.FC<PromptCanvasProps> = ({
               data-testid="generator-submit-button"
               className={`inline-flex items-center justify-center gap-2 h-10 px-4 rounded-lg text-sm font-semibold shadow-sm transition-colors min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0
                 ${isLoading || !prompt.trim()
-                  ? 'bg-[#f1f5f9] dark:bg-[#1e293b] text-[#94a3b8] cursor-not-allowed'
-                  : 'bg-[#f97316] hover:bg-[#ea580c] text-white'
+                  ? 'bg-slate-100 dark:bg-slate-800 text-slate-400 cursor-not-allowed'
+                  : 'bg-brand-primary hover:bg-brand-primary-hover text-white'
                 }`}
             >
               {isLoading ? (
@@ -156,7 +156,7 @@ const PromptCanvas: React.FC<PromptCanvasProps> = ({
                 setPrompt(starter);
                 textareaRef.current?.focus();
               }}
-              className="rounded-full border border-[#e2e8f0] dark:border-[#334155] bg-white dark:bg-[#1e293b] px-3 py-1.5 text-xs font-medium text-[#475569] dark:text-[#94a3b8] hover:border-[#fdba74] hover:text-[#ea580c] transition-colors"
+              className="rounded-full border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-600 dark:text-slate-400 hover:border-brand-primary-border hover:text-brand-primary-hover transition-colors"
             >
               {starter}
             </button>

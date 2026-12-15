@@ -28,15 +28,15 @@ const formatDuration = (ms?: number): string | null => {
 const StageIcon: React.FC<{ state: GeneratingStage['state'] }> = ({ state }) => {
   switch (state) {
     case 'active':
-      return <Loader2 size={16} className="text-[#f97316] animate-spin shrink-0" />;
+      return <Loader2 size={16} className="text-brand-primary animate-spin shrink-0" />;
     case 'completed':
-      return <CheckCircle2 size={16} className="text-[#10b981] shrink-0" />;
+      return <CheckCircle2 size={16} className="text-emerald-500 shrink-0" />;
     case 'failed':
-      return <XCircle size={16} className="text-[#ef4444] shrink-0" />;
+      return <XCircle size={16} className="text-red-500 shrink-0" />;
     case 'needs_input':
-      return <HelpCircle size={16} className="text-[#f59e0b] shrink-0" />;
+      return <HelpCircle size={16} className="text-amber-500 shrink-0" />;
     default:
-      return <Circle size={16} className="text-[#cbd5e1] dark:text-[#475569] shrink-0" />;
+      return <Circle size={16} className="text-slate-300 dark:text-slate-600 shrink-0" />;
   }
 };
 
@@ -48,22 +48,22 @@ const StageIcon: React.FC<{ state: GeneratingStage['state'] }> = ({ state }) => 
 const GeneratingPlaceholder: React.FC<GeneratingPlaceholderProps> = ({ stages, elapsedMs }) => (
   <div className="max-w-xl w-full flex flex-col items-center">
     <div className="relative mb-2">
-      <div className="w-12 h-12 rounded-xl bg-[#fff7ed] dark:bg-[#431407]/40 flex items-center justify-center">
-        <Cpu size={22} className="text-[#f97316]" />
+      <div className="w-12 h-12 rounded-xl bg-orange-100 dark:bg-orange-950/40 flex items-center justify-center">
+        <Cpu size={22} className="text-brand-primary" />
       </div>
-      <div className="absolute -bottom-1 -right-1 w-5 h-5 rounded-full bg-white dark:bg-[#0d1117] border-2 border-white dark:border-[#0d1117] flex items-center justify-center">
-        <Loader2 size={12} className="text-[#f97316] animate-spin" />
+      <div className="absolute -bottom-1 -right-1 w-5 h-5 rounded-full bg-white dark:bg-gray-900 border-2 border-white dark:border-gray-900 flex items-center justify-center">
+        <Loader2 size={12} className="text-brand-primary animate-spin" />
       </div>
     </div>
 
-    <h3 className="text-xl font-bold text-[#0f172a] dark:text-white mt-4">
+    <h3 className="text-xl font-bold text-slate-900 dark:text-white mt-4">
       Generating Infrastructure Code
     </h3>
-    <p className="text-sm font-normal text-[#64748b] max-w-md text-center mt-2">
+    <p className="text-sm font-normal text-slate-500 max-w-md text-center mt-2">
       Our AI agents are planning and synthesizing your infrastructure. This usually takes 30–60 seconds.
     </p>
 
-    <p className="mt-3 text-[13px] font-mono text-[#64748b] tabular-nums" role="status" aria-live="polite">
+    <p className="mt-3 text-[13px] font-mono text-slate-500 tabular-nums" role="status" aria-live="polite">
       Elapsed {formatElapsed(elapsedMs)}
     </p>
 
@@ -76,23 +76,23 @@ const GeneratingPlaceholder: React.FC<GeneratingPlaceholderProps> = ({ stages, e
               key={`${stage.label}-${idx}`}
               aria-current={stage.state === 'active' ? 'step' : undefined}
               className={`flex items-center gap-2.5 rounded-lg px-3 py-2 ${
-                stage.state === 'active' ? 'bg-[#fff7ed]/60 dark:bg-[#431407]/30' : ''
+                stage.state === 'active' ? 'bg-orange-100/60 dark:bg-orange-950/30' : ''
               }`}
             >
               <StageIcon state={stage.state} />
               <span
                 className={`text-[13px] font-medium flex-1 ${
                   stage.state === 'active'
-                    ? 'text-[#0f172a] dark:text-white'
+                    ? 'text-slate-900 dark:text-white'
                     : stage.state === 'completed'
-                      ? 'text-[#475569] dark:text-[#94a3b8]'
-                      : 'text-[#94a3b8]'
+                      ? 'text-slate-600 dark:text-slate-400'
+                      : 'text-slate-400'
                 }`}
               >
                 {stage.label}
               </span>
               {duration && (
-                <span className="text-xs font-mono text-[#94a3b8] tabular-nums">{duration}</span>
+                <span className="text-xs font-mono text-slate-400 tabular-nums">{duration}</span>
               )}
             </li>
           );
