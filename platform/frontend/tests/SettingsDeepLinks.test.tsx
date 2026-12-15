@@ -26,7 +26,6 @@ vi.mock('../list-items/IntegrationItem', () => ({ default: () => <div /> }));
 vi.mock('../settings/CmSettingsPanel', () => ({ default: () => <div data-testid="stub-cm-panel" /> }));
 // P2.1 — SettingsPage now imports four embedded account pages; neither suite
 // visits those tabs, so cheap stubs keep real service trees out of these runs.
-vi.mock('../pages/BillingPage', () => ({ default: () => <div data-testid="stub-billing-page" /> }));
 vi.mock('../pages/DeveloperSettingsPage', () => ({ default: () => <div data-testid="stub-developer-page" /> }));
 vi.mock('../pages/AuditLogPage', () => ({ default: () => <div data-testid="stub-audit-log-page" /> }));
 vi.mock('../pages/LicensePage', () => ({ default: () => <div data-testid="stub-license-page" /> }));
@@ -100,8 +99,8 @@ describe('settings deep links', () => {
   });
 
   it('still understands the legacy ?section= bookmark', () => {
-    renderSettings('/settings?section=tuning');
-    expect(activeTabId()).toBe('settings-nav-tuning');
+    renderSettings('/settings?section=git');
+    expect(activeTabId()).toBe('settings-nav-git');
   });
 
   // F1.5 — configuration management joins the tab registry.

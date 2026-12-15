@@ -13,7 +13,6 @@ export const SETTINGS_TAB_IDS = [
   'model-config',
   'git',
   'team',
-  'tuning',
   'cloud-credentials',
   'integrations',
   // F8.7 - IdP group -> role mapping (SSO). Sits beside 'integrations': it is
@@ -23,9 +22,8 @@ export const SETTINGS_TAB_IDS = [
   // F2.2 - remote state + OpenBao KEKs (where state lives, how it is sealed).
   'state',
   // P2.1 - account-level surfaces folded in from the retired sidebar:
-  // billing, developer API keys, audit log, licensing. New tab ids go ABOVE
+  // developer API keys, audit log, licensing. New tab ids go ABOVE
   // 'cm'/'advanced' per the placement contract ('advanced' stays LAST).
-  'billing',
   'developer',
   'audit-log',
   'license',
@@ -63,9 +61,9 @@ export interface SettingsTabGroup {
 
 export const SETTINGS_GROUPS: readonly SettingsTabGroup[] = [
   { id: 'project', label: 'Project', tabs: ['project', 'git', 'team'] },
-  { id: 'ai', label: 'AI & Agents', tabs: ['model-config', 'tuning'] },
+  { id: 'ai', label: 'AI & Agents', tabs: ['model-config'] },
   { id: 'integrations', label: 'Integrations & Federation', tabs: ['cloud-credentials', 'integrations', 'sso'] },
   { id: 'ops', label: 'State & Ops', tabs: ['state', 'cm'] },
-  { id: 'account', label: 'Account', tabs: ['billing', 'developer', 'audit-log', 'license'] },
+  { id: 'account', label: 'Account', tabs: ['developer', 'audit-log', 'license'] },
   { id: 'advanced', label: 'Advanced', tabs: ['advanced'] },
 ];

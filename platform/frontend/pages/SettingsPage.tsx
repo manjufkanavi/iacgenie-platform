@@ -25,15 +25,12 @@ import StateSettingsPanel from '../settings/StateSettingsPanel';
 import IdpGroupMappingPanel from '../settings/IdpGroupMappingPanel';
 // P2.1 - account-level surfaces folded in from the retired sidebar; the page
 // bodies are reused whole (no rewrites) inside Settings tabs.
-import BillingPage from './BillingPage';
 import DeveloperSettingsPage from './DeveloperSettingsPage';
 import AuditLogPage from './AuditLogPage';
 import LicensePage from './LicensePage';
 import { DEFAULT_SETTINGS_TAB, isKnownSettingsTab, settingsTabPath } from '../settings/settingsTabs';
-import type { SettingsTabId } from '../settings/settingsTabs';
 import SettingsSidebar from '../layout/SettingsSidebar';
 import { SETTINGS_NAV_ITEMS } from '../layout/settingsNavItems';
-import AgentTuningPanel from '../settings/AgentTuningPanel';
 import { errorMessage } from '../settings/utils/errorMessage';
 
 /**
@@ -66,7 +63,7 @@ function useIsDesktopLayout(): boolean {
 // P2.1 — these tabs render existing page bodies that bring their OWN header
 // (PageHeader/Breadcrumb or raw <h1>); SettingsPage suppresses its own
 // PageHeader for exactly them so no surface shows two titles/nested h1s.
-const EMBEDDED_ACCOUNT_TABS = new Set(['billing', 'developer', 'audit-log', 'license']);
+const EMBEDDED_ACCOUNT_TABS = new Set(['developer', 'audit-log', 'license']);
 
 const SettingsPage: React.FC = () => {
     const { currentProject, setProject } = useAppStore();
@@ -96,12 +93,6 @@ const SettingsPage: React.FC = () => {
         return DEFAULT_SETTINGS_TAB;
     }, [urlTab, legacyHashTab, pathnameTail]);
 
-    // UX overhaul — the tuning FORM lives in settings/AgentTuningPanel now.
-    // SettingsPage only tracks whether it holds unsaved edits (navigation
-    // guard) plus the tab the user tried to open while it was dirty.
-    const [tuningDirty, setTuningDirty] = useState(false);
-    const [pendingTab, setPendingTab] = useState<SettingsTabId | null>(null);
-
     const isDesktop = useIsDesktopLayout();
     const mobileNavButtonRefs = useRef<Record<string, HTMLButtonElement | null>>({});
 
@@ -118,14 +109,8 @@ const SettingsPage: React.FC = () => {
     }, [urlTab, navigate, location.pathname]);
 
     const goToSection = useCallback((tab: string) => {
-        // Unsaved-guard: leaving the tuning tab with unsaved edits asks first
-        // instead of silently dropping the draft.
-        if (tuningDirty && activeSection === 'tuning' && tab !== 'tuning') {
-            setPendingTab(tab as SettingsTabId);
-            return;
-        }
         navigate(settingsTabPath(tab), { replace: true });
-    }, [navigate, tuningDirty, activeSection]);
+    }, [navigate]);
 
 
     // Create Project Modal State
@@ -243,15 +228,6 @@ const SettingsPage: React.FC = () => {
                     />
                 );
 
-            case 'tuning':
-                return (
-                    <AgentTuningPanel
-                        projectId={projectId}
-                        tuningConfig={currentProject?.tuningConfig}
-                        onDirtyChange={setTuningDirty}
-                    />
-                );
-
             case 'cloud-credentials':
                 return <CloudCredentialsSettings />;
 
@@ -301,9 +277,6 @@ const SettingsPage: React.FC = () => {
                 );
 
             // P2.1 — embedded account surfaces: reuse the existing page bodies whole.
-            case 'billing':
-                return <BillingPage />;
-
             case 'developer':
                 return <DeveloperSettingsPage />;
 
@@ -323,12 +296,10 @@ const SettingsPage: React.FC = () => {
         'model-config': 'Model Configuration',
         'git': 'Git Repository',
         'team': 'Team Access',
-        'tuning': 'Agent Tuning parameters',
         'cloud-credentials': 'Cloud Credentials',
         'integrations': 'Integrations',
         'sso': 'Single Sign-On',
         'state': 'State & Encryption',
-        'billing': 'Billing',
         'developer': 'Developer API',
         'audit-log': 'Audit Log',
         'license': 'Licensing',
@@ -341,12 +312,10 @@ const SettingsPage: React.FC = () => {
         'model-config': currentProject ? 'Configure AI models for code generation.' : 'Create a project first to configure models.',
         'git': currentProject ? 'Connect to your source control.' : 'Create a project first to connect Git repositories.',
         'team': currentProject ? 'Manage who can access this project.' : 'Create a project first to manage team access.',
-        'tuning': 'Tune retry policy rates, LLM preferences, and model settings.',
         'cloud-credentials': currentProject ? 'Manage cloud provider credentials.' : 'Create a project first to manage cloud credentials.',
         'integrations': currentProject ? 'Connect external services and tools.' : 'Create a project first to manage integrations.',
         'sso': 'Map identity-provider groups to suggested roles.',
         'state': currentProject ? 'Inspect where this project\'s state lives and whether it is encrypted.' : 'Create a project first to inspect its state.',
-        'billing': 'Plans, invoices and usage-based billing.',
         'developer': 'API keys and webhook credentials.',
         'audit-log': 'A record of who changed what, and when.',
         'license': 'Instance binding and offline activation.',
@@ -430,38 +399,6 @@ const SettingsPage: React.FC = () => {
                     </div>
                 </div>
             </div>
-
-            {/* UX overhaul — unsaved-tuning navigation guard. Clicking any OTHER
-                nav item while Agent Tuning holds unsaved edits lands here first. */}
-            <Modal
-                isOpen={pendingTab !== null}
-                onClose={() => setPendingTab(null)}
-                title="Discard unsaved tuning changes?"
-                subtitle="You edited the agent tuning settings but did not save them."
-                size="sm"
-            >
-                <p className="text-sm text-slate-600 dark:text-slate-300">
-                    Leaving this tab now drops your unsaved tuning edits. Save them first from the
-                    tuning panel, or discard and continue.
-                </p>
-                <div className="mt-6 flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
-                    <Button variant="secondary" onClick={() => setPendingTab(null)}>
-                        Keep editing
-                    </Button>
-                    <button
-                        type="button"
-                        onClick={() => {
-                            const target = pendingTab;
-                            setTuningDirty(false);
-                            setPendingTab(null);
-                            if (target) navigate(settingsTabPath(target), { replace: true });
-                        }}
-                        className="min-h-[44px] px-6 py-2.5 bg-brand-primary hover:bg-brand-primary-active text-white rounded-xl text-sm font-semibold transition disabled:opacity-50 disabled:cursor-not-allowed"
-                    >
-                        Discard
-                    </button>
-                </div>
-            </Modal>
 
             {/* Create Project Modal — house ui/Modal primitive (U1.10): focus trap,
                 ESC, backdrop dismissal and focus return come from the primitive. */}

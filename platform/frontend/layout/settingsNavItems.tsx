@@ -7,8 +7,8 @@
  */
 import React from 'react';
 import {
-  ShieldAlert, Sliders, Cloud, Puzzle, Settings, Brain, GitCommit, Users,
-  ServerCog, DatabaseBackup, Fingerprint, CreditCard, Code2, FileText, ShieldCheck,
+  ShieldAlert, Cloud, Puzzle, Settings, Brain, GitCommit, Users,
+  ServerCog, DatabaseBackup, Fingerprint, Code2, FileText, ShieldCheck,
 } from 'lucide-react';
 import { SettingsTabId } from '../settings/settingsTabs';
 
@@ -23,7 +23,6 @@ export const SETTINGS_NAV_ITEMS: readonly SettingsNavItem[] = [
   { id: 'model-config', label: 'AI Models', icon: <Brain className="w-5 h-5" /> },
   { id: 'git', label: 'Git Repositories', icon: <GitCommit className="w-5 h-5" /> },
   { id: 'team', label: 'Team Members', icon: <Users className="w-5 h-5" /> },
-  { id: 'tuning', label: 'Agent Tuning', icon: <Sliders className="w-5 h-5" /> },
   { id: 'cloud-credentials', label: 'Cloud Credentials', icon: <Cloud className="w-5 h-5" /> },
   { id: 'integrations', label: 'Integrations', icon: <Puzzle className="w-5 h-5" /> },
   // F8.7 — IdP group → role mapping (federation configuration).
@@ -31,7 +30,6 @@ export const SETTINGS_NAV_ITEMS: readonly SettingsNavItem[] = [
   // F2.2 — remote state + OpenBao KEKs (where state lives, how it is sealed).
   { id: 'state', label: 'State & Encryption', icon: <DatabaseBackup className="w-5 h-5" /> },
   // P2.1 — account-level surfaces folded in from the retired sidebar.
-  { id: 'billing', label: 'Billing', icon: <CreditCard className="w-5 h-5" /> },
   { id: 'developer', label: 'Developer API', icon: <Code2 className="w-5 h-5" /> },
   { id: 'audit-log', label: 'Audit Log', icon: <FileText className="w-5 h-5" /> },
   { id: 'license', label: 'Licensing', icon: <ShieldCheck className="w-5 h-5" /> },

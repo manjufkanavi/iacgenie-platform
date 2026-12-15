@@ -89,7 +89,6 @@ export const STATIC_PAGES: EntityItem[] = [
   { id: 'page:settings', title: 'Settings', subtitle: 'Project, models, Git', keywords: ['configure'], href: '/settings' },
   { id: 'page:model-config', title: 'AI Models', subtitle: 'Connect a provider', keywords: ['llm', 'provider'], href: '/settings/model-config' },
   { id: 'page:developer', title: 'Developer Settings', subtitle: 'Keys and webhooks', keywords: ['api'], href: '/settings/developer' },
-  { id: 'page:billing', title: 'Billing', subtitle: 'Plans and invoices', keywords: ['pro'], href: '/settings/billing' },
   { id: 'page:audit', title: 'Audit Log', subtitle: 'Who did what', keywords: ['compliance'], href: '/settings/audit-log' },
   { id: 'page:review', title: 'Runs awaiting review', subtitle: 'Approval queue', keywords: ['approval'], href: '/pipelines?status=awaiting_human' },
   { id: 'page:drift', title: 'Drift', subtitle: 'What actually differs', keywords: ['drift', 'terraform', 'tofu', 'config'], href: '/drift-inbox' },
