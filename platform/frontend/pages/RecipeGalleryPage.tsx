@@ -32,6 +32,7 @@ import {
   ShieldCheck,
   Sparkles,
   Star,
+  User,
   Users,
   X,
 } from 'lucide-react';
@@ -54,6 +55,12 @@ import type {
 } from '../services/recipeService';
 
 const PAGE_SIZE = 12;
+
+// UX-R10 — category facet chips. Same visual family as the UX-R9 deployment
+// filter chips; the ON state mirrors the page-tab active styling.
+const CATEGORY_CHIP_BASE = 'inline-flex items-center rounded-full border px-3 py-1 text-xs font-semibold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary';
+const CATEGORY_CHIP_ON = 'border-brand-primary bg-brand-primary/10 text-brand-primary';
+const CATEGORY_CHIP_OFF = 'border-slate-300 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700';
 
 type TabId = 'gallery' | 'mine' | 'moderation';
 
@@ -123,7 +130,12 @@ const RecipeCard: React.FC<{ recipe: GalleryRecipe; onOpen: (id: string) => void
   recipe,
   onOpen,
 }) => (
-  <Card className="p-4 flex flex-col gap-2 hover:shadow-md transition-shadow cursor-pointer" >
+  <Card
+    variant="interactive"
+    padding="sm"
+    data-testid={`recipe-card-shell-${recipe.id}`}
+    className="flex flex-col gap-2"
+  >
     <button
       type="button"
       data-testid={`recipe-card-${recipe.id}`}
@@ -141,6 +153,18 @@ const RecipeCard: React.FC<{ recipe: GalleryRecipe; onOpen: (id: string) => void
       </p>
       <div className="flex flex-wrap items-center gap-1.5">
         <VisibilityBadge visibility={recipe.visibility} />
+        {/* UX-R10 — provider chip: who contributed the recipe. Custom span
+            instead of <Badge> because Badge forces `capitalize`, which would
+            mangle identifier casing. Hidden entirely when submitted_by is null. */}
+        {recipe.submitted_by && (
+          <span
+            data-testid={`recipe-provider-chip-${recipe.id}`}
+            className="inline-flex max-w-[140px] items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-medium text-slate-500 dark:border-slate-600 dark:bg-slate-700/50 dark:text-slate-300"
+          >
+            <User className="h-3 w-3 flex-shrink-0" aria-hidden="true" />
+            <span className="truncate">by {recipe.submitted_by}</span>
+          </span>
+        )}
         {recipe.moderation_status !== 'approved' && (
           <Badge variant={recipe.moderation_status === 'pending' ? 'warning' : 'danger'}>
             {recipe.moderation_status}
@@ -148,7 +172,10 @@ const RecipeCard: React.FC<{ recipe: GalleryRecipe; onOpen: (id: string) => void
         )}
         {recipe.category && <Badge variant="info">{recipe.category}</Badge>}
         {(recipe.tags || []).slice(0, 3).map((tag) => (
-          <span key={tag} className="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-700 text-slate-500 dark:text-slate-300">
+          <span
+            key={tag}
+            className="inline-flex items-center rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-medium text-slate-500 dark:border-slate-600 dark:bg-slate-700/50 dark:text-slate-300"
+          >
             #{tag}
           </span>
         ))}
@@ -384,43 +411,66 @@ const RecipeGalleryPage: React.FC = () => {
       </nav>
 
       {tab !== 'moderation' && (
-        <form onSubmit={handleSearch} className="flex flex-wrap items-end gap-3">
-          <div className="flex-1 min-w-[200px]">
-            <label htmlFor="recipe-search" className="block text-xs font-medium text-slate-500 mb-1">Search</label>
-            <div className="relative">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
-              <input
-                id="recipe-search"
-                value={searchTerm}
-                onChange={(event) => setSearchTerm(event.target.value)}
-                placeholder="Title or description..."
-                className="w-full pl-9 pr-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
-              />
+        <>
+          <form onSubmit={handleSearch} className="flex flex-wrap items-end gap-3">
+            <div className="flex-1 min-w-[200px]">
+              <label htmlFor="recipe-search" className="block text-xs font-medium text-slate-500 mb-1">Search</label>
+              <div className="relative">
+                <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+                <input
+                  id="recipe-search"
+                  value={searchTerm}
+                  onChange={(event) => setSearchTerm(event.target.value)}
+                  placeholder="Title or description..."
+                  className="w-full pl-9 pr-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
+                />
+              </div>
             </div>
-          </div>
-          <Select
-            id="recipe-category"
-            label=""
-            value={category}
-            onChange={(event) => { setCategory(event.target.value); setOffset(0); }}
+            <Select
+              id="recipe-sort"
+              label=""
+              value={sortBy}
+              onChange={(event) => { setSortBy(event.target.value as typeof sortBy); setOffset(0); }}
+            >
+              <option value="recent">Most recent</option>
+              <option value="rated">Highest rated</option>
+              <option value="title">Title A-Z</option>
+            </Select>
+            <Button type="submit" variant="secondary" size="md">Search</Button>
+          </form>
+
+          {/* UX-R10 — the category facet as chips. Drives the SAME state and the
+              SAME server query the retired select did (setCategory + offset reset);
+              no new filtering feature, filters still go to the server. */}
+          <div
+            role="group"
+            aria-label="Filter by category"
+            data-testid="recipe-category-chips"
+            className="flex flex-wrap items-center gap-2"
           >
-            <option value="">All categories</option>
-            {categories.map((name) => (
-              <option key={name} value={name}>{name}</option>
+            <button
+              type="button"
+              data-testid="recipe-category-chip-all"
+              aria-pressed={category === ''}
+              onClick={() => { setCategory(''); setOffset(0); }}
+              className={`${CATEGORY_CHIP_BASE} ${category === '' ? CATEGORY_CHIP_ON : CATEGORY_CHIP_OFF}`}
+            >
+              All categories
+            </button>
+            {categories.map((name, index) => (
+              <button
+                key={name}
+                type="button"
+                data-testid={`recipe-category-chip-${index}`}
+                aria-pressed={category === name}
+                onClick={() => { setCategory(name); setOffset(0); }}
+                className={`${CATEGORY_CHIP_BASE} ${category === name ? CATEGORY_CHIP_ON : CATEGORY_CHIP_OFF}`}
+              >
+                {name}
+              </button>
             ))}
-          </Select>
-          <Select
-            id="recipe-sort"
-            label=""
-            value={sortBy}
-            onChange={(event) => { setSortBy(event.target.value as typeof sortBy); setOffset(0); }}
-          >
-            <option value="recent">Most recent</option>
-            <option value="rated">Highest rated</option>
-            <option value="title">Title A-Z</option>
-          </Select>
-          <Button type="submit" variant="secondary" size="md">Search</Button>
-        </form>
+          </div>
+        </>
       )}
 
       {error && (

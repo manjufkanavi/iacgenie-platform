@@ -23,6 +23,8 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import { Building2, ChevronDown, RotateCw } from 'lucide-react';
+import { motion } from 'framer-motion';
+import { EASE_OUT } from '../lib/motion';
 
 import { roleLabel } from '../constants/roles';
 import { useAppStore } from '../store/useAppStore';
@@ -74,8 +76,12 @@ const OrgSwitcher: React.FC = () => {
       </button>
 
       {isOpen && (
-        <div
-          className="absolute left-0 mt-2 w-64 rounded-xl border border-gray-150 bg-white shadow-xl z-55 overflow-hidden py-1 animate-in fade-in slide-in-from-top-2 duration-200"
+        <motion.div
+          initial={{ opacity: 0, scale: 0.96 }}
+          animate={{ opacity: 1, scale: 1 }}
+          transition={{ duration: 0.15, ease: EASE_OUT }}
+          style={{ transformOrigin: 'top left' }}
+          className="absolute left-0 mt-2 w-64 rounded-xl border border-gray-150 bg-white shadow-xl z-55 overflow-hidden py-1"
           role="menu"
           data-testid="org-switcher-menu"
         >
@@ -134,7 +140,7 @@ const OrgSwitcher: React.FC = () => {
               )}
             </div>
           )}
-        </div>
+        </motion.div>
       )}
     </div>
   );

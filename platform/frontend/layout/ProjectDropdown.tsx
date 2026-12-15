@@ -3,6 +3,8 @@ import React, { useState, useRef, useEffect } from 'react';
 import { useAppStore } from '../store/useAppStore';
 import { projectDisplayNames } from '../utils/projectDisplay';
 import { ChevronDown, Folder, Plus } from 'lucide-react';
+import { motion } from 'framer-motion';
+import { EASE_OUT } from '../lib/motion';
 
 const ProjectDropdown: React.FC = () => {
   const { projects, currentProject, setCurrentProjectId, listProjects, navigate } = useAppStore();
@@ -51,8 +53,12 @@ const ProjectDropdown: React.FC = () => {
       </button>
 
       {isOpen && (
-        <div 
-          className="absolute left-0 mt-2 w-64 rounded-xl border border-gray-150 bg-white shadow-xl z-55 overflow-hidden py-1 animate-in fade-in slide-in-from-top-2 duration-200"
+        <motion.div
+          initial={{ opacity: 0, scale: 0.96 }}
+          animate={{ opacity: 1, scale: 1 }}
+          transition={{ duration: 0.15, ease: EASE_OUT }}
+          style={{ transformOrigin: 'top left' }}
+          className="absolute left-0 mt-2 w-64 rounded-xl border border-gray-150 bg-white shadow-xl z-55 overflow-hidden py-1"
           role="menu"
         >
           <div className="px-3 py-2 text-xs font-semibold text-gray-400 border-b border-gray-100">
@@ -96,7 +102,7 @@ const ProjectDropdown: React.FC = () => {
               <span>Create New Project</span>
             </button>
           </div>
-        </div>
+        </motion.div>
       )}
     </div>
   );

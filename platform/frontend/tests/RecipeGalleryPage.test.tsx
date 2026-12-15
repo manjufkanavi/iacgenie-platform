@@ -234,4 +234,68 @@ describe('RecipeGalleryPage', () => {
     await waitFor(() => expect(screen.getByRole('alert')).toBeTruthy());
     expect(screen.getByText(/could not load recipes/i)).toBeTruthy();
   });
+
+  describe('Recipe card chrome (UX-R10)', () => {
+    it('lifts the card via the interactive Card variant, click target unchanged', async () => {
+      renderPage();
+      const shell = await screen.findByTestId(`recipe-card-shell-${RECIPE.id}`);
+      expect(shell.className).toContain('hover:-translate-y-0.5');
+      expect(shell.className).toContain('cursor-pointer');
+      expect(screen.getByTestId(`recipe-card-${RECIPE.id}`)).toBeTruthy();
+    });
+
+    it('shows the provider chip for submitted_by', async () => {
+      renderPage();
+      expect(await screen.findByTestId(`recipe-provider-chip-${RECIPE.id}`)).toHaveTextContent(
+        'by uid-alice',
+      );
+    });
+
+    it('omits the provider chip when submitted_by is null', async () => {
+      recipes.listRecipes.mockResolvedValue({
+        items: [{ ...RECIPE, id: 'rec-anon', submitted_by: null }],
+        total: 1, limit: 12, offset: 0, count: 1,
+      });
+      renderPage();
+      await screen.findByTestId('recipe-card-rec-anon');
+      expect(screen.queryByText(/^by /i)).toBeNull();
+    });
+
+    it('renders tags as bordered chip pills with dark counterparts', async () => {
+      renderPage();
+      const tag = await screen.findByText('#ecs');
+      expect(tag.className).toContain('rounded-full');
+      expect(tag.className).toContain('dark:bg-slate-700/50');
+    });
+  });
+
+  describe('Recipe category chips (UX-R10)', () => {
+    it('narrows through the chips using the existing server category param', async () => {
+      const user = userEvent.setup();
+      renderPage();
+      const computeChip = await screen.findByRole('button', { name: 'compute' });
+      await user.click(computeChip);
+      await waitFor(() =>
+        expect(recipes.listRecipes).toHaveBeenLastCalledWith(
+          expect.objectContaining({ category: 'compute' }),
+        ),
+      );
+      expect(computeChip).toHaveAttribute('aria-pressed', 'true');
+
+      await user.click(screen.getByTestId('recipe-category-chip-all'));
+      await waitFor(() =>
+        expect(recipes.listRecipes).toHaveBeenLastCalledWith(
+          expect.objectContaining({ category: undefined }),
+        ),
+      );
+    });
+
+    it('keeps the chips away from the moderation tab', async () => {
+      abilities.can.mockImplementation((action: string) => action === 'recipe:moderate');
+      const user = userEvent.setup();
+      renderPage();
+      await user.click(await screen.findByTestId('tab-moderation'));
+      await waitFor(() => expect(screen.queryByTestId('recipe-category-chips')).toBeNull());
+    });
+  });
 });

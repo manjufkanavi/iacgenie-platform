@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
-import React from 'react';
+import React, { useId } from 'react';
+import { motion } from 'framer-motion';
+import { EASE_OUT } from '../lib/motion';
 import { useAppStore } from '../store/useAppStore';
 import {
   NAV_ITEM_LABELS,
@@ -16,6 +18,7 @@ interface NavItemProps {
   onClick: () => void;
   className?: string;
   viewName?: string;
+  indicatorId: string;
 }
 
 const NavItem: React.FC<NavItemProps> = ({
@@ -25,7 +28,8 @@ const NavItem: React.FC<NavItemProps> = ({
   isCollapsed = false,
   onClick,
   className = '',
-  viewName = ''
+  viewName = '',
+  indicatorId
 }) => {
   const baseClasses = 'w-full flex items-center py-2.5 text-sm font-medium rounded-lg transition-colors text-left group relative focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary focus-visible:ring-offset-2';
 
@@ -36,7 +40,17 @@ const NavItem: React.FC<NavItemProps> = ({
   return (
     <div className="relative">
       {isActive && (
-        <div className="absolute left-0 top-1/2 -translate-y-1/2 h-6 w-[3px] bg-brand-primary rounded-r-[2px]" />
+        // UX-R10 — one shared indicator slides between items. `-mt-3` replaces
+        // `-translate-y-1/2`: framer-motion writes an inline transform for the
+        // layout animation, which would clobber a Tailwind translate class.
+        <motion.div
+          layoutId={indicatorId}
+          initial={false}
+          transition={{ duration: 0.2, ease: EASE_OUT }}
+          data-testid="sidebar-active-indicator"
+          aria-hidden="true"
+          className="absolute left-0 top-1/2 -mt-3 h-6 w-[3px] bg-brand-primary rounded-r-[2px]"
+        />
       )}
       <button
         onClick={onClick}
@@ -63,6 +77,10 @@ const Sidebar: React.FC<SidebarProps> = ({
   onToggleSidebar 
 }) => {
   const { currentView, navigate, signOut } = useAppStore();
+  // UX-R10 — LayoutShell mounts TWO Sidbars (desktop + mobile drawer); a
+  // global layoutId would make the hidden drawer's indicator fight the
+  // visible one. useId scopes the shared-layout element per instance.
+  const indicatorId = useId();
 
   return (
     <aside 
@@ -101,15 +119,15 @@ const Sidebar: React.FC<SidebarProps> = ({
               Drift, Settings. Retired surfaces survive as redirects and
               Settings tabs, never as top-level nav entries. */}
           <nav className="space-y-1" data-testid="sidebar-nav">
-            <NavItem viewName="dashboard" icon={<LayoutDashboard className="h-4 w-4" />} label={NAV_ITEM_LABELS.dashboard} isCollapsed={isSidebarCollapsed} isActive={currentView === 'dashboard'} onClick={() => navigate('dashboard')} />
-            <NavItem viewName="generator" icon={<Wrench className="h-4 w-4" />} label={NAV_ITEM_LABELS.generator} isCollapsed={isSidebarCollapsed} isActive={currentView === 'generator'} onClick={() => navigate('generator')} />
-            <NavItem viewName="pipeline-dashboard" icon={<Workflow className="h-4 w-4" />} label={NAV_ITEM_LABELS.runs} isCollapsed={isSidebarCollapsed} isActive={currentView === 'pipeline-dashboard'} onClick={() => navigate('pipeline-dashboard')} />
-            <NavItem viewName="deployments" icon={<Rocket className="h-4 w-4" />} label={NAV_ITEM_LABELS.deployments} isCollapsed={isSidebarCollapsed} isActive={currentView === 'deployments'} onClick={() => navigate('deployments')} />
+            <NavItem viewName="dashboard" icon={<LayoutDashboard className="h-4 w-4" />} label={NAV_ITEM_LABELS.dashboard} isCollapsed={isSidebarCollapsed} isActive={currentView === 'dashboard'} indicatorId={indicatorId} onClick={() => navigate('dashboard')} />
+            <NavItem viewName="generator" icon={<Wrench className="h-4 w-4" />} label={NAV_ITEM_LABELS.generator} isCollapsed={isSidebarCollapsed} isActive={currentView === 'generator'} indicatorId={indicatorId} onClick={() => navigate('generator')} />
+            <NavItem viewName="pipeline-dashboard" icon={<Workflow className="h-4 w-4" />} label={NAV_ITEM_LABELS.runs} isCollapsed={isSidebarCollapsed} isActive={currentView === 'pipeline-dashboard'} indicatorId={indicatorId} onClick={() => navigate('pipeline-dashboard')} />
+            <NavItem viewName="deployments" icon={<Rocket className="h-4 w-4" />} label={NAV_ITEM_LABELS.deployments} isCollapsed={isSidebarCollapsed} isActive={currentView === 'deployments'} indicatorId={indicatorId} onClick={() => navigate('deployments')} />
             {/* F2.8 — drift lane: what the fleet ACTUALLY looks like vs the code. */}
-            <NavItem viewName="drift-inbox" icon={<Radar className="h-4 w-4" />} label={NAV_ITEM_LABELS.drift} isCollapsed={isSidebarCollapsed} isActive={currentView === 'drift-inbox'} onClick={() => navigate('drift-inbox')} />
+            <NavItem viewName="drift-inbox" icon={<Radar className="h-4 w-4" />} label={NAV_ITEM_LABELS.drift} isCollapsed={isSidebarCollapsed} isActive={currentView === 'drift-inbox'} indicatorId={indicatorId} onClick={() => navigate('drift-inbox')} />
             {/* /settings/<tab> deep links map to this view via LocationSyncer,
                 so the gear also highlights Billing/Developer/Audit/License/Team tabs. */}
-            <NavItem viewName="settings" icon={<Settings className="h-4 w-4" />} label={NAV_ITEM_LABELS.settings} isCollapsed={isSidebarCollapsed} isActive={currentView === 'settings'} onClick={() => navigate('settings')} />
+            <NavItem viewName="settings" icon={<Settings className="h-4 w-4" />} label={NAV_ITEM_LABELS.settings} isCollapsed={isSidebarCollapsed} isActive={currentView === 'settings'} indicatorId={indicatorId} onClick={() => navigate('settings')} />
           </nav>
         </div>
 
@@ -123,6 +141,7 @@ const Sidebar: React.FC<SidebarProps> = ({
               isCollapsed={isSidebarCollapsed}
               onClick={signOut}
               className="text-red-500 hover:text-red-600 dark:hover:bg-red-950/30 hover:bg-red-50"
+              indicatorId={indicatorId}
             />
           </nav>
         </div>

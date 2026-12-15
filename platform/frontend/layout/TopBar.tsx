@@ -5,7 +5,10 @@ import ProjectDropdown from './ProjectDropdown';
 import OrgSwitcher from './OrgSwitcher';
 import NotificationBell from './NotificationBell';
 import ModelHealthPill from '../components/ModelHealthPill';
-import { Sun, Moon, LogOut, User, Menu, Book, FileCode } from 'lucide-react';
+import { motion } from 'framer-motion';
+import { openCommandPalette } from '../components/CommandPalette';
+import { EASE_OUT } from '../lib/motion';
+import { Sun, Moon, LogOut, User, Menu, Book, FileCode, Search } from 'lucide-react';
 
 interface TopBarProps {
   onToggleMobileSidebar: () => void;
@@ -75,6 +78,24 @@ const TopBar: React.FC<TopBarProps> = ({ onToggleMobileSidebar }) => {
           {/* Alert Notification System */}
           <NotificationBell />
 
+          {/* UX-R10 — visible ⌘K trigger. Re-adds the spotlight activator removed in
+              568bd3c per supervisor decision; opens the single palette instance that
+              LayoutShell mounts through the imperative event bridge. */}
+          <button
+            type="button"
+            onClick={openCommandPalette}
+            data-testid="top-bar-search-trigger"
+            aria-label="Search pages, projects, runs and actions"
+            aria-keyshortcuts="Meta+K Control+K"
+            className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-400 transition-colors hover:border-slate-300 hover:bg-slate-50 hover:text-slate-600 dark:border-slate-600 dark:bg-slate-900 dark:hover:border-slate-500 dark:hover:bg-slate-700 dark:hover:text-slate-300 sm:w-44"
+          >
+            <Search className="h-4 w-4 flex-shrink-0" aria-hidden="true" />
+            <span className="hidden flex-1 truncate text-left sm:inline">Search...</span>
+            <kbd className="hidden rounded border border-slate-200 bg-slate-100 px-1.5 py-0.5 font-sans text-[10px] font-bold uppercase tracking-widest text-slate-400 dark:border-slate-600 dark:bg-slate-700 dark:text-slate-500 md:inline-block">
+              ⌘K
+            </kbd>
+          </button>
+
           <div className="h-6 w-px bg-slate-200 dark:bg-slate-700 mx-1 hidden sm:block" />
 
           {/* User profile option */}
@@ -103,8 +124,12 @@ const TopBar: React.FC<TopBarProps> = ({ onToggleMobileSidebar }) => {
             </button>
 
             {isProfileOpen && (
-              <div
-                className="absolute right-0 mt-2 w-56 rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-800 shadow-xl z-55 overflow-hidden py-1 animate-in fade-in slide-in-from-top-2 duration-200"
+              <motion.div
+                initial={{ opacity: 0, scale: 0.96 }}
+                animate={{ opacity: 1, scale: 1 }}
+                transition={{ duration: 0.15, ease: EASE_OUT }}
+                style={{ transformOrigin: 'top right' }}
+                className="absolute right-0 mt-2 w-56 rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-800 shadow-xl z-55 overflow-hidden py-1"
                 role="menu"
               >
                 <div className="px-4 py-2.5 border-b border-slate-100 dark:border-slate-600">
@@ -171,7 +196,7 @@ const TopBar: React.FC<TopBarProps> = ({ onToggleMobileSidebar }) => {
                     <span>Sign Out</span>
                   </button>
                 </div>
-              </div>
+              </motion.div>
             )}
           </div>
         </div>

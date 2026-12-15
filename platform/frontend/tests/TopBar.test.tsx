@@ -8,6 +8,7 @@
  */
 import { describe, expect, it, beforeEach, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 
 import TopBar from '../layout/TopBar';
@@ -18,6 +19,12 @@ vi.mock('../layout/OrgSwitcher', () => ({ __esModule: true, default: () => <div 
 vi.mock('../layout/ProjectDropdown', () => ({ __esModule: true, default: () => <div data-testid="project-dropdown-stub" /> }));
 vi.mock('../layout/NotificationBell', () => ({ __esModule: true, default: () => <div data-testid="notification-bell-stub" /> }));
 vi.mock('../components/ModelHealthPill', () => ({ __esModule: true, default: () => <div data-testid="model-health-stub" /> }));
+
+const { openPaletteSpy } = vi.hoisted(() => ({ openPaletteSpy: vi.fn() }));
+vi.mock('../components/CommandPalette', () => ({
+  __esModule: true,
+  openCommandPalette: (...args: unknown[]) => openPaletteSpy(...args),
+}));
 
 const renderBar = () =>
   render(
@@ -75,5 +82,23 @@ describe('TopBar avatar', () => {
     useAppStore.setState({ user: { name: '', email: 'grace@iacgenie.ai', avatarUrl: '' } });
     renderBar();
     expect(screen.getByTestId('top-bar-avatar-initials')).toHaveTextContent('G');
+  });
+});
+
+describe('TopBar ⌘K search trigger (UX-R10)', () => {
+  it('renders a visible Search... trigger with the ⌘K hint', () => {
+    renderBar();
+    const trigger = screen.getByTestId('top-bar-search-trigger');
+    expect(trigger).toHaveTextContent('Search...');
+    expect(trigger.querySelector('kbd')).toHaveTextContent('⌘K');
+    expect(trigger.getAttribute('aria-label')).toContain('Search');
+    expect(trigger).toHaveAttribute('aria-keyshortcuts', 'Meta+K Control+K');
+  });
+
+  it('opens the command palette through the imperative bridge', async () => {
+    const user = userEvent.setup();
+    renderBar();
+    await user.click(screen.getByTestId('top-bar-search-trigger'));
+    expect(openPaletteSpy).toHaveBeenCalledTimes(1);
   });
 });
