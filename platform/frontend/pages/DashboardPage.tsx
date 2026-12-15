@@ -8,6 +8,7 @@ import PageHeader from '../layout/PageHeader';
 import { ICONS } from '../constants.ts';
 import { CloudProvider, Deployment, Generation, GenerationJob, JobStatus, OutputType, DeploymentStatus, Plan } from '../types';
 import useCurrentProject from '../hooks/useCurrentProject';
+import useCountUp from '../hooks/useCountUp';
 import { generationService } from '../services/generationService';
 import { deploymentService, DeploymentRecord } from '../services/deploymentService';
 import { billingService, BillingInfo } from '../services/billingService';
@@ -26,7 +27,7 @@ import { EmptyState } from '../ui/EmptyState';
 import Reveal from '../components/Reveal';
 import { stagger } from '../lib/motion';
 // P3.1 — lucide components (SVGProps-compatible) for EmptyState + attention strip chips.
-import { Box, Radar, AlertTriangle, Sparkles } from 'lucide-react';
+import { Box, Radar, AlertTriangle, Sparkles, Check } from 'lucide-react';
 
 // Error boundary for dashboard section
 class DashboardErrorBoundary extends React.Component<any, { hasError: boolean, error: any }> {
@@ -80,6 +81,12 @@ const SummaryCard: React.FC<{
   href?: string,
   sub?: React.ReactNode,
 }> = ({ icon, title, value, href, sub }) => {
+    // UX-R7 — numeric KPIs count up on mount (instant under reduced motion or
+    // bare jsdom); a string value, if ever passed, renders as-is. The link's
+    // aria-label keeps the RAW value: assistive tech hears the verified total
+    // at once while the visible digits glide.
+    const animatedValue = useCountUp(typeof value === 'number' ? value : 0);
+    const displayValue = typeof value === 'number' ? animatedValue : value;
     const tile = (
         <Card data-testid="dashboard-stats-card" className="flex items-center p-4 sm:p-5 transition hover:shadow-md">
             <div className="p-2.5 sm:p-3 rounded-xl bg-slate-100 text-slate-500 dark:bg-slate-700/60 dark:text-slate-400 flex-shrink-0">
@@ -87,7 +94,7 @@ const SummaryCard: React.FC<{
             </div>
             <div className="ml-4 min-w-0 flex-1">
                 <p className="text-xs font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider truncate">{title}</p>
-                <p className="text-lg sm:text-xl font-bold text-slate-900 dark:text-slate-50 mt-0.5 truncate">{value}</p>
+                <p className="text-lg sm:text-xl font-bold text-slate-900 dark:text-slate-50 mt-0.5 truncate tabular-nums">{displayValue}</p>
                 {sub != null && (<p className="mt-0.5 text-xs text-slate-400 dark:text-slate-500 truncate">{sub}</p>)}
             </div>
         </Card>
@@ -482,13 +489,16 @@ const DashboardPage: React.FC = () => {
             deep-links to the surface that owns the queue — the runs chip uses the
             same bucket predicate as the Runs board's "Needs you" chip, so landing
             rows == strip count), and a calm all-clear line when every count is
-            zero. Counts still come from the full-list effects — never the slice. */}
+            zero. Counts still come from the full-list effects — never the slice.
+            UX-R7 — each chip's icon carries its severity tint from the status
+            tokens (review=amber, drift=blue, failed=red); the *-text variants are
+            the accessible foreground tones (base amber on white fails 3:1). */}
         <Reveal delay={stagger(1)}>
         {(() => {
           const attentionChips = [
-            awaitingReviewCount > 0 && { key: 'runs', testId: 'attention-chip-runs', count: awaitingReviewCount, label: 'Runs awaiting review', href: '/pipelines?status=awaiting_human', icon: <AlertTriangle size={16} /> },
-            openDriftCount > 0 && { key: 'drift', testId: 'attention-chip-drift', count: openDriftCount, label: 'Open drift events', href: '/drift-inbox', icon: <Radar size={16} /> },
-            failedDeploymentCount > 0 && { key: 'deployments', testId: 'attention-chip-deployments', count: failedDeploymentCount, label: 'Failed deployments', href: '/deployments', icon: <Box size={16} /> },
+            awaitingReviewCount > 0 && { key: 'runs', testId: 'attention-chip-runs', count: awaitingReviewCount, label: 'Runs awaiting review', href: '/pipelines?status=awaiting_human', icon: <AlertTriangle size={16} className="text-status-escalated-text" aria-hidden="true" /> },
+            openDriftCount > 0 && { key: 'drift', testId: 'attention-chip-drift', count: openDriftCount, label: 'Open drift events', href: '/drift-inbox', icon: <Radar size={16} className="text-status-info-text" aria-hidden="true" /> },
+            failedDeploymentCount > 0 && { key: 'deployments', testId: 'attention-chip-deployments', count: failedDeploymentCount, label: 'Failed deployments', href: '/deployments', icon: <Box size={16} className="text-status-failed-text" aria-hidden="true" /> },
           ].filter(Boolean) as Array<{key:string;testId:string;count:number;label:string;href:string;icon:React.ReactNode}>;
 
           const showStrip = attentionChips.length > 0;
@@ -810,12 +820,26 @@ const DashboardPage: React.FC = () => {
             {/* Upgrade to Pro — suppressed until a generation actually succeeded
                 (unknown data hides it too: no fabricated success). */}
             {showBillingUpsell && (
-            <Card data-testid="upgrade-card">
+            <Card data-testid="upgrade-card" className="border-orange-200 bg-orange-50/60 dark:border-orange-900/40 dark:bg-orange-950/20">
               <div className="flex items-center mb-4">
-                <div className="p-2 rounded-full bg-orange-500 text-white"><ICONS.UPGRADE size={16} /></div>
+                {/* UX-R7 — house brand gradient (same stops as ui/BrandMark);
+                    dark-aware because --color-brand-primary flips in .dark. */}
+                <div className="p-2 rounded-full bg-gradient-to-br from-brand-primary to-amber-500 text-white"><ICONS.UPGRADE size={16} aria-hidden="true" /></div>
                 <h2 className="ml-3 text-lg font-semibold text-slate-900 dark:text-slate-50">Unlock More Power</h2>
               </div>
-              <p className="text-slate-600 dark:text-slate-400 mb-5">Upgrade to Pro for unlimited generations, advanced models, and priority support.</p>
+              <p className="text-slate-600 dark:text-slate-400 mb-4">Upgrade to Pro for unlimited generations, advanced models, and priority support.</p>
+              {/* UX-R7 — concrete value bullets. Claims mirror the line above
+                  (nothing invented); they stay static because billingInfo can 404
+                  while this card still shows (the upsell keys off generation
+                  success only), so usage-derived copy would flicker in and out. */}
+              <ul className="space-y-2 mb-5" data-testid="upgrade-value-bullets">
+                {['Unlimited generations — no monthly caps', 'Advanced models for complex infrastructure', 'Priority support when you need it'].map(bullet => (
+                  <li key={bullet} className="flex items-start gap-2 text-sm text-slate-700 dark:text-slate-300">
+                    <Check size={16} className="mt-0.5 flex-shrink-0 text-brand-primary" aria-hidden="true" />
+                    <span>{bullet}</span>
+                  </li>
+                ))}
+              </ul>
               <Button variant="primary" size="md" data-testid="upgrade-pro-button" className="w-full" onClick={() => navigate('/settings/billing')}>Upgrade to Pro</Button>
             </Card>
             )}

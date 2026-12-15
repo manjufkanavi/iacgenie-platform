@@ -178,6 +178,19 @@ describe('metric cards are doorways', () => {
     const rows = screen.queryAllByTestId(/^recent-generation-row-/);
     expect(rows.length).toBeLessThanOrEqual(5);
   });
+
+  // UX-R7 — the tile's visible number animates, but the doorway announces the
+  // VERIFIED total: the aria-label must never carry an in-flight count-up value.
+  it('announces the verified total in the stat-link aria-label', async () => {
+    (billingService.getBillingInfo as any).mockResolvedValue({ plan: 'Pro' });
+    renderDashboard();
+
+    // The row renders only once loadGenerations settles; generationTotal is
+    // committed in the same batch, so the aria-label is final by then.
+    await screen.findByTestId('recent-generation-row-gen-ok');
+    const [runsLink] = screen.getAllByTestId('dashboard-stat-link');
+    expect(runsLink).toHaveAttribute('aria-label', 'Runs: 2 — open details');
+  });
 });
 
 describe('recent generations lead with the outcome', () => {

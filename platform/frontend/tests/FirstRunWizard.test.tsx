@@ -5,7 +5,7 @@
  * persisted dismissal, auto-open rules and the billing-upsell suppression.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import FirstRunWizard from '../components/FirstRunWizard';
 import DashboardPage from '../pages/DashboardPage';
@@ -314,6 +314,10 @@ describe('DashboardPage onboarding CTAs', () => {
     renderDashboard();
     await waitFor(() => expect(screen.getByTestId('upgrade-card')).toBeInTheDocument());
     expect(screen.getByTestId('upgrade-pro-button')).toBeInTheDocument();
+    // UX-R7 — the branded card carries its concrete value bullets.
+    const bullets = screen.getByTestId('upgrade-value-bullets');
+    expect(within(bullets).getAllByRole('listitem')).toHaveLength(3);
+    expect(bullets).toHaveTextContent('Unlimited generations');
   });
 
   it('honours a mocked upsell predicate in both directions', async () => {
