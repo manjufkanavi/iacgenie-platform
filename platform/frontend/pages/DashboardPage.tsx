@@ -23,6 +23,8 @@ import { bucketFromRunStatus, formatRunDateStamp, humanizeRunStatus, parseRunTim
 import { workflowService } from '../services/workflowService';
 import { driftService } from '../services/driftService';
 import { EmptyState } from '../ui/EmptyState';
+import Reveal from '../components/Reveal';
+import { stagger } from '../lib/motion';
 // P3.1 — lucide components (SVGProps-compatible) for EmptyState + attention strip chips.
 import { Box, Radar, AlertTriangle, Sparkles } from 'lucide-react';
 
@@ -445,6 +447,7 @@ const DashboardPage: React.FC = () => {
     <DashboardErrorBoundary>
       <div className="space-y-6" data-testid="dashboard-page">
         {/* Page Header */}
+        <Reveal delay={stagger(0)}>
         <div data-testid="welcome-message">
           <PageHeader
             title="Dashboard"
@@ -472,6 +475,7 @@ const DashboardPage: React.FC = () => {
             </p>
           )}
         </div>
+        </Reveal>
 
         {/* UX1 — "Needs attention" strip, always above the fold. The strip now
             ALWAYS renders: action chips when a verified count > 0 (each chip
@@ -479,6 +483,7 @@ const DashboardPage: React.FC = () => {
             same bucket predicate as the Runs board's "Needs you" chip, so landing
             rows == strip count), and a calm all-clear line when every count is
             zero. Counts still come from the full-list effects — never the slice. */}
+        <Reveal delay={stagger(1)}>
         {(() => {
           const attentionChips = [
             awaitingReviewCount > 0 && { key: 'runs', testId: 'attention-chip-runs', count: awaitingReviewCount, label: 'Runs awaiting review', href: '/pipelines?status=awaiting_human', icon: <AlertTriangle size={16} /> },
@@ -509,6 +514,7 @@ const DashboardPage: React.FC = () => {
             </Card>
           );
         })()}
+        </Reveal>
 
         {/* UX3 — single primary CTA: appears only when the account verifiably has
             zero generations AND zero deployments (honest totals, not a display slice).
@@ -534,14 +540,14 @@ const DashboardPage: React.FC = () => {
             UX2: two doorways now — the old "Last Run" tile duplicated information;
             its value moved to the header "Last activity" line above, and each
             remaining tile carries honest trend context underneath. */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 md:gap-6">
+        <Reveal delay={stagger(2)} className="grid grid-cols-1 sm:grid-cols-2 gap-4 md:gap-6">
           {/* generations ≡ runs: one workflow session IS one generation row */}
           <SummaryCard icon={<ICONS.GENERATOR size={20} />} title="Runs" value={dashboardStats.totalGenerations} href="/pipelines" sub={runsThisWeek > 0 ? `+${runsThisWeek} this week` : undefined} />
           <SummaryCard icon={<ICONS.DEPLOYMENTS size={20} />} title="Deployments" value={dashboardStats.totalDeployments} href="/deployments" sub={isLoadingDeployments ? undefined : (lastDeploymentAt ? `last: ${formatRunDateStamp(lastDeploymentAt) || lastDeploymentAt.slice(0, 10)}` : 'none yet')} />
-        </div>
+        </Reveal>
 
         {/* Main Content Grid */}
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
+        <Reveal delay={stagger(3)} className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
           {/* Recent Generations Table */}
           <div className="lg:col-span-2">
             <Card padding="none">
@@ -867,7 +873,7 @@ const DashboardPage: React.FC = () => {
               )}
             </Card>
           </div>
-        </div>
+        </Reveal>
 
         <FirstRunWizard isOpen={isWizardOpen} onClose={() => { markFirstRunCompleted(); setIsWizardOpen(false); }} />
       </div>

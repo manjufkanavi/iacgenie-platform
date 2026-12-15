@@ -17,7 +17,7 @@ const Button: React.FC<ButtonProps> = ({
   className = '',
   ...props
 }) => {
-  const baseStyles = 'inline-flex items-center justify-center font-semibold focus:outline-none focus:ring-2 focus:ring-offset-2 transition-all duration-200 disabled:opacity-disabled disabled:cursor-not-allowed';
+  const baseStyles = 'inline-flex items-center justify-center font-semibold focus:outline-none focus:ring-2 focus:ring-offset-2 transition-all duration-200 active:scale-[0.98] disabled:opacity-disabled disabled:cursor-not-allowed';
 
   const radiusBySize = { sm: 'rounded-md', md: 'rounded-lg', lg: 'rounded-xl' };
 
