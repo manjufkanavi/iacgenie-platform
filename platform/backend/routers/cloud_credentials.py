@@ -362,9 +362,33 @@ async def update_cloud_credentials(
         provider = creds.provider.strip().lower()
         kind = _resolve_credential_kind(creds.kind)
 
-        # Update OpenBao secret
+        # Update OpenBao secret — MERGE, never wipe. The edit flow omits
+        # secret fields the user left blank; those must keep their stored
+        # values instead of being overwritten with empty strings.
         try:
             sm = _secret_manager()
+
+            # Merge base: the currently stored credentials (read under the
+            # OLD provider in case the request changes provider).
+            old_provider = existing.get("provider") or provider
+            try:
+                vault_secret = sm.read_secret(
+                    tenant_id=uid, secret_name=old_name, provider=old_provider
+                )
+                stored_credentials = json.loads(vault_secret.value)
+                if not isinstance(stored_credentials, dict):
+                    stored_credentials = {}
+            except SecretNotFoundError:
+                stored_credentials = {}
+
+            merged = dict(stored_credentials)
+            for key, value in (creds.credentials or {}).items():
+                if value is None:
+                    continue
+                if isinstance(value, str) and not value.strip():
+                    continue  # blank = "keep stored value"
+                merged[key] = value
+
             # Delete old, create new (handles name changes too)
             try:
                 sm.delete_secret(tenant_id=uid, secret_name=old_name, provider=provider)
@@ -373,7 +397,7 @@ async def update_cloud_credentials(
             sm.create_secret(
                 tenant_id=uid,
                 secret_name=new_name,
-                value=json.dumps(creds.credentials),
+                value=json.dumps(merged),
                 secret_type="cloud_credentials",
                 metadata={
                     "provider": provider,

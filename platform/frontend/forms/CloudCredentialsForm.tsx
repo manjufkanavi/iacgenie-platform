@@ -24,6 +24,7 @@ const CloudCredentialsForm: React.FC<CloudCredentialsFormProps> = ({
 }) => {
     const { currentProject } = useAppStore();
     const canEdit = currentProject ? useAppStore.getState().hasProjectEditAccess(currentProject.id) || useAppStore.getState().isAdmin() : true;
+    const isEdit = !!initialData;
 
     const [formData, setFormData] = useState({
         name: '',
@@ -56,37 +57,44 @@ const CloudCredentialsForm: React.FC<CloudCredentialsFormProps> = ({
             newErrors.region = 'Region is required';
         }
 
-        // Provider-specific validation
+        // Provider-specific validation. In edit mode every credential field is
+        // optional: blank fields are omitted from the payload and the backend
+        // keeps the stored values.
         switch (formData.provider) {
-            case 'aws':
-                if (!formData.credentials.accessKeyId?.trim()) {
+            case 'aws': {
+                const accessKeyId = formData.credentials.accessKeyId?.trim() || '';
+                const secretAccessKey = formData.credentials.secretAccessKey?.trim() || '';
+                if (!isEdit && !accessKeyId) {
                     newErrors.accessKeyId = 'AWS Access Key ID is required';
-                } else if (!/^AKIA[0-9A-Z]{16}$/.test(formData.credentials.accessKeyId.trim())) {
+                } else if (accessKeyId && !/^(AKIA|ASIA)[0-9A-Z]{16}$/.test(accessKeyId)) {
                     newErrors.accessKeyId = 'Invalid AWS Access Key ID format';
                 }
-                if (!formData.credentials.secretAccessKey?.trim()) {
+                if (!isEdit && !secretAccessKey) {
                     newErrors.secretAccessKey = 'AWS Secret Access Key is required';
                 }
                 break;
-            case 'gcp':
-                if (!formData.credentials.serviceAccountJson?.trim()) {
+            }
+            case 'gcp': {
+                if (!isEdit && !formData.credentials.serviceAccountJson?.trim()) {
                     newErrors.serviceAccountJson = 'GCP Service Account JSON is required';
                 }
                 break;
-            case 'azure':
-                if (!formData.credentials.clientId?.trim()) {
+            }
+            case 'azure': {
+                if (!isEdit && !formData.credentials.clientId?.trim()) {
                     newErrors.clientId = 'Azure Client ID is required';
                 }
-                if (!formData.credentials.clientSecret?.trim()) {
+                if (!isEdit && !formData.credentials.clientSecret?.trim()) {
                     newErrors.clientSecret = 'Azure Client Secret is required';
                 }
-                if (!formData.credentials.subscriptionId?.trim()) {
+                if (!isEdit && !formData.credentials.subscriptionId?.trim()) {
                     newErrors.subscriptionId = 'Azure Subscription ID is required';
                 }
-                if (!formData.credentials.tenantId?.trim()) {
+                if (!isEdit && !formData.credentials.tenantId?.trim()) {
                     newErrors.tenantId = 'Azure Tenant ID is required';
                 }
                 break;
+            }
         }
 
         setErrors(newErrors);
@@ -96,7 +104,15 @@ const CloudCredentialsForm: React.FC<CloudCredentialsFormProps> = ({
     const handleSubmit = (e: React.FormEvent) => {
         e.preventDefault();
         if (validateForm()) {
-            onSubmit(formData);
+            // Omit blank credential fields: an edit must never send
+            // empty-string secrets that could overwrite stored values.
+            const credentials: Record<string, any> = {};
+            Object.entries(formData.credentials).forEach(([key, value]) => {
+                if (value == null) return;
+                if (typeof value === 'string' && !value.trim()) return;
+                credentials[key] = typeof value === 'string' ? value.trim() : value;
+            });
+            onSubmit({ ...formData, credentials });
         }
     };
 
@@ -159,22 +175,24 @@ const CloudCredentialsForm: React.FC<CloudCredentialsFormProps> = ({
                             id="accessKeyId"
                             value={formData.credentials.accessKeyId || ''}
                             onChange={(e) => handleCredentialChange('accessKeyId', e.target.value)}
-                            placeholder="AKIAIOSFODNN7EXAMPLE"
+                            placeholder={isEdit ? 'Stored — leave blank to keep current' : 'AKIAIOSFODNN7EXAMPLE'}
                             error={errors.accessKeyId}
-                            required
+                            required={!isEdit}
                             disabled={isSubmitting || !canEdit}
                             autoComplete="off"
+                            helperText="Long-term keys start with AKIA, temporary STS keys with ASIA. LocalStack/simulation runs accept any syntactically valid key."
                         />
                         <SecureInput
                             label="AWS Secret Access Key"
                             id="secretAccessKey"
                             value={formData.credentials.secretAccessKey || ''}
                             onChange={(e) => handleSecretChange('secretAccessKey', e.target.value)}
-                            placeholder="••••••••••••••••••••••••"
+                            placeholder={isEdit ? 'Stored — leave blank to keep current' : "••••••••••••••••••••••••"}
                             error={errors.secretAccessKey}
-                            required
+                            required={!isEdit}
                             disabled={isSubmitting || !canEdit}
                             autoComplete="new-password"
+                            helperText={isEdit ? 'Leave blank to keep the stored secret.' : undefined}
                             strengthBar={formData.credentials.secretAccessKey ? true : false}
                             strengthPercent={passwordStrength.percent}
                             strengthLabel={passwordStrength.label}
@@ -191,10 +209,10 @@ const CloudCredentialsForm: React.FC<CloudCredentialsFormProps> = ({
                             onChange={(e) => handleCredentialChange('serviceAccountJson', e.target.value)}
                             placeholder={`{\n  "type": "service_account",\n  "project_id": "your-project-id",\n  ...\n}`}
                             error={errors.serviceAccountJson}
-                            required
+                            required={!isEdit}
                             disabled={isSubmitting || !canEdit}
                             rows={8}
-                            helperText="Paste your complete service account JSON key"
+                            helperText={isEdit ? 'Stored — leave blank to keep current' : 'Paste your complete service account JSON key'}
                         />
                     </div>
                 );
@@ -206,9 +224,9 @@ const CloudCredentialsForm: React.FC<CloudCredentialsFormProps> = ({
                             id="clientId"
                             value={formData.credentials.clientId || ''}
                             onChange={(e) => handleCredentialChange('clientId', e.target.value)}
-                            placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
+                            placeholder={isEdit ? 'Stored — leave blank to keep current' : 'xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx'}
                             error={errors.clientId}
-                            required
+                            required={!isEdit}
                             disabled={isSubmitting || !canEdit}
                             autoComplete="off"
                         />
@@ -217,11 +235,12 @@ const CloudCredentialsForm: React.FC<CloudCredentialsFormProps> = ({
                             id="clientSecret"
                             value={formData.credentials.clientSecret || ''}
                             onChange={(e) => handleSecretChange('clientSecret', e.target.value)}
-                            placeholder="••••••••••••••••••••••••"
+                            placeholder={isEdit ? 'Stored — leave blank to keep current' : "••••••••••••••••••••••••"}
                             error={errors.clientSecret}
-                            required
+                            required={!isEdit}
                             disabled={isSubmitting || !canEdit}
                             autoComplete="new-password"
+                            helperText={isEdit ? 'Leave blank to keep the stored secret.' : undefined}
                             strengthBar={formData.credentials.clientSecret ? true : false}
                             strengthPercent={passwordStrength.percent}
                             strengthLabel={passwordStrength.label}
@@ -231,9 +250,9 @@ const CloudCredentialsForm: React.FC<CloudCredentialsFormProps> = ({
                             id="subscriptionId"
                             value={formData.credentials.subscriptionId || ''}
                             onChange={(e) => handleCredentialChange('subscriptionId', e.target.value)}
-                            placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
+                            placeholder={isEdit ? 'Stored — leave blank to keep current' : 'xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx'}
                             error={errors.subscriptionId}
-                            required
+                            required={!isEdit}
                             disabled={isSubmitting || !canEdit}
                             autoComplete="off"
                         />
@@ -242,9 +261,9 @@ const CloudCredentialsForm: React.FC<CloudCredentialsFormProps> = ({
                             id="tenantId"
                             value={formData.credentials.tenantId || ''}
                             onChange={(e) => handleCredentialChange('tenantId', e.target.value)}
-                            placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
+                            placeholder={isEdit ? 'Stored — leave blank to keep current' : 'xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx'}
                             error={errors.tenantId}
-                            required
+                            required={!isEdit}
                             disabled={isSubmitting || !canEdit}
                             autoComplete="off"
                         />
