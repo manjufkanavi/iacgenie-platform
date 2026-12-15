@@ -2,9 +2,9 @@
 
 :root {
   /* Brand Colors */
-  --color-brand-primary: #f97316;
-  --color-brand-primary-hover: #ea580c;
-  --color-brand-primary-active: #c2410c;
+  --color-brand-primary: #c2410c;
+  --color-brand-primary-hover: #9a3412;
+  --color-brand-primary-active: #7c2d12;
   --color-brand-primary-subtle: #fff7ed;
   --color-brand-primary-border: #fed7aa;
 
