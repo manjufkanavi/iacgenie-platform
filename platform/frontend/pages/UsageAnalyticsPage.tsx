@@ -19,6 +19,7 @@ import {
   TrendingUp,
 } from 'lucide-react';
 import { useProjectStore } from '../store/useProjectStore';
+import { providerHex } from '../utils/providerColors'; // P2-2 — shared provider color language
 import {
   ANALYTICS_PRESETS,
   DEFAULT_ANALYTICS_RANGE,
@@ -63,11 +64,15 @@ interface HoveredPoint {
  */
 export const PIE_PALETTE = [
   '#c2410c', // brand primary (--color-brand-primary)
-  '#3b82f6', // blue-500       (secondary series)
+  '#3b82f6', // blue-500       (secondary series; GCP per P2-2 provider language)
   '#8b5cf6', // violet-500     (secondary series)
   '#06b6d4', // cyan-500       (secondary series)
   '#10b981', // emerald-500
   '#ef4444', // red-500        (gradient terminus already used on this page)
+  // P2-2 — provider color language tokens so AWS/Azure slices wear the same
+  // hue the rest of the platform gives them (see utils/providerColors.ts).
+  '#f59e0b', // amber-500      (AWS)
+  '#0ea5e9', // sky-500        (Azure)
 ] as const;
 
 const UsageAnalyticsPage: React.FC = () => {
@@ -201,7 +206,17 @@ const UsageAnalyticsPage: React.FC = () => {
     }
   };
 
-  const renderSimpleBarChart = (data: UsageAnalyticsPayload['deploymentsOverTime'], maxValue: number) => (
+  // P2-4 — which data point every chart's crosshair should sit on. Hovering ANY
+  // chart writes the hovered date into shared state; every other chart reads it
+  // back and draws its own vertical line at the matching x-position.
+  const hoveredDate = hoveredDataPoint?.date ?? null;
+  const indexOfDate = (dates: string[]): number =>
+    hoveredDate == null ? -1 : dates.findIndex((date) => date === hoveredDate);
+
+  const renderSimpleBarChart = (data: UsageAnalyticsPayload['deploymentsOverTime'], maxValue: number) => {
+    const crosshairIndex = indexOfDate(data.map((item) => item.date || ''));
+    const crosshairX = ((crosshairIndex + 0.5) / Math.max(data.length, 1)) * 100;
+    return (
     <div className="relative pt-6" data-testid="bar-chart-container">
       <div className="flex gap-2">
         {/* UX-R8 y-axis scale: window max on top, 0 floor below. Decorative —
@@ -220,6 +235,28 @@ const UsageAnalyticsPage: React.FC = () => {
               <div key={line} className="border-t border-dashed border-slate-200 dark:border-slate-700" />
             ))}
           </div>
+          {/* P2-4 — synchronized crosshair: shown whenever ANY chart on this page
+              is hovered, at the same data point. */}
+          {crosshairIndex >= 0 && (
+            <svg
+              className="pointer-events-none absolute inset-4 z-20 h-[calc(100%-2rem)] w-[calc(100%-2rem)]"
+              viewBox="0 0 100 100"
+              preserveAspectRatio="none"
+              aria-hidden="true"
+              data-testid="bar-chart-crosshair"
+            >
+              <line
+                x1={crosshairX}
+                y1="0"
+                x2={crosshairX}
+                y2="100"
+                className="stroke-slate-300 dark:stroke-slate-600"
+                strokeWidth={1}
+                strokeDasharray="4 2"
+                vectorEffect="non-scaling-stroke"
+              />
+            </svg>
+          )}
           {data.map((item, index) => {
             const heightPercentage = maxValue > 0 ? (item.count / maxValue) * 100 : 0;
             return (
@@ -244,10 +281,13 @@ const UsageAnalyticsPage: React.FC = () => {
         </div>
       </div>
     </div>
-  );
+    );
+  };
 
   const renderSimpleLineChart = (data: UsageAnalyticsPayload['generationsOverTime']) => {
     const maxValue = Math.max(...data.map((point) => point.count), 1);
+    // P2-4 — the crosshair index for this chart, read from the shared hover state.
+    const crosshairIndex = indexOfDate(data.map((item) => item.date || ''));
     const denominator = Math.max(data.length - 1, 1);
     const coords = data.map((item, index) => ({
       x: (index / denominator) * 100,
@@ -265,11 +305,37 @@ const UsageAnalyticsPage: React.FC = () => {
     return (
       <div className="relative pt-6" data-testid="line-chart-container">
         <div className="relative h-44 rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-900/60">
-          <div className="relative h-32 w-full">
+          {/* P2-4 — mouse X drives the shared hover state; every other chart's
+              crosshair follows this data point. */}
+          <div
+            className="relative h-32 w-full cursor-crosshair"
+            onMouseMove={(event) => {
+              if (data.length === 0) return;
+              const rect = event.currentTarget.getBoundingClientRect();
+              const fraction = Math.min(Math.max((event.clientX - rect.left) / rect.width, 0), 1);
+              const index = Math.round(fraction * Math.max(data.length - 1, 0));
+              setHoveredDataPoint(data[index] ?? null);
+            }}
+            onMouseLeave={() => setHoveredDataPoint(null)}
+          >
             <svg className="h-32 w-full" viewBox="0 0 100 100" preserveAspectRatio="none" role="img" aria-label="Generations over time">
               <line x1="0" y1="25" x2="100" y2="25" className="stroke-slate-300 dark:stroke-slate-600" strokeWidth="0.5" strokeDasharray="2" />
               <line x1="0" y1="50" x2="100" y2="50" className="stroke-slate-300 dark:stroke-slate-600" strokeWidth="0.5" strokeDasharray="2" />
               <line x1="0" y1="75" x2="100" y2="75" className="stroke-slate-300 dark:stroke-slate-600" strokeWidth="0.5" strokeDasharray="2" />
+              {/* P2-4 — synchronized vertical crosshair at the hovered data point. */}
+              {crosshairIndex >= 0 && (
+                <line
+                  data-testid="line-chart-crosshair"
+                  x1={(crosshairIndex / Math.max(data.length - 1, 1)) * 100}
+                  y1="0"
+                  x2={(crosshairIndex / Math.max(data.length - 1, 1)) * 100}
+                  y2="100"
+                  className="stroke-slate-300 dark:stroke-slate-600"
+                  strokeWidth={1}
+                  strokeDasharray="4 2"
+                  vectorEffect="non-scaling-stroke"
+                />
+              )}
               <defs>
                 <linearGradient id="brand-grad" x1="0%" y1="0%" x2="100%" y2="0%">
                   <stop offset="0%" stopColor="var(--color-brand-primary)" />
@@ -340,7 +406,7 @@ const UsageAnalyticsPage: React.FC = () => {
               <path
                 key={item.provider || index}
                 d={pathData}
-                fill={PIE_PALETTE[index % PIE_PALETTE.length]}
+                fill={providerHex(item.provider) ?? PIE_PALETTE[index % PIE_PALETTE.length]}
                 className="pie-slice transition-all duration-300 hover:opacity-80"
                 style={{ '--slice-index': index } as React.CSSProperties}
               >
@@ -358,7 +424,11 @@ const UsageAnalyticsPage: React.FC = () => {
               className="flex items-center justify-between gap-4 rounded-xl border border-slate-100 bg-slate-50 p-3 dark:border-slate-600 dark:bg-slate-700/50"
             >
               <div className="flex items-center gap-2">
-                <div className="h-3.5 w-3.5 rounded-md" style={{ backgroundColor: PIE_PALETTE[index % PIE_PALETTE.length] }} />
+                {/* P2-2 — legend swatch mirrors the slice: same provider hue. */}
+                <div
+                  className="h-3.5 w-3.5 rounded-md"
+                  style={{ backgroundColor: providerHex(item.provider) ?? PIE_PALETTE[index % PIE_PALETTE.length] }}
+                />
                 <span className="text-sm font-bold text-slate-700 dark:text-slate-200">{item.provider}</span>
               </div>
               <span className="text-sm font-black text-slate-900 dark:text-slate-50">{item.percentage}%</span>

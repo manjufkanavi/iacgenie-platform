@@ -55,6 +55,7 @@ import Textarea from '../ui/Textarea';
 import { useAbilities } from '../hooks/useAbilities';
 import { useProjectStore } from '../store/useProjectStore';
 import { recipeService } from '../services/recipeService';
+import { providerBadgeClass } from '../utils/providerColors'; // P2-2 — shared provider color language
 import type {
   GalleryRecipe,
   RecipeDetail,
@@ -81,8 +82,18 @@ const CATEGORY_BADGE_CLASSES: Record<string, string> = {
 };
 const CATEGORY_BADGE_FALLBACK = 'bg-slate-100 text-slate-700 dark:bg-slate-700 dark:text-slate-300';
 
-const categoryBadgeClass = (category: string | null | undefined): string =>
-  (category && CATEGORY_BADGE_CLASSES[category.trim().toLowerCase()]) || CATEGORY_BADGE_FALLBACK;
+// P2-2 — provider-named categories ('aws', 'gcp', 'azure', 'localstack') wear
+// the SAME hue the rest of the platform gives that provider; everything else
+// keeps its functional-category color, with a neutral fallback.
+const categoryBadgeClass = (category: string | null | undefined): string => {
+  const key = category?.trim().toLowerCase();
+  if (!key) return CATEGORY_BADGE_FALLBACK;
+  return (
+    providerBadgeClass(key) ||
+    CATEGORY_BADGE_CLASSES[key] ||
+    CATEGORY_BADGE_FALLBACK
+  );
+};
 
 const CategoryBadge: React.FC<{ category: string | null | undefined }> = ({ category }) => {
   if (!category) return null;

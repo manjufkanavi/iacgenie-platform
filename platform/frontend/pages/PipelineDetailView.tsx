@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 import React, { useEffect, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
+import { motion } from 'framer-motion'; // P2-1 — receives the run row's shared layoutId
 import type { PipelineTab } from '../types';
 import Card from '../ui/Card';
 import PageHeader from '../layout/PageHeader';
@@ -517,7 +518,14 @@ const PipelineDetailView: React.FC = () => {
   const activeFile = MOCK_FILES[safeFileIdx];
 
   return (
-    <div className="space-y-8" data-testid="pipeline-detail-view">
+    <motion.div
+      className="space-y-8"
+      data-testid="pipeline-detail-view"
+      // P2-1 — matches the originating row on the Runs board so opening a run
+      // morphs the row into this detail surface.
+      layoutId={`run-${id ?? 'detail'}`}
+      transition={{ type: 'spring', stiffness: 300, damping: 30 }}
+    >
       {/* Page Header with Stream Indicator */}
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 select-none">
         <PageHeader
@@ -975,7 +983,7 @@ const PipelineDetailView: React.FC = () => {
           isLoading={loadingApproval}
         />
       )}
-    </div>
+    </motion.div>
   );
 };
 

@@ -4,6 +4,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import Card from '../ui/Card';
 import Button from '../ui/Button';
 import { ChevronLeft, ChevronRight, Play } from 'lucide-react';
+import { motion } from 'framer-motion'; // P2-1 — shared-element run-row transitions
 import GlossaryTooltip from '../components/GlossaryTooltip';
 import toast from 'react-hot-toast';
 import { workflowService as workflowService } from '../workflowService';
@@ -42,6 +43,13 @@ import {
  *     intervene — nothing that replays a finished session), so the button says
  *     exactly that instead of firing a doomed request.
  */
+
+/**
+ * P2-1 — one spring for every shared-element morph. The row carries this
+ * layoutId; the run detail surface picks up the same id when it renders, so
+ * opening a run feels like the row expanding into its detail view.
+ */
+export const RUN_SHARED_SPRING = { type: 'spring', stiffness: 300, damping: 30 } as const;
 
 interface Pagination {
   page: number;
@@ -361,8 +369,11 @@ const PipelineDashboardPage: React.FC = () => {
                   const bucket = bucketFromRunStatus(run.status);
                   const label = formatRunLabel(run);
                   return (
-                    <tr
+                    <motion.tr
                       key={run.id}
+                      // P2-1 — shared element id; the run detail view reuses it.
+                      layoutId={`run-${run.id}`}
+                      transition={RUN_SHARED_SPRING}
                       data-testid={`run-row-${run.id}`}
                       tabIndex={0}
                       role="link"
@@ -460,7 +471,7 @@ const PipelineDashboardPage: React.FC = () => {
                           </button>
                         </div>
                       </td>
-                    </tr>
+                    </motion.tr>
                   );
                 })}
               </tbody>

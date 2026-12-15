@@ -30,6 +30,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import { BellRing, RefreshCw, Radar, X } from 'lucide-react';
+import { motion } from 'framer-motion'; // P2-1 — shared-element row → detail morph
 
 import Card from '../ui/Card';
 import Button from '../ui/Button';
@@ -42,6 +43,13 @@ import { useProjectStore } from '../store/useProjectStore';
 import { useAppStore } from '../store/useAppStore';
 import { driftService, proposeRemediationForDrift } from '../services/driftService';
 import type { DriftAttributeDiff, DriftEvent, DriftEventFilters } from '../services/driftService';
+
+/**
+ * P2-1 — one spring drives every shared-element morph on this page so the
+ * list-row → detail-panel handoff feels like a single object moving, not two
+ * elements swapping.
+ */
+export const DRIFT_SHARED_SPRING = { type: 'spring', stiffness: 300, damping: 30 } as const;
 
 /** Severity ranks, hottest first — mirrors services/drift/events.SEVERITY_LEVELS. */
 const SEVERITIES = ['critical', 'high', 'medium', 'low'] as const;
@@ -724,8 +732,12 @@ const DriftInboxPage: React.FC = () => {
             </div>
           ) : (
             events.map((event) => (
-              <button
+              <motion.button
                 key={event.id}
+                // P2-1 — shared element: the row and its detail panel share this
+                // id, so selecting an event morphs one surface into the other.
+                layoutId={`drift-event-${event.id}`}
+                transition={DRIFT_SHARED_SPRING}
                 type="button"
                 data-testid={`drift-row-${event.id}`}
                 aria-current={cursorId === event.id ? 'true' : undefined}
@@ -785,7 +797,7 @@ const DriftInboxPage: React.FC = () => {
                     simulated
                   </span>
                 )}
-              </button>
+              </motion.button>
             ))
           )}
         </div>
@@ -967,7 +979,10 @@ const DriftEventDetailPanel: React.FC<DriftEventDetailPanelProps> = ({
   // ONE body of content, TWO shapes: the same header/meta/diff/triage markup
   // rides in a fixed slide-over (below xl) or an inline pane (the xl+ column).
   const inner = (
-    <div
+    <motion.div
+      // P2-1 — matches the originating row's layoutId (see the list above).
+      layoutId={`drift-event-${event.id}`}
+      transition={DRIFT_SHARED_SPRING}
       className={
         variant === 'inline'
           ? 'bg-white dark:bg-slate-900 overflow-y-auto xl:max-h-[calc(100vh-10rem)]'
@@ -1210,7 +1225,7 @@ const DriftEventDetailPanel: React.FC<DriftEventDetailPanelProps> = ({
             )}
           </div>
         </div>
-      </div>
+      </motion.div>
   );
 
   if (variant === 'inline') {

@@ -15,6 +15,7 @@ import { useAbilities } from '../hooks/useAbilities';
 import LogViewer from '../LogViewer';
 import { ICONS } from '../constants.ts';
 import { deploymentService, DeploymentRecord } from '../services/deploymentService';
+import { providerColor } from '../utils/providerColors'; // P2-2 — shared provider color language
 import { generationService } from '../services/generationService';
 import { Generation } from '../types';
 import { DeploymentStatus, CloudProvider, OutputType } from '../types';
@@ -584,8 +585,14 @@ const DeploymentsPage: React.FC = () => {
                                     </td>
                                     <td className="px-6 py-4 whitespace-nowrap">
                                         <div className="flex items-center">
+                                            {/* P2-2 — leading provider dot: one color per cloud, everywhere. */}
+                                            <span
+                                                aria-hidden="true"
+                                                data-testid={`deployment-provider-dot-${dep.id}`}
+                                                className={`mr-2 h-2.5 w-2.5 shrink-0 rounded-full ${providerColor(dep.provider)}`}
+                                            />
                                             <ProviderLogo provider={dep.provider as CloudProvider} />
-                                            <span className="ml-2 text-sm text-slate-900 dark:text-slate-50">{dep.provider.toUpperCase()}</span>
+                                            <span className="ml-2 text-sm font-medium text-slate-900 dark:text-slate-50">{dep.provider.toUpperCase()}</span>
                                         </div>
                                     </td>
                                     <td className="px-6 py-4 whitespace-nowrap text-sm text-slate-900 dark:text-slate-50">{dep.region}</td>

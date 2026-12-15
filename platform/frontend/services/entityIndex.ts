@@ -12,7 +12,9 @@
  * renders, which keeps keyboard navigation predictable.
  */
 
-export type EntityGroupId = 'pages' | 'projects' | 'runs' | 'generations' | 'actions' | 'recents';
+import { SETTINGS_TAB_IDS, settingsTabPath } from '../settings/settingsTabs';
+
+export type EntityGroupId = 'pages' | 'settings' | 'projects' | 'runs' | 'generations' | 'actions' | 'recents';
 
 export interface EntityItem {
   /** Stable identity, unique inside its group (also the React key). */
@@ -97,8 +99,48 @@ export const STATIC_PAGES: EntityItem[] = [
   { id: 'page:apidocs', title: 'API Reference', subtitle: 'REST endpoints', keywords: ['swagger'], href: '/api-docs' },
 ];
 
+/**
+ * P2-3 — Settings search index. Every settings tab gets an entry so typing
+ * 'webhook' lands on Integrations and 'danger' on the Danger Zone, without
+ * the operator ever opening the settings page first. Titles follow the
+ * 'Settings: <Tab>' contract; keywords carry the synonyms users actually type.
+ */
+interface SettingsEntryMeta {
+  title: string;
+  subtitle: string;
+  keywords: string[];
+}
+
+const SETTINGS_ENTRY_META: Record<string, SettingsEntryMeta> = {
+  project: { title: 'Settings: Project Info', subtitle: 'Name, description and ownership', keywords: ['project', 'info', 'name'] },
+  'model-config': { title: 'Settings: AI Models', subtitle: 'Connect a provider or endpoint', keywords: ['llm', 'provider', 'model', 'ai', 'openai', 'anthropic'] },
+  git: { title: 'Settings: Git', subtitle: 'Repository and sync configuration', keywords: ['git', 'repository', 'repo', 'vcs'] },
+  team: { title: 'Settings: Team', subtitle: 'Members, roles and access', keywords: ['team', 'members', 'roles', 'rbac', 'invite'] },
+  'cloud-credentials': { title: 'Settings: Cloud Credentials', subtitle: 'AWS, GCP and Azure keys', keywords: ['credentials', 'cloud', 'aws', 'gcp', 'azure', 'keys', 'secrets'] },
+  integrations: { title: 'Settings: Integrations', subtitle: 'Webhooks and external services', keywords: ['integrations', 'webhook', 'webhooks', 'slack', 'notifications'] },
+  sso: { title: 'Settings: SSO', subtitle: 'Identity provider and group mapping', keywords: ['sso', 'idp', 'saml', 'oidc', 'federation', 'identity'] },
+  state: { title: 'Settings: State', subtitle: 'Remote state backends and sealing', keywords: ['state', 'backend', 'terraform', 'openbao', 'kek'] },
+  developer: { title: 'Settings: Developer API Keys', subtitle: 'Personal access tokens', keywords: ['developer', 'api', 'key', 'token'] },
+  'audit-log': { title: 'Settings: Audit Log', subtitle: 'Who did what, when', keywords: ['audit', 'log', 'compliance', 'history'] },
+  license: { title: 'Settings: License', subtitle: 'Plan and billing', keywords: ['license', 'billing', 'plan', 'subscription'] },
+  cm: { title: 'Settings: Configuration Management', subtitle: 'Ansible, Chef and friends', keywords: ['cm', 'configuration', 'ansible', 'chef', 'puppet'] },
+  advanced: { title: 'Settings: Danger Zone', subtitle: 'Advanced — destructive project actions', keywords: ['danger', 'danger zone', 'advanced', 'destroy', 'delete', 'teardown', 'destructive'] },
+};
+
+export const SETTINGS_ENTRIES: EntityItem[] = SETTINGS_TAB_IDS.map((tab) => {
+  const meta = SETTINGS_ENTRY_META[tab];
+  return {
+    id: `settings:${tab}`,
+    title: meta.title,
+    subtitle: meta.subtitle,
+    keywords: ['settings', ...meta.keywords],
+    href: settingsTabPath(tab),
+  };
+});
+
 const GROUP_LABELS: Record<EntityGroupId, string> = {
   pages: 'Pages',
+  settings: 'Settings',
   projects: 'Projects',
   runs: 'Runs',
   generations: 'Generations',
@@ -139,6 +181,8 @@ export function buildEntityGroups(input: EntityIndexInput): EntityGroup[] {
 
   const groups: EntityGroup[] = [
     { id: 'pages', label: GROUP_LABELS.pages, items: STATIC_PAGES.slice() },
+    // P2-3 — every settings tab is addressable from the palette.
+    { id: 'settings', label: GROUP_LABELS.settings, items: SETTINGS_ENTRIES.slice() },
     {
       id: 'projects',
       label: GROUP_LABELS.projects,
@@ -175,7 +219,12 @@ export function buildEntityGroups(input: EntityIndexInput): EntityGroup[] {
     },
   ];
 
-  return groups.map((group) => ({ ...group, items: group.items.slice(0, MAX_RESULTS_PER_GROUP) }));
+  // The settings registry intentionally outranks the generic cap: every tab
+  // stays discoverable ('danger' must never lose to eight other rows).
+  const capFor = (group: EntityGroup): number =>
+    group.id === 'settings' ? Math.max(MAX_RESULTS_PER_GROUP, SETTINGS_ENTRIES.length) : MAX_RESULTS_PER_GROUP;
+
+  return groups.map((group) => ({ ...group, items: group.items.slice(0, capFor(group)) }));
 }
 
 const tokenize = (value: string): string[] =>
@@ -202,7 +251,24 @@ export function scoreEntityItem(item: EntityItem, query: string): number {
 
   if (haystackParts.includes(needle)) best = Math.max(best, 30);
 
+  // P2-3 — light fuzzy fallback: the needle's characters appear IN ORDER inside
+  // the title (e.g. 'dangrzone' still finds 'Danger Zone'). Only kicks in for
+  // queries of 3+ chars so short noise doesn't flood the results.
+  if (best === 0 && needle.length >= 3 && isSubsequence(needle, title.replace(/[\s:_-]+/g, ''))) {
+    best = 20;
+  }
+
   return best;
+}
+
+/** True when every character of `needle` appears in `haystack`, in order. */
+function isSubsequence(needle: string, haystack: string): boolean {
+  let cursor = 0;
+  for (const char of haystack) {
+    if (char === needle[cursor]) cursor += 1;
+    if (cursor === needle.length) return true;
+  }
+  return false;
 }
 
 /**

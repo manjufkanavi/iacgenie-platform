@@ -278,7 +278,7 @@ describe('pages/ImportWizardPage', () => {
     ).toBeInTheDocument();
   });
 
-  it('lands on the success screen with the drift and deployment doors', async () => {
+  it('lands on the celebration screen with next-action buttons', async () => {
     getImportSession.mockResolvedValue(makeSession({ status: 'review_ready' }));
     await reachReview();
 
@@ -298,10 +298,14 @@ describe('pages/ImportWizardPage', () => {
     );
 
     await waitFor(() => expect(screen.getByTestId('import-adopt-success')).toBeInTheDocument());
-    expect(screen.getByRole('heading', { level: 2, name: 'Infrastructure imported' })).toBeInTheDocument();
+    expect(
+      screen.getByRole('heading', { level: 2, name: 'Infrastructure adopted successfully!' })
+    ).toBeInTheDocument();
+    expect(screen.getByTestId('import-adopt-success-subtext')).toBeInTheDocument();
 
-    expect(screen.getByRole('link', { name: /Drift Inbox/ })).toHaveAttribute('href', '/drift-inbox');
-    expect(screen.getByRole('link', { name: /Deployments/ })).toHaveAttribute('href', '/deployments');
+    expect(screen.getByTestId('import-open-workspace')).toBeInTheDocument();
+    expect(screen.getByTestId('import-deploy-now')).toBeInTheDocument();
+    expect(screen.getByTestId('import-connect-git-repo')).toBeInTheDocument();
   });
 
   it('reports a stalled generation and still offers a way out', async () => {

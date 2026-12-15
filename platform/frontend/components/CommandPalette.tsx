@@ -55,11 +55,13 @@ export const COMMAND_ACTIONS: EntityItem[] = [
   { id: 'action:docs', title: 'Read the docs', subtitle: 'Guides and glossary', keywords: ['help'], href: '/docs' },
 ];
 
-const GROUP_ORDER: EntityGroup['id'][] = ['recents', 'pages', 'projects', 'runs', 'generations', 'actions'];
+// P2-3 — 'settings' sits right after 'pages': deep links into every tab.
+const GROUP_ORDER: EntityGroup['id'][] = ['recents', 'pages', 'settings', 'projects', 'runs', 'generations', 'actions'];
 
 const FALLBACK_LABELS: Record<EntityGroup['id'], string> = {
   recents: 'Recently opened',
   pages: 'Pages',
+  settings: 'Settings',
   projects: 'Projects',
   runs: 'Runs',
   generations: 'Generations',
