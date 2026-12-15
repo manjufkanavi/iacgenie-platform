@@ -290,7 +290,7 @@ const ResetPasswordPage: React.FC<ResetPasswordPageProps> = ({ onNavigate }) => 
                                     />
                                 </div>
                                 {confirmPassword && newPassword !== confirmPassword && (
-                                    <p className="mt-1 text-sm text-red-600">Passwords do not match</p>
+                                    <p className="mt-1 text-sm text-status-failed-text">Passwords do not match</p>
                                 )}
                                 {confirmPassword && newPassword === confirmPassword && (
                                     <p className="mt-1 text-sm text-green-600">Passwords match</p>
@@ -299,8 +299,8 @@ const ResetPasswordPage: React.FC<ResetPasswordPageProps> = ({ onNavigate }) => 
 
                             {/* Error Messages */}
                             {error && (
-                                <div className="mb-6 p-3 bg-red-50 border border-red-200 rounded-lg">
-                                    <p className="text-red-600 text-sm text-center">{error}</p>
+                                <div className="mb-6 p-3 bg-status-failed-bg border border-status-failed-border rounded-lg">
+                                    <p className="text-status-failed-text text-sm text-center">{error}</p>
                                 </div>
                             )}
 

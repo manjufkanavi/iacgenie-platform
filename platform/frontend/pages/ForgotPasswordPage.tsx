@@ -207,14 +207,14 @@ const ForgotPasswordPage: React.FC<ForgotPasswordPageProps> = ({ onNavigate }) =
                                         />
                                     </div>
                                     {email && !isValidEmail(email) && (
-                                        <p className="mt-1.5 text-xs font-semibold text-red-500">Please enter a valid email address</p>
+                                        <p className="mt-1.5 text-xs font-semibold text-red-500 dark:text-red-400">Please enter a valid email address</p>
                                     )}
                                 </div>
 
                                 {/* Messages & Errors */}
                                 {error && (
-                                    <div className="p-3 bg-red-50 border border-red-200 rounded-xl text-center">
-                                        <p className="text-red-600 text-xs font-semibold">{error}</p>
+                                    <div className="p-3 bg-status-failed-bg border border-status-failed-border rounded-xl text-center">
+                                        <p className="text-status-failed-text text-xs font-semibold">{error}</p>
                                     </div>
                                 )}
 
@@ -290,8 +290,8 @@ const ForgotPasswordPage: React.FC<ForgotPasswordPageProps> = ({ onNavigate }) =
 
                                 {/* Messages & Errors */}
                                 {error && (
-                                    <div className="p-3 bg-red-50 border border-red-200 rounded-xl text-center">
-                                        <p className="text-red-600 text-xs font-semibold">{error}</p>
+                                    <div className="p-3 bg-status-failed-bg border border-status-failed-border rounded-xl text-center">
+                                        <p className="text-status-failed-text text-xs font-semibold">{error}</p>
                                     </div>
                                 )}
 

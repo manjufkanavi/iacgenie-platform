@@ -157,15 +157,15 @@ const SignInPage: React.FC<SignInPageProps> = ({ onSignIn, onNavigate }) => {
 
                                 {/* Error Messages */}
                                 {rateLimitSeconds !== null ? (
-                                    <div className="p-3 bg-red-50 border border-red-200 rounded-xl" data-testid="signin-rate-limit-banner">
-                                        <p className="text-red-600 text-xs font-semibold text-center" data-testid="signin-rate-limit-countdown">
+                                    <div className="p-3 bg-status-failed-bg border border-status-failed-border rounded-xl" data-testid="signin-rate-limit-banner">
+                                        <p className="text-status-failed-text text-xs font-semibold text-center" data-testid="signin-rate-limit-countdown">
                                             Too many attempts — try again in {formatMmSs(rateLimitSeconds)}
                                         </p>
                                     </div>
                                 ) : (
                                     error && (
-                                        <div className="p-3 bg-red-50 border border-red-200 rounded-xl">
-                                            <p className="text-red-600 text-xs font-semibold text-center">{error}</p>
+                                        <div className="p-3 bg-status-failed-bg border border-status-failed-border rounded-xl">
+                                            <p className="text-status-failed-text text-xs font-semibold text-center">{error}</p>
                                         </div>
                                     )
                                 )}
