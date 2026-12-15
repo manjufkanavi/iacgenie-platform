@@ -44,6 +44,13 @@ const LandingPage: React.FC<LandingPageProps> = ({ onNavigate }) => {
     setShowToast(false);
   };
 
+  // UX-R2 — the hero's secondary CTA leads to the real explanation instead of
+  // promising a demo that does not exist.
+  const scrollToHowItWorks = () => {
+    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    document.getElementById('how-it-works')?.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth' });
+  };
+
   return (
     <div className="min-h-screen bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 transition-colors duration-200">
       {/* Header/Navigation */}
@@ -88,12 +95,12 @@ const LandingPage: React.FC<LandingPageProps> = ({ onNavigate }) => {
             )}
 
             <Button
-              onClick={() => showToastNotification('Demo coming soon', 'warning')}
+              onClick={scrollToHowItWorks}
               variant="secondary"
               size="lg"
               className="px-8 py-4 text-base"
             >
-              Watch Demo →
+              See How It Works
             </Button>
           </div>
 

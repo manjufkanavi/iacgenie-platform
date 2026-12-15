@@ -170,3 +170,18 @@ describe('empty versus broken', () => {
     expect(screen.queryByTestId('analytics-empty-state')).toBeNull();
   });
 });
+
+describe('no fake forecast CTA (UX-R2)', () => {
+  it('ships no "Detailed forecast" button — the forecast card carries real numbers only', async () => {
+    fetchMock.mockReturnValue(jsonResponse(FILLED_BODY));
+    renderPage();
+    await waitFor(() => expect(screen.getByTestId('line-chart-container')).toBeInTheDocument());
+
+    expect(screen.queryByRole('button', { name: /detailed forecast/i })).toBeNull();
+    expect(screen.queryByText(/queued/i)).toBeNull();
+    // The honest forecast CARD remains, showing the payload's projection.
+    expect(screen.getByRole('heading', { name: /^forecast$/i })).toBeInTheDocument();
+    expect(screen.getByText(/projected end of month spend/i)).toBeInTheDocument();
+    expect(screen.getAllByText('$88.00').length).toBeGreaterThan(0);
+  });
+});

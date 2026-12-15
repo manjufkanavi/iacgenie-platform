@@ -558,13 +558,6 @@ const UsageAnalyticsPage: React.FC = () => {
                   Projected end of month spend
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => toast.success('Forecast breakdown queued — it lands in your inbox shortly.')}
-                className="min-h-[44px] w-full rounded-xl border border-slate-700 bg-slate-800 py-2.5 text-xs font-bold uppercase tracking-wider transition hover:bg-slate-700 sm:min-h-0"
-              >
-                Detailed forecast
-              </button>
             </Card>
           </div>
         </>

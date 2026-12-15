@@ -85,11 +85,21 @@ const TopBar: React.FC<TopBarProps> = ({ onToggleMobileSidebar }) => {
               className="flex items-center gap-2 p-1 rounded-lg border border-transparent hover:border-slate-200 dark:hover:border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-700 transition min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0"
               aria-label="User avatar profile menu"
             >
-              <img
-                src={user?.avatarUrl || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?q=80&w=256&auto=format&fit=crop'}
-                alt={user?.name || 'User profile'}
-                className="h-8 w-8 rounded-full object-cover ring-1 ring-brand-primary/25"
-              />
+              {user?.avatarUrl ? (
+                <img
+                  src={user.avatarUrl}
+                  alt={user?.name || 'User profile'}
+                  className="h-8 w-8 rounded-full object-cover ring-1 ring-brand-primary/25"
+                />
+              ) : (
+                <span
+                  data-testid="top-bar-avatar-initials"
+                  aria-hidden="true"
+                  className="flex h-8 w-8 items-center justify-center rounded-full bg-gradient-to-br from-brand-primary to-amber-500 text-sm font-bold text-white ring-1 ring-brand-primary/25"
+                >
+                  {(user?.name || user?.email || 'U').trim().charAt(0).toUpperCase()}
+                </span>
+              )}
             </button>
 
             {isProfileOpen && (

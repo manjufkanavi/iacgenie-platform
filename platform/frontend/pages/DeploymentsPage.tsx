@@ -5,6 +5,7 @@ import Button from '../ui/Button';
 import Badge from '../ui/Badge';
 import Select from '../ui/Select';
 import Modal from '../ui/Modal';
+import ConfirmDialog from '../ui/ConfirmDialog';
 import PageHeader from '../layout/PageHeader';
 import Input from '../ui/Input';
 import DeploymentPreviewModal from '../common/DeploymentPreviewModal';
@@ -20,6 +21,7 @@ import { getStatusVariant } from './DashboardPage'; // Re-using this handy funct
 import { useAppStore } from '../store/useAppStore';
 import { useProjectStore } from '../store/useProjectStore';
 import { toast } from 'react-hot-toast';
+import { AlertTriangle } from 'lucide-react';
 import { DeploymentLog } from '../types';
 
 const ProviderLogo: React.FC<{ provider: CloudProvider }> = ({ provider }) => {
@@ -65,6 +67,9 @@ const DeploymentsPage: React.FC = () => {
   // Deployment Preview Modal State
   const [isPreviewModalOpen, setIsPreviewModalOpen] = useState(false);
 
+  // UX-R2 — teardown confirms in-page; the native confirm dialog is gone from this page.
+  const [pendingTeardownId, setPendingTeardownId] = useState<string | null>(null);
+
   useEffect(() => {
     const fetchData = async () => {
       if (!currentProjectId) return;
@@ -96,18 +101,18 @@ const DeploymentsPage: React.FC = () => {
     fetchData();
   }, [currentProjectId]);
 
-  const handleDeleteDeployment = async (deploymentId: string) => {
-    if (!currentProjectId) return;
-    
-    if (window.confirm('Are you sure you want to delete this deployment? This action cannot be undone.')) {
-      try {
-        await deploymentService.deleteDeployment(currentProjectId, deploymentId);
-        setDeployments(prev => prev.filter(d => d.id !== deploymentId));
-        toast.success('Deployment deleted successfully');
-      } catch (err) {
-        const errorMessage = err instanceof Error ? err.message : 'Failed to delete deployment';
-        toast.error(errorMessage);
-      }
+  const handleDeleteDeployment = async () => {
+    if (!currentProjectId || !pendingTeardownId) return;
+
+    const deploymentId = pendingTeardownId;
+    setPendingTeardownId(null);
+    try {
+      await deploymentService.deleteDeployment(currentProjectId, deploymentId);
+      setDeployments(prev => prev.filter(d => d.id !== deploymentId));
+      toast.success('Deployment deleted successfully');
+    } catch (err) {
+      const errorMessage = err instanceof Error ? err.message : 'Failed to delete deployment';
+      toast.error(errorMessage);
     }
   };
 
@@ -222,7 +227,7 @@ const DeploymentsPage: React.FC = () => {
           <div className="flex items-center space-x-3">
             <div className="flex-shrink-0">
               <div className="w-10 h-10 bg-red-500 rounded-lg flex items-center justify-center text-white">
-                ⚠️
+                <AlertTriangle className="w-5 h-5" aria-hidden="true" />
               </div>
             </div>
             <div className="flex-1">
@@ -353,6 +358,16 @@ const DeploymentsPage: React.FC = () => {
           region={newDeployment.region}
         />
 
+        {/* UX-R2 — destructive teardown confirms in-page (house ConfirmDialog). */}
+        <ConfirmDialog
+          isOpen={pendingTeardownId !== null}
+          onClose={() => setPendingTeardownId(null)}
+          onConfirm={handleDeleteDeployment}
+          title="Delete Deployment"
+          description="Are you sure you want to delete this deployment? This action cannot be undone."
+          confirmLabel="Delete"
+        />
+
         {/* Page Header — house component, the page's only <h1> */}
         {pageHeader}
 
@@ -419,7 +434,7 @@ const DeploymentsPage: React.FC = () => {
                                             View Logs
                                         </Button>
                                         {canTeardown ? (
-                                            <Button variant="danger" size="sm" onClick={() => handleDeleteDeployment(dep.id)}>
+                                            <Button variant="danger" size="sm" onClick={() => setPendingTeardownId(dep.id)}>
                                                 Delete
                                             </Button>
                                         ) : (
