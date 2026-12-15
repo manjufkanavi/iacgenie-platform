@@ -2,7 +2,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import Button from '../ui/Button';
-import { EmptyState } from '../ui/EmptyState';
 import Modal from '../ui/Modal';
 import { useAppStore } from '../store/useAppStore';
 import { useProjectStore } from '../store/useProjectStore';
@@ -103,17 +102,6 @@ const SettingsPage: React.FC = () => {
     const [tuningDirty, setTuningDirty] = useState(false);
     const [pendingTab, setPendingTab] = useState<SettingsTabId | null>(null);
 
-    // UX redesign — icon-rail mode for the desktop sidebar. Owned here so the
-    // grid template can follow the rail width; persisted via localStorage only
-    // (lazy read + effect write, mirroring layout/TopBar.tsx — no matchMedia).
-    const [railCollapsed, setRailCollapsed] = useState(() => {
-        if (typeof window === 'undefined') return false;
-        return window.localStorage.getItem('iacgenie.settings.rail') === '1';
-    });
-    useEffect(() => {
-        window.localStorage.setItem('iacgenie.settings.rail', railCollapsed ? '1' : '0');
-    }, [railCollapsed]);
-
     const isDesktop = useIsDesktopLayout();
     const mobileNavButtonRefs = useRef<Record<string, HTMLButtonElement | null>>({});
 
@@ -206,13 +194,20 @@ const SettingsPage: React.FC = () => {
                                 onChange={() => {}}
                             />
                         ) : (
-                            <EmptyState
-                                icon={FolderPlus}
-                                title="No Project Yet"
-                                description="Create your first project to start generating and managing infrastructure as code."
-                                actionLabel="Create Project"
-                                onAction={openCreateModal}
-                            />
+                            <div className="flex flex-col items-center justify-center py-12">
+                                <div className="w-16 h-16 rounded-2xl bg-brand-primary-subtle flex items-center justify-center mb-4">
+                                    <FolderPlus className="w-8 h-8 text-brand-primary" />
+                                </div>
+                                <h3 className="text-lg font-bold text-slate-800 dark:text-slate-100 mb-2">No Project Yet</h3>
+                                <p className="text-slate-500 dark:text-slate-400 mb-6 text-center max-w-sm">Create your first project to start generating and managing infrastructure as code.</p>
+                                <Button
+                                    onClick={openCreateModal}
+                                    className="flex items-center gap-2"
+                                >
+                                    <FolderPlus className="w-4 h-4" />
+                                    Create Project
+                                </Button>
+                            </div>
                         )}
                     </div>
                 );
@@ -327,7 +322,7 @@ const SettingsPage: React.FC = () => {
         'model-config': 'Model Configuration',
         'git': 'Git Repository',
         'team': 'Team Access',
-        'tuning': 'Agent Tuning Parameters',
+        'tuning': 'Agent Tuning parameters',
         'cloud-credentials': 'Cloud Credentials',
         'integrations': 'Integrations',
         'sso': 'Single Sign-On',
@@ -361,14 +356,9 @@ const SettingsPage: React.FC = () => {
     return (
         <div data-testid="settings-page">
             {/* Two-column shell: grouped sidebar (desktop) + content column. */}
-            <div className={`md:grid md:gap-6 md:items-start ${railCollapsed ? 'md:grid-cols-[64px_1fr]' : 'md:grid-cols-[240px_1fr]'}`}>
+            <div className="md:grid md:grid-cols-[224px_1fr] md:gap-6 md:items-start">
                 {isDesktop && (
-                    <SettingsSidebar
-                        activeTab={activeSection}
-                        onSelect={goToSection}
-                        railCollapsed={railCollapsed}
-                        onToggleRail={() => setRailCollapsed((v) => !v)}
-                    />
+                    <SettingsSidebar activeTab={activeSection} onSelect={goToSection} />
                 )}
 
                 <div className="min-w-0 space-y-6">
@@ -385,7 +375,7 @@ const SettingsPage: React.FC = () => {
                         scrolling (no more scrollbar-none), and the active item is
                         scrolled into view on selection. Flat tokens only. */}
                     {!isDesktop && (
-                        <div className="relative bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-1.5 shadow-sm">
+                        <div className="relative bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-600 rounded-2xl p-1.5 shadow-sm">
                             <nav
                                 className="flex gap-1.5 overflow-x-auto px-0.5"
                                 style={{
@@ -417,9 +407,9 @@ const SettingsPage: React.FC = () => {
                                                     goToSection(SETTINGS_NAV_ITEMS[(currentIndex - 1 + indices.length) % indices.length].id);
                                                 }
                                             }}
-                                            className={`flex items-center gap-2 px-3.5 py-2 min-h-[44px] text-sm font-medium rounded-lg transition-colors whitespace-nowrap ${
+                                            className={`flex items-center gap-2 px-4 py-2.5 text-sm font-medium rounded-xl transition-colors whitespace-nowrap ${
                                                 isActive
-                                                    ? 'bg-brand-primary-subtle text-brand-primary border border-brand-primary-border font-semibold'
+                                                    ? 'bg-brand-primary-subtle text-brand-primary border border-brand-primary-border'
                                                     : 'border border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700/50'
                                             }`}
                                             data-testid={`settings-nav-${item.id}`}
@@ -434,7 +424,7 @@ const SettingsPage: React.FC = () => {
                     )}
 
                     {/* Section Content */}
-                    <div id="settings-tab-panel" role="tabpanel" aria-label={`${sectionTitleMap[activeSection]} settings`} data-testid="settings-tab-panel" className={EMBEDDED_ACCOUNT_TABS.has(activeSection) ? undefined : 'max-w-5xl'}>
+                    <div id="settings-tab-panel" role="tabpanel" aria-label={`${sectionTitleMap[activeSection]} settings`} data-testid="settings-tab-panel">
                         {renderSection()}
                     </div>
                 </div>
