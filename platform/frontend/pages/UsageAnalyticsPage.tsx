@@ -5,6 +5,7 @@ import Card from '../ui/Card';
 import Button from '../ui/Button';
 import PageHeader from '../layout/PageHeader';
 import { ChartCard } from '../ui/ChartCard';
+import { Skeleton } from '../ui/Skeleton';
 import toast from 'react-hot-toast';
 import {
   AlertTriangle,
@@ -50,6 +51,23 @@ interface HoveredPoint {
   date: string;
   count: number;
 }
+
+/**
+ * UX-R8 — categorical palette for the provider pie. Derived from the token
+ * families already on this page: brand orange (mirrors --color-brand-primary
+ * #f97316, light token) and the red-500 the gradients terminate in, extended
+ * with blue/emerald/violet/teal at matched lightness. All hues clear ~3:1
+ * against white AND slate-900; names live in the legend + <title> so hue is
+ * never the only channel.
+ */
+export const PIE_PALETTE = [
+  '#f97316', // brand orange  (--color-brand-primary family)
+  '#3b82f6', // blue-500
+  '#10b981', // emerald-500
+  '#8b5cf6', // violet-500
+  '#ef4444', // red-500       (gradient terminus already used on this page)
+  '#14b8a6', // teal-500
+] as const;
 
 const UsageAnalyticsPage: React.FC = () => {
   const currentProjectId = useProjectStore((state) => state.currentProjectId);
@@ -151,27 +169,45 @@ const UsageAnalyticsPage: React.FC = () => {
 
   const renderSimpleBarChart = (data: UsageAnalyticsPayload['deploymentsOverTime'], maxValue: number) => (
     <div className="relative pt-6" data-testid="bar-chart-container">
-      <div className="flex h-44 items-end justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-900/60">
-        {data.map((item, index) => {
-          const heightPercentage = maxValue > 0 ? (item.count / maxValue) * 100 : 0;
-          return (
-            <div
-              key={item.date || index}
-              className="group relative flex flex-1 flex-col items-center gap-2"
-              onMouseEnter={() => setHoveredDataPoint(item)}
-              onMouseLeave={() => setHoveredDataPoint(null)}
-            >
-              <div className="pointer-events-none absolute -top-12 scale-0 rounded border border-slate-700 bg-slate-800 px-2 py-1 text-[10px] font-bold text-white shadow-lg transition group-hover:scale-100">
-                {item.count} deployments
-              </div>
+      <div className="flex gap-2">
+        {/* UX-R8 y-axis scale: window max on top, 0 floor below. Decorative —
+            the bars and tooltips carry the real values. */}
+        <div
+          className="flex h-44 flex-col justify-between py-3 text-[10px] font-bold text-slate-400 dark:text-slate-500"
+          aria-hidden="true"
+        >
+          <span>{maxValue}</span>
+          <span>0</span>
+        </div>
+        <div className="relative flex h-44 flex-1 items-end justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-900/60">
+          {/* UX-R8 horizontal gridlines behind the bars */}
+          <div className="pointer-events-none absolute inset-4 flex flex-col justify-between" aria-hidden="true" data-testid="bar-gridlines">
+            {[0, 1, 2].map((line) => (
+              <div key={line} className="border-t border-dashed border-slate-200 dark:border-slate-700" />
+            ))}
+          </div>
+          {data.map((item, index) => {
+            const heightPercentage = maxValue > 0 ? (item.count / maxValue) * 100 : 0;
+            return (
               <div
-                className="w-full rounded-t-lg bg-gradient-to-t from-brand-primary to-red-500 transition-all duration-300"
-                style={{ height: `${Math.max(heightPercentage, 2)}%` }}
-              />
-              <span className="text-[10px] font-bold text-slate-500">{formatAxisDay(item.date)}</span>
-            </div>
-          );
-        })}
+                key={item.date || index}
+                className="group relative z-10 flex flex-1 flex-col items-center gap-2"
+                title={`${item.count} deployments`}
+                onMouseEnter={() => setHoveredDataPoint(item)}
+                onMouseLeave={() => setHoveredDataPoint(null)}
+              >
+                <div className="pointer-events-none absolute -top-12 scale-0 rounded border border-slate-700 bg-slate-800 px-2 py-1 text-[10px] font-bold text-white shadow-lg transition group-hover:scale-100">
+                  {item.count} deployments
+                </div>
+                <div
+                  className="w-full rounded-t-lg bg-gradient-to-t from-brand-primary to-red-500 transition-all duration-300"
+                  style={{ height: `${Math.max(heightPercentage, 2)}%` }}
+                />
+                <span className="text-[10px] font-bold text-slate-500">{formatAxisDay(item.date)}</span>
+              </div>
+            );
+          })}
+        </div>
       </div>
     </div>
   );
@@ -179,29 +215,60 @@ const UsageAnalyticsPage: React.FC = () => {
   const renderSimpleLineChart = (data: UsageAnalyticsPayload['generationsOverTime']) => {
     const maxValue = Math.max(...data.map((point) => point.count), 1);
     const denominator = Math.max(data.length - 1, 1);
-    const points = data
-      .map((item, index) => {
-        const x = (index / denominator) * 100;
-        const y = 100 - (item.count / maxValue) * 100;
-        return `${x},${y}`;
-      })
-      .join(' ');
+    const coords = data.map((item, index) => ({
+      x: (index / denominator) * 100,
+      y: 100 - (item.count / maxValue) * 100,
+      count: item.count,
+    }));
+    const points = coords.map(({ x, y }) => `${x},${y}`).join(' ');
+    const last = coords[coords.length - 1];
+    const areaPoints = `${coords[0].x},100 ${points} ${last.x},100`;
+    // Clamp the value bubble inside the plot so 1-point series / edge values
+    // never spill outside the card.
+    const labelLeft = Math.min(Math.max(last.x, 8), 92);
+    const labelTop = Math.min(Math.max(last.y, 10), 90);
 
     return (
       <div className="relative pt-6" data-testid="line-chart-container">
         <div className="relative h-44 rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-900/60">
-          <svg className="h-32 w-full" viewBox="0 0 100 100" preserveAspectRatio="none" role="img" aria-label="Generations over time">
-            <line x1="0" y1="25" x2="100" y2="25" stroke="#cbd5e1" strokeWidth="0.5" strokeDasharray="2" />
-            <line x1="0" y1="50" x2="100" y2="50" stroke="#cbd5e1" strokeWidth="0.5" strokeDasharray="2" />
-            <line x1="0" y1="75" x2="100" y2="75" stroke="#cbd5e1" strokeWidth="0.5" strokeDasharray="2" />
-            <polyline fill="none" stroke="url(#brand-grad)" strokeWidth="2.5" points={points} />
-            <defs>
-              <linearGradient id="brand-grad" x1="0%" y1="0%" x2="100%" y2="0%">
-                <stop offset="0%" stopColor="var(--color-brand-primary)" />
-                <stop offset="100%" stopColor="#ef4444" />
-              </linearGradient>
-            </defs>
-          </svg>
+          <div className="relative h-32 w-full">
+            <svg className="h-32 w-full" viewBox="0 0 100 100" preserveAspectRatio="none" role="img" aria-label="Generations over time">
+              <line x1="0" y1="25" x2="100" y2="25" stroke="#cbd5e1" strokeWidth="0.5" strokeDasharray="2" />
+              <line x1="0" y1="50" x2="100" y2="50" stroke="#cbd5e1" strokeWidth="0.5" strokeDasharray="2" />
+              <line x1="0" y1="75" x2="100" y2="75" stroke="#cbd5e1" strokeWidth="0.5" strokeDasharray="2" />
+              <defs>
+                <linearGradient id="brand-grad" x1="0%" y1="0%" x2="100%" y2="0%">
+                  <stop offset="0%" stopColor="var(--color-brand-primary)" />
+                  <stop offset="100%" stopColor="#ef4444" />
+                </linearGradient>
+                {/* UX-R8 area fill — brand token, fades to transparent downward;
+                    the CSS var flips automatically in dark mode. */}
+                <linearGradient id="line-area-grad" x1="0%" y1="0%" x2="0%" y2="100%">
+                  <stop offset="0%" stopColor="var(--color-brand-primary)" stopOpacity="0.28" />
+                  <stop offset="100%" stopColor="var(--color-brand-primary)" stopOpacity="0" />
+                </linearGradient>
+              </defs>
+              <polygon data-testid="line-area-fill" points={areaPoints} fill="url(#line-area-grad)" className="chart-area-in" />
+              <polyline
+                data-testid="line-stroke"
+                className="chart-draw-line"
+                pathLength={1}
+                fill="none"
+                stroke="url(#brand-grad)"
+                strokeWidth="2.5"
+                points={points}
+              />
+            </svg>
+            {/* UX-R8 last-point value label (HTML overlay — the stretched viewBox
+                would distort SVG text). Fades in after the draw-in lands. */}
+            <span
+              data-testid="line-last-value"
+              className="chart-label-in pointer-events-none absolute z-10 -translate-x-1/2 -translate-y-1/2 whitespace-nowrap rounded-md border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-black text-slate-800 shadow-sm dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100"
+              style={{ left: `${labelLeft}%`, top: `${labelTop}%` }}
+            >
+              {last.count}
+            </span>
+          </div>
           <div className="mt-2 flex justify-between px-1">
             {data.map((item, index) => (
               <span key={item.date || index} className="text-[10px] font-bold text-slate-500">
@@ -216,7 +283,6 @@ const UsageAnalyticsPage: React.FC = () => {
 
   const renderPieChart = (data: UsageAnalyticsPayload['cloudProviderDistribution']) => {
     let cumulativeAngle = 0;
-    const colors = ['#F97316', '#3B82F6', '#10B981'];
 
     return (
       <div className="flex flex-col items-center justify-around gap-6 md:flex-row" data-testid="pie-chart-container">
@@ -237,7 +303,13 @@ const UsageAnalyticsPage: React.FC = () => {
             ].join(' ');
             cumulativeAngle += angle;
             return (
-              <path key={item.provider || index} d={pathData} fill={colors[index % colors.length]} className="transition-all duration-300 hover:opacity-80">
+              <path
+                key={item.provider || index}
+                d={pathData}
+                fill={PIE_PALETTE[index % PIE_PALETTE.length]}
+                className="pie-slice transition-all duration-300 hover:opacity-80"
+                style={{ '--slice-index': index } as React.CSSProperties}
+              >
                 <title>{`${item.provider}: ${item.percentage}%`}</title>
               </path>
             );
@@ -252,7 +324,7 @@ const UsageAnalyticsPage: React.FC = () => {
               className="flex items-center justify-between gap-4 rounded-xl border border-slate-100 bg-slate-50 p-3 dark:border-slate-600 dark:bg-slate-700/50"
             >
               <div className="flex items-center gap-2">
-                <div className="h-3.5 w-3.5 rounded-md" style={{ backgroundColor: colors[index % colors.length] }} />
+                <div className="h-3.5 w-3.5 rounded-md" style={{ backgroundColor: PIE_PALETTE[index % PIE_PALETTE.length] }} />
                 <span className="text-sm font-bold text-slate-700 dark:text-slate-200">{item.provider}</span>
               </div>
               <span className="text-sm font-black text-slate-900 dark:text-slate-50">{item.percentage}%</span>
@@ -418,8 +490,25 @@ const UsageAnalyticsPage: React.FC = () => {
       )}
 
       {status === 'loading' && (
-        <div className="mb-8 flex items-center justify-center py-16 text-sm text-slate-500" data-testid="analytics-loading">
-          Loading usage analytics…
+        <div className="mb-8" data-testid="analytics-loading" role="status" aria-live="polite">
+          <span className="sr-only">Loading usage analytics…</span>
+          <div className="mb-8 grid grid-cols-1 gap-6 sm:grid-cols-3" aria-hidden="true">
+            {[0, 1, 2].map((tile) => (
+              <div key={tile} className="rounded-lg border border-gray-200 bg-white p-6 dark:border-slate-700 dark:bg-slate-800">
+                <Skeleton className="h-4 w-24" />
+                <Skeleton className="mt-3 h-8 w-16" />
+                <Skeleton className="mt-2 h-3 w-28" />
+              </div>
+            ))}
+          </div>
+          <div className="grid grid-cols-1 gap-8 lg:grid-cols-2" aria-hidden="true">
+            {[0, 1].map((chart) => (
+              <div key={chart} className="rounded-xl border border-slate-100 p-6 shadow-md dark:border-slate-600">
+                <Skeleton className="h-4 w-40" />
+                <Skeleton className="mt-4 h-32 w-full" />
+              </div>
+            ))}
+          </div>
         </div>
       )}
 

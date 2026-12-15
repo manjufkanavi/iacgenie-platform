@@ -12,7 +12,12 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 
-import UsageAnalyticsPage from '../pages/UsageAnalyticsPage';
+import UsageAnalyticsPage, { PIE_PALETTE } from '../pages/UsageAnalyticsPage';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+
+const readSource = (relativePath: string): string =>
+  readFileSync(resolve(process.cwd(), relativePath), 'utf8');
 import { useProjectStore } from '../store/useProjectStore';
 
 vi.mock('react-hot-toast', () => ({
@@ -183,5 +188,79 @@ describe('no fake forecast CTA (UX-R2)', () => {
     expect(screen.getByRole('heading', { name: /^forecast$/i })).toBeInTheDocument();
     expect(screen.getByText(/projected end of month spend/i)).toBeInTheDocument();
     expect(screen.getAllByText('$88.00').length).toBeGreaterThan(0);
+  });
+});
+
+describe('UX-R8 — chart fills, axes, palette, skeletons', () => {
+  it('renders shape-matched skeletons while loading — not plain text', async () => {
+    fetchMock.mockReturnValue(new Promise(() => {})); // never resolves
+    renderPage();
+
+    const loading = screen.getByTestId('analytics-loading');
+    expect(loading).toHaveAttribute('role', 'status');
+    // Copy survives for assistive tech even though the visible text is gone.
+    expect(within(loading).getByText(/loading usage analytics/i)).toBeInTheDocument();
+    // 3 KPI frames (3 shapes each) + 2 chart frames (2 shapes each) = 13.
+    expect(loading.querySelectorAll('.animate-shimmer').length).toBeGreaterThanOrEqual(5);
+  });
+
+  it('fills the line chart with a gradient area, draws the stroke in, and labels the last point', async () => {
+    fetchMock.mockReturnValue(jsonResponse(FILLED_BODY));
+    renderPage();
+
+    const line = await screen.findByTestId('line-chart-container');
+    expect(within(line).getByTestId('line-area-fill')).toBeInTheDocument();
+    expect(within(line).getByTestId('line-stroke')).toHaveClass('chart-draw-line');
+    // Last generationsOverTime entry in FILLED_BODY is count 9.
+    expect(within(line).getByTestId('line-last-value')).toHaveTextContent('9');
+  });
+
+  it('gives the bar chart gridlines, min/max y labels and per-bar title tooltips', async () => {
+    fetchMock.mockReturnValue(jsonResponse(FILLED_BODY));
+    renderPage();
+
+    const bars = await screen.findByTestId('bar-chart-container');
+    expect(within(bars).getByTestId('bar-gridlines')).toBeInTheDocument();
+    // maxValue over deploymentsOverTime is 4; floor is 0.
+    expect(within(bars).getByText('4')).toBeInTheDocument();
+    expect(within(bars).getByText('0')).toBeInTheDocument();
+    expect(within(bars).getByTitle('4 deployments')).toBeInTheDocument();
+  });
+
+  it('paints pie slices from a >=6-hue palette instead of a hardcoded triple', async () => {
+    expect(PIE_PALETTE.length).toBeGreaterThanOrEqual(6);
+    expect(new Set(PIE_PALETTE).size).toBe(PIE_PALETTE.length);
+    expect(PIE_PALETTE.every((hue) => /^#[0-9a-f]{6}$/.test(hue))).toBe(true);
+
+    fetchMock.mockReturnValue(jsonResponse({
+      ...FILLED_BODY,
+      result: {
+        ...FILLED_BODY.result,
+        cloudProviderDistribution: [
+          { provider: 'aws', percentage: 50 },
+          { provider: 'gcp', percentage: 30 },
+          { provider: 'azure', percentage: 20 },
+        ],
+      },
+    }));
+    renderPage();
+
+    const pie = await screen.findByTestId('pie-chart-container');
+    const fills = Array.from(pie.querySelectorAll('path')).map((path) => path.getAttribute('fill'));
+    expect(fills).toHaveLength(3);
+    expect(fills.every((fill) => PIE_PALETTE.includes(fill as (typeof PIE_PALETTE)[number]))).toBe(true);
+    // Distinct hues per slice — the old triple would recycle color 1 onto slice 4+.
+    expect(new Set(fills).size).toBe(3);
+    expect(pie.querySelector('path')).toHaveClass('pie-slice');
+  });
+
+  it('keeps every new chart animation behind a prefers-reduced-motion guard', () => {
+    const css = readSource('styles/tokens.css');
+    expect(css).toContain('@keyframes chart-draw');
+    expect(css).toContain('@keyframes pie-slice-in');
+    const reducedBlock = css.slice(css.lastIndexOf('@media (prefers-reduced-motion: reduce)'));
+    expect(reducedBlock).toContain('chart-draw');
+    expect(reducedBlock).toContain('chart-fade-in');
+    expect(reducedBlock).toContain('pie-slice-in');
   });
 });

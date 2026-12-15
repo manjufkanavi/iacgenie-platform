@@ -911,6 +911,42 @@
   to { transform: translateY(0); opacity: 1; }
 }
 
+/* UX-R8 — analytics chart entrances. Draw-in uses stroke-dashoffset on a
+   pathLength-normalized polyline (supervisor-directed exception to the
+   transform/opacity budget; one element, paint-only). Fill modes are `both`
+   so the base styles never hide content if animations are unavailable. */
+@keyframes chart-draw {
+  from { stroke-dashoffset: 1; }
+  to { stroke-dashoffset: 0; }
+}
+.chart-draw-line {
+  stroke-dasharray: 1;
+  animation: chart-draw 300ms ease-out both;
+}
+
+@keyframes chart-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.chart-area-in {
+  animation: chart-fade-in 300ms ease-out both;
+}
+.chart-label-in {
+  animation: chart-fade-in 150ms ease-out 150ms both;
+}
+
+/* UX-R8 — pie slices scale in around the donut center, once, staggered. */
+@keyframes pie-slice-in {
+  from { opacity: 0; transform: scale(0.92); }
+  to { opacity: 1; transform: scale(1); }
+}
+.pie-slice {
+  transform-box: view-box;
+  transform-origin: 80px 80px;
+  animation: pie-slice-in 220ms ease-out both;
+  animation-delay: calc(var(--slice-index, 0) * 35ms);
+}
+
 /* Reduced Motion Safety */
 @media (prefers-reduced-motion: reduce) {
   * {
@@ -960,6 +996,24 @@
   @keyframes git-alert-enter {
     from { opacity: 0; }
     to { opacity: 1; }
+  }
+
+  /* UX-R8 — chart entrances resolve instantly to their final state */
+  @keyframes chart-draw {
+    from { stroke-dashoffset: 0; }
+    to { stroke-dashoffset: 0; }
+  }
+  @keyframes chart-fade-in {
+    from { opacity: 1; }
+    to { opacity: 1; }
+  }
+  @keyframes pie-slice-in {
+    from { opacity: 1; transform: scale(1); }
+    to { opacity: 1; transform: scale(1); }
+  }
+  .pie-slice,
+  .chart-label-in {
+    animation-delay: 0ms !important;
   }
 }
 
