@@ -203,7 +203,7 @@ const IdpGroupMappingPanel: React.FC = () => {
                 onChange={(event) => setDraft({ ...draft, group: event.target.value })}
                 placeholder="platform-leads"
                 disabled={busy}
-                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-50"
+                className="min-h-[44px] w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-50"
               />
             </div>
             <Select
@@ -229,7 +229,7 @@ const IdpGroupMappingPanel: React.FC = () => {
                 onChange={(event) => setDraft({ ...draft, note: event.target.value })}
                 placeholder="Why this group maps here"
                 disabled={busy}
-                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-50"
+                className="min-h-[44px] w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-50"
               />
             </div>
             <div className="md:col-span-3">

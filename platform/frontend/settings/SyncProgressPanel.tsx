@@ -216,7 +216,7 @@ const SyncProgressPanel: React.FC<SyncProgressPanelProps> = ({
                             <button
                                 key={t}
                                 onClick={() => setFilter(t as any)}
-                                className={`px-3 py-1 rounded-lg text-xs font-semibold uppercase tracking-wider transition ${
+                                className={`min-h-[44px] px-3 py-1 rounded-lg text-xs font-semibold uppercase tracking-wider transition ${
                                     filter === t
                                         ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
                                         : 'bg-slate-100 dark:bg-slate-800 text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
@@ -286,7 +286,7 @@ const SyncProgressPanel: React.FC<SyncProgressPanelProps> = ({
                                                 <span className="flex items-center gap-1"><Calendar className="w-3.5 h-3.5" /> {new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }).format(run.startedAt)}</span>
                                                 <button
                                                     onClick={() => toggleExpand(run.id)}
-                                                    className="w-7 h-7 rounded-lg flex items-center justify-center hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 hover:text-slate-700 dark:hover:text-slate-200 border border-slate-200 dark:border-slate-700/50 transition-colors"
+                                                    className="w-7 h-7 min-h-[44px] min-w-[44px] rounded-lg flex items-center justify-center hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 hover:text-slate-700 dark:hover:text-slate-200 border border-slate-200 dark:border-slate-700/50 transition-colors"
                                                 >
                                                     {isExpanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
                                                 </button>

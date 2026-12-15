@@ -387,7 +387,7 @@ const CloudCredentialsSettings: React.FC = () => {
                     </Button>
                     <button
                         onClick={() => setSelectedIds(new Set())}
-                        className="p-1 text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 transition-colors"
+                        className="min-h-[44px] min-w-[44px] flex items-center justify-center p-1 text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 transition-colors"
                         aria-label="Clear selection"
                     >
                         <X className="w-4 h-4" />

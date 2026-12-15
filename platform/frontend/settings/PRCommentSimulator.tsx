@@ -252,7 +252,7 @@ const PRCommentSimulator: React.FC<PRCommentSimulatorProps> = ({
                                     type="number"
                                     value={prNumber}
                                     onChange={(e) => setPrNumber(Number(e.target.value))}
-                                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-4 py-2 text-xs font-semibold"
+                                    className="w-full min-h-[44px] bg-slate-50 border border-slate-300 rounded-xl px-4 py-2 text-xs font-semibold"
                                 />
                             </div>
                             <div>
@@ -261,7 +261,7 @@ const PRCommentSimulator: React.FC<PRCommentSimulatorProps> = ({
                                     type="text"
                                     value={prBranch}
                                     onChange={(e) => setPrBranch(e.target.value)}
-                                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-4 py-2 text-xs font-semibold"
+                                    className="w-full min-h-[44px] bg-slate-50 border border-slate-300 rounded-xl px-4 py-2 text-xs font-semibold"
                                 />
                             </div>
                         </div>

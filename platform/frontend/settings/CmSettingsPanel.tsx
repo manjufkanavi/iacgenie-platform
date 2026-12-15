@@ -358,7 +358,7 @@ const CmSettingsPanel: React.FC<CmSettingsPanelProps> = ({ projectId }) => {
                     setTool(option.id);
                   }
                 }}
-                className={`text-left rounded-xl border px-4 py-3 transition-all disabled:cursor-not-allowed disabled:opacity-60 ${
+                className={`min-h-[44px] text-left rounded-xl border px-4 py-3 transition-all disabled:cursor-not-allowed disabled:opacity-60 ${
                   selected
                     ? 'border-brand-primary ring-2 ring-brand-primary/30 bg-brand-primary/5'
                     : 'border-slate-200 dark:border-slate-700 hover:border-brand-primary/40'
@@ -485,7 +485,7 @@ const CmSettingsPanel: React.FC<CmSettingsPanelProps> = ({ projectId }) => {
                 data-testid="settings-cm-repo-url"
                 onChange={(event) => setRepoUrl(event.target.value)}
                 placeholder="https://gitea.internal/ops/web-stack.git"
-                className="w-full rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900 px-3 py-2 text-sm"
+                className="w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900 px-3 py-2 text-sm"
               />
             </div>
           </label>
@@ -502,7 +502,7 @@ const CmSettingsPanel: React.FC<CmSettingsPanelProps> = ({ projectId }) => {
                   data-testid="settings-cm-repo-branch"
                   onChange={(event) => setRepoBranch(event.target.value)}
                   placeholder="main"
-                  className="w-full rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900 px-3 py-2 text-sm"
+                  className="w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900 px-3 py-2 text-sm"
                 />
               </div>
             </label>
@@ -515,7 +515,7 @@ const CmSettingsPanel: React.FC<CmSettingsPanelProps> = ({ projectId }) => {
                 data-testid="settings-cm-repo-subdir"
                 onChange={(event) => setRepoSubdir(event.target.value)}
                 placeholder="ansible"
-                className="mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900 px-3 py-2 text-sm"
+                className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900 px-3 py-2 text-sm"
               />
             </label>
           </div>
@@ -575,7 +575,7 @@ const CmSettingsPanel: React.FC<CmSettingsPanelProps> = ({ projectId }) => {
                   aria-pressed={inventoryMode === mode}
                   data-testid={`settings-cm-inventory-mode-${mode}`}
                   onClick={() => setInventoryMode(mode)}
-                  className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-60 ${
+                  className={`min-h-[44px] flex items-center justify-center rounded-lg px-3 py-1.5 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-60 ${
                     inventoryMode === mode
                       ? 'bg-brand-primary text-white'
                       : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
@@ -617,7 +617,7 @@ const CmSettingsPanel: React.FC<CmSettingsPanelProps> = ({ projectId }) => {
                 data-testid="settings-cm-secret-ref"
                 onChange={(event) => setSecretRef(event.target.value)}
                 placeholder="kv/iacgenie/prod"
-                className="w-full rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900 px-3 py-2 text-sm"
+                className="w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900 px-3 py-2 text-sm"
               />
             </div>
             <span className="mt-1 block text-xs text-slate-500 dark:text-slate-400">

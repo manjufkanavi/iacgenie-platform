@@ -34,8 +34,8 @@ import { SETTINGS_NAV_ITEMS } from '../layout/settingsNavItems';
 import { errorMessage } from '../settings/utils/errorMessage';
 
 /**
- * UX overhaul — responsive nav strategy. >=768px renders the grouped sidebar,
- * below that the horizontal pill strip. Rendered CONDITIONALLY (not via
+ * UX overhaul — responsive nav strategy. >=1024px (lg) renders the grouped
+ * sidebar; below that a sticky, scroll-snapping horizontal pill strip. Rendered CONDITIONALLY (not via
  * md:hidden CSS) so every `settings-nav-<id>` testid exists exactly once per
  * page — duplicated nodes would break both a11y semantics and the suites that
  * query those testids directly.
@@ -43,11 +43,11 @@ import { errorMessage } from '../settings/utils/errorMessage';
 function useIsDesktopLayout(): boolean {
     const [isDesktop, setIsDesktop] = useState(() => {
         if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return true;
-        return window.matchMedia('(min-width: 768px)').matches;
+        return window.matchMedia('(min-width: 1024px)').matches;
     });
     useEffect(() => {
         if (typeof window.matchMedia !== 'function') return;
-        const mql = window.matchMedia('(min-width: 768px)');
+        const mql = window.matchMedia('(min-width: 1024px)');
         const onChange = () => setIsDesktop(mql.matches);
         if (typeof mql.addEventListener === 'function') {
             mql.addEventListener('change', onChange);
@@ -325,8 +325,9 @@ const SettingsPage: React.FC = () => {
 
     return (
         <div data-testid="settings-page">
-            {/* Two-column shell: grouped sidebar (desktop) + content column. */}
-            <div className="md:grid md:grid-cols-[224px_1fr] md:gap-6 md:items-start">
+            {/* Two-column shell: grouped sidebar (lg+) + content column. Below lg the
+        sidebar collapses into the sticky segmented tab strip above the content. */}
+            <div className="lg:grid lg:grid-cols-[224px_1fr] lg:gap-6 lg:items-start">
                 {isDesktop && (
                     <SettingsSidebar activeTab={activeSection} onSelect={goToSection} />
                 )}
@@ -341,13 +342,14 @@ const SettingsPage: React.FC = () => {
                         />
                     )}
 
-                    {/* Mobile pill strip (<768px): edge-fade mask signals horizontal
-                        scrolling (no more scrollbar-none), and the active item is
-                        scrolled into view on selection. Flat tokens only. */}
+                    {/* Mobile pill strip (<lg): STICKY segmented control with horizontal
+                        scroll-snap so tabs stay reachable while content scrolls beneath.
+                        The edge-fade mask signals horizontal scrolling and the active
+                        item is scrolled into view on selection. Flat tokens only. */}
                     {!isDesktop && (
-                        <div className="relative bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-600 rounded-2xl p-1.5 shadow-sm">
+                        <div className="sticky top-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur-sm border border-slate-200 dark:border-slate-600 rounded-2xl p-1.5 shadow-sm">
                             <nav
-                                className="flex gap-1.5 overflow-x-auto px-0.5"
+                                className="overflow-x-auto snap-x snap-mandatory flex gap-1 pb-2 px-0.5"
                                 style={{
                                     maskImage: 'linear-gradient(to right, transparent 0, black 16px, black calc(100% - 16px), transparent 100%)',
                                     WebkitMaskImage: 'linear-gradient(to right, transparent 0, black 16px, black calc(100% - 16px), transparent 100%)',
@@ -377,7 +379,7 @@ const SettingsPage: React.FC = () => {
                                                     goToSection(SETTINGS_NAV_ITEMS[(currentIndex - 1 + indices.length) % indices.length].id);
                                                 }
                                             }}
-                                            className={`flex items-center gap-2 px-4 py-2.5 text-sm font-medium rounded-xl transition-colors whitespace-nowrap ${
+                                            className={`snap-start shrink-0 min-h-[44px] flex items-center gap-2 px-4 text-sm font-medium rounded-xl transition-colors whitespace-nowrap ${
                                                 isActive
                                                     ? 'bg-brand-primary-subtle text-brand-primary border border-brand-primary-border'
                                                     : 'border border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700/50'

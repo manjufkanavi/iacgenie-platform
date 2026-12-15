@@ -194,7 +194,7 @@ const RepoSyncStatusBadge: React.FC<RepoSyncStatusBadgeProps> = ({
                                 <button
                                     onClick={handleResolveClick}
                                     disabled={isResolving}
-                                    className="w-full mt-2.5 py-1.5 bg-amber-500 hover:bg-amber-600 active:bg-amber-700 text-slate-950 font-bold uppercase tracking-wider text-xs rounded-md transition duration-200 flex items-center justify-center gap-1 disabled:opacity-50"
+                                    className="w-full min-h-[44px] mt-2.5 py-1.5 bg-amber-500 hover:bg-amber-600 active:bg-amber-700 text-slate-950 font-bold uppercase tracking-wider text-xs rounded-md transition duration-200 flex items-center justify-center gap-1 disabled:opacity-50"
                                 >
                                     {isResolving ? (
                                         <Loader2 className="w-3 h-3 animate-spin" />

@@ -84,6 +84,33 @@ export function formatRunDateStamp(value: unknown): string {
   return `${day} ${MONTH_ABBREVIATIONS[date.getUTCMonth()]}`;
 }
 
+/**
+ * "4m ago" / "2h ago" / "3d ago" relative stamp for list columns. Falls back to
+ * the deterministic "DD Mon" stamp beyond a week; future or unparsable dates
+ * degrade to "just now" / empty string rather than throwing.
+ */
+export function formatRelativeTimestamp(value: unknown, now: Date = new Date()): string {
+  const date = parseRunTimestamp(value);
+  if (!date) return '';
+  const deltaMs = now.getTime() - date.getTime();
+  if (deltaMs <= 0) return 'just now';
+  const minutes = Math.floor(deltaMs / 60_000);
+  if (minutes < 1) return 'just now';
+  if (minutes < 60) return `${minutes}m ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours}h ago`;
+  const days = Math.floor(hours / 24);
+  if (days < 7) return `${days}d ago`;
+  return formatRunDateStamp(date);
+}
+
+/** Absolute stamp for hover titles — ISO-ish, UTC, no milliseconds. */
+export function formatAbsoluteTimestamp(value: unknown): string {
+  const date = parseRunTimestamp(value);
+  if (!date) return '';
+  return date.toISOString().replace('T', ' ').replace(/\.\d{3}Z$/, ' UTC');
+}
+
 /** Lower-cased, separator-normalised status word used inside a label. */
 export function formatRunStatusWord(status: unknown): string {
   if (status === null || status === undefined || status === '') return '';

@@ -382,7 +382,7 @@ const StateVersionsPanel: React.FC<StateVersionsPanelProps> = ({ projectId, proj
               value={confirmation}
               onChange={(event) => setConfirmation(event.target.value)}
               autoComplete="off"
-              className="mt-2 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-600 dark:bg-slate-900"
+              className="mt-2 min-h-[44px] w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-600 dark:bg-slate-900"
               data-testid="settings-state-restore-input"
             />
           </label>
@@ -429,7 +429,7 @@ const StateVersionsPanel: React.FC<StateVersionsPanelProps> = ({ projectId, proj
               value={reason}
               onChange={(event) => setReason(event.target.value)}
               rows={3}
-              className="mt-2 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-600 dark:bg-slate-900"
+              className="mt-2 min-h-[44px] w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-600 dark:bg-slate-900"
               data-testid="settings-state-unlock-reason"
             />
           </label>

@@ -198,14 +198,12 @@ const DeleteConfirmModal: React.FC<DeleteConfirmModalProps> = ({
             setConfirmText(e.target.value);
             onTextChange?.(e.target.value);
           }}
-          className={`w-full bg-white border rounded-lg py-2 px-3 text-slate-900 placeholder-slate-400 dark:placeholder-slate-500 dark:bg-slate-700 dark:text-slate-50 focus:outline-none focus:ring-2 sm:text-sm transition ${
-            isPartialMatch
-              ? 'border-red-300 focus:border-red-500 focus:ring-red-500 dark:border-red-700 dark:focus:border-red-400 dark:focus:ring-red-400'
-              : isConfirmed
+          className={`w-full min-h-[44px] bg-white border rounded-lg py-2 px-3 text-slate-900 placeholder-slate-400 dark:placeholder-slate-500 dark:bg-slate-700 dark:text-slate-50 focus:outline-none focus:ring-2 sm:text-sm transition ${
+            isConfirmed
               ? 'border-green-300 focus:border-green-500 focus:ring-green-500 dark:border-green-700 dark:focus:border-green-400 dark:focus:ring-green-400'
-              : 'border-slate-300 dark:border-slate-600'
+              : 'border-red-300 focus:border-red-500 focus:ring-red-500 dark:border-red-700 dark:focus:border-red-400 dark:focus:ring-red-400'
           }`}
-          placeholder={confirmWord}
+          placeholder={`Type ${confirmWord} to confirm`}
           aria-invalid={isPartialMatch}
         />
       </div>
@@ -214,7 +212,7 @@ const DeleteConfirmModal: React.FC<DeleteConfirmModalProps> = ({
         <button
           type="button"
           onClick={onClose}
-          className="px-4 py-2 text-sm font-semibold text-slate-700 bg-slate-100 border border-slate-200 rounded-lg hover:bg-slate-200 focus:outline-none focus:ring-2 focus:ring-brand-primary dark:bg-slate-700 dark:text-slate-300 dark:hover:bg-slate-600 dark:border-slate-600 transition-colors"
+          className="min-h-[44px] px-4 py-2 text-sm font-semibold text-slate-700 bg-slate-100 border border-slate-200 rounded-lg hover:bg-slate-200 focus:outline-none focus:ring-2 focus:ring-brand-primary dark:bg-slate-700 dark:text-slate-300 dark:hover:bg-slate-600 dark:border-slate-600 transition-colors"
         >
           Cancel
         </button>
@@ -223,7 +221,7 @@ const DeleteConfirmModal: React.FC<DeleteConfirmModalProps> = ({
           data-testid="confirm-dialog-btn"
           onClick={handleConfirm}
           disabled={!isConfirmed || loading}
-          className="px-4 py-2 text-sm font-semibold text-white bg-[#ef4444] rounded-lg hover:bg-red-600 focus:outline-none focus:ring-2 focus:ring-red-500 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+          className="min-h-[44px] px-4 py-2 text-sm font-semibold text-white bg-[#ef4444] rounded-lg hover:bg-red-600 focus:outline-none focus:ring-2 focus:ring-red-500 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
         >
           {loading ? (
             <span className="flex items-center gap-2">

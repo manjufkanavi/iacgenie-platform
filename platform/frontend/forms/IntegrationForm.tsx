@@ -328,7 +328,7 @@ const IntegrationForm: React.FC<IntegrationFormProps> = ({
                 {renderTypeFields()}
             </div>
 
-            <div className="flex items-center space-x-3">
+            <div className="flex items-center space-x-3 min-h-[44px]">
                 <input
                     type="checkbox"
                     id="isActive"
