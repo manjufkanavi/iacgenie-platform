@@ -6,6 +6,8 @@ import Card from '../ui/Card';
 import OTPInput from '../ui/OTPInput';
 import ResendTimer from '../ui/ResendTimer';
 import { localAuthService } from '../services/localAuthService';
+import AuthLayout from '../components/auth/AuthLayout';
+import Reveal from '../components/Reveal';
 
 interface ForgotPasswordPageProps {
     onNavigate: (view: View) => void;
@@ -145,8 +147,9 @@ const ForgotPasswordPage: React.FC<ForgotPasswordPageProps> = ({ onNavigate }) =
     };
 
     return (
-        <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-slate-900 py-8 px-4 sm:px-6 lg:px-8" data-testid="forgot-password-page">
-            <div className="max-w-md w-full">
+        <AuthLayout>
+            <div className="max-w-md w-full" data-testid="forgot-password-page">
+                <Reveal>
                 {/* Header */}
                 <div className="text-center mb-8">
                     <button
@@ -338,8 +341,9 @@ const ForgotPasswordPage: React.FC<ForgotPasswordPageProps> = ({ onNavigate }) =
                         )}
                     </div>
                 </Card>
+                </Reveal>
             </div>
-        </div>
+        </AuthLayout>
     );
 };
 

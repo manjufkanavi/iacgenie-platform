@@ -7,6 +7,7 @@
  * marketing copy, adds NO heading levels, and tunes its ambient mesh for dark
  * mode. Source gates keep SignIn/SignUp inside the shell — including all four
  * SignUp branches — and stop the old centered-page markup from creeping back.
+ * UX-R5 extends the same source gates to Forgot / Reset / OTP / VerifyEmail.
  */
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
@@ -81,6 +82,37 @@ describe('auth pages render inside the shell (UX-R4)', () => {
     const source = readSource('pages/SignUpPage.tsx');
     expect(source.match(/<AuthLayout>/g)).toHaveLength(4);
     expect(source.match(/<Reveal>/g)).toHaveLength(4);
+  });
+
+  it('UX-R5 pages mount through AuthLayout once per rendered branch', () => {
+    const branches: Array<[string, number]> = [
+      ['pages/ForgotPasswordPage.tsx', 1],
+      ['pages/ResetPasswordPage.tsx', 2],
+      ['pages/VerifyOtpPage.tsx', 4],
+      ['pages/VerifyEmailPage.tsx', 3],
+    ];
+    for (const [file, count] of branches) {
+      const source = readSource(file);
+      expect(source.match(/<AuthLayout>/g) ?? [], `${file} AuthLayout count`).toHaveLength(count);
+      expect(source.match(/<Reveal>/g) ?? [], `${file} Reveal count`).toHaveLength(count);
+    }
+  });
+
+  it('the ad-hoc centered/gradient shells are gone from the UX-R5 pages', () => {
+    for (const file of [
+      'pages/ForgotPasswordPage.tsx',
+      'pages/ResetPasswordPage.tsx',
+      'pages/VerifyOtpPage.tsx',
+      'pages/VerifyEmailPage.tsx',
+    ]) {
+      const source = readSource(file);
+      expect(source, `${file} legacy centered shell`).not.toContain(
+        'min-h-screen flex items-center justify-center',
+      );
+      expect(source, `${file} gradient shell`).not.toContain(
+        'bg-gradient-to-br from-slate-50 via-blue-50 to-indigo-100',
+      );
+    }
   });
 
   it('the old centered-page shell no longer lives in the auth pages', () => {

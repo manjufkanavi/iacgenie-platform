@@ -3,6 +3,8 @@ import React, { useState, useEffect } from 'react';
 import { View } from '../types';
 import Card from '../ui/Card';
 import FormGroup from '../ui/FormGroup';
+import AuthLayout from '../components/auth/AuthLayout';
+import Reveal from '../components/Reveal';
 import { localAuthService } from '../services/localAuthService';
 
 interface ResetPasswordPageProps {
@@ -119,9 +121,10 @@ const ResetPasswordPage: React.FC<ResetPasswordPageProps> = ({ onNavigate }) => 
     // Success page
     if (isSuccess) {
         return (
-            <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-slate-50 via-blue-50 to-indigo-100 py-8 px-4 sm:px-6 lg:px-8">
-                <div className="max-w-md w-full">
-                    <Card className="shadow-xl border-0 bg-white/80 backdrop-blur-sm">
+            <AuthLayout>
+                <div className="max-w-md w-full" data-testid="reset-password-success-page">
+                    <Reveal>
+                    <Card className="shadow-xl">
                         <div className="p-8 text-center">
                             <div className="mx-auto h-16 w-16 bg-green-100 rounded-full flex items-center justify-center mb-6">
                                 <svg className="h-8 w-8 text-green-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -149,14 +152,16 @@ const ResetPasswordPage: React.FC<ResetPasswordPageProps> = ({ onNavigate }) => 
                             </button>
                         </div>
                     </Card>
+                    </Reveal>
                 </div>
-            </div>
+            </AuthLayout>
         );
     }
 
     return (
-        <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-slate-50 via-blue-50 to-indigo-100 py-8 px-4 sm:px-6 lg:px-8">
-            <div className="max-w-md w-full">
+        <AuthLayout>
+            <div className="max-w-md w-full" data-testid="reset-password-page">
+                <Reveal>
                 {/* Header */}
                 <div className="text-center mb-8">
                     <button
@@ -175,7 +180,7 @@ const ResetPasswordPage: React.FC<ResetPasswordPageProps> = ({ onNavigate }) => 
                 </div>
 
                 {/* Auth Card */}
-                <Card className="shadow-xl border-0 bg-white/80 backdrop-blur-sm">
+                <Card className="shadow-xl">
                     <div className="p-8">
                         {/* Token Status */}
                         {!token && (
@@ -334,8 +339,9 @@ const ResetPasswordPage: React.FC<ResetPasswordPageProps> = ({ onNavigate }) => 
                         </div>
                     </div>
                 </Card>
+                </Reveal>
             </div>
-        </div>
+        </AuthLayout>
     );
 };
 
