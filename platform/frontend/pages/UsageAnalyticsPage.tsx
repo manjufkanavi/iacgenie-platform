@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import Card from '../ui/Card';
 import Button from '../ui/Button';
 import PageHeader from '../layout/PageHeader';
@@ -12,6 +12,7 @@ import {
   BarChart3,
   Calendar,
   Cpu,
+  FileDown,
   FileSpreadsheet,
   FileText,
   HelpCircle,
@@ -53,20 +54,20 @@ interface HoveredPoint {
 }
 
 /**
- * UX-R8 — categorical palette for the provider pie. Derived from the token
- * families already on this page: brand orange (mirrors --color-brand-primary
- * #f97316, light token) and the red-500 the gradients terminate in, extended
- * with blue/emerald/violet/teal at matched lightness. All hues clear ~3:1
- * against white AND slate-900; names live in the legend + <title> so hue is
- * never the only channel.
+ * UX-R8 — categorical palette for the provider pie. The FIRST entry mirrors
+ * --color-brand-primary (#c2410c); secondary series follow the shared
+ * blue-500 / violet-500 / cyan-500 token family, extended with emerald-500 and
+ * the red-500 the gradients terminate in. All hues clear ~3:1 against white
+ * AND slate-900; names live in the legend + <title> so hue is never the only
+ * channel.
  */
 export const PIE_PALETTE = [
-  '#f97316', // brand orange  (--color-brand-primary family)
-  '#3b82f6', // blue-500
+  '#c2410c', // brand primary (--color-brand-primary)
+  '#3b82f6', // blue-500       (secondary series)
+  '#8b5cf6', // violet-500     (secondary series)
+  '#06b6d4', // cyan-500       (secondary series)
   '#10b981', // emerald-500
-  '#8b5cf6', // violet-500
-  '#ef4444', // red-500       (gradient terminus already used on this page)
-  '#14b8a6', // teal-500
+  '#ef4444', // red-500        (gradient terminus already used on this page)
 ] as const;
 
 const UsageAnalyticsPage: React.FC = () => {
@@ -80,6 +81,22 @@ const UsageAnalyticsPage: React.FC = () => {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
   const [hoveredDataPoint, setHoveredDataPoint] = useState<HoveredPoint | null>(null);
+
+  const navigate = useNavigate();
+  const location = useLocation();
+
+  // KPI drill-downs to the cost section land on /usage-analytics#cost — scroll
+  // there when the hash arrives (the page may already be mounted).
+  useEffect(() => {
+    if (location.hash === '#cost') {
+      document.getElementById('cost')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+    }
+  }, [location]);
+
+  const goToCostSection = useCallback(() => {
+    navigate('/usage-analytics#cost');
+    document.getElementById('cost')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+  }, [navigate]);
 
   const activeWindow = useMemo(
     () => resolveAnalyticsWindow(range, range === 'custom' ? customWindow : undefined),
@@ -125,6 +142,23 @@ const UsageAnalyticsPage: React.FC = () => {
   const cloudProviderDistribution = payload?.cloudProviderDistribution ?? [];
 
   const noDataYet = status === 'ready' && isEmptyAnalytics(payload);
+
+  /** Builds a CSV from rows and downloads it via a blob URL. */
+  const downloadCsv = useCallback((filename: string, rows: Array<Array<string | number>>) => {
+    const csv = rows
+      .map((row) => row.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(','))
+      .join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.setAttribute('href', url);
+    anchor.setAttribute('download', filename);
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    URL.revokeObjectURL(url);
+    toast.success('CSV downloaded.');
+  }, []);
 
   const handleExport = (format: 'csv' | 'json') => {
     const reportData = {
@@ -233,9 +267,9 @@ const UsageAnalyticsPage: React.FC = () => {
         <div className="relative h-44 rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-900/60">
           <div className="relative h-32 w-full">
             <svg className="h-32 w-full" viewBox="0 0 100 100" preserveAspectRatio="none" role="img" aria-label="Generations over time">
-              <line x1="0" y1="25" x2="100" y2="25" stroke="#cbd5e1" strokeWidth="0.5" strokeDasharray="2" />
-              <line x1="0" y1="50" x2="100" y2="50" stroke="#cbd5e1" strokeWidth="0.5" strokeDasharray="2" />
-              <line x1="0" y1="75" x2="100" y2="75" stroke="#cbd5e1" strokeWidth="0.5" strokeDasharray="2" />
+              <line x1="0" y1="25" x2="100" y2="25" className="stroke-slate-300 dark:stroke-slate-600" strokeWidth="0.5" strokeDasharray="2" />
+              <line x1="0" y1="50" x2="100" y2="50" className="stroke-slate-300 dark:stroke-slate-600" strokeWidth="0.5" strokeDasharray="2" />
+              <line x1="0" y1="75" x2="100" y2="75" className="stroke-slate-300 dark:stroke-slate-600" strokeWidth="0.5" strokeDasharray="2" />
               <defs>
                 <linearGradient id="brand-grad" x1="0%" y1="0%" x2="100%" y2="0%">
                   <stop offset="0%" stopColor="var(--color-brand-primary)" />
@@ -335,6 +369,25 @@ const UsageAnalyticsPage: React.FC = () => {
     );
   };
 
+  /** Small icon button that downloads one chart's data as CSV via blob URL. */
+  const ChartExportButton: React.FC<{
+    label: string;
+    testId: string;
+    filename: string;
+    rows: Array<Array<string | number>>;
+  }> = ({ label, testId, filename, rows }) => (
+    <button
+      type="button"
+      title="Export as CSV"
+      aria-label={`Export ${label} as CSV`}
+      data-testid={testId}
+      onClick={() => downloadCsv(filename, rows)}
+      className="rounded-lg p-2 text-slate-400 transition hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-700 dark:hover:text-slate-300"
+    >
+      <FileDown className="h-4 w-4" aria-hidden="true" />
+    </button>
+  );
+
   /** Small inline note used whenever ONE panel has nothing to draw. */
   const PanelEmptyNote: React.FC<{ subject: string }> = ({ subject }) => (
     <div
@@ -360,6 +413,41 @@ const UsageAnalyticsPage: React.FC = () => {
         subtitle={`Rolling window · ${describeWindow(activeWindow)}. Resource utilisation, model reliability and spend.`}
         actions={
           <div className="flex flex-wrap items-center gap-3">
+            {/* Segmented period control — pill button group wired to the same
+                `range` state as the select beside it. */}
+            <div
+              className="inline-flex divide-x divide-slate-200 overflow-hidden rounded-lg border border-slate-200 dark:divide-slate-700 dark:border-slate-700"
+              role="group"
+              aria-label="Time range"
+              data-testid="range-pill-group"
+            >
+              {([
+                { value: '7d', label: '7d' },
+                { value: '30d', label: '30d' },
+                { value: '90d', label: '90d' },
+                { value: 'custom', label: 'Custom' },
+              ] as const).map((option) => {
+                const active = range === option.value;
+                return (
+                  <button
+                    key={option.value}
+                    type="button"
+                    data-testid={`range-pill-${option.value}`}
+                    aria-pressed={active}
+                    onClick={() => setRange(option.value)}
+                    className={
+                      'px-3 py-1.5 text-xs font-bold transition-colors ' +
+                      (active
+                        ? 'bg-brand-primary text-white'
+                        : 'bg-white text-slate-600 hover:bg-slate-50 dark:bg-slate-800 dark:text-slate-400 dark:hover:bg-slate-700')
+                    }
+                  >
+                    {option.label}
+                  </button>
+                );
+              })}
+            </div>
+
             <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white p-2 shadow-sm dark:border-slate-600 dark:bg-slate-800">
               <Calendar className="w-4 h-4 text-brand-primary" aria-hidden="true" />
               <label htmlFor="date-range-select" className="sr-only">
@@ -492,8 +580,8 @@ const UsageAnalyticsPage: React.FC = () => {
       {status === 'loading' && (
         <div className="mb-8" data-testid="analytics-loading" role="status" aria-live="polite">
           <span className="sr-only">Loading usage analytics…</span>
-          <div className="mb-8 grid grid-cols-1 gap-6 sm:grid-cols-3" aria-hidden="true">
-            {[0, 1, 2].map((tile) => (
+          <div className="mb-8 grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-4" aria-hidden="true">
+            {[0, 1, 2, 3].map((tile) => (
               <div key={tile} className="rounded-lg border border-gray-200 bg-white p-6 dark:border-slate-700 dark:bg-slate-800">
                 <Skeleton className="h-4 w-24" />
                 <Skeleton className="mt-3 h-8 w-16" />
@@ -515,10 +603,35 @@ const UsageAnalyticsPage: React.FC = () => {
       {status === 'ready' && !noDataYet && (
         <>
           {/* Summary metric tiles */}
-          <div className="mb-8 grid grid-cols-1 gap-6 sm:grid-cols-3">
-            <ChartCard title="Total Generations" value={usageMetrics.totalGenerations} subtitle="in this window" />
-            <ChartCard title="Deployments" value={usageMetrics.totalDeployments} subtitle="in this window" />
-            <ChartCard title="Success rate" value={`${usageMetrics.successRate}%`} subtitle="of completed runs" />
+          <div className="mb-8 grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-4">
+            <ChartCard
+              title="Total Generations"
+              value={usageMetrics.totalGenerations}
+              subtitle="in this window"
+              onClick={() => navigate('/pipelines')}
+              ariaLabel="View generations on the pipelines runs board"
+            />
+            <ChartCard
+              title="Deployments"
+              value={usageMetrics.totalDeployments}
+              subtitle="in this window"
+              onClick={() => navigate('/deployments')}
+              ariaLabel="View deployments"
+            />
+            <ChartCard
+              title="Success rate"
+              value={`${usageMetrics.successRate}%`}
+              subtitle="of completed runs"
+              onClick={() => navigate('/pipelines')}
+              ariaLabel="View run success on the pipelines runs board"
+            />
+            <ChartCard
+              title="Current month spend"
+              value={`$${costMetrics.currentMonthCost.toFixed(2)}`}
+              subtitle="this month"
+              onClick={goToCostSection}
+              ariaLabel="View cost details in the cost section"
+            />
           </div>
 
           {/* Charts */}
@@ -529,11 +642,22 @@ const UsageAnalyticsPage: React.FC = () => {
                   <TrendingUp className="h-4 w-4 text-brand-primary" aria-hidden="true" />
                   Generations timeline
                 </h3>
-                {hoveredDataPoint && (
-                  <span className="rounded bg-brand-primary/10 px-2 py-0.5 text-xs font-bold text-brand-primary">
-                    {hoveredDataPoint.count} generations
-                  </span>
-                )}
+                <div className="flex items-center gap-1">
+                  {hoveredDataPoint && (
+                    <span className="rounded bg-brand-primary/10 px-2 py-0.5 text-xs font-bold text-brand-primary">
+                      {hoveredDataPoint.count} generations
+                    </span>
+                  )}
+                  <ChartExportButton
+                    label="Generations timeline"
+                    testId="export-generations-csv"
+                    filename={`usage-analytics-generations-${range}.csv`}
+                    rows={[
+                      ['Date', 'Generations'],
+                      ...generationsOverTime.map((point) => [point.date, point.count] as Array<string | number>),
+                    ]}
+                  />
+                </div>
               </div>
               {generationsOverTime.length > 0 ? (
                 renderSimpleLineChart(generationsOverTime)
@@ -548,6 +672,15 @@ const UsageAnalyticsPage: React.FC = () => {
                   <BarChart3 className="h-4 w-4 text-brand-primary" aria-hidden="true" />
                   Deployments volume
                 </h3>
+                <ChartExportButton
+                  label="Deployments volume"
+                  testId="export-deployments-csv"
+                  filename={`usage-analytics-deployments-${range}.csv`}
+                  rows={[
+                    ['Date', 'Deployments'],
+                    ...deploymentsOverTime.map((point) => [point.date, point.count] as Array<string | number>),
+                  ]}
+                />
               </div>
               {deploymentsOverTime.length > 0 ? (
                 renderSimpleBarChart(deploymentsOverTime, Math.max(...deploymentsOverTime.map((d) => d.count), 1))
@@ -560,10 +693,21 @@ const UsageAnalyticsPage: React.FC = () => {
           {/* Model reliability + provider split */}
           <div className="mb-8 grid grid-cols-1 gap-8 lg:grid-cols-2">
             <Card className="border border-slate-100 p-6 shadow-md dark:border-slate-600">
-              <h3 className="mb-5 flex items-center gap-2 text-sm font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                <Cpu className="h-4 w-4 text-brand-primary" aria-hidden="true" />
-                Model reliability
-              </h3>
+              <div className="mb-5 flex items-center justify-between">
+                <h3 className="flex items-center gap-2 text-sm font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  <Cpu className="h-4 w-4 text-brand-primary" aria-hidden="true" />
+                  Model reliability
+                </h3>
+                <ChartExportButton
+                  label="Model reliability"
+                  testId="export-models-csv"
+                  filename={`usage-analytics-models-${range}.csv`}
+                  rows={[
+                    ['Model', 'Provider', 'Success rate (%)'],
+                    ...modelPerformance.map((model) => [model.modelName, model.provider, model.successRate] as Array<string | number>),
+                  ]}
+                />
+              </div>
               {modelPerformance.length > 0 ? (
                 <div className="space-y-4">
                   {modelPerformance.map((model, index) => (
@@ -597,10 +741,21 @@ const UsageAnalyticsPage: React.FC = () => {
             </Card>
 
             <Card className="border border-slate-100 p-6 shadow-md dark:border-slate-600">
-              <h3 className="mb-5 flex items-center gap-2 text-sm font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                <HelpCircle className="h-4 w-4 text-brand-primary" aria-hidden="true" />
-                Cloud provider distribution
-              </h3>
+              <div className="mb-5 flex items-center justify-between">
+                <h3 className="flex items-center gap-2 text-sm font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  <HelpCircle className="h-4 w-4 text-brand-primary" aria-hidden="true" />
+                  Cloud provider distribution
+                </h3>
+                <ChartExportButton
+                  label="Cloud provider distribution"
+                  testId="export-providers-csv"
+                  filename={`usage-analytics-providers-${range}.csv`}
+                  rows={[
+                    ['Provider', 'Share (%)'],
+                    ...cloudProviderDistribution.map((slice) => [slice.provider, slice.percentage] as Array<string | number>),
+                  ]}
+                />
+              </div>
               {cloudProviderDistribution.length > 0 ? (
                 renderPieChart(cloudProviderDistribution)
               ) : (
@@ -610,7 +765,7 @@ const UsageAnalyticsPage: React.FC = () => {
           </div>
 
           {/* Cost summaries */}
-          <div className="grid grid-cols-1 gap-8 md:grid-cols-2">
+          <div id="cost" className="grid scroll-mt-24 grid-cols-1 gap-8 md:grid-cols-2">
             <Card className="flex h-56 flex-col justify-between border border-slate-100 p-6 shadow-md dark:border-slate-600">
               <div>
                 <h3 className="mb-3 text-sm font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Cost summary</h3>
