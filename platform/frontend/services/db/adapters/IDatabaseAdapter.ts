@@ -7,6 +7,8 @@ export interface Project {
   updated_at?: string;
   /** Lifecycle status per backend ProjectUpdate pattern ^(active|inactive|archived)$. */
   status?: string;
+  /** Deployment target per backend ProjectUpdate pattern ^(aws|localstack|offline)$ (migration 051, ST-3). */
+  deployment_mode?: string;
 }
 
 export interface ModelConfig {

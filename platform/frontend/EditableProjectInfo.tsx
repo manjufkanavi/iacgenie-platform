@@ -153,6 +153,11 @@ const EditableProjectInfo: React.FC<EditableProjectInfoProps> = ({ readOnly = fa
             mode={deploymentMode}
             onModeChange={setDeploymentMode}
             disabled={activePipeline?.status === 'running'}
+            persistenceNote={
+              projectId
+                ? 'Stored on the project — applies to everyone who opens it.'
+                : 'Browser-local until a project is selected.'
+            }
           />
         </div>
       )}

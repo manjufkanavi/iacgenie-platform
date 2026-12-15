@@ -70,6 +70,12 @@ from services.cloud_adapters.registry import (
 #: routers/crud.py refuses anything outside it.
 DEFAULT_CM_TOOL = "none"
 
+#: Deployment-target default (migration 051, ST-3). Plain literal, same reasoning
+#: as DEFAULT_CM_TOOL: the DB layer does not import request-layer modules; the
+#: authoritative vocabulary lives in middleware/validation.DeploymentModeValue and
+#: the migration's CHECK constraint.
+DEFAULT_DEPLOYMENT_MODE = "aws"
+
 logger = get_logger("db.postgres")
 
 #: DBAPI pyformat placeholder (%(name)s) -> SQLAlchemy named bind (:name).
@@ -287,6 +293,10 @@ class PostgreSQLAdapter:
             # project's servers in the desired state. 'none' = opt-out, and the
             # value every project carried before F1.3 arrived.
             Column("cm_tool", String, default=DEFAULT_CM_TOOL),
+            # Deployment target (migration 051, ST-3): where this project's IaC
+            # is applied. 'aws' = the production default every project carried
+            # implicitly (browser-local) before this column existed.
+            Column("deployment_mode", String, default=DEFAULT_DEPLOYMENT_MODE),
             Column("created_at", DateTime, default=datetime.utcnow),
             Column(
                 "updated_at",

@@ -4,6 +4,9 @@ import { CloudProvider, View, DeploymentMode } from './types';
 import { AVAILABLE_MODELS } from './constants.ts';
 import { LLMCompletionResponse } from './types';
 
+// @ts-ignore -- resolves at runtime/vite; the repo's alternate tsc pass cannot
+// resolve node packages (see the identical pre-existing error for useProjectStore).
+import toast from 'react-hot-toast';
 import { projectService } from '../services/projectService';
 import { orgService, type Organization } from '../services/orgService';
 import { useProjectStore } from './useProjectStore';
@@ -81,6 +84,9 @@ export interface Project {
     tuningConfig?: { maxRetries?: number; temperature?: number; llmSelection?: string };
     // Lifecycle status (active|inactive|archived) — raw API rows carry it.
     status?: string;
+    // ST-3: server-side deployment target (backend projects.deployment_mode,
+    // aws|localstack|offline). Absent on rows from pre-ST-3 localStorage caches.
+    deployment_mode?: string;
 }
 
 export interface GenerationMetadata {
@@ -248,6 +254,20 @@ function resolveActiveProject<T extends { id: string }>(sorted: T[], cachedId: s
     return cached ?? sorted[0];
 }
 
+/** ST-3: a loaded project's stored deployment target WINS over the browser-local
+ *  cache. Malformed/absent values read as null => keep the current value (the
+ *  localStorage cache remains the fallback when no project is loaded). The
+ *  cache is refreshed too, so pre-project readers (e.g. the sandbox banner)
+ *  converge on the project truth as soon as it loads. */
+type DeploymentModeSetter = (partial: Partial<Pick<AppState, 'deploymentMode'>>) => void;
+
+function hydrateDeploymentMode(set: DeploymentModeSetter, project: Project | null | undefined): void {
+    const mode = project?.deployment_mode;
+    if (mode !== 'aws' && mode !== 'localstack' && mode !== 'offline') return;
+    localStorage.setItem('iacgenie_deployment_mode', mode);
+    set({ deploymentMode: mode });
+}
+
 export const useAppStore = create<AppState>((set, get) => ({
     // Initial State
     deploymentMode: (localStorage.getItem('iacgenie_deployment_mode') as DeploymentMode) || 'aws',
@@ -355,6 +375,7 @@ export const useAppStore = create<AppState>((set, get) => ({
             try {
                 // Fetch project details from API
                 const project = await projectService.getProject(cachedProjectId);
+                hydrateDeploymentMode(set, project);
                 set({ currentProject: project });
                 // Sync with useProjectStore
                 useProjectStore.getState().setCurrentProjectId(cachedProjectId);
@@ -491,6 +512,7 @@ export const useAppStore = create<AppState>((set, get) => ({
             const project = await projectService.getProject(projectId);
             
             if (project && project.id) {
+                hydrateDeploymentMode(set, project);
                 set({ currentProject: project });
                 
                 // Persist to localStorage
@@ -817,6 +839,7 @@ export const useAppStore = create<AppState>((set, get) => ({
                 // Persist exactly like manual selection (useAppStore.setCurrentProjectId
                 // :467-487) minus the redundant getProject round-trip — we already hold the row.
                 localStorage.setItem('currentProjectId', active.id);
+                hydrateDeploymentMode(set, active);
                 set({ currentProject: active });
                 useProjectStore.getState().setCurrentProjectId(active.id); // writes cache again + fetches meta
             }
@@ -828,6 +851,7 @@ export const useAppStore = create<AppState>((set, get) => ({
             const active = resolveActiveProject(sorted, cachedId);
             if (active) {
                 localStorage.setItem('currentProjectId', active.id);
+                hydrateDeploymentMode(set, active);
                 useProjectStore.getState().setCurrentProjectId(active.id);
             }
             set({
@@ -868,6 +892,7 @@ export const useAppStore = create<AppState>((set, get) => ({
                 // Persist to localStorage FIRST
                 localStorage.setItem('projects', JSON.stringify(newProjects));
                 
+                hydrateDeploymentMode(set, project);
                 // Update Zustand state SECOND (so it reads from localStorage)
                 set({ 
                     projects: newProjects, 
@@ -908,6 +933,9 @@ export const useAppStore = create<AppState>((set, get) => ({
                 isLoadingProjects: false,
                 currentProject: state.currentProject && state.currentProject.id === projectId ? updated : state.currentProject
             }));
+            if (get().currentProject?.id === projectId) {
+                hydrateDeploymentMode(set, updated as Project);
+            }
         } catch (error) {
             console.error('Failed to update project:', error);
             set({ 
@@ -941,6 +969,7 @@ export const useAppStore = create<AppState>((set, get) => ({
                 const currentProject = state.currentProject && state.currentProject.id === projectId ? (projects[0] || null) : state.currentProject;
                 return { projects, isLoadingProjects: false, currentProject };
             });
+            if (get().currentProject) hydrateDeploymentMode(set, get().currentProject);
         } catch (error) {
             console.error('Failed to delete project:', error);
             set({ 
@@ -1022,7 +1051,39 @@ export const useAppStore = create<AppState>((set, get) => ({
         return globalRole === 'admin';
     },
     setDeploymentMode: (mode: DeploymentMode) => {
+        const previous = get().deploymentMode;
+        // Optimistic: browser cache updates immediately (today's semantics, and
+        // the offline fallback when no project is loaded).
         localStorage.setItem('iacgenie_deployment_mode', mode);
         set({ deploymentMode: mode });
+
+        const project = get().currentProject;
+        if (!project?.id) return; // No project selected: browser-local only.
+
+        // ST-3: persist to the project row. Fire-and-forget; on failure revert
+        // the optimistic value so the UI never claims a save that did not happen.
+        projectService
+            .updateProject(project.id, { deployment_mode: mode })
+            .then((updated) => {
+                const row = updated as unknown as Project;
+                // Explicit annotations: some tsc passes in this repo cannot
+                // resolve zustand's contextual types, leaving these params
+                // implicit-any (ST-3 keeps the error set flat).
+                set((state: AppState) => ({
+                    currentProject:
+                        state.currentProject?.id === project.id
+                            ? { ...state.currentProject, ...row }
+                            : state.currentProject,
+                    projects: state.projects.map((p: Project) =>
+                        p.id === project.id ? { ...p, ...row } : p
+                    ),
+                }));
+            })
+            .catch((error) => {
+                console.error('Failed to persist deployment mode to project:', error);
+                toast.error('Could not save the deployment target to the project — reverted.');
+                set({ deploymentMode: previous });
+                localStorage.setItem('iacgenie_deployment_mode', previous);
+            });
     },
 }));

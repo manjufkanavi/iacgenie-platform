@@ -8,6 +8,8 @@ interface EnvironmentModeSelectorProps {
   onModeChange: (mode: DeploymentMode) => void;
   disabled?: boolean;
   className?: string;
+  /** ST-3: where the selection is stored. Rendered as a caption under the cards. */
+  persistenceNote?: string;
 }
 
 export const EnvironmentModeSelector: React.FC<EnvironmentModeSelectorProps> = ({
@@ -15,6 +17,7 @@ export const EnvironmentModeSelector: React.FC<EnvironmentModeSelectorProps> = (
   onModeChange,
   disabled = false,
   className = '',
+  persistenceNote = '',
 }) => {
   // The store write behind onModeChange is synchronous — apply immediately,
   // no artificial "switching" theatre.
@@ -143,6 +146,15 @@ export const EnvironmentModeSelector: React.FC<EnvironmentModeSelectorProps> = (
           );
         })}
       </div>
+
+      {persistenceNote && (
+        <p
+          data-testid="deployment-persistence-note"
+          className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed"
+        >
+          {persistenceNote}
+        </p>
+      )}
     </div>
   );
 };

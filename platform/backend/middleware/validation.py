@@ -42,6 +42,13 @@ class BaseResponse(BaseModel):
 CmToolValue = Literal["none", "ansible", "chef", "puppet"]
 
 
+#: Deployment targets a project may elect (ST-3 / migration 051). The values are
+#: the frontend EnvironmentModeSelector card ids; a value outside this literal is
+#: a 422 at deserialization, before any handler runs. The DB CHECK constraint
+#: (projects_deploymentmodeallowed) enforces the same vocabulary at the boundary.
+DeploymentModeValue = Literal["aws", "localstack", "offline"]
+
+
 class ProjectCreate(BaseRequest):
     name: str = Field(..., min_length=1, max_length=100, description="Project name")
     description: Optional[str] = Field(
@@ -55,6 +62,12 @@ class ProjectCreate(BaseRequest):
         description=(
             "Configuration manager for this project's servers; 'none' opts out "
             "(the default)."
+        ),
+    )
+    deployment_mode: Optional[DeploymentModeValue] = Field(
+        None,
+        description=(
+            "Where this project's IaC is applied; 'aws' when omitted (the default)."
         ),
     )
 
@@ -81,6 +94,13 @@ class ProjectUpdate(BaseRequest):
         description=(
             "Switch the configuration manager for this project; omitting the "
             "field leaves the current choice untouched."
+        ),
+    )
+    deployment_mode: Optional[DeploymentModeValue] = Field(
+        None,
+        description=(
+            "Switch the deployment target for this project; omitting the field "
+            "leaves the current choice untouched."
         ),
     )
 

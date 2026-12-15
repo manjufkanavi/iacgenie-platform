@@ -593,7 +593,8 @@ def test_the_graph_has_exactly_one_head():
     revisions, revises = _graph()
     parents = {parent for parent in revises.values() if parent}
     heads = sorted(set(revisions) - parents)
-    assert heads == ["050"], f"multiple heads detected: {heads}"
+    # Head bumped 050 -> 051 by kanban ST-3 (projects.deployment_mode).
+    assert heads == ["051"], f"multiple heads detected: {heads}"
 
 
 def test_migration_defines_both_tables_with_org_scoping_and_role_checks():
