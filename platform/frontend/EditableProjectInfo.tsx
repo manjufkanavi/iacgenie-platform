@@ -110,6 +110,14 @@ const EditableProjectInfo: React.FC<EditableProjectInfoProps> = ({ readOnly = fa
 
   return (
     <div className="space-y-6">
+      {appProject?.status === 'archived' && (
+        <span
+          data-testid="project-archived-badge"
+          className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200"
+        >
+          Archived
+        </span>
+      )}
       <EditableField
         label="Project Name"
         value={formData.name}

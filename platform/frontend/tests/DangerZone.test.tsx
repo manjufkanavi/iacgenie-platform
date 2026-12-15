@@ -14,6 +14,16 @@ import { useAppStore } from '../store/useAppStore';
 import { useProjectStore } from '../store/useProjectStore';
 import { projectDeletionCopy, SOFT_DELETE_ONLY_WORDS } from '../settings/dangerZoneCopy';
 import { auditLogService } from '../services/auditLogService';
+import { projectService } from '../services/projectService';
+import toast from 'react-hot-toast';
+
+// File-wide toast mock: existing tests never assert toast behavior, so this is
+// safe; the archive/restore suite needs success/error spies.
+vi.mock('react-hot-toast', () => {
+  const toastMock = Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn() });
+  return { default: toastMock, toast: toastMock, Toaster: () => null };
+});
+const toastMock = toast as unknown as { success: ReturnType<typeof vi.fn>; error: ReturnType<typeof vi.fn> };
 
 // Heavy, unrelated settings bodies are stubbed: this suite is about WHERE the
 // dangerous buttons live, not about re-testing every settings panel offline.
@@ -204,5 +214,94 @@ describe('deletion copy honesty', () => {
     fireEvent.click(screen.getByTestId('confirm-dialog-btn'));
 
     await waitFor(() => expect(deleteSpy).toHaveBeenCalledWith('proj-1'));
+  });
+});
+
+describe('archive / restore status transitions', () => {
+  beforeEach(() => {
+    toastMock.success.mockClear();
+    toastMock.error.mockClear();
+  });
+
+  it('archives with { status: "archived" } and toasts on confirmed status', async () => {
+    const updateSpy = vi.spyOn(projectService, 'updateProject')
+      .mockResolvedValue({ id: 'proj-1', name: PROJECT_NAME, description: '', status: 'archived' } as any);
+    const user = userEvent.setup();
+    renderSettingsAt('/settings/advanced');
+
+    await user.click(screen.getByTestId('danger-archive-button'));
+    await user.type(screen.getByLabelText(/to confirm/i), PROJECT_NAME);
+    fireEvent.click(screen.getByTestId('confirm-dialog-btn'));
+
+    await waitFor(() =>
+      expect(updateSpy).toHaveBeenCalledWith('proj-1', { status: 'archived' }),
+    );
+    await waitFor(() =>
+      expect(toastMock.success).toHaveBeenCalledWith(`Project "${PROJECT_NAME}" archived.`),
+    );
+    expect(toastMock.error).not.toHaveBeenCalled();
+  });
+
+  it('surfaces an honest error when the response does not confirm the archive', async () => {
+    const updateSpy = vi.spyOn(projectService, 'updateProject')
+      .mockResolvedValue({ id: 'proj-1', name: PROJECT_NAME, description: '', status: 'active' } as any);
+    const user = userEvent.setup();
+    renderSettingsAt('/settings/advanced');
+
+    await user.click(screen.getByTestId('danger-archive-button'));
+    await user.type(screen.getByLabelText(/to confirm/i), PROJECT_NAME);
+    fireEvent.click(screen.getByTestId('confirm-dialog-btn'));
+
+    await waitFor(() => expect(updateSpy).toHaveBeenCalled());
+    await waitFor(() => expect(toastMock.error).toHaveBeenCalled());
+    expect(toastMock.success).not.toHaveBeenCalled();
+  });
+
+  it('shows the Archived card with a Restore action instead of Archive', async () => {
+    useAppStore.setState({
+      currentProject: { id: 'proj-1', name: PROJECT_NAME, status: 'archived' } as any,
+    });
+    renderSettingsAt('/settings/advanced');
+    expect(screen.queryByTestId('danger-archive-button')).not.toBeInTheDocument();
+    expect(screen.getByTestId('danger-restore-button')).toBeInTheDocument();
+    expect(screen.getByTestId('danger-archived-heading')).toHaveTextContent(/archived/i);
+  });
+
+  it('restores with { status: "active" } behind typed confirmation', async () => {
+    useAppStore.setState({
+      currentProject: { id: 'proj-1', name: PROJECT_NAME, status: 'archived' } as any,
+    });
+    const updateSpy = vi.spyOn(projectService, 'updateProject')
+      .mockResolvedValue({ id: 'proj-1', name: PROJECT_NAME, description: '', status: 'active' } as any);
+    const user = userEvent.setup();
+    renderSettingsAt('/settings/advanced');
+
+    await user.click(screen.getByTestId('danger-restore-button'));
+    await user.type(screen.getByLabelText(/to confirm/i), PROJECT_NAME);
+    fireEvent.click(screen.getByTestId('confirm-dialog-btn'));
+
+    await waitFor(() =>
+      expect(updateSpy).toHaveBeenCalledWith('proj-1', { status: 'active' }),
+    );
+    await waitFor(() =>
+      expect(toastMock.success).toHaveBeenCalledWith(`Project "${PROJECT_NAME}" restored.`),
+    );
+  });
+
+  it('restore refuses to toast success unless the server confirms', async () => {
+    useAppStore.setState({
+      currentProject: { id: 'proj-1', name: PROJECT_NAME, status: 'archived' } as any,
+    });
+    vi.spyOn(projectService, 'updateProject')
+      .mockResolvedValue({ id: 'proj-1', name: PROJECT_NAME, description: '', status: 'archived' } as any);
+    const user = userEvent.setup();
+    renderSettingsAt('/settings/advanced');
+
+    await user.click(screen.getByTestId('danger-restore-button'));
+    await user.type(screen.getByLabelText(/to confirm/i), PROJECT_NAME);
+    fireEvent.click(screen.getByTestId('confirm-dialog-btn'));
+
+    await waitFor(() => expect(toastMock.error).toHaveBeenCalled());
+    expect(toastMock.success).not.toHaveBeenCalled();
   });
 });

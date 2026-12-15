@@ -5,6 +5,8 @@ export interface Project {
   description: string;
   created_at?: string;
   updated_at?: string;
+  /** Lifecycle status per backend ProjectUpdate pattern ^(active|inactive|archived)$. */
+  status?: string;
 }
 
 export interface ModelConfig {

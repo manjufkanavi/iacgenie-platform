@@ -79,6 +79,8 @@ export interface Project {
     // UX overhaul: agent tuning settings persisted with the project so the
     // tuning panel can hydrate instead of reseeding hardcoded defaults.
     tuningConfig?: { maxRetries?: number; temperature?: number; llmSelection?: string };
+    // Lifecycle status (active|inactive|archived) — raw API rows carry it.
+    status?: string;
 }
 
 export interface GenerationMetadata {

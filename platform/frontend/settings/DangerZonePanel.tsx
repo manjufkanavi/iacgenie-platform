@@ -25,11 +25,13 @@ import toast from 'react-hot-toast';
  * say "cannot be undone" and never mention restoration.
  */
 
-export type DangerActionKind = 'archive' | 'delete';
+export type DangerActionKind = 'archive' | 'restore' | 'delete';
 
 interface DangerZonePanelProps {
   projectId: string;
   projectName?: string | null;
+  /** Current lifecycle status; 'archived' switches the archive row into a Restore card. */
+  projectStatus?: string;
   /** Hide the whole panel (e.g. no project selected yet). */
   disabled?: boolean;
 }
@@ -56,8 +58,10 @@ async function logDangerAction(
   }
 }
 
-const DangerZonePanel: React.FC<DangerZonePanelProps> = ({ projectId, projectName, disabled = false }) => {
+const DangerZonePanel: React.FC<DangerZonePanelProps> = ({ projectId, projectName, projectStatus, disabled = false }) => {
   const displayName = (projectName || '').trim() || 'Untitled Project';
+  // undefined -> not archived -> existing UI, so stale cached projects behave as today.
+  const isArchived = projectStatus === 'archived';
   const deletionCopy = projectDeletionCopy();
 
   // F8.4 - the abilities endpoint knows about org memberships and per-project
@@ -90,6 +94,18 @@ const DangerZonePanel: React.FC<DangerZonePanelProps> = ({ projectId, projectNam
     }
   };
 
+  // Only used by restore: flips the panel out of the Archived state without a
+  // refetch round-trip. Archive/delete keep their existing forgetCurrentProject behavior.
+  const patchLocalStatus = (status: string) => {
+    const app = useAppStore.getState();
+    if (app.currentProject?.id === projectId) {
+      useAppStore.setState({ currentProject: { ...app.currentProject, status } });
+    }
+    useAppStore.setState({
+      projects: (app.projects || []).map((p) => (p.id === projectId ? { ...p, status } : p)),
+    });
+  };
+
   const handleConfirm = async () => {
     if (!projectId) {
       toast.error('No project selected.');
@@ -107,15 +123,28 @@ const DangerZonePanel: React.FC<DangerZonePanelProps> = ({ projectId, projectNam
         await projectService.deleteProject(projectId);
         toast.success(`Project "${displayName}" deleted.`);
       } else if (openAction === 'archive') {
-        await projectService.updateProject(projectId, { archived: true } as any);
+        const updated = await projectService.updateProject(projectId, { status: 'archived' });
+        if (updated?.status !== 'archived') {
+          throw new Error('The server did not confirm the archive.');
+        }
         toast.success(`Project "${displayName}" archived.`);
+      } else if (openAction === 'restore') {
+        const updated = await projectService.updateProject(projectId, { status: 'active' });
+        if (updated?.status !== 'active') {
+          throw new Error('The server did not confirm the restore.');
+        }
+        toast.success(`Project "${displayName}" restored.`);
+        patchLocalStatus('active');
       }
       await logDangerAction(projectId, openAction ?? 'delete', { projectName: displayName });
-      forgetCurrentProject();
+      if (openAction !== 'restore') {
+        forgetCurrentProject();
+      }
       setOpenAction(null);
       setConfirmation('');
     } catch (error: any) {
-      toast.error(errorMessage(error, `Failed to ${openAction === 'archive' ? 'archive' : 'delete'} project`));
+      const verb = openAction === 'archive' ? 'archive' : openAction === 'restore' ? 'restore' : 'delete';
+      toast.error(errorMessage(error, `Failed to ${verb} project`));
     } finally {
       setIsWorking(false);
     }
@@ -144,34 +173,65 @@ const DangerZonePanel: React.FC<DangerZonePanelProps> = ({ projectId, projectNam
           type the project name before it can run.
         </p>
 
-        <div className="mt-4 flex flex-col sm:flex-row sm:items-center sm:justify-between border-t border-slate-200 dark:border-slate-600 pt-4">
-          <div>
-            <h3 className="font-semibold text-slate-900 dark:text-slate-50 flex items-center gap-2">
-              <Archive className="w-4 h-4" /> Archive this project
-            </h3>
-            <p className="text-sm text-slate-500 dark:text-slate-400">
-              Mark this project read-only and hide it from the default project lists.
-            </p>
+        {!isArchived ? (
+          <div className="mt-4 flex flex-col sm:flex-row sm:items-center sm:justify-between border-t border-slate-200 dark:border-slate-600 pt-4">
+            <div>
+              <h3 className="font-semibold text-slate-900 dark:text-slate-50 flex items-center gap-2">
+                <Archive className="w-4 h-4" /> Archive this project
+              </h3>
+              <p className="text-sm text-slate-500 dark:text-slate-400">
+                Mark this project read-only and hide it from the default project lists.
+              </p>
+            </div>
+            {canArchive ? (
+              <Button
+                variant="secondary"
+                className="mt-2 sm:mt-0"
+                data-testid="danger-archive-button"
+                onClick={() => { setConfirmation(''); setOpenAction('archive'); }}
+              >
+                Archive Project
+              </Button>
+            ) : (
+              <PermissionDenied
+                compact
+                className="mt-2 sm:mt-0 sm:max-w-xs"
+                action="project:archive"
+                requiredRole="admin"
+                title="Only an admin can archive this project"
+              />
+            )}
           </div>
-          {canArchive ? (
-            <Button
-              variant="secondary"
-              className="mt-2 sm:mt-0"
-              data-testid="danger-archive-button"
-              onClick={() => { setConfirmation(''); setOpenAction('archive'); }}
-            >
-              Archive Project
-            </Button>
-          ) : (
-            <PermissionDenied
-              compact
-              className="mt-2 sm:mt-0 sm:max-w-xs"
-              action="project:archive"
-              requiredRole="admin"
-              title="Only an admin can archive this project"
-            />
-          )}
-        </div>
+        ) : (
+          <div className="mt-4 flex flex-col sm:flex-row sm:items-center sm:justify-between border-t border-slate-200 dark:border-slate-600 pt-4">
+            <div>
+              <h3 className="font-semibold text-slate-900 dark:text-slate-50 flex items-center gap-2" data-testid="danger-archived-heading">
+                <Archive className="w-4 h-4" /> This project is archived
+              </h3>
+              <p className="text-sm text-slate-500 dark:text-slate-400">
+                Restoring sets the project status back to active. Nothing was deleted while it was archived.
+              </p>
+            </div>
+            {canArchive ? (
+              <Button
+                variant="secondary"
+                className="mt-2 sm:mt-0"
+                data-testid="danger-restore-button"
+                onClick={() => { setConfirmation(''); setOpenAction('restore'); }}
+              >
+                Restore Project
+              </Button>
+            ) : (
+              <PermissionDenied
+                compact
+                className="mt-2 sm:mt-0 sm:max-w-xs"
+                action="project:archive"
+                requiredRole="admin"
+                title="Only an admin can restore this project"
+              />
+            )}
+          </div>
+        )}
 
         <div className="mt-4 flex flex-col sm:flex-row sm:items-center sm:justify-between border-t border-slate-200 dark:border-slate-600 pt-4">
           <div>
@@ -238,6 +298,26 @@ const DangerZonePanel: React.FC<DangerZonePanelProps> = ({ projectId, projectNam
           </p>
         }
         helpText={`Type “${displayName}” exactly (capitalisation included) to enable the archive button.`}
+        onConfirm={handleConfirm}
+      />
+
+      <DeleteConfirmModal
+        open={openAction === 'restore'}
+        onClose={closeModals}
+        title="Restore Project"
+        confirmWord={displayName}
+        confirmLabel="Restore Project"
+        loadingLabel="Restoring..."
+        caseSensitive
+        loading={isWorking}
+        onTextChange={setConfirmation}
+        description={
+          <p className="text-sm text-slate-600 dark:text-slate-400">
+            Restores <strong>{displayName}</strong> to active status. Archiving hid nothing and
+            deleted nothing — this simply flips the status back.
+          </p>
+        }
+        helpText={`Type “${displayName}” exactly (capitalisation included) to enable the restore button.`}
         onConfirm={handleConfirm}
       />
     </div>

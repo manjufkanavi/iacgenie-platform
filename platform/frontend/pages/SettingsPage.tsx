@@ -270,6 +270,7 @@ const SettingsPage: React.FC = () => {
                     <DangerZonePanel
                         projectId={projectId}
                         projectName={currentProject?.name}
+                        projectStatus={currentProject?.status}
                         disabled={!projectId}
                     />
                 );
