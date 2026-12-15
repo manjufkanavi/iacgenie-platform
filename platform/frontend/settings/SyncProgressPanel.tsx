@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MPL-2.0
 import React, { useState } from 'react';
-import { CheckCircle2, Loader2, AlertTriangle, XCircle, RefreshCw, Github, Gitlab, Calendar, Clock, Terminal, ChevronDown, ChevronUp, FileCode, Play, BarChart2 } from 'lucide-react';
+import { CheckCircle2, Loader2, AlertTriangle, XCircle, RefreshCw, Github, Gitlab, Calendar, Clock, Terminal, ChevronDown, ChevronUp, FileCode, Play, BarChart2, HelpCircle } from 'lucide-react';
 import Button from '../ui/Button';
 import Card from '../ui/Card';
 
 export interface SyncHealthData {
-    state: 'in-progress' | 'completed' | 'failed' | 'out-of-sync';
+    state: 'in-progress' | 'completed' | 'failed' | 'out-of-sync' | 'not-connected';
     lastSyncedAt: Date | null;
     expectedSyncAt?: Date | null;
     currentBranch: string;
@@ -18,7 +18,7 @@ export interface ExecutionRun {
     provider: 'github' | 'gitlab';
     status: 'success' | 'failed' | 'in-progress' | 'cancelled';
     commitHash: string;
-    commitMessage: string;
+    commitMessage?: string;
     duration: number; // in seconds
     startedAt: Date;
     finishedAt: Date | null;
@@ -97,6 +97,14 @@ const SyncProgressPanel: React.FC<SyncProgressPanelProps> = ({
                     bgClass: 'bg-amber-500/10 border-amber-500/20 text-amber-700 dark:text-amber-400',
                     icon: <AlertTriangle className="w-5 h-5 text-amber-500" />
                 };
+            case 'not-connected':
+                return {
+                    label: 'Not Monitored',
+                    color: 'text-slate-400',
+                    dotColor: 'bg-slate-400',
+                    bgClass: 'bg-slate-500/10 border-slate-500/20 text-slate-700 dark:text-slate-300',
+                    icon: <HelpCircle className="w-5 h-5 text-slate-400" />
+                };
             case 'failed':
             default:
                 return {
@@ -111,13 +119,12 @@ const SyncProgressPanel: React.FC<SyncProgressPanelProps> = ({
 
     const healthConfig = getHealthConfig();
 
-    // Compute mock statistics
     const totalRuns = runs.length;
     const successfulRuns = runs.filter(r => r.status === 'success').length;
-    const successRate = totalRuns > 0 ? Math.round((successfulRuns / totalRuns) * 100) : 100;
-    const avgDuration = totalRuns > 0 
-        ? Math.round(runs.reduce((acc, r) => acc + r.duration, 0) / totalRuns) 
-        : 0;
+    const successRate = totalRuns > 0 ? Math.round((successfulRuns / totalRuns) * 100) : null;
+    const avgDuration = totalRuns > 0
+        ? Math.round(runs.reduce((acc, r) => acc + r.duration, 0) / totalRuns)
+        : null;
 
     return (
         <div className={`space-y-6 ${className}`}>
@@ -139,16 +146,22 @@ const SyncProgressPanel: React.FC<SyncProgressPanelProps> = ({
                     </div>
 
                     <div className="mt-6 pt-4 border-t border-slate-200/10 space-y-1.5 text-xs text-slate-600 dark:text-slate-400">
-                        <div className="flex justify-between">
-                            <span>Branch Mapping:</span>
-                            <span className="font-mono font-semibold text-slate-800 dark:text-slate-200">{health.currentBranch} → {health.targetBranch}</span>
-                        </div>
-                        <div className="flex justify-between">
-                            <span>Last sync complete:</span>
-                            <span className="font-semibold text-slate-800 dark:text-slate-200">
-                                {health.lastSyncedAt ? `${new Intl.DateTimeFormat('en', { hour: '2-digit', minute: '2-digit' }).format(new Date(health.lastSyncedAt))} (${Math.round((Date.now() - new Date(health.lastSyncedAt).getTime()) / 60000)}m ago)` : 'Never'}
-                            </span>
-                        </div>
+                        {health.state === 'not-connected' ? (
+                            <p>Drift detection is not connected — sync status unknown.</p>
+                        ) : (
+                            <>
+                                <div className="flex justify-between">
+                                    <span>Branch Mapping:</span>
+                                    <span className="font-mono font-semibold text-slate-800 dark:text-slate-200">{health.currentBranch} → {health.targetBranch}</span>
+                                </div>
+                                <div className="flex justify-between">
+                                    <span>Last sync complete:</span>
+                                    <span className="font-semibold text-slate-800 dark:text-slate-200">
+                                        {health.lastSyncedAt ? `${new Intl.DateTimeFormat('en', { hour: '2-digit', minute: '2-digit' }).format(new Date(health.lastSyncedAt))} (${Math.round((Date.now() - new Date(health.lastSyncedAt).getTime()) / 60000)}m ago)` : 'Never'}
+                                    </span>
+                                </div>
+                            </>
+                        )}
                     </div>
                 </Card>
 
@@ -180,11 +193,15 @@ const SyncProgressPanel: React.FC<SyncProgressPanelProps> = ({
                         </div>
                         <div className="bg-slate-50 dark:bg-slate-800/40 p-3 rounded-xl border border-slate-200/50 dark:border-slate-700/50">
                             <span className="text-[10px] text-slate-500 dark:text-slate-400 uppercase font-semibold">Success Rate</span>
-                            <p className="text-xl font-bold text-green-500 mt-1">{successRate}%</p>
+                            <p className={`text-xl font-bold mt-1 ${successRate === null ? 'text-slate-400' : 'text-green-500'}`}>
+                                {successRate === null ? '—' : `${successRate}%`}
+                            </p>
                         </div>
                         <div className="bg-slate-50 dark:bg-slate-800/40 p-3 rounded-xl border border-slate-200/50 dark:border-slate-700/50">
                             <span className="text-[10px] text-slate-500 dark:text-slate-400 uppercase font-semibold">Avg Duration</span>
-                            <p className="text-xl font-bold text-indigo-500 mt-1">{avgDuration}s</p>
+                            <p className={`text-xl font-bold mt-1 ${avgDuration === null ? 'text-slate-400' : 'text-indigo-500'}`}>
+                                {avgDuration === null ? '—' : `${avgDuration}s`}
+                            </p>
                         </div>
                     </div>
                 </Card>
@@ -278,7 +295,9 @@ const SyncProgressPanel: React.FC<SyncProgressPanelProps> = ({
 
                                         <div className="mt-2.5 flex items-center gap-2.5 text-xs">
                                             <span className="font-mono bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 rounded text-slate-500 font-semibold">{run.commitHash.slice(0, 7)}</span>
-                                            <span className="text-slate-600 dark:text-slate-300 font-semibold truncate max-w-sm sm:max-w-xl">{run.commitMessage}</span>
+                                            {run.commitMessage && (
+                                                <span className="text-slate-600 dark:text-slate-300 font-semibold truncate max-w-sm sm:max-w-xl">{run.commitMessage}</span>
+                                            )}
                                         </div>
 
                                         {/* Expanded Logs Console Area */}

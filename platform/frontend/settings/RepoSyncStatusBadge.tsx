@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 import React, { useState } from 'react';
-import { CheckCircle2, Loader2, AlertTriangle, XCircle, GitBranch, RefreshCw } from 'lucide-react';
+import { CheckCircle2, Loader2, AlertTriangle, XCircle, HelpCircle, RefreshCw } from 'lucide-react';
 
-export type SyncState = 'in-progress' | 'completed' | 'failed' | 'out-of-sync';
+export type SyncState = 'in-progress' | 'completed' | 'failed' | 'out-of-sync' | 'not-connected';
 
 interface RepoSyncStatusBadgeProps {
     syncState: SyncState;
@@ -64,6 +64,13 @@ const RepoSyncStatusBadge: React.FC<RepoSyncStatusBadgeProps> = ({
                     dotColor: 'var(--color-git-sync-out-of-sync)',
                     bgClass: 'bg-[var(--color-git-sync-out-of-sync-bg)] text-[var(--color-git-sync-out-of-sync)] border-[var(--color-git-sync-out-of-sync)]/20',
                     icon: <AlertTriangle className="w-3.5 h-3.5" />
+                };
+            case 'not-connected':
+                return {
+                    label: 'Not Monitored',
+                    dotColor: '#94a3b8',
+                    bgClass: 'bg-slate-100 text-slate-600 border-slate-300 dark:bg-slate-800 dark:text-slate-400 dark:border-slate-700',
+                    icon: <HelpCircle className="w-3.5 h-3.5 text-slate-400" />
                 };
             case 'failed':
             default:
@@ -137,32 +144,33 @@ const RepoSyncStatusBadge: React.FC<RepoSyncStatusBadgeProps> = ({
                             {syncState === 'in-progress' && <Loader2 className="w-4 h-4 animate-spin" />}
                             {syncState === 'out-of-sync' && <AlertTriangle className="w-4 h-4" />}
                             {syncState === 'failed' && <XCircle className="w-4 h-4" />}
+                            {syncState === 'not-connected' && <HelpCircle className="w-4 h-4" />}
                         </span>
                         <span className="font-bold text-sm tracking-wide text-white">Sync Status Info</span>
                     </div>
 
                     {/* Metadata Content */}
                     <div className="space-y-1.5 text-xs text-slate-300">
-                        <div className="flex justify-between">
-                            <span className="text-slate-500 font-medium">State:</span>
-                            <span className="font-semibold text-white">{config.label}</span>
-                        </div>
-                        <div className="flex justify-between">
-                            <span className="text-slate-500 font-medium">Last Synced:</span>
-                            <span>{formattedLastSync}</span>
-                        </div>
-                        {expectedSyncAt && (
-                            <div className="flex justify-between">
-                                <span className="text-slate-500 font-medium">Next Expected:</span>
-                                <span>{new Intl.DateTimeFormat('en', { hour: '2-digit', minute: '2-digit' }).format(new Date(expectedSyncAt))}</span>
-                            </div>
+                        {syncState === 'not-connected' ? (
+                            <p className="text-xs text-slate-300">Drift detection is not connected — sync status unknown.</p>
+                        ) : (
+                            <>
+                                <div className="flex justify-between">
+                                    <span className="text-slate-500 font-medium">State:</span>
+                                    <span className="font-semibold text-white">{config.label}</span>
+                                </div>
+                                <div className="flex justify-between">
+                                    <span className="text-slate-500 font-medium">Last Synced:</span>
+                                    <span>{formattedLastSync}</span>
+                                </div>
+                                {expectedSyncAt && (
+                                    <div className="flex justify-between">
+                                        <span className="text-slate-500 font-medium">Next Expected:</span>
+                                        <span>{new Intl.DateTimeFormat('en', { hour: '2-digit', minute: '2-digit' }).format(new Date(expectedSyncAt))}</span>
+                                    </div>
+                                )}
+                            </>
                         )}
-                        <div className="flex justify-between items-center mt-1 pt-1 border-t border-slate-800">
-                            <span className="text-slate-500 font-medium flex items-center gap-1">
-                                <GitBranch className="w-3 h-3 text-slate-500 dark:text-slate-400" /> Target branch:
-                            </span>
-                            <span className="font-mono text-[10px] bg-slate-800 px-1.5 py-0.5 rounded text-slate-300">main</span>
-                        </div>
                     </div>
 
                     {/* Out of Sync Drift Details */}

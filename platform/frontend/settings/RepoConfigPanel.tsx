@@ -46,7 +46,6 @@ function runResponseToExecutionRun(
         provider: provider as ExecutionRun['provider'],
         status,
         commitHash: run.commitSha,
-        commitMessage: run.commitSha.substring(0, 12) || '',
         duration,
         startedAt,
         finishedAt,
@@ -97,7 +96,6 @@ const RepoConfigPanel: React.FC = () => {
     const [testResult, setTestResult] = useState<{ [key: string]: { success: boolean; message: string } }>({});
 
     // Digger GitOps Operational States
-    const [syncHealthData, setSyncHealthData] = useState<Record<string, SyncHealthData>>({});
     const [executionHistory, setExecutionHistory] = useState<Record<string, ExecutionRun[]>>({});
     const [runsLoading, setRunsLoading] = useState<Record<string, boolean>>({});
     
@@ -158,24 +156,6 @@ const RepoConfigPanel: React.FC = () => {
         };
 
         fetchRunsForAllRepos();
-    }, [repositories]);
-
-    // Keep basic sync health states (drift detection is not yet backed by a real API)
-    useEffect(() => {
-        if (repositories.length > 0) {
-            const healthMap: Record<string, SyncHealthData> = {};
-            repositories.forEach((repo) => {
-                // Default to completed; drift detection will populate 'out-of-sync'
-                healthMap[repo.id] = {
-                    state: 'completed',
-                    lastSyncedAt: new Date(),
-                    expectedSyncAt: new Date(Date.now() + 5 * 60000),
-                    currentBranch: repo.branch,
-                    targetBranch: repo.branch,
-                };
-            });
-            setSyncHealthData(healthMap);
-        }
     }, [repositories]);
 
     const handleSave = async (formData: any) => {
@@ -359,14 +339,21 @@ const RepoConfigPanel: React.FC = () => {
                             </div>
                             <h4 className="font-semibold text-slate-600 text-lg mb-1">No Configured Repositories</h4>
                             <p className="text-sm text-slate-500 max-w-sm mx-auto">
-                                You haven't configured any Git repositories for this project yet. Use the form on the left to add one.
+                                You haven’t configured any Git repositories for this project yet. Use the “+ Add Git Repository” button above to add one.
                             </p>
                         </Card>
                     ) : (
                         <div className="grid grid-cols-1 gap-6">
                             {repositories.map(repo => {
                                 const tr = testResult[repo.id];
-                                const syncHealth = syncHealthData[repo.id];
+                                // No drift-detection API exists yet — surface that honestly instead of faking health.
+                                const syncHealth: SyncHealthData = {
+                                    state: 'not-connected',
+                                    lastSyncedAt: null,
+                                    expectedSyncAt: null,
+                                    currentBranch: repo.branch,
+                                    targetBranch: repo.branch,
+                                };
                                 const runsList = executionHistory[repo.id] || [];
                                 const isHistoryExpanded = expandedSyncHistory[repo.id];
                                 const isPRSimulatorExpanded = expandedPRSimulator[repo.id];
@@ -383,13 +370,11 @@ const RepoConfigPanel: React.FC = () => {
                                                     <div>
                                                         <div className="flex items-center gap-2">
                                                             <h4 className="font-bold text-slate-900 dark:text-slate-100 text-lg leading-tight">{repo.name}</h4>
-                                                            {syncHealth && (
-                                                                <RepoSyncStatusBadge
-                                                                    syncState={syncHealth.state}
-                                                                    lastSyncedAt={syncHealth.lastSyncedAt}
-                                                                    expectedSyncAt={syncHealth.expectedSyncAt}
-                                                                />
-                                                            )}
+                                                            <RepoSyncStatusBadge
+                                                                syncState={syncHealth.state}
+                                                                lastSyncedAt={syncHealth.lastSyncedAt}
+                                                                expectedSyncAt={syncHealth.expectedSyncAt}
+                                                            />
                                                         </div>
                                                         <div className="flex items-center space-x-2 text-xs text-slate-500 dark:text-slate-400 font-semibold mt-0.5">
                                                             <span className="uppercase text-slate-500">{repo.provider}</span>
@@ -475,7 +460,7 @@ const RepoConfigPanel: React.FC = () => {
                                         </Card>
 
                                         {/* Expandable Sync Progress & Log timeline */}
-                                        {isHistoryExpanded && syncHealth && (
+                                        {isHistoryExpanded && (
                                             <Card className="p-5 border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-md animate-slideDown">
                                                 {runsLoading[repo.id] && !runsList.length ? (
                                                     <div className="flex flex-col items-center py-8 space-y-3">
