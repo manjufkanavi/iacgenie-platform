@@ -7,7 +7,7 @@ interface FinalCTASectionProps {
   subtitle?: string[];
   primaryCTA?: { text: string; onClick?: () => void };
   secondaryCTA?: { text: string; onClick?: () => void };
-  tertiaryLink?: { text: string; href?: string };
+  tertiaryLink?: { text: string; href?: string; onClick?: () => void };
   showToast?: (message: string, type?: 'success' | 'info' | 'warning') => void;
 }
 
@@ -19,13 +19,12 @@ const FinalCTASection: React.FC<FinalCTASectionProps> = ({
   ],
   primaryCTA = { text: 'Create Free Account', onClick: () => {} },
   secondaryCTA = { text: 'Schedule Demo →', onClick: () => {} },
-  tertiaryLink = { text: 'Talk to Sales →', href: '/contact' },
+  tertiaryLink = { text: 'Talk to Sales →', onClick: () => {} },
   showToast,
 }) => {
   const handleTryDemoClick = () => {
-    if (showToast) {
-      showToast('Demo coming soon', 'warning');
-    }
+    // Navigate to generator with a starter prompt instead of dead toast
+    window.location.hash = '#/generator';
   };
 
   return (
@@ -77,12 +76,12 @@ const FinalCTASection: React.FC<FinalCTASectionProps> = ({
           </div>
 
           {tertiaryLink && (
-            <a
-              href={tertiaryLink.href}
+            <button
+              onClick={tertiaryLink.onClick}
               className="text-brand-primary hover:text-orange-600 font-bold mt-6 inline-block hover:underline transition-colors"
             >
               {tertiaryLink.text}
-            </a>
+            </button>
           )}
         </div>
       </div>

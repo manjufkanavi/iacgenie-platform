@@ -38,9 +38,8 @@ const PricingSection: React.FC<PricingSectionProps> = ({ onNavigate, showToast }
 
 
   const handleCompareClick = () => {
-    if (showToast) {
-      showToast('Coming soon', 'warning');
-    }
+    // Scroll to the comparison section instead of dead toast
+    document.getElementById('comparison')?.scrollIntoView({ behavior: 'smooth' });
   };
 
   const pricingTiers: PricingTier[] = [

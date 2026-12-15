@@ -127,7 +127,9 @@ const LandingPage: React.FC<LandingPageProps> = ({ onNavigate }) => {
       </div>
 
       {/* Comparison Section (Before/After) */}
+      <div id="comparison">
       <ComparisonSection />
+      </div>
 
       {/* Pricing Section */}
       <div id="pricing">
@@ -142,6 +144,8 @@ const LandingPage: React.FC<LandingPageProps> = ({ onNavigate }) => {
             ? { text: 'Go to Dashboard', onClick: () => onNavigate('dashboard') }
             : { text: 'Create Free Account', onClick: () => onNavigate('signin') }
         }
+        secondaryCTA={{ text: 'See How It Works ↓', onClick: scrollToHowItWorks }}
+        tertiaryLink={{ text: 'Talk to Sales →', onClick: () => onNavigate('contact') }}
       />
 
       {/* Footer */}
