@@ -100,6 +100,8 @@ const TOOL_OPTIONS: ToolOption[] = [
   },
 ];
 
+const toolLabel = (id: CmTool): string => TOOL_OPTIONS.find((option) => option.id === id)?.label ?? id;
+
 const INVENTORY_MODE_LABELS: Record<InventoryMode, { label: string; hint: string }> = {
   tofu_outputs: {
     label: 'Derived from Terraform outputs',
@@ -142,11 +144,15 @@ const formatDate = (value?: string): string => {
 
 const CmSettingsPanel: React.FC<CmSettingsPanelProps> = ({ projectId }) => {
   const currentProject = useAppStore((state) => state.currentProject);
+  const setProject = useAppStore((state) => state.setProject);
   const hasProjectEditAccess = useAppStore((state) => state.hasProjectEditAccess);
   const canEdit = Boolean(projectId) && hasProjectEditAccess(projectId);
 
   const storedTool = ((currentProject as { cm_tool?: string } | null)?.cm_tool || 'none') as CmTool;
   const [tool, setTool] = useState<CmTool>(storedTool);
+  /** Card clicked while an unsaved selection exists: awaiting confirm-or-cancel. */
+  const [pendingTool, setPendingTool] = useState<CmTool | null>(null);
+  const toolDirty = tool !== storedTool;
   const [savingTool, setSavingTool] = useState(false);
 
   const [binding, setBinding] = useState<CmBinding | null>(null);
@@ -202,6 +208,7 @@ const CmSettingsPanel: React.FC<CmSettingsPanelProps> = ({ projectId }) => {
 
   useEffect(() => {
     setTool(storedTool);
+    setPendingTool(null);
   }, [storedTool]);
 
   useEffect(() => {
@@ -222,7 +229,10 @@ const CmSettingsPanel: React.FC<CmSettingsPanelProps> = ({ projectId }) => {
     try {
       // cm_tool is not yet on the frontend Project type; the backend accepts it
       // (routers.crud._resolve_project_cm_tool) and echoes it back.
-      await projectService.updateProject(projectId, { cm_tool: tool } as never);
+      const saved = await projectService.updateProject(projectId, { cm_tool: tool } as never);
+      // Keep the store truthful: storedTool is the persisted baseline the unsaved
+      // banner compares against, and a remount re-reads it.
+      setProject({ ...(currentProject ?? {}), ...saved, cm_tool: tool } as never);
       toast.success(tool === 'none' ? 'Configuration management disabled.' : `Saved: ${tool}.`);
     } catch (error) {
       toast.error(errorMessage(error, 'Could not save the configuration tool.'));
@@ -259,10 +269,17 @@ const CmSettingsPanel: React.FC<CmSettingsPanelProps> = ({ projectId }) => {
       toast.error('Select a project first.');
       return;
     }
-    const chosenTool: Exclude<CmTool, 'none'> = tool === 'none' ? 'ansible' : tool;
+    if (tool === 'none') {
+      // The binding contract cannot express 'none': BindingCreate requires
+      // Literal["ansible", "chef", "puppet"] (routers/cm.py) and migration 017
+      // CHECKs cm_bindings.cm_type. The former coercion to 'ansible' configured
+      // a tool nobody chose.
+      toast.error('Choose a configuration manager before binding a repository.');
+      return;
+    }
     const patch = {
       name: PIPELINE_BINDING_NAME,
-      cm_type: chosenTool,
+      cm_type: tool,
       repo_url: repoUrl.trim() || null,
       repo_branch: repoBranch.trim() || null,
       repo_subdir: repoSubdir.trim() || null,
@@ -334,7 +351,13 @@ const CmSettingsPanel: React.FC<CmSettingsPanelProps> = ({ projectId }) => {
                 disabled={!canEdit}
                 aria-pressed={selected}
                 data-testid={`settings-cm-tool-${option.id}`}
-                onClick={() => setTool(option.id)}
+                onClick={() => {
+                  if (toolDirty && option.id !== tool) {
+                    setPendingTool(option.id);
+                  } else {
+                    setTool(option.id);
+                  }
+                }}
                 className={`text-left rounded-xl border px-4 py-3 transition-all disabled:cursor-not-allowed disabled:opacity-60 ${
                   selected
                     ? 'border-brand-primary ring-2 ring-brand-primary/30 bg-brand-primary/5'
@@ -352,6 +375,57 @@ const CmSettingsPanel: React.FC<CmSettingsPanelProps> = ({ projectId }) => {
         </div>
 
         {comparisonStrip}
+
+        {canEdit && toolDirty && (
+          pendingTool && pendingTool !== tool ? (
+            <div
+              className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50/70 px-4 py-3 text-sm text-amber-800 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-200"
+              data-testid="settings-cm-tool-switch"
+            >
+              <span>
+                Discard your unsaved "{toolLabel(tool)}" selection and switch to "{toolLabel(pendingTool)}"?
+              </span>
+              <span className="flex gap-2">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  data-testid="settings-cm-tool-switch-cancel"
+                  onClick={() => setPendingTool(null)}
+                >
+                  Keep {toolLabel(tool)}
+                </Button>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  data-testid="settings-cm-tool-switch-confirm"
+                  onClick={() => {
+                    setTool(pendingTool);
+                    setPendingTool(null);
+                  }}
+                >
+                  Switch to {toolLabel(pendingTool)}
+                </Button>
+              </span>
+            </div>
+          ) : (
+            <div
+              className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50/70 px-4 py-3 text-sm text-amber-800 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-200"
+              data-testid="settings-cm-tool-dirty"
+            >
+              <span>
+                Unsaved change — {toolLabel(tool)} selected but not saved. Press "Save tool" to persist it.
+              </span>
+              <Button
+                variant="ghost"
+                size="sm"
+                data-testid="settings-cm-tool-discard"
+                onClick={() => setTool(storedTool)}
+              >
+                Discard
+              </Button>
+            </div>
+          )
+        )}
 
         <div className="mt-4 flex justify-end border-t border-slate-100 dark:border-slate-700 pt-4">
           <Button
@@ -552,6 +626,14 @@ const CmSettingsPanel: React.FC<CmSettingsPanelProps> = ({ projectId }) => {
           </label>
         </div>
 
+        {canEdit && tool === 'none' && (
+          <p
+            className="mt-3 text-xs text-amber-700 dark:text-amber-300"
+            data-testid="settings-cm-binding-needs-tool"
+          >
+            Choose a configuration manager before binding a repository.
+          </p>
+        )}
         <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 dark:border-slate-700 pt-4">
           <span className="text-xs text-slate-500 dark:text-slate-400" data-testid="settings-cm-last-saved">
             Last saved {formatDate(binding?.updated_at)}
@@ -560,7 +642,7 @@ const CmSettingsPanel: React.FC<CmSettingsPanelProps> = ({ projectId }) => {
             variant="primary"
             size="sm"
             isLoading={savingBinding}
-            disabled={!canEdit}
+            disabled={!canEdit || tool === 'none'}
             data-testid="settings-cm-save-binding"
             onClick={handleSaveBinding}
           >

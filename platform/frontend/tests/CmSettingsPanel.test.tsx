@@ -11,6 +11,8 @@
  *      with `{ cm_tool: 'ansible' }` — the EXISTING project verb, not a new one,
  *   3. "Test connection" renders the per-path probe table the backend returned,
  *   4. a read-only visitor sees the configuration but not the controls.
+ *   5. saving a binding while tool=None is refused (the backend cannot express
+ *      'none'), and an unsaved tool selection warns before being discarded.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -169,6 +171,88 @@ describe('CmSettingsPanel', () => {
 
     await waitFor(() =>
       expect(screen.getByTestId('settings-cm-runs-empty')).toHaveTextContent(/No runs yet/i),
+    );
+  });
+
+  it('blocks binding a repository while no configuration manager is chosen', async () => {
+    render(<CmSettingsPanel projectId={PROJECT_ID} />);
+    await waitFor(() => expect(screen.getByTestId('settings-cm-save-binding')).toBeInTheDocument());
+
+    // Seeded cm_tool is 'none': the save action is disabled and says why.
+    expect(screen.getByTestId('settings-cm-save-binding')).toBeDisabled();
+    expect(screen.getByTestId('settings-cm-binding-needs-tool')).toHaveTextContent(
+      /choose a configuration manager before binding a repository/i,
+    );
+    expect(cm.createBinding).not.toHaveBeenCalled();
+    expect(cm.updateBinding).not.toHaveBeenCalled();
+  });
+
+  it('writes the chosen tool into the binding, never a coerced one', async () => {
+    render(<CmSettingsPanel projectId={PROJECT_ID} />);
+    await waitFor(() => expect(screen.getByTestId('settings-cm-save-binding')).toBeInTheDocument());
+
+    fireEvent.click(screen.getByTestId('settings-cm-tool-chef'));
+    expect(screen.getByTestId('settings-cm-save-binding')).toBeEnabled();
+    fireEvent.click(screen.getByTestId('settings-cm-save-binding'));
+
+    await waitFor(() =>
+      expect(cm.updateBinding).toHaveBeenCalledWith(
+        PROJECT_ID,
+        'bind-1',
+        expect.objectContaining({ cm_type: 'chef' }),
+      ),
+    );
+  });
+
+  it('warns before discarding an unsaved tool selection when switching cards', async () => {
+    render(<CmSettingsPanel projectId={PROJECT_ID} />);
+    await waitFor(() => expect(screen.getByTestId('settings-cm-tool-ansible')).toBeInTheDocument());
+
+    fireEvent.click(screen.getByTestId('settings-cm-tool-ansible'));
+    expect(screen.getByTestId('settings-cm-tool-dirty')).toHaveTextContent(/Ansible/);
+
+    // Switching to another card asks first instead of silently dropping Ansible.
+    fireEvent.click(screen.getByTestId('settings-cm-tool-chef'));
+    expect(screen.getByTestId('settings-cm-tool-switch')).toHaveTextContent(/unsaved/i);
+
+    // Cancel keeps the unsaved Ansible selection.
+    fireEvent.click(screen.getByTestId('settings-cm-tool-switch-cancel'));
+    expect(screen.queryByTestId('settings-cm-tool-switch')).not.toBeInTheDocument();
+    expect(screen.getByTestId('settings-cm-tool-ansible')).toHaveAttribute('aria-pressed', 'true');
+
+    // Confirm switches, and the banner follows the new unsaved selection.
+    fireEvent.click(screen.getByTestId('settings-cm-tool-chef'));
+    fireEvent.click(screen.getByTestId('settings-cm-tool-switch-confirm'));
+    expect(screen.getByTestId('settings-cm-tool-chef')).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByTestId('settings-cm-tool-dirty')).toHaveTextContent(/Chef/);
+  });
+
+  it('discards an unsaved tool selection back to the persisted one', async () => {
+    render(<CmSettingsPanel projectId={PROJECT_ID} />);
+    await waitFor(() => expect(screen.getByTestId('settings-cm-tool-ansible')).toBeInTheDocument());
+
+    fireEvent.click(screen.getByTestId('settings-cm-tool-ansible'));
+    expect(screen.getByTestId('settings-cm-tool-dirty')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('settings-cm-tool-discard'));
+    expect(screen.queryByTestId('settings-cm-tool-dirty')).not.toBeInTheDocument();
+    expect(screen.getByTestId('settings-cm-tool-none')).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('clears the unsaved banner once the tool save succeeds', async () => {
+    render(<CmSettingsPanel projectId={PROJECT_ID} />);
+    await waitFor(() => expect(screen.getByTestId('settings-cm-tool-ansible')).toBeInTheDocument());
+
+    fireEvent.click(screen.getByTestId('settings-cm-tool-ansible'));
+    expect(screen.getByTestId('settings-cm-tool-dirty')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('settings-cm-save-tool'));
+
+    await waitFor(() =>
+      expect(projects.updateProject).toHaveBeenCalledWith(PROJECT_ID, { cm_tool: 'ansible' }),
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId('settings-cm-tool-dirty')).not.toBeInTheDocument(),
     );
   });
 });
