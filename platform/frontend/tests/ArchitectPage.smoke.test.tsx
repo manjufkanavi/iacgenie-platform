@@ -6,6 +6,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router-dom';
 
 const harness = vi.hoisted(() => ({
   listProjects: vi.fn(),
@@ -46,7 +47,11 @@ describe('ArchitectPage', () => {
   });
 
   it('offers a project picker when no project is active', async () => {
-    render(<ArchitectPage />);
+    render(
+      <MemoryRouter>
+        <ArchitectPage />
+      </MemoryRouter>
+    );
 
     expect(screen.getByTestId('architect-no-project')).toBeInTheDocument();
     const picker = await screen.findByTestId('architect-project-picker');
@@ -63,7 +68,11 @@ describe('ArchitectPage', () => {
 
   it('passes the active project straight through to the stage', async () => {
     useProjectStore.setState({ currentProjectId: 'proj-active' });
-    render(<ArchitectPage />);
+    render(
+      <MemoryRouter>
+        <ArchitectPage />
+      </MemoryRouter>
+    );
 
     await waitFor(() => expect(screen.getByTestId('architect-stage')).toBeInTheDocument());
     expect(screen.queryByTestId('architect-project-picker')).not.toBeInTheDocument();

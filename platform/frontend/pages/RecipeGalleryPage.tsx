@@ -22,14 +22,21 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import toast from 'react-hot-toast';
 import {
   AlertTriangle,
+  ArrowRight,
   ChevronLeft,
   ChevronRight,
+  Cloud,
+  Database,
+  Globe,
   Globe2,
+  Hexagon,
   Lock,
   Plus,
   RefreshCw,
   Search,
+  Server,
   ShieldCheck,
+  Snowflake,
   Sparkles,
   Star,
   User,
@@ -61,6 +68,72 @@ const PAGE_SIZE = 12;
 const CATEGORY_CHIP_BASE = 'inline-flex items-center rounded-full border px-3 py-1 text-xs font-semibold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary';
 const CATEGORY_CHIP_ON = 'border-brand-primary bg-brand-primary/10 text-brand-primary';
 const CATEGORY_CHIP_OFF = 'border-slate-300 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700';
+
+// PROVIDER/TAG COLOR CODING - one consistent palette for recipe categories,
+// applied identically on gallery cards, the featured row and the drawer.
+// Every hue ships a dark-mode counterpart so contrast never collapses.
+const CATEGORY_BADGE_CLASSES: Record<string, string> = {
+  compute: 'bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300',
+  network: 'bg-purple-100 text-purple-700 dark:bg-purple-900/40 dark:text-purple-300',
+  storage: 'bg-green-100 text-green-700 dark:bg-green-900/40 dark:text-green-300',
+  security: 'bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300',
+  database: 'bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300',
+};
+const CATEGORY_BADGE_FALLBACK = 'bg-slate-100 text-slate-700 dark:bg-slate-700 dark:text-slate-300';
+
+const categoryBadgeClass = (category: string | null | undefined): string =>
+  (category && CATEGORY_BADGE_CLASSES[category.trim().toLowerCase()]) || CATEGORY_BADGE_FALLBACK;
+
+const CategoryBadge: React.FC<{ category: string | null | undefined }> = ({ category }) => {
+  if (!category) return null;
+  return (
+    <span
+      data-testid={`recipe-category-badge-${category}`}
+      className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-semibold ${categoryBadgeClass(category)}`}
+    >
+      {category}
+    </span>
+  );
+};
+
+/**
+ * DIAGRAM THUMBNAILS - real diagram rendering is out of scope for a gallery
+ * tile, so each card wears a stylized placeholder: an infrastructure glyph
+ * picked from the recipe's category/tags (AWS -> snowflake-ish, GCP -> cloud,
+ * K8s -> hexagon, database/storage -> database, networking -> globe, else
+ * server). Cheap to render, instantly scannable.
+ */
+function recipeThumbGlyph(recipe: GalleryRecipe): React.ReactNode {
+  const haystack = [recipe.category, recipe.intent_class, ...(recipe.tags || [])]
+    .filter(Boolean)
+    .join(' ')
+    .toLowerCase();
+  const iconClass = 'h-8 w-8 text-brand-primary/70';
+  if (/snowflake|aws/.test(haystack)) return <Snowflake className={iconClass} aria-hidden="true" data-testid={`recipe-thumb-${recipe.id}`} />;
+  if (/gcp|google/.test(haystack)) return <Cloud className={iconClass} aria-hidden="true" data-testid={`recipe-thumb-${recipe.id}`} />;
+  if (/k8s|kubernetes/.test(haystack)) return <Hexagon className={iconClass} aria-hidden="true" data-testid={`recipe-thumb-${recipe.id}`} />;
+  if (/database|storage|rds|postgres|mysql|dynamo/.test(haystack)) return <Database className={iconClass} aria-hidden="true" data-testid={`recipe-thumb-${recipe.id}`} />;
+  if (/network|cdn|dns|gateway/.test(haystack)) return <Globe className={iconClass} aria-hidden="true" data-testid={`recipe-thumb-${recipe.id}`} />;
+  return <Server className={iconClass} aria-hidden="true" data-testid={`recipe-thumb-${recipe.id}`} />;
+}
+
+const RecipeDiagramThumb: React.FC<{ recipe: GalleryRecipe; badge?: React.ReactNode }> = ({ recipe, badge }) => (
+  <div
+    className="h-24 w-full bg-slate-50 dark:bg-slate-800 rounded-t-xl flex items-center justify-center relative"
+    aria-hidden="true"
+  >
+    {/* Abstract infrastructure silhouette behind the glyph: cloud + boxes + lines. */}
+    <svg className="absolute inset-0 h-full w-full text-slate-200 dark:text-slate-700" viewBox="0 0 200 96" preserveAspectRatio="none">
+      <line x1="60" y1="30" x2="100" y2="60" stroke="currentColor" strokeWidth="1.5" />
+      <line x1="140" y1="30" x2="100" y2="60" stroke="currentColor" strokeWidth="1.5" />
+      <rect x="48" y="18" width="24" height="16" rx="3" fill="none" stroke="currentColor" strokeWidth="1.5" />
+      <rect x="128" y="18" width="24" height="16" rx="3" fill="none" stroke="currentColor" strokeWidth="1.5" />
+      <rect x="86" y="52" width="28" height="18" rx="3" fill="none" stroke="currentColor" strokeWidth="1.5" />
+    </svg>
+    <span className="relative z-10">{recipeThumbGlyph(recipe)}</span>
+    {badge}
+  </div>
+);
 
 type TabId = 'gallery' | 'mine' | 'moderation';
 
@@ -126,69 +199,123 @@ function VisibilityBadge({ visibility }: { visibility: RecipeVisibility }) {
   );
 }
 
-const RecipeCard: React.FC<{ recipe: GalleryRecipe; onOpen: (id: string) => void }> = ({
+interface RecipeCardProps {
+  recipe: GalleryRecipe;
+  onOpen: (id: string) => void;
+  onInstantiate: (id: string) => void;
+  /** Quick-instantiate spinner state, keyed per card. */
+  instantiating?: boolean;
+  /** Featured row renders larger cards with a subtle brand gradient. */
+  featured?: boolean;
+  /** Corner badge for the featured row ('Top Rated' / 'Most Popular'). */
+  badgeLabel?: string;
+}
+
+const RecipeCard: React.FC<RecipeCardProps> = ({
   recipe,
   onOpen,
+  onInstantiate,
+  instantiating = false,
+  featured = false,
+  badgeLabel,
 }) => (
   <Card
     variant="interactive"
-    padding="sm"
+    padding="none"
     data-testid={`recipe-card-shell-${recipe.id}`}
-    className="flex flex-col gap-2"
+    className={[
+      'flex flex-col gap-0 cursor-pointer',
+      // HOVER LIFT + INSTANTIATE CUE - the whole card answers the pointer and
+      // lifts; the footer carries a visible instantiate affordance.
+      'hover:-translate-y-1 hover:shadow-lg transition-all duration-200',
+      'focus-within:ring-2 focus-within:ring-brand-primary',
+      featured ? 'bg-gradient-to-br from-brand-primary/5 to-transparent' : '',
+    ].join(' ')}
   >
-    <button
-      type="button"
-      data-testid={`recipe-card-${recipe.id}`}
-      onClick={() => onOpen(recipe.id)}
-      className="text-left flex flex-col gap-2 flex-1"
-    >
-      <div className="flex items-start justify-between gap-2">
-        <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-50 line-clamp-1">
-          {recipe.title}
-        </h3>
-        <span className="text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap">v{recipe.version}</span>
-      </div>
-      <p className="text-xs text-slate-500 dark:text-slate-400 line-clamp-2">
-        {recipe.description || 'No description provided.'}
-      </p>
-      <div className="flex flex-wrap items-center gap-1.5">
-        <VisibilityBadge visibility={recipe.visibility} />
-        {/* UX-R10 — provider chip: who contributed the recipe. Custom span
-            instead of <Badge> because Badge forces `capitalize`, which would
-            mangle identifier casing. Hidden entirely when submitted_by is null. */}
-        {recipe.submitted_by && (
-          <span
-            data-testid={`recipe-provider-chip-${recipe.id}`}
-            className="inline-flex max-w-[140px] items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-xs font-medium text-slate-500 dark:border-slate-600 dark:bg-slate-700/50 dark:text-slate-300"
-          >
-            <User className="h-3 w-3 flex-shrink-0" aria-hidden="true" />
-            <span className="truncate">by {recipe.submitted_by}</span>
+    <RecipeDiagramThumb
+      recipe={recipe}
+      badge={
+        badgeLabel ? (
+          <span className="absolute top-2 right-2 z-10 inline-flex items-center gap-1 rounded-full bg-brand-primary px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white shadow-sm">
+            <Sparkles className="h-3 w-3" aria-hidden="true" />
+            {badgeLabel}
+          </span>
+        ) : undefined
+      }
+    />
+    <div className={`flex flex-col gap-2 flex-1 ${featured ? 'p-5' : 'p-4'}`}>
+      <button
+        type="button"
+        data-testid={`recipe-card-${recipe.id}`}
+        onClick={() => onOpen(recipe.id)}
+        className="text-left flex flex-col gap-2 flex-1 rounded-md focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary"
+      >
+        <div className="flex items-start justify-between gap-2">
+          <h3 className={`${featured ? 'text-base' : 'text-sm'} font-semibold text-slate-900 dark:text-slate-50 line-clamp-1`}>
+            {recipe.title}
+          </h3>
+          <span className="text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap">v{recipe.version}</span>
+        </div>
+        <p className="text-xs text-slate-500 dark:text-slate-400 line-clamp-2">
+          {recipe.description || 'No description provided.'}
+        </p>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <VisibilityBadge visibility={recipe.visibility} />
+          {/* UX-R10 — provider chip: who contributed the recipe. Custom span
+              instead of <Badge> because Badge forces `capitalize`, which would
+              mangle identifier casing. Hidden entirely when submitted_by is null. */}
+          {recipe.submitted_by && (
+            <span
+              data-testid={`recipe-provider-chip-${recipe.id}`}
+              className="inline-flex max-w-[140px] items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-xs font-medium text-slate-500 dark:border-slate-600 dark:bg-slate-700/50 dark:text-slate-300"
+            >
+              <User className="h-3 w-3 flex-shrink-0" aria-hidden="true" />
+              <span className="truncate">by {recipe.submitted_by}</span>
+            </span>
+          )}
+          {recipe.moderation_status !== 'approved' && (
+            <Badge variant={recipe.moderation_status === 'pending' ? 'warning' : 'danger'}>
+              {recipe.moderation_status}
+            </Badge>
+          )}
+          <CategoryBadge category={recipe.category} />
+          {(recipe.tags || []).slice(0, 3).map((tag) => (
+            <span
+              key={tag}
+              className="inline-flex items-center rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-xs font-medium text-slate-500 dark:border-slate-600 dark:bg-slate-700/50 dark:text-slate-300"
+            >
+              #{tag}
+            </span>
+          ))}
+        </div>
+        <div className="mt-auto flex items-center justify-between pt-1">
+          <Stars value={Number(recipe.rating_avg) || 0} size={featured ? 'h-4 w-4' : 'h-3.5 w-3.5'} />
+          <span className={`text-xs ${featured ? 'text-slate-700 dark:text-slate-200 font-semibold' : 'text-slate-500 dark:text-slate-400'}`}>
+            {recipe.rating_count > 0
+              ? `${Number(recipe.rating_avg).toFixed(1)} (${recipe.rating_count})`
+              : 'Not rated yet'}
+          </span>
+        </div>
+      </button>
+      <div className="mt-auto flex items-center justify-between border-t border-slate-100 dark:border-slate-700 pt-2">
+        <button
+          type="button"
+          data-testid={`recipe-instantiate-link-${recipe.id}`}
+          disabled={instantiating}
+          onClick={(event) => { event.stopPropagation(); onInstantiate(recipe.id); }}
+          aria-label={`Instantiate recipe ${recipe.title}`}
+          className="inline-flex items-center gap-1 rounded text-xs font-semibold text-brand-primary hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary disabled:opacity-50"
+        >
+          {instantiating ? 'Instantiating…' : 'Instantiate ->'}
+          {!instantiating && <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />}
+        </button>
+        {featured && recipe.rating_count > 0 && (
+          <span className="text-[10px] uppercase tracking-wide font-semibold text-amber-600 dark:text-amber-400">
+            ★ Top pick
           </span>
         )}
-        {recipe.moderation_status !== 'approved' && (
-          <Badge variant={recipe.moderation_status === 'pending' ? 'warning' : 'danger'}>
-            {recipe.moderation_status}
-          </Badge>
-        )}
-        {recipe.category && <Badge variant="info">{recipe.category}</Badge>}
-        {(recipe.tags || []).slice(0, 3).map((tag) => (
-          <span
-            key={tag}
-            className="inline-flex items-center rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-xs font-medium text-slate-500 dark:border-slate-600 dark:bg-slate-700/50 dark:text-slate-300"
-          >
-            #{tag}
-          </span>
-        ))}
       </div>
-      <div className="mt-auto flex items-center justify-between pt-1">
-        <Stars value={Number(recipe.rating_avg) || 0} size="h-3.5 w-3.5" />
-        <span className="text-xs text-slate-500 dark:text-slate-400">
-          {recipe.rating_count > 0
-            ? `${Number(recipe.rating_avg).toFixed(1)} (${recipe.rating_count})`
-            : 'Not rated yet'}
-        </span>
-      </div>
-    </button>
+    </div>
   </Card>
 );
 
@@ -214,6 +341,7 @@ const RecipeGalleryPage: React.FC = () => {
   const [detailLoading, setDetailLoading] = useState(false);
   const [lineage, setLineage] = useState<Array<GalleryRecipe & { relation: string }>>([]);
   const [instantiating, setInstantiating] = useState(false);
+  const [instantiatingId, setInstantiatingId] = useState<string | null>(null);
 
   const [submitOpen, setSubmitOpen] = useState(false);
   const [submitBusy, setSubmitBusy] = useState(false);
@@ -363,6 +491,24 @@ const RecipeGalleryPage: React.FC = () => {
     }
   };
 
+  /** FEATURED ROW / CARD FOOTER - one-click instantiate without opening the drawer. */
+  const handleQuickInstantiate = async (recipeId: string) => {
+    if (!currentProjectId) {
+      toast.error('Select a project first - instantiation needs a target');
+      return;
+    }
+    setInstantiatingId(recipeId);
+    try {
+      const result = await recipeService.instantiateRecipe(recipeId, currentProjectId);
+      toast.success(`Architect session ${result.session_id} created`);
+      await load();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Instantiation failed');
+    } finally {
+      setInstantiatingId(null);
+    }
+  };
+
   const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const tabs = useMemo(() => {
     const base: Array<{ id: TabId; label: string }> = [
@@ -372,6 +518,19 @@ const RecipeGalleryPage: React.FC = () => {
     if (canModerate) base.push({ id: 'moderation', label: 'Moderation' });
     return base;
   }, [canModerate]);
+
+  // FEATURED ROW - the top-rated three recipes from the CURRENT server page,
+  // promoted above the main grid. Ties break on rating_count so a single 5-star
+  // vote cannot leapfrog a well-tested recipe.
+  const featured = useMemo(() => {
+    if (tab === 'moderation') return [];
+    return [...items]
+      .sort((a, b) => {
+        const diff = (Number(b.rating_avg) || 0) - (Number(a.rating_avg) || 0);
+        return diff !== 0 ? diff : (b.rating_count || 0) - (a.rating_count || 0);
+      })
+      .slice(0, 3);
+  }, [items, tab]);
 
   return (
     <div className="p-6 space-y-6" data-testid="recipe-gallery-page">
@@ -502,9 +661,39 @@ const RecipeGalleryPage: React.FC = () => {
         </Card>
       ) : (
         <>
+          {featured.length > 0 && (
+            <section aria-label="Featured Recipes" data-testid="featured-recipes" className="space-y-3">
+              <h2 className="flex items-center gap-2 text-sm font-bold uppercase tracking-wide text-slate-600 dark:text-slate-300">
+                <Sparkles className="h-4 w-4 text-brand-primary" aria-hidden="true" />
+                Featured Recipes
+              </h2>
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+                {featured.map((recipe, index) => (
+                  <RecipeCard
+                    key={`featured-${recipe.id}`}
+                    recipe={recipe}
+                    featured
+                    badgeLabel={index === 0 ? 'Top Rated' : 'Most Popular'}
+                    instantiating={instantiatingId === recipe.id}
+                    onOpen={(id) => void openDetail(id)}
+                    onInstantiate={(id) => void handleQuickInstantiate(id)}
+                  />
+                ))}
+              </div>
+            </section>
+          )}
+          {/* Featured recipes live in the promoted row above - never repeated here. */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4" data-testid="recipe-grid">
-            {items.map((recipe) => (
-              <RecipeCard key={recipe.id} recipe={recipe} onOpen={(id) => void openDetail(id)} />
+            {items
+              .filter((recipe) => !featured.some((pick) => pick.id === recipe.id))
+              .map((recipe) => (
+              <RecipeCard
+                key={recipe.id}
+                recipe={recipe}
+                instantiating={instantiatingId === recipe.id}
+                onOpen={(id) => void openDetail(id)}
+                onInstantiate={(id) => void handleQuickInstantiate(id)}
+              />
             ))}
           </div>
           {total > PAGE_SIZE && (
@@ -550,7 +739,7 @@ const RecipeGalleryPage: React.FC = () => {
               <Badge variant={detail.moderation_status === 'approved' ? 'success' : detail.moderation_status === 'pending' ? 'warning' : 'danger'}>
                 {detail.moderation_status}
               </Badge>
-              {detail.category && <Badge variant="info">{detail.category}</Badge>}
+              <CategoryBadge category={detail.category} />
               {(detail.tags || []).map((tag) => (
                 <span key={tag} className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-700 text-slate-500 dark:text-slate-300">#{tag}</span>
               ))}
