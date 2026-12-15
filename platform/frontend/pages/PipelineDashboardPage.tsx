@@ -13,8 +13,10 @@ import {
   RUN_SORT_OPTIONS,
   bucketFromRunStatus,
   filterAndSortRuns,
-  formatRunDateStamp,
+  formatAbsoluteTimestamp,
+  formatRelativeTimestamp,
   formatRunLabel,
+  humanizeRunStatus,
   runDetailPath,
   runBucketChipClass,
   sanitizeIdDisplay,
@@ -60,12 +62,30 @@ interface RunRow {
 }
 
 const STATUS_CHIPS: ReadonlyArray<{ value: RunBucket | 'all'; label: string }> = [
-  { value: 'all', label: 'All' },
+  { value: 'all', label: 'All Runs' },
+  { value: 'awaiting_human', label: 'Awaiting Review' },
   { value: 'running', label: 'Running' },
-  { value: 'awaiting_human', label: 'Needs you' },
-  { value: 'completed', label: 'Completed' },
   { value: 'failed', label: 'Failed' },
+  { value: 'completed', label: 'Completed' },
 ];
+
+/**
+ * Coarse progress estimate for an actively running session. The backend list
+ * payload does not carry a 0–100 percentage, so we map the SessionState onto
+ * the phase ladder and interpolate; anything that is genuinely executing but
+ * not on the ladder still gets a visible (indeterminate-ish) midpoint bar.
+ */
+const ACTIVE_PHASE_LADDER: readonly string[] = [
+  'CREATED', 'QUEUED', 'CLARIFY', 'PLANNING', 'CODING',
+  'VALIDATING', 'TESTING', 'APPLYING', 'GIT_PUSH', 'CI_TRIGGER', 'CI_MONITOR',
+];
+
+function runningProgressPct(status: unknown): number {
+  const normalised = String(status ?? '').trim().toUpperCase();
+  const idx = ACTIVE_PHASE_LADDER.indexOf(normalised);
+  if (idx < 0) return 50; // active execution, exact stage unknown → midpoint
+  return Math.max(8, Math.round(((idx + 1) / ACTIVE_PHASE_LADDER.length) * 100));
+}
 
 /** Translates a `?status=` URL value (incl. legacy vocabulary) into a bucket. */
 function bucketFromUrlParam(value: string | null): RunBucket | null {
@@ -163,6 +183,17 @@ const PipelineDashboardPage: React.FC = () => {
     [runs, searchQuery, sortMode, statusBucket],
   );
 
+  // Counts behind the stat chips — computed over the loaded page of runs.
+  const statusCounts = useMemo(() => {
+    const counts: Record<RunBucket | 'all', number> = {
+      all: runs.length, awaiting_human: 0, running: 0, failed: 0, completed: 0, unknown: 0,
+    };
+    for (const run of runs) {
+      counts[bucketFromRunStatus(run.status)] += 1;
+    }
+    return counts;
+  }, [runs]);
+
   const [rerunningId, setRerunningId] = useState<string | null>(null);
   const rerun = rerunRunner();
 
@@ -205,11 +236,52 @@ const PipelineDashboardPage: React.FC = () => {
         </Button>
       </div>
 
-      {/* Search / sort / status filter — all client-side over the loaded page */}
+      {/* Summary stat chips + search / sort — one unified filter row, all client-side */}
       <Card padding="lg">
         <p className="text-xs text-slate-500 dark:text-slate-400 mb-3">
-          Filter by <GlossaryTooltip term="Run" />, then drill into any <GlossaryTooltip term="Session" /> it produced.
+          Filter by <GlossaryTooltip term="Run" /> status, then drill into any <GlossaryTooltip term="Session" /> it produced.
         </p>
+        {/* Stat chips: counts double as the status filter. The chips cover every
+            status option, so no separate status dropdown exists anymore — the
+            only remaining <select> below is the SORT control (a different axis). */}
+        <div
+          className="flex flex-wrap gap-2 mb-4"
+          role="group"
+          aria-label="Filter runs by status"
+          data-testid="runs-status-chips"
+        >
+          {STATUS_CHIPS.map((chip) => {
+            const isActive = (chip.value === 'all' && statusBucket === null) || chip.value === statusBucket;
+            const count = chip.value === 'all' ? statusCounts.all : statusCounts[chip.value];
+            return (
+              <button
+                key={chip.value}
+                type="button"
+                aria-pressed={isActive}
+                data-testid={`runs-status-chip-${chip.value}`}
+                onClick={() => setStatusBucket(chip.value === 'all' ? null : (chip.value as RunBucket))}
+                className={`inline-flex items-center gap-2 rounded-full px-4 py-2 text-sm font-medium border transition-colors max-md:min-h-[44px] ${
+                  isActive
+                    ? 'bg-brand-primary text-white border-brand-primary'
+                    : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-300 dark:border-slate-600 hover:border-brand-primary'
+                }`}
+              >
+                {chip.label}
+                <span
+                  className={`inline-flex items-center justify-center min-w-[1.5rem] px-1.5 py-0.5 rounded-full text-xs font-semibold ${
+                    isActive
+                      ? 'bg-white/20 text-white'
+                      : 'bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
+                  }`}
+                  data-testid={`runs-status-chip-count-${chip.value}`}
+                >
+                  {count}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
         <div className="flex flex-col sm:flex-row gap-3">
           <label className="sr-only" htmlFor="runs-search">Search runs</label>
           <input
@@ -235,32 +307,6 @@ const PipelineDashboardPage: React.FC = () => {
           </select>
         </div>
 
-        <div
-          className="mt-3 flex flex-wrap gap-2"
-          role="group"
-          aria-label="Filter runs by status"
-          data-testid="runs-status-chips"
-        >
-          {STATUS_CHIPS.map((chip) => {
-            const isActive = (chip.value === 'all' && statusBucket === null) || chip.value === statusBucket;
-            return (
-              <button
-                key={chip.value}
-                type="button"
-                aria-pressed={isActive}
-                data-testid={`runs-status-chip-${chip.value}`}
-                onClick={() => setStatusBucket(chip.value === 'all' ? null : (chip.value as RunBucket))}
-                className={`px-3 py-1 rounded-full text-xs font-semibold border transition-colors max-md:min-h-[44px] max-md:px-3 max-md:py-2 {
-                  isActive
-                    ? 'bg-brand-primary text-white border-brand-primary'
-                    : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-300 dark:border-slate-600 hover:border-brand-primary'
-                }`}
-              >
-                {chip.label}
-              </button>
-            );
-          })}
-        </div>
       </Card>
 
       {/* Error state */}
@@ -337,6 +383,23 @@ const PipelineDashboardPage: React.FC = () => {
                         <div className="text-xs text-slate-500 dark:text-slate-400" title={run.id}>
                           {sanitizeIdDisplay(run.id)}
                         </div>
+                        {bucket === 'running' && (
+                          <div
+                            className="mt-2 flex items-center gap-2 max-w-[240px]"
+                            data-testid={`run-progress-${run.id}`}
+                            aria-label={`In progress — ${humanizeRunStatus(run.status) || 'running'}`}
+                          >
+                            <div className="h-1.5 flex-1 rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden">
+                              <div
+                                className="h-full rounded-full bg-brand-primary animate-pulse transition-all duration-500 ease-out"
+                                style={{ width: `${runningProgressPct(run.status)}%` }}
+                              />
+                            </div>
+                            <span className="text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                              {humanizeRunStatus(run.status) || 'Running'}
+                            </span>
+                          </div>
+                        )}
                       </td>
                       <td className="px-6 py-4">
                         <span
@@ -347,7 +410,18 @@ const PipelineDashboardPage: React.FC = () => {
                         </span>
                       </td>
                       <td className="px-6 py-4 text-slate-500 dark:text-slate-400">
-                        {formatRunDateStamp(run.created_at) || '—'}
+                        {(() => {
+                          const relative = formatRelativeTimestamp(run.created_at);
+                          if (!relative) return '—';
+                          return (
+                            <span
+                              title={formatAbsoluteTimestamp(run.created_at) || run.created_at}
+                              data-testid={`run-started-${run.id}`}
+                            >
+                              {relative}
+                            </span>
+                          );
+                        })()}
                       </td>
                       <td className="px-6 py-4 text-right">
                         <div className="flex items-center justify-end gap-3">
