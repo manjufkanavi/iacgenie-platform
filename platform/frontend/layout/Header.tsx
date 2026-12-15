@@ -2,6 +2,7 @@
 import React, { useState, useEffect } from 'react';
 import { View } from '../types';
 import Button from '../ui/Button';
+import BrandMark from '../ui/BrandMark';
 import { Sun, Moon } from 'lucide-react';
 
 interface HeaderProps {
@@ -70,10 +71,12 @@ const Header: React.FC<HeaderProps> = ({ onNavigate, isAuthenticated = false }) 
             onClick={() => onNavigate('landing')}
             className="flex items-center gap-2 group"
           >
-            <div className="h-8 w-8 rounded-lg bg-gradient-to-br from-brand-primary to-red-500 flex items-center justify-center text-white font-bold group-hover:scale-105 transition-transform duration-200">
-              T
-            </div>
-            <span className="text-xl font-bold text-slate-900 dark:text-slate-50">Iacgenie</span>
+            <BrandMark
+              size="md"
+              className="group-hover:scale-105 transition-transform duration-200"
+              withWordmark
+              wordmarkClassName="text-xl font-bold"
+            />
           </button>
 
           {/* Desktop Navigation */}

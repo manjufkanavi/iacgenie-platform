@@ -66,6 +66,9 @@ describe('RetiredRouteRedirects — 301-style redirects for retired routes', () 
       '/audit-log',
       '/team-members',
       '/license',
+      // The redundant Clarify Agent wizard (/pipelines/new) was deleted in favour
+      // of /generator; its retirement row keeps append order last.
+      '/pipelines/new',
     ]);
     // No duplicate sources — a repeated `from` would make matching order-dependent.
     expect(new Set(fromPaths).size).toBe(fromPaths.length);

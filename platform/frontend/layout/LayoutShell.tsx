@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 import React, { useState, useEffect, useRef } from 'react';
 import Sidebar from './Sidebar';
+import BrandMark from '../ui/BrandMark';
 import TopBar from './TopBar';
 import MobileNav from './MobileNav';
 import { X } from 'lucide-react';
@@ -67,12 +68,7 @@ const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
       >
         <div className="flex items-center justify-between h-16 px-4 border-b border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900">
           <div className="flex items-center gap-2.5">
-            <div className="h-8 w-8 rounded-lg bg-brand-primary flex items-center justify-center text-white font-bold">
-              T
-            </div>
-            <span className="text-slate-900 dark:text-slate-50 text-lg font-black tracking-tight">
-              Iacgenie
-            </span>
+            <BrandMark size="md" withWordmark wordmarkClassName="text-lg font-black tracking-tight" />
           </div>
           <button
             onClick={() => setIsMobileSidebarOpen(false)}

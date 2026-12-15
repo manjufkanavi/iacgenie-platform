@@ -6,6 +6,7 @@ import {
   SIDEBAR_ARIA_LABEL,
 } from '../constants/navigation';
 import { ChevronRight, ChevronLeft, LayoutDashboard, Wrench, Rocket, Workflow, Settings, LogOut, Radar } from 'lucide-react';
+import BrandMark from '../ui/BrandMark';
 
 interface NavItemProps {
   icon: React.ReactNode;
@@ -74,14 +75,11 @@ const Sidebar: React.FC<SidebarProps> = ({
       {/* Brand Header Logo */}
       <div className="flex items-center h-16 flex-shrink-0 px-4 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-700 justify-between">
         <div className="flex items-center gap-2.5 overflow-hidden">
-          <div className="h-8 w-8 rounded-lg bg-brand-primary flex items-center justify-center text-white font-bold flex-shrink-0">
-            T
-          </div>
-          {!isSidebarCollapsed && (
-            <span className="text-slate-900 dark:text-slate-50 text-lg font-black tracking-tight animate-in fade-in duration-200">
-              Iacgenie
-            </span>
-          )}
+          <BrandMark
+            size="md"
+            withWordmark={!isSidebarCollapsed}
+            wordmarkClassName="text-lg font-black tracking-tight animate-in fade-in duration-200"
+          />
         </div>
 
         {/* Sidebar Collapse Toggle Button */}
