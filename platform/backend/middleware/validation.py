@@ -98,61 +98,6 @@ class ProjectUpdate(BaseRequest):
     )
 
 
-# Model Configuration Models
-
-
-class ModelConfigCreate(BaseRequest):
-    provider: str = Field(
-        ..., pattern="^(openai|anthropic|google|mistral)$", description="AI provider"
-    )
-    model_name: str = Field(..., min_length=1, max_length=100, description="Model name")
-    base_url: Optional[str] = Field(None, description="Base URL for API")
-    api_key: Optional[str] = Field(None, min_length=10, description="API key")
-    max_tokens: Optional[int] = Field(
-        4000, ge=1, le=100000, description="Maximum tokens"
-    )
-    temperature: Optional[float] = Field(0.7, ge=0.0, le=2.0, description="Temperature")
-    timeout: Optional[int] = Field(30, ge=1, le=300, description="Timeout in seconds")
-    retry_attempts: Optional[int] = Field(3, ge=0, le=10, description="Retry attempts")
-    retry_delay: Optional[int] = Field(
-        1, ge=0, le=60, description="Retry delay in seconds"
-    )
-    headers: Optional[Dict[str, str]] = Field(
-        default={}, description="Additional headers"
-    )
-    metadata: Optional[Dict[str, Any]] = Field(
-        default={}, description="Additional metadata"
-    )
-    secure: Optional[bool] = Field(True, description="Use secure connection")
-
-
-class ModelConfigUpdate(BaseRequest):
-    provider: Optional[str] = Field(
-        None, pattern="^(openai|anthropic|google|mistral)$", description="AI provider"
-    )
-    model_name: Optional[str] = Field(
-        None, min_length=1, max_length=100, description="Model name"
-    )
-    base_url: Optional[str] = Field(None, description="Base URL for API")
-    api_key: Optional[str] = Field(None, min_length=10, description="API key")
-    max_tokens: Optional[int] = Field(
-        None, ge=1, le=100000, description="Maximum tokens"
-    )
-    temperature: Optional[float] = Field(
-        None, ge=0.0, le=2.0, description="Temperature"
-    )
-    timeout: Optional[int] = Field(None, ge=1, le=300, description="Timeout in seconds")
-    retry_attempts: Optional[int] = Field(
-        None, ge=0, le=10, description="Retry attempts"
-    )
-    retry_delay: Optional[int] = Field(
-        None, ge=0, le=60, description="Retry delay in seconds"
-    )
-    headers: Optional[Dict[str, str]] = Field(None, description="Additional headers")
-    metadata: Optional[Dict[str, Any]] = Field(None, description="Additional metadata")
-    secure: Optional[bool] = Field(None, description="Use secure connection")
-
-
 # API Key Models
 
 

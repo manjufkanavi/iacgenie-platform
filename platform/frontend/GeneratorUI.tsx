@@ -843,6 +843,10 @@ const GeneratorUI: React.FC = () => {
   }, [currentProjectId]);
 
   const handleGenerate = useCallback(async (iterationPrompt?: string, baseJobId?: string) => {
+    if (!currentProjectId) {
+      toast.error('Select a project first.');
+      return;
+    }
     console.log("Generate Infrastructure button clicked. Starting generation process...");
     setGenerationStatus('running');
     setError(null);
@@ -856,7 +860,7 @@ const GeneratorUI: React.FC = () => {
     addLog({ stage: 'generate', status: 'running', message: `Queueing generation job for ${modelName}...` });
 
     try {
-      const projectId = currentProjectId || 'default-project';
+      const projectId = currentProjectId;
       const selectedCfg = modelConfigs.find(cfg => (cfg.model_name || (cfg as any).model) === model);
       const modelConfigId = selectedCfg ? selectedCfg.id : undefined;
       const { job_id } = await startGeneration(activePrompt, model, provider, projectId, baseJobId, modelConfigId);

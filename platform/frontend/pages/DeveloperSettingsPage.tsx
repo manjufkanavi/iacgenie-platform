@@ -266,10 +266,13 @@ const DeveloperSettingsPage: React.FC = () => {
                 )}
             </Card>
 
-            {/* Webhooks Card (Future) */}
+            {/* Webhooks are live: per-repo setup lives in the Git settings surface. */}
             <Card>
                 <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-50">Webhooks</h2>
-                <p className="mt-1 text-slate-600 dark:text-slate-300">Configure webhooks to receive notifications about deployment events. (Coming Soon)</p>
+                <p className="mt-1 text-slate-600 dark:text-slate-300">
+                    Webhooks are configured per Git repository. Open Settings &rarr; Git Repository and use the
+                    webhook setup wizard on a repository to receive push &amp; comment notifications.
+                </p>
             </Card>
         </div>
     );

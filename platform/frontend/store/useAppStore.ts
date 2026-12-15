@@ -618,7 +618,10 @@ export const useAppStore = create<AppState>((set, get) => ({
                 throw new Error('User not authenticated - No token found');
             }
             
-            const projectId = get().currentProject?.id || 'default-project';
+            const projectId = get().currentProject?.id;
+            if (!projectId) {
+                throw new Error('No project selected');
+            }
             const response = await fetch(`/api/model-configs/${projectId}`, {
                 method: 'POST',
                 headers: {
@@ -699,7 +702,10 @@ export const useAppStore = create<AppState>((set, get) => ({
                 throw new Error('User not authenticated - No token found');
             }
             
-            const projectId = get().currentProject?.id || 'default-project';
+            const projectId = get().currentProject?.id;
+            if (!projectId) {
+                throw new Error('No project selected');
+            }
             const response = await fetch(`/api/model-configs/${projectId}/${configId}`, {
                 method: 'DELETE',
                 headers: {
@@ -734,7 +740,10 @@ export const useAppStore = create<AppState>((set, get) => ({
                 throw new Error('User not authenticated - No token found');
             }
             
-            const projectId = get().currentProject?.id || 'default-project';
+            const projectId = get().currentProject?.id;
+            if (!projectId) {
+                throw new Error('No project selected');
+            }
             const response = await fetch(`/api/model-configs/${projectId}/${configId}/test`, {
                 method: 'POST',
                 headers: {

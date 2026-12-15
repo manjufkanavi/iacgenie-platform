@@ -42,51 +42,51 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({
     const projectSettingsStore = useProjectSettingsStore();
     
     // Get the appropriate data and functions from the store
-    const getSectionData = () => {
+    const getSectionData = (projectId: string) => {
         switch (section) {
             case 'modelConfigs':
                 return {
                     items: projectSettingsStore.modelConfigs,
                     isLoading: projectSettingsStore.isLoading.modelConfigs,
                     error: projectSettingsStore.errors.modelConfigs,
-                    fetchItems: () => projectSettingsStore.fetchModelConfigs(currentProjectId || 'default-project'),
-                    deleteItem: (id: string) => projectSettingsStore.deleteModelConfig(currentProjectId || 'default-project', id),
-                    testItem: (id: string) => projectSettingsStore.testModelConfig(currentProjectId || 'default-project', id)
+                    fetchItems: () => projectSettingsStore.fetchModelConfigs(projectId),
+                    deleteItem: (id: string) => projectSettingsStore.deleteModelConfig(projectId, id),
+                    testItem: (id: string) => projectSettingsStore.testModelConfig(projectId, id)
                 };
             case 'gitRepositories':
                 return {
                     items: projectSettingsStore.gitRepositories,
                     isLoading: projectSettingsStore.isLoading.gitRepositories,
                     error: projectSettingsStore.errors.gitRepositories,
-                    fetchItems: () => projectSettingsStore.fetchGitRepositories(currentProjectId || 'default-project'),
-                    deleteItem: (id: string) => projectSettingsStore.deleteGitRepository(currentProjectId || 'default-project', id),
-                    testItem: (id: string) => projectSettingsStore.testGitRepository(currentProjectId || 'default-project', id)
+                    fetchItems: () => projectSettingsStore.fetchGitRepositories(projectId),
+                    deleteItem: (id: string) => projectSettingsStore.deleteGitRepository(projectId, id),
+                    testItem: (id: string) => projectSettingsStore.testGitRepository(projectId, id)
                 };
             case 'cloudCredentials':
                 return {
                     items: projectSettingsStore.cloudCredentials,
                     isLoading: projectSettingsStore.isLoading.cloudCredentials,
                     error: projectSettingsStore.errors.cloudCredentials,
-                    fetchItems: () => projectSettingsStore.fetchCloudCredentials(currentProjectId || 'default-project'),
-                    deleteItem: (id: string) => projectSettingsStore.deleteCloudCredentials(currentProjectId || 'default-project', id),
-                    testItem: (id: string) => projectSettingsStore.testCloudCredentials(currentProjectId || 'default-project', id)
+                    fetchItems: () => projectSettingsStore.fetchCloudCredentials(projectId),
+                    deleteItem: (id: string) => projectSettingsStore.deleteCloudCredentials(projectId, id),
+                    testItem: (id: string) => projectSettingsStore.testCloudCredentials(projectId, id)
                 };
             case 'teamMembers':
                 return {
                     items: projectSettingsStore.teamMembers,
                     isLoading: projectSettingsStore.isLoading.teamMembers,
                     error: projectSettingsStore.errors.teamMembers,
-                    fetchItems: () => projectSettingsStore.fetchTeamMembers(currentProjectId || 'default-project'),
-                    deleteItem: (id: string) => projectSettingsStore.removeTeamMember(currentProjectId || 'default-project', id)
+                    fetchItems: () => projectSettingsStore.fetchTeamMembers(projectId),
+                    deleteItem: (id: string) => projectSettingsStore.removeTeamMember(projectId, id)
                 };
             case 'integrations':
                 return {
                     items: projectSettingsStore.integrations,
                     isLoading: projectSettingsStore.isLoading.integrations,
                     error: projectSettingsStore.errors.integrations,
-                    fetchItems: () => projectSettingsStore.fetchIntegrations(currentProjectId || 'default-project'),
-                    deleteItem: (id: string) => projectSettingsStore.deleteIntegration(currentProjectId || 'default-project', id),
-                    testItem: (id: string) => projectSettingsStore.testIntegration(currentProjectId || 'default-project', id)
+                    fetchItems: () => projectSettingsStore.fetchIntegrations(projectId),
+                    deleteItem: (id: string) => projectSettingsStore.deleteIntegration(projectId, id),
+                    testItem: (id: string) => projectSettingsStore.testIntegration(projectId, id)
                 };
             default:
                 return {
@@ -99,7 +99,7 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({
         }
     };
 
-    const sectionData = getSectionData();
+    const sectionData = currentProjectId ? getSectionData(currentProjectId) : null;
     
     // Local state
     const [isModalOpen, setIsModalOpen] = useState(false);
@@ -113,7 +113,7 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({
 
     // Load data on mount and when project changes
     useEffect(() => {
-        if (currentProjectId) {
+        if (currentProjectId && sectionData) {
             sectionData.fetchItems();
         }
     }, [currentProjectId, section]);
@@ -139,6 +139,7 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({
     // for the default path; a caller-provided onDeleteItem keeps its precedence
     // (it owns confirmation AND may own the delete API call).
     const performDelete = async (item: any) => {
+        if (!sectionData) return;
         try {
             await sectionData.deleteItem(item.id);
             toast.success('Item deleted successfully');
@@ -148,6 +149,7 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({
     };
 
     const handleDelete = async (item: any) => {
+        if (!sectionData) return;
         if (onDeleteItem) {
             const confirmed = await onDeleteItem(item);
             if (!confirmed) return;
@@ -170,7 +172,7 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({
             }
             return;
         }
-        if (sectionData.testItem) {
+        if (sectionData?.testItem) {
             try {
                 await sectionData.testItem(item.id);
                 // Get the test result from the store
@@ -189,44 +191,45 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({
     };
 
     const handleSubmit = async (data: any): Promise<void> => {
+        if (!currentProjectId) return;
         setIsSubmitting(true);
         try {
             if (editingItem) {
                 // Update existing item
                 switch (section) {
                     case 'modelConfigs':
-                        await projectSettingsStore.updateModelConfig(currentProjectId || 'default-project', editingItem.id, data);
+                        await projectSettingsStore.updateModelConfig(currentProjectId, editingItem.id, data);
                         break;
                     case 'gitRepositories':
-                        await projectSettingsStore.updateGitRepository(currentProjectId || 'default-project', editingItem.id, data);
+                        await projectSettingsStore.updateGitRepository(currentProjectId, editingItem.id, data);
                         break;
                     case 'cloudCredentials':
-                        await projectSettingsStore.updateCloudCredentials(currentProjectId || 'default-project', editingItem.id, data);
+                        await projectSettingsStore.updateCloudCredentials(currentProjectId, editingItem.id, data);
                         break;
                     case 'teamMembers':
-                        await projectSettingsStore.updateTeamMember(currentProjectId || 'default-project', editingItem.id, data);
+                        await projectSettingsStore.updateTeamMember(currentProjectId, editingItem.id, data);
                         break;
                     case 'integrations':
-                        await projectSettingsStore.updateIntegration(currentProjectId || 'default-project', editingItem.id, data);
+                        await projectSettingsStore.updateIntegration(currentProjectId, editingItem.id, data);
                         break;
                 }
             } else {
                 // Create new item
                 switch (section) {
                     case 'modelConfigs':
-                        await projectSettingsStore.createModelConfig(currentProjectId || 'default-project', data);
+                        await projectSettingsStore.createModelConfig(currentProjectId, data);
                         break;
                     case 'gitRepositories':
-                        await projectSettingsStore.createGitRepository(currentProjectId || 'default-project', data);
+                        await projectSettingsStore.createGitRepository(currentProjectId, data);
                         break;
                     case 'cloudCredentials':
-                        await projectSettingsStore.createCloudCredentials(currentProjectId || 'default-project', data);
+                        await projectSettingsStore.createCloudCredentials(currentProjectId, data);
                         break;
                     case 'teamMembers':
-                        await projectSettingsStore.inviteTeamMember(currentProjectId || 'default-project', data);
+                        await projectSettingsStore.inviteTeamMember(currentProjectId, data);
                         break;
                     case 'integrations':
-                        await projectSettingsStore.createIntegration(currentProjectId || 'default-project', data);
+                        await projectSettingsStore.createIntegration(currentProjectId, data);
                         break;
                 }
             }
@@ -247,7 +250,7 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({
         setEditingItem(null);
     };
 
-    if (!currentProjectId) {
+    if (!currentProjectId || !sectionData) {
         return (
             <div className="p-6 border-brand-primary/20 bg-brand-primary/5 rounded-xl text-center">
                 <h4 className="font-semibold text-brand-primary mb-2">No Project Selected</h4>
