@@ -90,6 +90,58 @@ const localizeMoment = (iso: string | null | undefined): string => {
   return moment.toLocaleString();
 };
 
+/** Colored dot / heat-strip segment per severity — mirrors the badge vocabulary. */
+const severityColorClass = (severity: string): string => {
+  switch (severity) {
+    case 'critical':
+      return 'bg-red-500';
+    case 'high':
+      return 'bg-orange-500';
+    case 'medium':
+      return 'bg-yellow-500';
+    default:
+      return 'bg-slate-400';
+  }
+};
+
+/** Relative age ('3h ago') — scannable next to the absolute timestamp. */
+const formatAge = (iso: string | null | undefined): string => {
+  if (!iso) return '—';
+  const moment = new Date(iso);
+  if (Number.isNaN(moment.getTime())) return iso;
+  const minutes = Math.max(0, Math.floor((Date.now() - moment.getTime()) / 60000));
+  if (minutes < 1) return 'just now';
+  if (minutes < 60) return `${minutes}m ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours}h ago`;
+  return `${Math.floor(hours / 24)}d ago`;
+};
+
+/**
+ * The Tailwind `xl:` breakpoint expressed in JS, because the DETAIL PANE ITSELF
+ * changes shape at xl (slide-over below, inline column above) — CSS classes
+ * alone would mount BOTH shapes. matchMedia is GUARDED: bare jsdom has no
+ * matchMedia, and inventing a wide screen there would render a phantom second
+ * detail pane. Absent matchMedia ⇒ behave like 'below xl'.
+ */
+const XL_MIN_WIDTH_PX = 1280;
+const useIsWideScreen = (): boolean => {
+  const [isWide, setIsWide] = useState(false);
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mediaQuery = window.matchMedia(`(min-width: ${XL_MIN_WIDTH_PX}px)`);
+    setIsWide(mediaQuery.matches);
+    const onChange = (mediaEvent: MediaQueryListEvent) => setIsWide(mediaEvent.matches);
+    if (typeof mediaQuery.addEventListener === 'function') {
+      mediaQuery.addEventListener('change', onChange);
+      return () => mediaQuery.removeEventListener('change', onChange);
+    }
+    mediaQuery.addListener(onChange);
+    return () => mediaQuery.removeListener(onChange);
+  }, []);
+  return isWide;
+};
+
 const DriftInboxPage: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -125,6 +177,15 @@ const DriftInboxPage: React.FC = () => {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [channelsOpen, setChannelsOpen] = useState(false);
   const [scanning, setScanning] = useState(false);
+
+  // --- master-detail / keyboard navigation -----------------------------------
+  /** At xl+ the detail lives BESIDE the list; below xl it is a slide-over. */
+  const isWideScreen = useIsWideScreen();
+  /** Row highlighted by j/k — the cursor, not necessarily the open detail. */
+  const [cursorId, setCursorId] = useState<string | null>(null);
+  /** Set when triage exhausts every open event: an honest 'all clear'. */
+  const [inboxCleared, setInboxCleared] = useState(false);
+  const [bulkSnoozing, setBulkSnoozing] = useState(false);
 
   const filters = useMemo<DriftEventFilters>(
     () => ({
@@ -171,6 +232,29 @@ const DriftInboxPage: React.FC = () => {
     [events, selectedId],
   );
 
+  /** Severity distribution over the LOADED page — feeds the header heat strip. */
+  const severityCounts = useMemo(() => {
+    const counts: Record<string, number> = { critical: 0, high: 0, medium: 0, low: 0 };
+    for (const event of events) {
+      if (Object.prototype.hasOwnProperty.call(counts, event.severity)) {
+        counts[event.severity] += 1;
+      }
+    }
+    return counts;
+  }, [events]);
+
+  /** Low-severity events the bulk action would touch (settled/snoozed ones are skipped — re-snoozing would silently reset a timer somebody set on purpose). */
+  const lowUnresolved = useMemo(
+    () =>
+      events.filter(
+        (event) =>
+          event.severity === 'low' &&
+          event.effective_status !== 'resolved' &&
+          event.effective_status !== 'snoozed',
+      ),
+    [events],
+  );
+
   // Deep link (?event=<id>) — the bell's arrival point. The announced event may not
   // be on the current page, so it is fetched by id when it is not among them.
   useEffect(() => {
@@ -193,12 +277,83 @@ const DriftInboxPage: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchParams]);
 
+  // Keep the j/k cursor meaningful: fall back to the selection, then the first row.
+  useEffect(() => {
+    if (cursorId && events.some((row) => row.id === cursorId)) return;
+    setCursorId(selectedId ?? events[0]?.id ?? null);
+  }, [events, selectedId, cursorId]);
+
+  // Scroll the cursor row into view (guarded: bare jsdom lacks scrollIntoView).
+  useEffect(() => {
+    if (!cursorId) return;
+    const node = document.querySelector(`[data-testid="drift-row-${cursorId}"]`);
+    if (node && typeof (node as HTMLElement).scrollIntoView === 'function') {
+      (node as HTMLElement).scrollIntoView({ block: 'nearest' });
+    }
+  }, [cursorId]);
+
+  // KEYBOARD NAVIGATION: j/k move the cursor, Enter opens, Escape closes.
+  // Typing in a field must NEVER be hijacked — inputs keep their letters.
+  useEffect(() => {
+    const onKeyDown = (keyboardEvent: KeyboardEvent) => {
+      const target = keyboardEvent.target as HTMLElement | null;
+      if (target) {
+        const tag = target.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable) return;
+      }
+      if (keyboardEvent.metaKey || keyboardEvent.ctrlKey || keyboardEvent.altKey) return;
+      if (keyboardEvent.key === 'j' || keyboardEvent.key === 'k') {
+        if (events.length === 0) return;
+        keyboardEvent.preventDefault();
+        setCursorId((previous) => {
+          const currentIndex = previous ? events.findIndex((row) => row.id === previous) : -1;
+          const delta = keyboardEvent.key === 'j' ? 1 : -1;
+          const nextIndex = Math.min(events.length - 1, Math.max(0, currentIndex + delta));
+          return events[nextIndex]?.id ?? previous;
+        });
+      } else if (keyboardEvent.key === 'Enter') {
+        if (cursorId) selectEvent(cursorId);
+      } else if (keyboardEvent.key === 'Escape') {
+        closeDetail();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [events, cursorId, searchParams]);
+
   const closeDetail = () => {
     setSelectedId(null);
     if (searchParams.get('event')) {
       const next = new URLSearchParams(searchParams);
       next.delete('event');
       setSearchParams(next, { replace: true });
+    }
+  };
+
+  /** Selection resets the 'all clear' banner and drags the keyboard cursor along. */
+  const selectEvent = (eventId: string) => {
+    setInboxCleared(false);
+    setSelectedId(eventId);
+    setCursorId(eventId);
+  };
+
+  /**
+   * AUTO-ADVANCE after a successful triage: jump to the NEXT event still 'open'
+   * (forward first, then wrap). When none remain, say so honestly instead of
+   * leaving the operator staring at a dead panel.
+   */
+  const advanceAfterTriage = (triagedId: string) => {
+    const currentIndex = events.findIndex((row) => row.id === triagedId);
+    const ordered = [...events.slice(currentIndex + 1), ...events.slice(0, Math.max(currentIndex, 0))];
+    const next = ordered.find((row) => row.effective_status === 'open');
+    if (next) {
+      setInboxCleared(false);
+      setSelectedId(next.id);
+      setCursorId(next.id);
+    } else {
+      closeDetail();
+      setInboxCleared(true);
     }
   };
 
@@ -216,6 +371,8 @@ const DriftInboxPage: React.FC = () => {
       const updated = await action();
       patchEvent(updated);
       toast.success(`${label} — event ${eventId.slice(0, 8)} is now '${updated.effective_status}'.`);
+      // AUTO-ADVANCE: the triaged event is settled; move the operator onward.
+      advanceAfterTriage(eventId);
       return true;
     } catch (err) {
       const message = err instanceof Error ? err.message : 'unknown error';
@@ -238,6 +395,36 @@ const DriftInboxPage: React.FC = () => {
 
   const handleResolve = (event: DriftEvent, note: string) =>
     triage('Resolved', () => driftService.resolveEvent(event.id, note), event.id);
+
+  /** BULK ACTION: snooze every low-severity unresolved event in ONE gesture. */
+  const handleSnoozeAllLow = async () => {
+    if (lowUnresolved.length === 0) {
+      toast.error('No low-severity events to snooze.');
+      return;
+    }
+    const confirmed = window.confirm(
+      `Snooze all ${lowUnresolved.length} low-severity event(s) for ${SNOOZE_PRESETS[1]} hours?`,
+    );
+    if (!confirmed) return;
+    setBulkSnoozing(true);
+    let succeeded = 0;
+    let failed = 0;
+    for (const event of lowUnresolved) {
+      try {
+        patchEvent(await driftService.snoozeEvent(event.id, SNOOZE_PRESETS[1]));
+        succeeded += 1;
+      } catch {
+        failed += 1;
+      }
+    }
+    setBulkSnoozing(false);
+    if (succeeded > 0) {
+      toast.success(`Snoozed ${succeeded} low-severity event(s) for ${SNOOZE_PRESETS[1]}h.`);
+    }
+    if (failed > 0) {
+      toast.error(`${failed} event(s) could not be snoozed.`);
+    }
+  };
 
   const handleRunScan = async () => {
     const target = workspaceId.trim();
@@ -294,7 +481,22 @@ const DriftInboxPage: React.FC = () => {
             What the fleet actually looks like versus what the code says it should.
           </p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
+          <Button
+            variant="secondary"
+            size="sm"
+            data-testid="drift-snooze-all-low"
+            isLoading={bulkSnoozing}
+            disabled={lowUnresolved.length === 0}
+            title={
+              lowUnresolved.length === 0
+                ? 'No low-severity events waiting.'
+                : `Snooze ${lowUnresolved.length} low-severity event(s) for ${SNOOZE_PRESETS[1]}h`
+            }
+            onClick={() => void handleSnoozeAllLow()}
+          >
+            Snooze all low
+          </Button>
           <Button
             variant="secondary"
             size="sm"
@@ -317,8 +519,51 @@ const DriftInboxPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Filters — every predicate goes to the SERVER */}
-      <Card padding="none" data-testid="drift-filter-card">
+      {/* SEVERITY HEAT STRIP — an instant read of inbox health: segments are
+          proportional to the loaded page's severity counts. */}
+      <div className="space-y-1.5" data-testid="drift-severity-heat-strip">
+        <div className="flex h-2 w-full rounded-full overflow-hidden bg-slate-200 dark:bg-slate-700">
+          {SEVERITIES.map((severity) =>
+            severityCounts[severity] > 0 ? (
+              <div
+                key={severity}
+                data-testid={`drift-heat-segment-${severity}`}
+                className={severityColorClass(severity)}
+                style={{ width: `${(severityCounts[severity] / Math.max(1, events.length)) * 100}%` }}
+              />
+            ) : null,
+          )}
+        </div>
+        <div className="flex flex-wrap gap-3">
+          {SEVERITIES.map((severity) => (
+            <span
+              key={severity}
+              data-testid={`drift-heat-legend-${severity}`}
+              className="inline-flex items-center gap-1.5 text-xs capitalize text-slate-500 dark:text-slate-400"
+            >
+              <span aria-hidden="true" className={`h-2 w-2 rounded-full ${severityColorClass(severity)}`} />
+              {severity}: {severityCounts[severity]}
+            </span>
+          ))}
+        </div>
+      </div>
+
+      {/* The honest 'all clear' after triage exhausts the open queue. */}
+      {inboxCleared && (
+        <div
+          className="rounded-lg border border-emerald-300 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-700 dark:border-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300"
+          role="status"
+          data-testid="drift-inbox-cleared"
+        >
+          ✓ Inbox triaged — no open events remain under these filters.
+        </div>
+      )}
+
+      {/* MASTER–DETAIL SPLIT at xl+: list LEFT (xl:w-96), detail RIGHT. Below
+          xl the grid collapses to one column and the slide-over owns detail. */}
+      <div className="grid gap-6 xl:grid-cols-[auto_1fr] items-start">
+        {/* Filters — every predicate goes to the SERVER */}
+        <Card padding="none" className="xl:w-96" data-testid="drift-filter-card">
         <div className="p-4 border-b border-slate-200 dark:border-slate-600 space-y-4">
           <div className="flex flex-wrap gap-4 items-end">
             <div className="flex-1 min-w-[200px]">
@@ -483,9 +728,17 @@ const DriftInboxPage: React.FC = () => {
                 key={event.id}
                 type="button"
                 data-testid={`drift-row-${event.id}`}
-                onClick={() => setSelectedId(event.id)}
-                className="w-full text-left p-4 flex flex-wrap items-center gap-3 hover:bg-slate-50 dark:hover:bg-slate-700/50 transition-colors"
+                aria-current={cursorId === event.id ? 'true' : undefined}
+                onClick={() => selectEvent(event.id)}
+                className={`w-full text-left p-4 flex flex-wrap items-center gap-3 hover:bg-slate-50 dark:hover:bg-slate-700/50 transition-colors ${
+                  cursorId === event.id ? 'bg-slate-50 dark:bg-slate-700/40 ring-2 ring-inset ring-brand-primary/60' : ''
+                }`}
               >
+                <span
+                  aria-hidden="true"
+                  data-testid={`drift-row-dot-${event.id}`}
+                  className={`h-2.5 w-2.5 shrink-0 rounded-full ${severityColorClass(event.severity)}`}
+                />
                 <Badge variant={severityBadgeVariant(event.severity)}>
                   <span data-testid={`drift-row-severity-${event.id}`}>{event.severity}</span>
                 </Badge>
@@ -510,6 +763,12 @@ const DriftInboxPage: React.FC = () => {
                 <span className="text-xs text-slate-500 dark:text-slate-400">{event.source}</span>
                 <span className="text-xs text-slate-500 dark:text-slate-400">
                   {localizeMoment(event.detected_at)}
+                </span>
+                <span
+                  className="text-xs text-slate-400 dark:text-slate-500"
+                  data-testid={`drift-row-age-${event.id}`}
+                >
+                  {formatAge(event.detected_at)}
                 </span>
                 {/* BADGE THE EFFECTIVE STATUS: a snooze expires by arithmetic. */}
                 <span
@@ -579,10 +838,35 @@ const DriftInboxPage: React.FC = () => {
             </div>
           </div>
         )}
-      </Card>
+        </Card>
 
-      {selected && (
+        {/* RIGHT COLUMN (xl+): inline detail beside the list. Below xl this
+            column stays hidden and the slide-over carries the detail instead. */}
+        <div className="hidden xl:block min-w-0" data-testid="drift-detail-column">
+          {selected && isWideScreen ? (
+            <DriftEventDetailPanel
+              variant="inline"
+              event={selected}
+              onClose={closeDetail}
+              onAck={handleAck}
+              onSnooze={handleSnooze}
+              onResolve={handleResolve}
+            />
+          ) : (
+            <p
+              className="p-6 text-sm text-slate-400 dark:text-slate-500"
+              data-testid="drift-detail-placeholder"
+            >
+              Select an event (or press j / k, then Enter) to inspect its diff and triage it.
+            </p>
+          )}
+        </div>
+      </div>
+
+      {/* Below xl the detail remains a slide-over — one screen, one job. */}
+      {selected && !isWideScreen && (
         <DriftEventDetailPanel
+          variant="overlay"
           event={selected}
           onClose={closeDetail}
           onAck={handleAck}
@@ -597,6 +881,11 @@ const DriftInboxPage: React.FC = () => {
           onClose={() => setChannelsOpen(false)}
         />
       )}
+
+      {/* Keyboard hints — a cheap affordance for a keyboard-first workflow. */}
+      <p className="text-xs text-slate-400 dark:text-slate-500" data-testid="drift-keyboard-hint">
+        j/k navigate, Enter select, Esc close
+      </p>
     </div>
   );
 };
@@ -607,6 +896,8 @@ const DriftInboxPage: React.FC = () => {
 
 interface DriftEventDetailPanelProps {
   event: DriftEvent;
+  /** 'overlay' = slide-over below xl; 'inline' = master-detail right column. */
+  variant?: 'overlay' | 'inline';
   onClose: () => void;
   onAck: (event: DriftEvent) => Promise<boolean>;
   onSnooze: (event: DriftEvent, hours: number) => Promise<boolean>;
@@ -615,6 +906,7 @@ interface DriftEventDetailPanelProps {
 
 const DriftEventDetailPanel: React.FC<DriftEventDetailPanelProps> = ({
   event,
+  variant = 'overlay',
   onClose,
   onAck,
   onSnooze,
@@ -672,17 +964,18 @@ const DriftEventDetailPanel: React.FC<DriftEventDetailPanelProps> = ({
     }
   };
 
-  return (
+  // ONE body of content, TWO shapes: the same header/meta/diff/triage markup
+  // rides in a fixed slide-over (below xl) or an inline pane (the xl+ column).
+  const inner = (
     <div
-      className="fixed inset-0 bg-black/60 z-40 transition-opacity"
-      data-testid="drift-detail-overlay"
-      onClick={onClose}
+      className={
+        variant === 'inline'
+          ? 'bg-white dark:bg-slate-900 overflow-y-auto xl:max-h-[calc(100vh-10rem)]'
+          : 'fixed inset-y-0 right-0 w-full max-w-3xl bg-white dark:bg-slate-900 z-50 shadow-2xl overflow-y-auto'
+      }
+      data-testid={variant === 'inline' ? 'drift-detail-inline-panel' : 'drift-detail-panel'}
+      onClick={variant === 'inline' ? undefined : (mouseEvent) => mouseEvent.stopPropagation()}
     >
-      <div
-        className="fixed inset-y-0 right-0 w-full max-w-3xl bg-white dark:bg-slate-900 z-50 shadow-2xl overflow-y-auto"
-        data-testid="drift-detail-panel"
-        onClick={(mouseEvent) => mouseEvent.stopPropagation()}
-      >
         <div className="flex items-start justify-between p-4 border-b border-slate-200 dark:border-slate-700 sticky top-0 bg-white dark:bg-slate-900">
           <div>
             <h2
@@ -918,6 +1211,26 @@ const DriftEventDetailPanel: React.FC<DriftEventDetailPanelProps> = ({
           </div>
         </div>
       </div>
+  );
+
+  if (variant === 'inline') {
+    return (
+      <div
+        className="rounded-xl border border-slate-200 dark:border-slate-700 shadow-sm"
+        data-testid="drift-detail-inline"
+      >
+        {inner}
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className="fixed inset-0 bg-black/60 z-40 transition-opacity"
+      data-testid="drift-detail-overlay"
+      onClick={onClose}
+    >
+      {inner}
     </div>
   );
 };
