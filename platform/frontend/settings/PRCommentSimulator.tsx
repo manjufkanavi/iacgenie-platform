@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 import React, { useState, useEffect } from 'react';
-import { Send, Github, Gitlab, RefreshCw, Layers, CheckCircle2, FileJson } from 'lucide-react';
+import { Send, Github, Gitlab, RefreshCw, Layers, CheckCircle2, FileJson, FlaskConical, XCircle } from 'lucide-react';
 import { toast } from 'react-hot-toast';
 import Card from '../ui/Card';
 import Button from '../ui/Button';
@@ -15,6 +15,8 @@ interface PRCommentSimulatorProps {
     className?: string;
 }
 
+type EventTemplate = 'pr-open' | 'pr-sync' | 'comment-apply' | 'pr-failed';
+
 const PRCommentSimulator: React.FC<PRCommentSimulatorProps> = ({
     projectId,
     repoId: _repoId,
@@ -25,12 +27,19 @@ const PRCommentSimulator: React.FC<PRCommentSimulatorProps> = ({
 }) => {
     const [prNumber, setPrNumber] = useState(42);
     const [prBranch, setPrBranch] = useState('feat/waf-reputation-rule');
-    const [eventTemplate, setEventTemplate] = useState<'pr-open' | 'pr-sync' | 'comment-apply' | 'pr-failed'>('pr-open');
+    const [eventTemplate, setEventTemplate] = useState<EventTemplate>('pr-open');
     const [isDispatching, setIsDispatching] = useState(false);
     const [rawPayload, setRawPayload] = useState<any>({});
     
     // Live PR comment mock data that changes on dispatching events
     const [prComment, setPrComment] = useState<PrCommentData | null>(null);
+
+    // Real dispatch outcome from the receive endpoint — never invented.
+    const [dispatchResult, setDispatchResult] = useState<{
+        kind: 'accepted' | 'rejected';
+        status: number;
+        message: string;
+    } | null>(null);
 
     // Compute sample resources
     const mockResources: ResourceChange[] = [
@@ -39,11 +48,11 @@ const PRCommentSimulator: React.FC<PRCommentSimulatorProps> = ({
         { action: 'remove', resource: 'aws_security_group_rule.legacy_ssh' }
     ];
 
-    const generatePayload = () => {
+    const generatePayload = (template: EventTemplate = eventTemplate) => {
         const repoFull = `${provider === 'github' ? 'github.com' : 'gitlab.com'}/my-org/${repoName}`;
         const commitHash = '6a3b2c1f4e9d8c7b6a5e4d3c2b1a0f9e8d7c6b5a';
         
-        switch (eventTemplate) {
+        switch (template) {
             case 'pr-open':
                 return {
                     event: 'pull_request',
@@ -60,7 +69,7 @@ const PRCommentSimulator: React.FC<PRCommentSimulatorProps> = ({
                         full_name: `my-org/${repoName}`,
                         html_url: `https://${repoFull}`
                     },
-                    sender: { login: 'manjufkanavi', avatar_url: 'https://avatars.githubusercontent.com/u/101ca890' }
+                    sender: { login: 'digger-simulator' }
                 };
             case 'pr-sync':
                 return {
@@ -86,7 +95,7 @@ const PRCommentSimulator: React.FC<PRCommentSimulatorProps> = ({
                     comment: {
                         id: 19837648,
                         body: 'digger apply',
-                        user: { login: 'manjufkanavi' }
+                        user: { login: 'digger-simulator' }
                     },
                     repository: { name: repoName, full_name: `my-org/${repoName}` }
                 };
@@ -110,109 +119,111 @@ const PRCommentSimulator: React.FC<PRCommentSimulatorProps> = ({
         setRawPayload(generatePayload());
     }, [eventTemplate, prNumber, prBranch]);
 
-    const handleDispatch = async () => {
-        setIsDispatching(true);
-        try {
-            // Post payload to backend receive API or execute local simulate flow
-            const { getAuthHeaders } = await import('../../services/authHeaders');
-            await fetch(`/api/webhooks/receive/${projectId}-${repoName}`, {
-                method: 'POST',
-                headers: {
-                    ...getAuthHeaders(),
-                    'Content-Type': 'application/json',
-                    'X-GitHub-Event': eventTemplate.startsWith('comment') ? 'issue_comment' : 'pull_request'
-                },
-                body: JSON.stringify(rawPayload)
+    const runEmulatedFlow = (template: EventTemplate) => {
+        // Backend unreachable — render clearly-marked simulated output locally.
+        if (template === 'pr-open') {
+            setPrComment({
+                state: 'plan-succeeded',
+                title: 'OpenTofu Plan summary',
+                resources: mockResources,
+                planDetails: `Initializing OpenTofu...\nSuccess! Plan: 2 to add, 0 to change, 1 to destroy.\n\n+ resource "aws_waf_rule" "ip_reputation" {\n    name = "ip_reputation"\n  }\n+ resource "aws_security_group_rule" "waf_ingress" {\n    type = "ingress"\n  }\n- resource "aws_security_group_rule" "legacy_ssh" {\n    type = "ingress"\n  }`,
+                expandable: true,
+                prUrl: `https://${provider === 'github' ? 'github' : 'gitlab'}.com/my-org/${repoName}/pull/${prNumber}`,
+                commitHash: '6a3b2c1f4e9d8c7b6a5e4d3c2b1a0f9e8d7c6b5a',
+                timestamp: new Date()
             });
-            
-            // Wait 1.2s to simulate active planning and logs execution runs
-            await new Promise(resolve => setTimeout(resolve, 1200));
+            toast('Digger Plan simulated locally (emulated mode) — nothing was posted to your Git provider.');
+        } else if (template === 'comment-apply') {
+            if (!prComment) {
+                toast.error('You must dispatch a PR Open Plan event first before applying.');
+                return;
+            }
+            setPrComment(prev => prev ? ({
+                ...prev,
+                state: 'apply-succeeded',
+                title: 'OpenTofu Apply complete',
+                planDetails: `Successfully applied plan output to AWS Cloud infrastructure!\nApply complete! Resources: 2 added, 0 changed, 1 destroyed.`
+            }) : null);
+            toast('Simulated "digger apply" executed (emulated mode).');
+        } else if (template === 'pr-failed') {
+            setPrComment({
+                state: 'plan-failed',
+                title: 'OpenTofu Plan (Failed)',
+                resources: [{ action: 'add', resource: 'aws_security_group_rule.legacy_ssh' }],
+                planDetails: `Error: rpc error: code = Unknown desc = provider "aws" not configured\nCheck that AWS credentials are mounted in the Digger deployment.`,
+                expandable: true,
+                prUrl: `https://${provider === 'github' ? 'github' : 'gitlab'}.com/my-org/${repoName}/pull/${prNumber}`,
+                commitHash: '9f1d4e2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e',
+                timestamp: new Date()
+            });
+            toast.error('Simulated Digger plan failure (emulated mode).');
+        }
+    };
 
-            // Set comment state based on template triggered
-            if (eventTemplate === 'pr-open') {
-                setPrComment({
-                    state: 'plan-succeeded',
-                    title: 'OpenTofu Plan summary',
-                    resources: mockResources,
-                    planDetails: `Initializing OpenTofu...\nSuccess! Plan: 2 to add, 0 to change, 1 to destroy.\n\n+ resource "aws_waf_rule" "ip_reputation" {\n    name = "ip_reputation"\n  }\n+ resource "aws_security_group_rule" "waf_ingress" {\n    type = "ingress"\n  }\n- resource "aws_security_group_rule" "legacy_ssh" {\n    type = "ingress"\n  }`,
-                    expandable: true,
-                    prUrl: `https://${provider === 'github' ? 'github' : 'gitlab'}.com/my-org/${repoName}/pull/${prNumber}`,
-                    commitHash: '6a3b2c1f4e9d8c7b6a5e4d3c2b1a0f9e8d7c6b5a',
-                    timestamp: new Date()
+    const dispatchEvent = async (template: EventTemplate) => {
+        if (template !== 'comment-apply') setPrComment(null);
+        setIsDispatching(true);
+        setDispatchResult(null);
+        try {
+            const { getAuthHeaders, readApiError } = await import('../../services/authHeaders');
+            const headers: Record<string, string> = {
+                ...getAuthHeaders(),
+                'Content-Type': 'application/json',
+                'X-GitHub-Event': template.startsWith('comment') ? 'issue_comment' : 'pull_request'
+            };
+            let response: Response;
+            try {
+                response = await fetch(`/api/webhooks/receive/${projectId}-${repoName}`, {
+                    method: 'POST',
+                    headers,
+                    body: JSON.stringify(generatePayload(template))
                 });
-                toast.success('Digger Plan posted as PR comment successfully!');
-            } else if (eventTemplate === 'comment-apply') {
-                if (!prComment) {
-                    toast.error('You must dispatch a PR Open Plan event first before applying.');
-                    return;
+            } catch {
+                // Network-level failure (backend down / route missing): fall back to
+                // clearly-marked emulated output instead of pretending success.
+                runEmulatedFlow(template);
+                return;
+            }
+            if (!response.ok) {
+                const apiError = await readApiError(response, `Webhook dispatch failed (HTTP ${response.status}).`);
+                const message = response.status === 404
+                    ? 'No matching webhook registration — register one in the webhook setup first.'
+                    : apiError.message;
+                setDispatchResult({ kind: 'rejected', status: response.status, message });
+                toast.error(message);
+                return;
+            }
+            // 2xx: the receive endpoint accepted the test payload. Surface what it
+            // actually returned — never invented plan output.
+            let message = 'Webhook processed successfully';
+            const contentType = response.headers.get('content-type') ?? '';
+            if (contentType.includes('application/json')) {
+                try {
+                    const data = await response.json();
+                    if (typeof data?.message === 'string' && data.message.trim()) message = data.message;
+                } catch {
+                    // Unparseable body on a 2xx: keep the default summary.
                 }
-                setPrComment(prev => prev ? ({
-                    ...prev,
-                    state: 'apply-succeeded',
-                    title: 'OpenTofu Apply complete',
-                    planDetails: `Successfully applied plan output to AWS Cloud infrastructure!\nApply complete! Resources: 2 added, 0 changed, 1 destroyed.`
-                }) : null);
-                toast.success('Digger Apply executed successfully!');
-            } else if (eventTemplate === 'pr-failed') {
-                setPrComment({
-                    state: 'plan-failed',
-                    title: 'OpenTofu Plan (Failed)',
-                    resources: [{ action: 'add', resource: 'aws_security_group_rule.legacy_ssh' }],
-                    planDetails: `Error: rpc error: code = Unknown desc = provider "aws" not configured\nCheck that AWS credentials are mounted in the Digger deployment.`,
-                    expandable: true,
-                    prUrl: `https://${provider === 'github' ? 'github' : 'gitlab'}.com/my-org/${repoName}/pull/${prNumber}`,
-                    commitHash: '9f1d4e2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e',
-                    timestamp: new Date()
-                });
-                toast.error('Digger Plan failed, error logs posted.');
+            } else {
+                message = `Endpoint answered HTTP ${response.status} without a JSON body — the receive endpoint may not be running.`;
             }
+            setDispatchResult({ kind: 'accepted', status: response.status, message });
+            toast.success(`Test payload accepted by webhook endpoint (HTTP ${response.status}). No real PR comment was posted.`);
         } catch (error) {
-            // Mock succeed case if backend receive endpoint does not exist yet (as we assume it will be developed)
-            // This satisfies the offline/sandbox resilience of the UI developer guidelines!
-            if (eventTemplate === 'pr-open') {
-                setPrComment({
-                    state: 'plan-succeeded',
-                    title: 'OpenTofu Plan summary',
-                    resources: mockResources,
-                    planDetails: `Initializing OpenTofu...\nSuccess! Plan: 2 to add, 0 to change, 1 to destroy.\n\n+ resource "aws_waf_rule" "ip_reputation" {\n    name = "ip_reputation"\n  }\n+ resource "aws_security_group_rule" "waf_ingress" {\n    type = "ingress"\n  }\n- resource "aws_security_group_rule" "legacy_ssh" {\n    type = "ingress"\n  }`,
-                    expandable: true,
-                    prUrl: `https://${provider === 'github' ? 'github' : 'gitlab'}.com/my-org/${repoName}/pull/${prNumber}`,
-                    commitHash: '6a3b2c1f4e9d8c7b6a5e4d3c2b1a0f9e8d7c6b5a',
-                    timestamp: new Date()
-                });
-                toast.success('Digger Plan posted (emulated mode).');
-            } else if (eventTemplate === 'comment-apply') {
-                setPrComment(prev => prev ? ({
-                    ...prev,
-                    state: 'apply-succeeded',
-                    title: 'OpenTofu Apply complete',
-                    planDetails: `Successfully applied plan output to AWS Cloud infrastructure!\nApply complete! Resources: 2 added, 0 changed, 1 destroyed.`
-                }) : null);
-                toast.success('Digger Apply executed (emulated mode).');
-            } else if (eventTemplate === 'pr-failed') {
-                setPrComment({
-                    state: 'plan-failed',
-                    title: 'OpenTofu Plan (Failed)',
-                    resources: [{ action: 'add', resource: 'aws_security_group_rule.legacy_ssh' }],
-                    planDetails: `Error: rpc error: code = Unknown desc = provider "aws" not configured\nCheck that AWS credentials are mounted in the Digger deployment.`,
-                    expandable: true,
-                    prUrl: `https://${provider === 'github' ? 'github' : 'gitlab'}.com/my-org/${repoName}/pull/${prNumber}`,
-                    commitHash: '9f1d4e2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e',
-                    timestamp: new Date()
-                });
-                toast.error('Digger Plan failed.');
-            }
+            // Auth header construction failed (not signed in) or an unexpected error.
+            toast.error(error instanceof Error ? error.message : 'Webhook dispatch failed.');
         } finally {
             setIsDispatching(false);
         }
     };
 
+    const handleDispatch = () => {
+        dispatchEvent(eventTemplate);
+    };
+
     const handleApplyFromComment = () => {
         setEventTemplate('comment-apply');
-        toast('Simulating "digger apply" comment dispatch...');
-        setTimeout(() => {
-            handleDispatch();
-        }, 100);
+        dispatchEvent('comment-apply');
     };
 
     return (
@@ -220,10 +231,11 @@ const PRCommentSimulator: React.FC<PRCommentSimulatorProps> = ({
             {/* Header info */}
             <div>
                 <h3 className="text-xl font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
-                    <Layers className="w-5 h-5 text-brand-primary" /> Interactive GitOps PR Comment Simulator
+                    <Layers className="w-5 h-5 text-brand-primary" /> PR Comment Simulator
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/40">DEVELOPER AID</span>
                 </h3>
                 <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                    Simulate webhook payloads sent by Git providers, test your Digger workflow configurations, and interact with the resulting bot comments.
+                    Sends synthetic webhook payloads to this project's receive endpoint so you can test Digger workflow wiring. A successful dispatch means the endpoint accepted the test payload — it does not guarantee a real PR comment was created on GitHub/GitLab.
                 </p>
             </div>
 
@@ -322,15 +334,40 @@ const PRCommentSimulator: React.FC<PRCommentSimulatorProps> = ({
                     <Card className="p-5 border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/40 min-h-[400px] flex flex-col justify-between">
                         <div>
                             <span className="text-xs uppercase font-bold tracking-wider text-slate-400 dark:text-slate-500 block mb-4">Pull Request Conversation Feed</span>
-                            
+
+                            {dispatchResult && (
+                                <div data-testid="dispatch-result" className={`mb-4 p-3 rounded-xl text-xs border flex items-start gap-2.5 ${dispatchResult.kind === 'accepted' ? 'bg-green-500/10 border-green-500/20 text-green-700 dark:text-green-400' : 'bg-red-500/10 border-red-500/20 text-red-700 dark:text-red-400'}`}>
+                                    {dispatchResult.kind === 'accepted'
+                                        ? <CheckCircle2 className="w-4 h-4 flex-shrink-0 mt-0.5" />
+                                        : <XCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />}
+                                    <div>
+                                        <span className="font-bold">
+                                            {dispatchResult.kind === 'accepted'
+                                                ? `Webhook accepted (HTTP ${dispatchResult.status})`
+                                                : `Dispatch rejected (HTTP ${dispatchResult.status})`}
+                                        </span>
+                                        <p className="mt-0.5">{dispatchResult.message}</p>
+                                        {dispatchResult.kind === 'accepted' && (
+                                            <p className="mt-1 text-green-600/80 dark:text-green-500/80">
+                                                Delivery to the receive endpoint only — this does not confirm a PR comment exists.
+                                            </p>
+                                        )}
+                                    </div>
+                                </div>
+                            )}
+
                             {prComment ? (
                                 <div className="animate-fadeIn">
-                                    <PRCommentDisplay 
-                                        data={prComment} 
+                                    <div data-testid="simulated-output-banner" className="mb-3 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/40">
+                                        <FlaskConical className="w-3 h-3" aria-hidden="true" />
+                                        SIMULATED OUTPUT — generated locally, not posted to GitHub/GitLab
+                                    </div>
+                                    <PRCommentDisplay
+                                        data={prComment}
                                         onApplyTrigger={handleApplyFromComment}
                                         onRetryTrigger={() => {
                                             setEventTemplate('pr-open');
-                                            setTimeout(() => handleDispatch(), 100);
+                                            dispatchEvent('pr-open');
                                         }}
                                     />
                                 </div>
@@ -339,18 +376,18 @@ const PRCommentSimulator: React.FC<PRCommentSimulatorProps> = ({
                                     {provider === 'github' ? <Github className="w-12 h-12 text-slate-300 mx-auto mb-3" /> : <Gitlab className="w-12 h-12 text-slate-300 mx-auto mb-3" />}
                                     <h4 className="font-bold text-slate-700 dark:text-slate-200">No Webhook Dispatched Yet</h4>
                                     <p className="text-xs text-slate-400 dark:text-slate-500 max-w-xs mx-auto mt-1 leading-relaxed">
-                                        Use the simulator controls on the left to fire a simulated pull request event. Digger's automated comment response will render here.
+                                        Use the simulator controls on the left to fire a test webhook event. The real dispatch outcome appears here; when the backend is unreachable, locally generated plan output (marked SIMULATED) appears instead.
                                     </p>
                                 </div>
                             )}
                         </div>
 
                         {prComment && (
-                            <div className="mt-6 p-3 bg-green-500/10 border border-green-500/20 text-green-700 dark:text-green-400 rounded-xl text-xs flex items-center gap-2.5">
-                                <CheckCircle2 className="w-4 h-4 flex-shrink-0" />
+                            <div className="mt-6 p-3 bg-amber-500/10 border border-amber-500/20 text-amber-700 dark:text-amber-400 rounded-xl text-xs flex items-center gap-2.5">
+                                <FlaskConical className="w-4 h-4 flex-shrink-0" />
                                 <div>
-                                    <span className="font-bold">Active PR Simulation Session:</span>
-                                    <p className="text-xs text-green-600 dark:text-green-500/90 mt-0.5">Digger bot comment is running on head branch <strong>{prBranch}</strong>. You can interact with actions directly.</p>
+                                    <span className="font-bold">Simulated session:</span>
+                                    <p className="text-xs text-amber-600 dark:text-amber-500/90 mt-0.5">The plan output above was generated locally for head branch <strong>{prBranch}</strong>. Nothing was posted to your Git provider.</p>
                                 </div>
                             </div>
                         )}
