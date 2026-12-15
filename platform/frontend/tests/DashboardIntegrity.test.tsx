@@ -146,11 +146,12 @@ describe('metric cards are doorways', () => {
 
     await screen.findAllByTestId('dashboard-stats-card');
     const links = screen.getAllByTestId('dashboard-stat-link');
-    // UX2: the "Last Run" tile was removed — two doorways remain, no invented params.
-    expect(links).toHaveLength(2);
+    // Dashboard redesign: four KPI tiles; three are doorways (Runs, Deployments,
+    // Open Drift). "Avg Generation Time" stays inert — it has no destination page.
+    expect(links).toHaveLength(3);
 
     const hrefs = links.map((link) => link.getAttribute('href'));
-    expect(hrefs).toEqual(['/pipelines', '/deployments']);
+    expect(hrefs).toEqual(['/pipelines', '/deployments', '/drift-inbox']);
     links.forEach((link) => expect(link.getAttribute('aria-label')).toBeTruthy());
   });
 
@@ -277,7 +278,10 @@ describe('needs-attention strip', () => {
     renderDashboard();
 
     const strip = await screen.findByTestId('needs-attention-strip');
-    const chips = within(strip).getAllByRole('link');
+    // Redesign adds a "View all ->" header link; only count the attention chips.
+    const chips = within(strip)
+      .getAllByRole('link')
+      .filter((el) => String(el.getAttribute('data-testid')).startsWith('attention-chip-'));
     expect(chips).toHaveLength(3);
     expect(chips.map((chip) => chip.getAttribute('data-testid'))).toEqual([
       'attention-chip-runs',

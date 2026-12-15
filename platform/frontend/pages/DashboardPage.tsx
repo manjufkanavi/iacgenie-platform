@@ -25,6 +25,7 @@ import { workflowService } from '../services/workflowService';
 import { driftService } from '../services/driftService';
 import { EmptyState } from '../ui/EmptyState';
 import Reveal from '../components/Reveal';
+import Sparkline from '../ui/Sparkline';
 import { stagger } from '../lib/motion';
 // P3.1 — lucide components (SVGProps-compatible) for EmptyState + attention strip chips.
 import { Box, Radar, AlertTriangle, Sparkles, Check } from 'lucide-react';
@@ -80,7 +81,11 @@ const SummaryCard: React.FC<{
   value: string | number,
   href?: string,
   sub?: React.ReactNode,
-}> = ({ icon, title, value, href, sub }) => {
+  /** Small +/- delta vs the previous period; omitted when data is unavailable. */
+  delta?: { text: string, positive: boolean } | null,
+  /** Last 7-14 days trend rendered as an inline sparkline under the number. */
+  spark?: number[],
+}> = ({ icon, title, value, href, sub, delta, spark }) => {
     // UX-R7 — numeric KPIs count up on mount (instant under reduced motion or
     // bare jsdom); a string value, if ever passed, renders as-is. The link's
     // aria-label keeps the RAW value: assistive tech hears the verified total
@@ -94,7 +99,20 @@ const SummaryCard: React.FC<{
             </div>
             <div className="ml-4 min-w-0 flex-1">
                 <p className="text-xs font-bold text-slate-600 dark:text-slate-400 uppercase tracking-wider truncate">{title}</p>
-                <p className="text-lg sm:text-xl font-bold text-slate-900 dark:text-slate-50 mt-0.5 truncate tabular-nums">{displayValue}</p>
+                <div className="flex items-center gap-2 min-w-0">
+                    <p className="text-lg sm:text-xl font-bold text-slate-900 dark:text-slate-50 mt-0.5 truncate tabular-nums">{displayValue}</p>
+                    {delta != null && (
+                        <span
+                            data-testid={`dashboard-kpi-delta-${title.toLowerCase().replace(/\s+/g, '-')}`}
+                            className={`text-[11px] font-bold px-1.5 py-0.5 rounded-full whitespace-nowrap ${delta.positive ? 'text-emerald-600 bg-emerald-500/10 dark:text-emerald-400' : 'text-rose-600 bg-rose-500/10 dark:text-rose-400'}`}
+                        >
+                            {delta.text}
+                        </span>
+                    )}
+                </div>
+                {spark != null && spark.length > 0 && (
+                    <Sparkline data={spark} className="mt-1" />
+                )}
                 {sub != null && (<p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400 truncate">{sub}</p>)}
             </div>
         </Card>
@@ -125,6 +143,79 @@ const UsageBar: React.FC<{ label: string, current: number, max: number }> = ({ l
         </div>
     </div>
 );
+
+/** Provider-colored status dot for deployment rows (AWS/GCP/Azure/LocalStack). */
+/**
+ * Simplified full-width activity chart: paired daily bars (generations vs
+ * deployments) for the last N days, fed by the same 14-day counts that drive
+ * the KPI sparklines. Compressed h-48 band per the dashboard redesign brief.
+ */
+const ActivityTrendChart: React.FC<{ generations: number[], deployments: number[] }> = ({ generations, deployments }) => {
+    const days = Math.max(generations.length, deployments.length, 1);
+    const pad = (series: number[]): number[] => {
+        const out = new Array<number>(days).fill(0);
+        series.forEach((v, i) => { out[i] = v; });
+        return out;
+    };
+    const genSeries = pad(generations);
+    const depSeries = pad(deployments);
+    const maxVal = Math.max(...genSeries, ...depSeries, 1);
+    const DAY_MS = 24 * 60 * 60 * 1000;
+    const startOfToday = new Date(); startOfToday.setHours(0, 0, 0, 0);
+    const labels = Array.from({ length: days }, (_, i) =>
+        formatRunDateStamp(new Date(startOfToday.getTime() - (days - 1 - i) * DAY_MS)) || ''
+    );
+    return (
+        <div data-testid="activity-trend-chart" className="w-full">
+            <div className="flex items-end gap-1 h-48" role="img" aria-label="Generations and deployments per day over the last 14 days">
+                {Array.from({ length: days }).map((_, i) => (
+                    <div
+                        key={i}
+                        className="flex-1 flex items-end justify-center gap-0.5 h-full"
+                        title={`${labels[i]}: ${genSeries[i]} run${genSeries[i] === 1 ? '' : 's'}, ${depSeries[i]} deployment${depSeries[i] === 1 ? '' : 's'}`}
+                    >
+                        <div
+                            data-testid={`activity-bar-generations-${i}`}
+                            className="w-1/3 min-h-[2px] rounded-t bg-brand-primary transition-all duration-500"
+                            style={{ height: `${Math.max((genSeries[i] / maxVal) * 100, genSeries[i] > 0 ? 3 : 0.75)}%`, opacity: genSeries[i] > 0 ? 1 : 0.25 }}
+                        />
+                        <div
+                            data-testid={`activity-bar-deployments-${i}`}
+                            className="w-1/3 min-h-[2px] rounded-t bg-blue-500 transition-all duration-500"
+                            style={{ height: `${Math.max((depSeries[i] / maxVal) * 100, depSeries[i] > 0 ? 3 : 0.75)}%`, opacity: depSeries[i] > 0 ? 1 : 0.25 }}
+                        />
+                    </div>
+                ))}
+            </div>
+            <div className="mt-2 flex gap-1" aria-hidden="true">
+                {labels.map((label, i) => (
+                    <span key={i} className="flex-1 text-center text-[10px] leading-tight text-slate-400 dark:text-slate-500 truncate">
+                        {i % 2 === 0 ? label : ''}
+                    </span>
+                ))}
+            </div>
+            <div className="mt-3 flex items-center gap-4 text-xs text-slate-500 dark:text-slate-400">
+                <span className="inline-flex items-center gap-1.5"><span className="w-2 h-2 rounded-sm bg-brand-primary" aria-hidden="true" />Generations</span>
+                <span className="inline-flex items-center gap-1.5"><span className="w-2 h-2 rounded-sm bg-blue-500" aria-hidden="true" />Deployments</span>
+            </div>
+        </div>
+    );
+};
+
+export const getProviderDotClass = (provider?: string | null): string => {
+    switch (String(provider ?? '').toLowerCase()) {
+        case 'aws':
+            return 'bg-amber-500';
+        case 'gcp':
+            return 'bg-blue-500';
+        case 'azure':
+            return 'bg-sky-500';
+        case 'localstack':
+            return 'bg-teal-500';
+        default:
+            return 'bg-slate-400';
+    }
+};
 
 export const getStatusVariant = (status: JobStatus | DeploymentStatus): 'success' | 'danger' | 'warning' | 'info' => {
     // Generations speak UPPER_SNAKE ('COMPLETED'), deployments Title Case
@@ -164,6 +255,13 @@ const DashboardPage: React.FC = () => {
   const [deploymentTotal, setDeploymentTotal] = useState(0);
   // UX2 — trend context rendered under the KPI tiles (Runs weekly delta, last deployment).
   const [runsThisWeek, setRunsThisWeek] = useState(0);
+  // Dashboard redesign — deltas vs the previous period + 14-day trends for the
+  // KPI sparklines and the full-width Activity Trend chart. Computed from the
+  // FULL generation/deployment lists (never the 5-row display slice).
+  const [runsPrevWeek, setRunsPrevWeek] = useState(0);
+  const [runsTrend, setRunsTrend] = useState<number[]>([]);
+  const [deploymentsTrend, setDeploymentsTrend] = useState<number[]>([]);
+  const [avgGenerationSeconds, setAvgGenerationSeconds] = useState<number | null>(null);
   const [lastDeploymentAt, setLastDeploymentAt] = useState<string | null>(null);
   // P3.1 — attention counts for the "Needs attention" strip (zero = chip omitted).
   const [awaitingReviewCount, setAwaitingReviewCount] = useState(0);
@@ -211,6 +309,32 @@ const DashboardPage: React.FC = () => {
       // UX2 — how many generations landed in the last 7 days (trend context for the Runs tile).
       const weekAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
       setRunsThisWeek(all.filter(g => { const ts = parseRunTimestamp((g as any).createdAt ?? (g as any).created_at); return ts !== null && ts.getTime() >= weekAgo; }).length);
+      // Delta context — same predicate shifted one week back (7-14 days ago).
+      const twoWeeksAgo = weekAgo - 7 * 24 * 60 * 60 * 1000;
+      setRunsPrevWeek(all.filter(g => { const ts = parseRunTimestamp((g as any).createdAt ?? (g as any).created_at); return ts !== null && ts.getTime() >= twoWeeksAgo && ts.getTime() < weekAgo; }).length);
+      // 14-day daily run counts (oldest -> today) for the sparkline + chart band.
+      const DAY_MS = 24 * 60 * 60 * 1000;
+      const startOfToday = new Date(); startOfToday.setHours(0, 0, 0, 0);
+      const windowStart = startOfToday.getTime() - 13 * DAY_MS;
+      const genDaily = new Array<number>(14).fill(0);
+      for (const g of all) {
+        const ts = parseRunTimestamp((g as any).createdAt ?? (g as any).created_at);
+        if (!ts) continue;
+        const idx = Math.floor((ts.getTime() - windowStart) / DAY_MS);
+        if (idx >= 0 && idx < 14) genDaily[idx] += 1;
+      }
+      setRunsTrend(genDaily);
+      // Average generation time: mean(completedAt - createdAt) over completed runs.
+      const durations = all
+        .map(g => {
+          const started = parseRunTimestamp((g as any).createdAt ?? (g as any).created_at);
+          const finished = parseRunTimestamp((g as any).completedAt);
+          if (!started || !finished) return null;
+          const secs = (finished.getTime() - started.getTime()) / 1000;
+          return secs >= 0 ? secs : null;
+        })
+        .filter((secs): secs is number => secs !== null);
+      setAvgGenerationSeconds(durations.length > 0 ? durations.reduce((a, b) => a + b, 0) / durations.length : null);
       // UX11 — in-progress count from the FULL list. bucketFromRunStatus is the
       // Runs board predicate; the generation domain's own 'IN_PROGRESS' status
       // degrades to 'unknown' there, so count it as running too.
@@ -276,6 +400,18 @@ const DashboardPage: React.FC = () => {
           return acc === null || iso > acc ? iso : acc;
         }, null);
         setLastDeploymentAt(latest);
+        // 14-day daily deployment counts for the sparkline + chart band.
+        const DEP_DAY_MS = 24 * 60 * 60 * 1000;
+        const depStartOfToday = new Date(); depStartOfToday.setHours(0, 0, 0, 0);
+        const depWindowStart = depStartOfToday.getTime() - 13 * DEP_DAY_MS;
+        const depDaily = new Array<number>(14).fill(0);
+        for (const d of all) {
+          const ts = parseRunTimestamp((d as any).createdAt ?? (d as any).created_at);
+          if (!ts) continue;
+          const idx = Math.floor((ts.getTime() - depWindowStart) / DEP_DAY_MS);
+          if (idx >= 0 && idx < 14) depDaily[idx] += 1;
+        }
+        setDeploymentsTrend(depDaily);
         setRecentDeployments(all.slice(0, 5));
       })
       .catch(err => {
@@ -506,7 +642,10 @@ const DashboardPage: React.FC = () => {
             <Card data-testid="needs-attention-strip" className={showStrip ? 'border-amber-200 bg-amber-50/60 dark:border-amber-900/40 dark:bg-amber-950/20 p-4 sm:p-5' : 'border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-800 p-4 sm:p-5'}>
               {showStrip ? (
                 <>
-                  <h2 className="text-sm font-bold uppercase tracking-wider text-amber-700 dark:text-amber-400 mb-3">Needs attention</h2>
+                  <div className="flex items-center justify-between mb-3">
+                    <h2 className="text-sm font-bold uppercase tracking-wider text-amber-700 dark:text-amber-400">Needs attention</h2>
+                    <Link to="/drift-inbox" data-testid="view-all-drift-link" className="text-sm font-medium text-brand-primary hover:underline">View all -&gt;</Link>
+                  </div>
                   <div className="flex flex-wrap gap-3">
                     {attentionChips.map(chip => (
                       <Link key={chip.key} to={chip.href} data-testid={chip.testId}
@@ -550,18 +689,63 @@ const DashboardPage: React.FC = () => {
             UX2: two doorways now — the old "Last Run" tile duplicated information;
             its value moved to the header "Last activity" line above, and each
             remaining tile carries honest trend context underneath. */}
-        <Reveal delay={stagger(2)} className="grid grid-cols-1 sm:grid-cols-2 gap-4 md:gap-6">
+        <Reveal delay={stagger(2)} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 md:gap-6">
           {/* generations ≡ runs: one workflow session IS one generation row */}
-          <SummaryCard icon={<ICONS.GENERATOR size={20} />} title="Runs" value={dashboardStats.totalGenerations} href="/pipelines" sub={runsThisWeek > 0 ? `+${runsThisWeek} this week` : undefined} />
-          <SummaryCard icon={<ICONS.DEPLOYMENTS size={20} />} title="Deployments" value={dashboardStats.totalDeployments} href="/deployments" sub={isLoadingDeployments ? undefined : (lastDeploymentAt ? `last: ${formatRunDateStamp(lastDeploymentAt) || lastDeploymentAt.slice(0, 10)}` : 'none yet')} />
+          <SummaryCard
+            icon={<ICONS.GENERATOR size={20} />}
+            title="Runs"
+            value={dashboardStats.totalGenerations}
+            href="/pipelines"
+            delta={runsThisWeek !== runsPrevWeek ? { text: `${runsThisWeek - runsPrevWeek >= 0 ? '+' : ''}${runsThisWeek - runsPrevWeek} vs last wk`, positive: runsThisWeek >= runsPrevWeek } : null}
+            spark={runsTrend}
+            sub={runsThisWeek > 0 ? `+${runsThisWeek} this week` : undefined}
+          />
+          <SummaryCard
+            icon={<ICONS.DEPLOYMENTS size={20} />}
+            title="Deployments"
+            value={dashboardStats.totalDeployments}
+            href="/deployments"
+            spark={deploymentsTrend}
+            sub={isLoadingDeployments ? undefined : (lastDeploymentAt ? `last: ${formatRunDateStamp(lastDeploymentAt) || lastDeploymentAt.slice(0, 10)}` : 'none yet')}
+          />
+          <SummaryCard
+            icon={<Radar size={20} />}
+            title="Open Drift"
+            value={openDriftCount}
+            href="/drift-inbox"
+            spark={new Array<number>(14).fill(openDriftCount)}
+            sub="unresolved drift events"
+          />
+          <SummaryCard
+            icon={<ICONS.CLOCK size={20} />}
+            title="Avg Generation Time"
+            value={avgGenerationSeconds === null ? '—' : `${Math.round(avgGenerationSeconds)}s`}
+            spark={new Array<number>(14).fill(avgGenerationSeconds === null ? 0 : Math.max(1, Math.round(avgGenerationSeconds)))}
+            sub={avgGenerationSeconds === null ? 'no completed runs yet' : 'mean of completed runs'}
+          />
+        </Reveal>
+
+        {/* Full-width Activity Trend band — generations + deployments per day
+            over the last 14 days, from the same full-list counts as the KPIs. */}
+        <Reveal delay={stagger(3)}>
+          <Card data-testid="activity-trend-card" className="w-full">
+            <div className="mb-4">
+              <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-50">Activity Trend</h2>
+              <p className="text-sm text-slate-500 dark:text-slate-400">Generations and deployments over time</p>
+            </div>
+            <ActivityTrendChart generations={runsTrend} deployments={deploymentsTrend} />
+          </Card>
         </Reveal>
 
         {/* Main Content Grid */}
-        <Reveal delay={stagger(3)} className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
+        <Reveal delay={stagger(4)} className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           {/* Recent Generations Table */}
-          <div className="lg:col-span-2">
+          <div className="lg:col-span-8">
             <Card padding="none">
-              <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-50 p-4">Recent Runs</h2>
+              <div className="flex items-center justify-between p-4">
+                <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-50">Recent Runs</h2>
+                <Link to="/pipelines" data-testid="view-all-runs-link" className="text-sm font-medium text-brand-primary hover:underline">View all -&gt;</Link>
+              </div>
               {isLoadingGenerations ? (
                 <div className="flex items-center justify-center py-8">
                   <div className="animate-pulse w-full">
@@ -786,7 +970,7 @@ const DashboardPage: React.FC = () => {
           </div>
  
           {/* Side Column */}
-          <div className="lg:col-span-1 space-y-6">
+          <div className="lg:col-span-4 space-y-6">
             {/* P3.1 — ONE billing surface: combined usage & plan card, or a single
                 calm line when the subscription simply does not exist yet (404 is
                 swallowed above — an absent setup, not a malfunction). */}
@@ -846,7 +1030,10 @@ const DashboardPage: React.FC = () => {
 
             {/* Recent Deployments */}
             <Card>
-              <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-50 mb-4">Recent Deployments</h2>
+              <div className="flex items-center justify-between mb-4">
+                <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-50">Recent Deployments</h2>
+                <Link to="/deployments" data-testid="view-all-deployments-link" className="text-sm font-medium text-brand-primary hover:underline">View all -&gt;</Link>
+              </div>
               {isLoadingDeployments ? (
                 <div className="flex items-center justify-center py-8">
                   <div className="animate-pulse w-full">
@@ -886,7 +1073,10 @@ const DashboardPage: React.FC = () => {
                     return (
                       <li key={dep.id} className="flex items-center justify-between">
                         <div>
-                          <p className="text-sm font-medium text-slate-900 dark:text-slate-50">{displayDep.projectName}</p>
+                          <p className="flex items-center gap-2 text-sm font-medium text-slate-900 dark:text-slate-50">
+                            <span data-testid={`deployment-provider-dot-${dep.id}`} className={`w-2 h-2 rounded-full flex-shrink-0 ${getProviderDotClass(dep.provider)}`} aria-hidden="true" />
+                            {displayDep.projectName}
+                          </p>
                           <p className="text-xs text-slate-500 dark:text-slate-400">{displayDep.timestamp}</p>
                         </div>
                         <Badge variant={getStatusVariant(displayDep.status)} className="normal-case">{humanizeRunStatus(displayDep.status)}</Badge>

@@ -9,6 +9,10 @@ interface ChartCardProps {
   trendValue?: number; // percentage
   /** Optional footnote slot — tiles can stand alone. */
   children?: React.ReactNode;
+  /** Drill-down: when provided the tile becomes a clickable button. */
+  onClick?: () => void;
+  /** Accessible description of the drill-down destination. */
+  ariaLabel?: string;
 }
 
 export const ChartCard: React.FC<ChartCardProps> = ({
@@ -17,7 +21,9 @@ export const ChartCard: React.FC<ChartCardProps> = ({
   subtitle,
   trend,
   trendValue,
-  children
+  children,
+  onClick,
+  ariaLabel,
 }) => {
   const getTrendColor = () => {
     if (trend === 'up') return 'text-green-600';
@@ -31,8 +37,13 @@ export const ChartCard: React.FC<ChartCardProps> = ({
     return '→';
   };
 
-  return (
-    <div className="bg-white border border-gray-200 rounded-lg p-6">
+  const interactive = typeof onClick === 'function';
+  const baseClass = interactive
+    ? 'block w-full cursor-pointer rounded-lg border border-gray-200 bg-white p-6 text-left transition hover:bg-slate-50 dark:hover:bg-slate-800/50 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary'
+    : 'rounded-lg border border-gray-200 bg-white p-6';
+
+  const inner = (
+    <>
       <div className="flex items-start justify-between mb-4">
         <div>
           <h3 className="text-sm font-semibold text-gray-700">{title}</h3>
@@ -54,8 +65,18 @@ export const ChartCard: React.FC<ChartCardProps> = ({
       </div>
 
       {children}
-    </div>
+    </>
   );
+
+  if (interactive) {
+    return (
+      <button type="button" onClick={onClick} aria-label={ariaLabel} className={baseClass}>
+        {inner}
+      </button>
+    );
+  }
+
+  return <div className={baseClass}>{inner}</div>;
 };
 
 export default ChartCard;
