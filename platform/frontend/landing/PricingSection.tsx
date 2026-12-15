@@ -2,6 +2,8 @@
 import React from 'react';
 import { View } from '../types';
 import PricingCard from './PricingCard';
+import Reveal from '../components/Reveal';
+import { stagger } from '../lib/motion';
 import { useAppStore } from '../store/useAppStore';
 
 interface PricingTier {
@@ -94,14 +96,16 @@ const PricingSection: React.FC<PricingSectionProps> = ({ onNavigate, showToast }
 
   return (
     <section className="py-20 bg-white dark:bg-slate-950 border-y border-slate-200 dark:border-slate-800">
-      <div className="text-center mb-12 max-w-3xl mx-auto px-4">
+      <Reveal className="text-center mb-12 max-w-3xl mx-auto px-4">
         <h2 className="text-3xl md:text-4xl font-extrabold text-slate-900 dark:text-slate-50 tracking-tight mb-4">Simple, Transparent Pricing</h2>
         <h3 className="text-lg text-slate-600 dark:text-slate-400 font-medium">Choose the plan that fits your needs</h3>
-      </div>
+      </Reveal>
 
       <div className="grid md:grid-cols-3 gap-8 max-w-7xl mx-auto px-4">
         {pricingTiers.map((tier, index) => (
-          <PricingCard key={index} tier={tier} />
+          <Reveal key={index} delay={stagger(index)}>
+            <PricingCard tier={tier} />
+          </Reveal>
         ))}
       </div>
 

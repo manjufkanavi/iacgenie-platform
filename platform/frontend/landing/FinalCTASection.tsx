@@ -30,53 +30,61 @@ const FinalCTASection: React.FC<FinalCTASectionProps> = ({
 
   return (
     <section className="py-20 bg-white dark:bg-slate-950 border-y border-slate-200 dark:border-slate-800">
-      <div className="bg-gradient-to-br from-slate-50 to-white dark:from-slate-900/50 dark:to-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl p-12 text-center max-w-4xl mx-auto shadow-sm">
-        <h2 className="text-3xl md:text-4xl font-extrabold text-slate-900 dark:text-slate-50 tracking-tight mb-6">{title}</h2>
-        
-        <ul className="mb-8">
-          {subtitle.map((item, index) => (
-            <li key={index} className="text-slate-600 dark:text-slate-400 mb-2 last:mb-0 font-medium">{item}</li>
-          ))}
-        </ul>
-        
-        <div className="flex flex-col sm:flex-row gap-4 justify-center items-center">
-          <Button
-            onClick={primaryCTA.onClick}
-            size="lg"
-            className="px-8 py-4 text-base"
-          >
-            {primaryCTA.text}
-          </Button>
-          
-          {secondaryCTA && (
+      <div className="relative overflow-hidden bg-gradient-to-br from-slate-50 to-white dark:from-slate-900/50 dark:to-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl p-12 text-center max-w-4xl mx-auto shadow-sm">
+        {/* UX-R6 — ambient brand mesh, same recipe as the hero/auth shell. */}
+        <div
+          aria-hidden="true"
+          data-testid="cta-brand-mesh"
+          className="pointer-events-none absolute inset-0 opacity-[0.10] dark:opacity-[0.22] [background-image:radial-gradient(circle_at_50%_0%,var(--color-brand-primary),transparent_60%),radial-gradient(circle_at_15%_85%,#6366f1,transparent_55%)]"
+        />
+        <div className="relative">
+          <h2 className="text-3xl md:text-4xl font-extrabold text-slate-900 dark:text-slate-50 tracking-tight mb-6">{title}</h2>
+
+          <ul className="mb-8">
+            {subtitle.map((item, index) => (
+              <li key={index} className="text-slate-600 dark:text-slate-400 mb-2 last:mb-0 font-medium">{item}</li>
+            ))}
+          </ul>
+
+          <div className="flex flex-col sm:flex-row gap-4 justify-center items-center">
             <Button
-              onClick={secondaryCTA.onClick}
-              variant="secondary"
+              onClick={primaryCTA.onClick}
               size="lg"
-              className="px-8 py-4 text-base"
+              className="px-8 py-4 text-base ring-2 ring-brand-primary-border"
             >
-              {secondaryCTA.text}
+              {primaryCTA.text}
             </Button>
+
+            {secondaryCTA && (
+              <Button
+                onClick={secondaryCTA.onClick}
+                variant="secondary"
+                size="lg"
+                className="px-8 py-4 text-base"
+              >
+                {secondaryCTA.text}
+              </Button>
+            )}
+          </div>
+
+          <div className="mt-6">
+            <button
+              onClick={handleTryDemoClick}
+              className="text-brand-primary hover:text-brand-primary/80 font-bold hover:underline transition-colors"
+            >
+              Try Interactive Demo
+            </button>
+          </div>
+
+          {tertiaryLink && (
+            <a
+              href={tertiaryLink.href}
+              className="text-brand-primary hover:text-orange-600 font-bold mt-6 inline-block hover:underline transition-colors"
+            >
+              {tertiaryLink.text}
+            </a>
           )}
         </div>
-        
-        <div className="mt-6">
-          <button
-            onClick={handleTryDemoClick}
-            className="text-brand-primary hover:text-brand-primary/80 font-bold hover:underline transition-colors"
-          >
-            Try Interactive Demo
-          </button>
-        </div>
-        
-        {tertiaryLink && (
-          <a
-            href={tertiaryLink.href}
-            className="text-brand-primary hover:text-orange-600 font-bold mt-6 inline-block hover:underline transition-colors"
-          >
-            {tertiaryLink.text}
-          </a>
-        )}
       </div>
     </section>
   );

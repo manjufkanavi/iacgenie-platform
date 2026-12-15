@@ -58,7 +58,14 @@ const LandingPage: React.FC<LandingPageProps> = ({ onNavigate }) => {
 
       {/* Hero Section - Light/Dark theme matching generator page */}
       <section className="relative pt-32 pb-20 bg-gradient-to-b from-slate-50 to-white dark:from-slate-900/50 dark:to-slate-950">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 text-center">
+        {/* UX-R6 — ambient brand mesh behind the hero content; same recipe as
+            components/auth/AuthLayout.tsx (decorative, never interactive). */}
+        <div
+          aria-hidden="true"
+          data-testid="hero-brand-mesh"
+          className="pointer-events-none absolute inset-0 opacity-[0.12] dark:opacity-[0.26] [background-image:radial-gradient(circle_at_50%_0%,var(--color-brand-primary),transparent_55%),radial-gradient(circle_at_85%_55%,#6366f1,transparent_60%)]"
+        />
+        <div className="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 text-center">
           <h1 className="text-4xl md:text-5xl lg:text-6xl font-extrabold text-slate-900 dark:text-slate-50 tracking-tight mb-6">
             Build Cloud Infrastructure<br />
             at the Speed of Thought

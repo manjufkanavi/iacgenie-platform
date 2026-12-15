@@ -26,7 +26,11 @@ const PricingCard: React.FC<PricingCardProps> = ({ tier }) => {
   };
 
   return (
-    <div className={`bg-white dark:bg-slate-800 border ${tier.recommended ? 'border-brand-primary shadow-xl scale-105 z-10' : 'border-slate-200 dark:border-slate-700'} rounded-xl p-8 hover:border-slate-350 dark:hover:border-slate-500 hover:shadow-xl transition-all duration-300 flex flex-col`}>
+    <div className={`h-full bg-white dark:bg-slate-800 border rounded-xl p-8 hover:shadow-xl transition-all duration-300 flex flex-col ${
+      tier.recommended
+        ? 'border-brand-primary shadow-xl scale-105 z-10'
+        : 'border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-500'
+    }`}>
       {tier.recommended && (
         <div className="-mt-12 mb-4">
           <span className="bg-brand-primary text-white text-xs font-extrabold uppercase tracking-wider px-3 py-1.5 rounded-full inline-block shadow-sm">

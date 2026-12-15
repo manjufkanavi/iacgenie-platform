@@ -14,15 +14,20 @@ interface AnimatedCodeBlockProps {
   autoType?: boolean;
 }
 
-const AnimatedCodeBlock: React.FC<AnimatedCodeBlockProps> = ({
-  initialPrompt = '$ generate "serverless API with DynamoDB on AWS"',
-  statusLines = [
-    { text: 'AI analyzing request...', type: 'status' },
-    { text: '✓ Creating AWS Lambda function', type: 'status' },
-    { text: '✓ Setting up DynamoDB table', type: 'status' },
-    { text: '✓ Configuring API Gateway', type: 'status' },
-  ],
-  generatedCode = `resource "aws_lambda_function" "api" {
+// UX-R6 — hoisted so the effect deps stay referentially stable across renders.
+// Inline literals were re-created every render, which re-ran the typing effect
+// and multiplied the recursive timer chains (the old cleanup only cleared the
+// first timeout).
+const DEFAULT_PROMPT = '$ generate "serverless API with DynamoDB on AWS"';
+
+const DEFAULT_STATUS_LINES: CodeLine[] = [
+  { text: 'AI analyzing request...', type: 'status' },
+  { text: '✓ Creating AWS Lambda function', type: 'status' },
+  { text: '✓ Setting up DynamoDB table', type: 'status' },
+  { text: '✓ Configuring API Gateway', type: 'status' },
+];
+
+const DEFAULT_GENERATED_CODE = `resource "aws_lambda_function" "api" {
   runtime     = "nodejs18.x"
   handler     = "index.handler"
   role        = aws_iam_role.lambda.arn
@@ -43,23 +48,26 @@ const AnimatedCodeBlock: React.FC<AnimatedCodeBlockProps> = ({
     Environment = "production"
     ManagedBy   = "Iacgenie"
   }
-}`,
+}`;
+
+function prefersReducedMotion(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  );
+}
+
+const AnimatedCodeBlock: React.FC<AnimatedCodeBlockProps> = ({
+  initialPrompt = DEFAULT_PROMPT,
+  statusLines = DEFAULT_STATUS_LINES,
+  generatedCode = DEFAULT_GENERATED_CODE,
   autoType = true,
 }) => {
   const [displayedLines, setDisplayedLines] = useState<string[]>([]);
   const [isComplete, setIsComplete] = useState(false);
 
   useEffect(() => {
-    if (!autoType) {
-      setDisplayedLines([...statusLines.map(l => l.text), '', generatedCode]);
-      setIsComplete(true);
-      return;
-    }
-
-    let charIndex = 0;
-    const fullLines: string[] = [];
-
-    // Combine status lines and code into one array
     const allLines: string[] = [
       initialPrompt,
       ...statusLines.map(l => l.text),
@@ -67,7 +75,22 @@ const AnimatedCodeBlock: React.FC<AnimatedCodeBlockProps> = ({
       generatedCode,
     ];
 
+    // UX-R6 — calm mode (or animation explicitly off): show the finished block,
+    // zero timers. The global CSS override in styles/tokens.css cannot reach
+    // this JS-driven typewriter, so the gate has to live here.
+    if (!autoType || prefersReducedMotion()) {
+      setDisplayedLines(allLines);
+      setIsComplete(true);
+      return;
+    }
+
+    let charIndex = 0;
+    const fullLines: string[] = [];
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let cancelled = false;
+
     const typeLine = (lineIndex: number) => {
+      if (cancelled) return;
       if (lineIndex >= allLines.length) {
         setDisplayedLines(allLines);
         setIsComplete(true);
@@ -75,7 +98,7 @@ const AnimatedCodeBlock: React.FC<AnimatedCodeBlockProps> = ({
       }
 
       const line = allLines[lineIndex];
-      
+
       // For code blocks, show the full line immediately (not character by character)
       if (line.startsWith('resource ') || line.startsWith('$') || line.length > 100) {
         fullLines.push(line);
@@ -87,19 +110,22 @@ const AnimatedCodeBlock: React.FC<AnimatedCodeBlockProps> = ({
           fullLines[lineIndex] = (fullLines[lineIndex] || '') + line[charIndex];
           setDisplayedLines([...fullLines]);
           charIndex++;
-          setTimeout(() => typeLine(lineIndex), 30); // 30ms per character
+          timer = setTimeout(() => typeLine(lineIndex), 30); // 30ms per character
         } else {
           fullLines[lineIndex] = line;
           setDisplayedLines([...fullLines]);
           charIndex = 0;
           // Delay between lines (250ms)
-          setTimeout(() => typeLine(lineIndex + 1), 250);
+          timer = setTimeout(() => typeLine(lineIndex + 1), 250);
         }
       }
     };
 
-    const timer = setTimeout(() => typeLine(0), 500);
-    return () => clearTimeout(timer);
+    timer = setTimeout(() => typeLine(0), 500);
+    return () => {
+      cancelled = true;
+      if (timer !== undefined) clearTimeout(timer);
+    };
   }, [autoType, initialPrompt, statusLines, generatedCode]);
 
   const syntaxHighlight = (code: string) => {
@@ -159,7 +185,7 @@ const AnimatedCodeBlock: React.FC<AnimatedCodeBlockProps> = ({
         ))}
         
         {!isComplete && (
-          <span className="inline-block w-2 h-4 bg-gray-400 animate-blink ml-1" />
+          <span className="inline-block w-2 h-4 bg-gray-400 animate-cursor-blink ml-1" />
         )}
       </div>
     </div>

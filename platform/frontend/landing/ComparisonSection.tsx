@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 import React from 'react';
+import Reveal from '../components/Reveal';
+import { stagger } from '../lib/motion';
 
 interface ComparisonItem {
   before: string;
@@ -17,14 +19,15 @@ const ComparisonSection: React.FC = () => {
 
   return (
     <section className="py-20 bg-white dark:bg-slate-950 border-y border-slate-200 dark:border-slate-800">
-      <div className="text-center mb-12 max-w-3xl mx-auto px-4">
+      <Reveal className="text-center mb-12 max-w-3xl mx-auto px-4">
         <h2 className="text-3xl md:text-4xl font-extrabold text-slate-900 dark:text-slate-50 tracking-tight mb-4">See The Difference</h2>
         <h3 className="text-lg text-slate-600 dark:text-slate-400 font-medium">How Iacgenie transforms your workflow</h3>
-      </div>
+      </Reveal>
 
       <div className="grid md:grid-cols-2 gap-8 max-w-5xl mx-auto px-4">
         {/* Before Column */}
-        <div className="bg-white dark:bg-slate-800 border-l-4 border-l-slate-400 dark:border-l-slate-500 border border-slate-200 dark:border-slate-700 rounded-xl p-6 shadow-sm">
+        <Reveal delay={stagger(0)}>
+        <div className="h-full bg-white dark:bg-slate-800 border-l-4 border-l-slate-400 dark:border-l-slate-500 border border-slate-200 dark:border-slate-700 rounded-xl p-6 shadow-sm">
           <h3 className="text-xl font-bold text-slate-700 dark:text-slate-300 mb-6">Before Iacgenie</h3>
           <ul className="space-y-0">
             {comparisons.map((comp, index) => (
@@ -35,9 +38,11 @@ const ComparisonSection: React.FC = () => {
             ))}
           </ul>
         </div>
+        </Reveal>
 
         {/* After Column */}
-        <div className="bg-white dark:bg-slate-800 border-r-4 border-r-green-500 dark:border-r-green-600 border border-slate-200 dark:border-slate-700 rounded-xl p-6 shadow-sm">
+        <Reveal delay={stagger(1)}>
+        <div className="h-full bg-white dark:bg-slate-800 border-r-4 border-r-green-500 dark:border-r-green-600 border border-slate-200 dark:border-slate-700 rounded-xl p-6 shadow-sm">
           <h3 className="text-xl font-bold text-slate-800 dark:text-slate-100 mb-6">With Iacgenie</h3>
           <ul className="space-y-0">
             {comparisons.map((comp, index) => (
@@ -48,6 +53,7 @@ const ComparisonSection: React.FC = () => {
             ))}
           </ul>
         </div>
+        </Reveal>
       </div>
     </section>
   );

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 import React from 'react';
 import FeatureCard from './FeatureCard';
+import Reveal from '../components/Reveal';
+import { stagger } from '../lib/motion';
 
 interface Feature {
   icon: React.ReactNode;
@@ -95,14 +97,16 @@ const FeaturesSection: React.FC = () => {
 
   return (
     <section className="py-20 bg-white dark:bg-slate-950 border-y border-slate-200 dark:border-slate-800">
-      <div className="text-center mb-12 max-w-3xl mx-auto px-4">
+      <Reveal className="text-center mb-12 max-w-3xl mx-auto px-4">
         <h2 className="text-3xl md:text-4xl font-extrabold text-slate-900 dark:text-slate-50 tracking-tight mb-4">Enterprise-Grade Features</h2>
         <h3 className="text-lg text-slate-600 dark:text-slate-400 font-medium">Everything you need to build, deploy & manage infrastructure at scale</h3>
-      </div>
+      </Reveal>
 
       <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-6 max-w-7xl mx-auto px-4">
         {features.map((feature, index) => (
-          <FeatureCard key={index} {...feature} />
+          <Reveal key={index} delay={stagger(index)}>
+            <FeatureCard {...feature} />
+          </Reveal>
         ))}
       </div>
     </section>

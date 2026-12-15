@@ -73,3 +73,25 @@ describe('hero secondary CTA (UX-R2)', () => {
     expect(screen.queryByText(/demo coming soon/i)).toBeNull();
   });
 });
+
+describe('UX-R6 — hero mesh and scroll-reveal wiring', () => {
+  it('paints an ambient brand mesh behind the hero, decorative and dark-tuned', () => {
+    renderLanding();
+    const mesh = screen.getByTestId('hero-brand-mesh');
+    expect(mesh).toHaveAttribute('aria-hidden', 'true');
+    expect(mesh.className).toContain('pointer-events-none');
+    expect(mesh.className).toContain('radial-gradient');
+    expect(mesh.className).toContain('var(--color-brand-primary)');
+    expect(mesh.className).toContain('#6366f1');
+    expect(mesh.className).toContain('dark:opacity-');
+  });
+
+  it('renders every section through its reveal wrapper — nothing stranded in bare jsdom', () => {
+    renderLanding();
+    expect(screen.getByText('How Iacgenie Works')).toBeInTheDocument();
+    expect(screen.getByText('Enterprise-Grade Features')).toBeInTheDocument();
+    expect(screen.getByText('See The Difference')).toBeInTheDocument();
+    expect(screen.getByText('Simple, Transparent Pricing')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /start free trial/i })).toBeInTheDocument();
+  });
+});
