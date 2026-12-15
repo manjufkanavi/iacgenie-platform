@@ -231,6 +231,13 @@ class GenerationRequest(BaseModel):
     model_config_id: Optional[str] = Field(
         None, description="ID of the selected model configuration"
     )
+    deploymentMode: Optional[str] = Field(
+        None,
+        description=(
+            "Deployment mode: 'aws' | 'localstack' | 'offline'. 'localstack' "
+            "forces simulated plan/apply (sim_target=floci) on the job row."
+        ),
+    )
 
 
 class GenerationStartResponse(BaseModel):
@@ -392,6 +399,23 @@ async def start_generation(
                 message="Returning existing in-progress generation",
             )
 
+        # ST-4: resolve simulation intent before the job row exists.
+        # Priority (ST-4 supervisor decision): project.deployment_mode (ST-3,
+        # migration 051) ▸ request deploymentMode ▸ default 'aws'.
+        from services import sim_policy
+
+        project_mode = None
+        if gen_request.project_id:
+            project_mode = await sim_policy.resolve_project_deployment_mode(
+                gen_request.project_id
+            )
+        try:
+            sim_target = sim_policy.resolve_start_target(
+                project_mode or gen_request.deploymentMode
+            )
+        except sim_policy.SimPolicyValidationError as e:
+            raise HTTPException(status_code=422, detail=e.detail)
+
         job_id = str(uuid.uuid4())
 
         correlation_id = correlation_id_var.get()
@@ -419,6 +443,27 @@ async def start_generation(
         created_job_id = await db_provider.create_generation_job(job_data)
         if not created_job_id:
             raise RuntimeError("Failed to create generation job in database")
+
+        # ST-4: persist the resolved intent on the job row (shared core).
+        # Honesty rule mirrors routers/workflow.py: a failed write for 'floci'
+        # refuses the start; for 'none' (the column default) it stays a warning.
+        try:
+            await sim_policy.write_sim_policy(job_id, sim_target, None)
+        except Exception as e:  # noqa: BLE001
+            if sim_target == "floci":
+                raise HTTPException(
+                    status_code=500,
+                    detail={
+                        "error": "SIM_POLICY_PERSIST_FAILED",
+                        "message": (
+                            "deploymentMode 'localstack' requires a recorded "
+                            f"simulation intent, but it could not be persisted "
+                            f"for job {job_id}: {e}"
+                        ),
+                        "code": "SIM_POLICY_PERSIST_FAILED",
+                    },
+                )
+            logger.warning("sim intent not recorded for job %s (%s)", job_id, e)
 
         # Register workflow session so WebSocket can find it
         try:
@@ -453,6 +498,8 @@ async def start_generation(
             data={"job_id": job_id, "session_id": job_id},
             message="Code generation started successfully",
         )
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Failed to start generation: {str(e)}")
         error_response = error_handler.create_error_response(

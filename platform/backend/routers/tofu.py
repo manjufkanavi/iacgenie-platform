@@ -106,6 +106,7 @@ from human_loop.approval_service import ApprovalService
 from services import plan_pipeline
 from services import rollback_artifacts
 from services import sim_lifecycle
+from services import sim_policy
 from services import sim_profiles
 from services import sim_templates
 from services.tofu_runner import TofuRunner, VALID_COMMANDS
@@ -1256,48 +1257,19 @@ async def set_sim_policy(
     _enforce_rate_limit(request, stage_limiter, "tofu_sim_policy")
     await _authorize_session(session_id, user)
 
-    target = payload.sim_target
-    if target not in ("floci", "none"):
-        raise HTTPException(
-            status_code=400,
-            detail=(
-                f"invalid sim_target '{target}'; "
-                "valid targets: ['floci', 'none']"
-            ),
-        )
-    profile_id = payload.sim_profile_id
-    if profile_id is not None and profile_id not in sim_profiles.PROFILES:
-        raise HTTPException(
-            status_code=400,
-            detail=(
-                f"unknown sim_profile_id '{profile_id}'; valid profiles: "
-                f"[{', '.join(sorted(sim_profiles.PROFILES))}]"
-            ),
-        )
-    if target == "none":
-        # Disabling simulation must leave no stale profile behind.
-        profile_id = None
-
     try:
-        job = await db_provider.adapter.get_generation_job(session_id)
-        if not isinstance(job, dict):
-            raise HTTPException(
-                status_code=404,
-                detail=(
-                    "no generation job row for this session — "
-                    "sim policy cannot be provisioned"
-                ),
-            )
-        persisted = await db_provider.adapter.update_generation_job(
-            session_id, {"sim_target": target, "sim_profile_id": profile_id}
+        updated = await sim_policy.write_sim_policy(
+            session_id,
+            payload.sim_target,
+            payload.sim_profile_id,
+            provider=db_provider,
         )
-        if not persisted:
-            logger.error(
-                "storage layer declined the sim policy update for session %s", session_id
-            )
-            raise HTTPException(status_code=500, detail="could not persist sim policy")
-    except HTTPException:
-        raise
+    except sim_policy.SimPolicyValidationError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except sim_policy.SimPolicyRowMissing as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except sim_policy.SimPolicyPersistError:
+        raise HTTPException(status_code=500, detail="could not persist sim policy")
     except Exception as e:  # noqa: BLE001 - never leak internals to the caller
         logger.exception(
             "sim policy provisioning failed for session %s: %s", session_id, e
@@ -1307,7 +1279,7 @@ async def set_sim_policy(
     policy = await sim_profiles.resolve_policy(session_id)
     result = {
         "session_id": session_id,
-        "updated": {"sim_target": target, "sim_profile_id": profile_id},
+        "updated": updated,
         "policy": {
             "sim_target": policy.sim_target,
             "sim_enabled": policy.sim_enabled,

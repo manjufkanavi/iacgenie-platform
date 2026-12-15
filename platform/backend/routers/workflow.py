@@ -231,6 +231,26 @@ async def start_session(
         user_id = get_user_id(user)
         # Generate build ID if not provided
         build_id = body.build_id or str(uuid.uuid4())
+        # ST-4: deployment mode → simulation intent. Resolved BEFORE anything is
+        # persisted so a localstack start that cannot honour the guarantee fails
+        # loudly instead of minting a session with a fictional safety promise.
+        # Priority (ST-4 supervisor decision): project.deployment_mode (ST-3,
+        # migration 051) ▸ request metadata.deploymentMode ▸ default 'aws'.
+        from services import sim_policy  # lazy: keeps this router import-light
+
+        project_id = body.project_id or (body.metadata or {}).get("project_id", "")
+        project_mode = None
+        if project_id:
+            project_mode = await sim_policy.resolve_project_deployment_mode(
+                project_id
+            )
+        try:
+            sim_target = sim_policy.resolve_start_target(
+                project_mode or (body.metadata or {}).get("deploymentMode")
+            )
+        except sim_policy.SimPolicyValidationError as e:
+            raise HTTPException(status_code=422, detail=e.detail)
+
         # Create generation_jobs record (single source of truth for code results)
         try:
             from app_factory import db_provider
@@ -248,6 +268,38 @@ async def start_session(
             logger.info(f"Created generation_jobs record: {build_id}")
         except Exception as e:
             logger.warning(f"Failed to create generation_jobs record: {e}")
+
+        # ST-4: record the resolved intent on the job row itself — the same write
+        # the /sim-policy endpoint makes (shared core; 'none' always clears the
+        # profile). Honesty rule: when the mode PROMISED simulation (floci) and
+        # the intent cannot be recorded, the start is refused. 'none' is the
+        # column default, so a failed write there is benign and stays a warning.
+        try:
+            from app_factory import db_provider as _db_provider
+
+            await sim_policy.write_sim_policy(
+                build_id, sim_target, None, provider=_db_provider
+            )
+        except Exception as e:  # noqa: BLE001 - mapped below, never swallowed
+            if sim_target == "floci":
+                raise HTTPException(
+                    status_code=500,
+                    detail={
+                        "error": "SIM_POLICY_PERSIST_FAILED",
+                        "message": (
+                            "deploymentMode 'localstack' requires a recorded "
+                            f"simulation intent, but it could not be persisted for "
+                            f"session {build_id}: {e}"
+                        ),
+                        "code": "SIM_POLICY_PERSIST_FAILED",
+                    },
+                )
+            logger.warning(
+                "sim intent not recorded for session %s (%s) - proceeding with "
+                "column default 'none'",
+                build_id,
+                e,
+            )
 
         # Load model_config from DB for use in the orchestrator
         model_config: Optional[Dict[str, Any]] = None
@@ -338,6 +390,8 @@ async def start_session(
         return create_success_response(
             data=session.to_dict(), message="Session started and workflow launched"
         )
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Failed to start session: {str(e)}")
         error_response = error_handler.create_error_response(
