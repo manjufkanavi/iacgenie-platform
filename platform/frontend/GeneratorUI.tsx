@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 import GeneratingPlaceholder from './pipeline/GeneratingPlaceholder';
 import { workflowService } from './services/workflowService';
+import { deploymentService } from './deploymentService';
 // U1.1/U1.2 — first-run starter prompt hand-off + provider pre-flight gate.
 import ProviderUnreachableDialog from './components/ProviderUnreachableDialog';
 import { useGenerationPreflight } from './hooks/useGenerationPreflight';
@@ -206,6 +207,39 @@ const FALLBACK_STARTER_PROMPT =
 const compactTokenCount = (value: number): string =>
   value >= 1000 ? `${(value / 1000).toFixed(1)}k` : String(value);
 
+/** Sticky mini-rail — compact 32px-high phase progress bar. Rendered while
+ *  the full PipelineRail is scrolled out of view; dots mirror the rail's
+ *  per-phase state (done=green, active=brand pulse, pending=slate). */
+const StickyMiniRail: React.FC<{
+  phases: string[];
+  states: Record<string, RailPhaseState>;
+  labels: Record<string, string>;
+}> = ({ phases, states, labels }) => (
+  <div
+    data-testid="sticky-mini-rail"
+    role="progressbar"
+    aria-label="Pipeline progress"
+    className="sticky top-0 z-20 h-8 flex items-center gap-2 px-3 bg-white/95 dark:bg-slate-900/95 backdrop-blur border-b border-slate-200 dark:border-slate-700 rounded-lg"
+  >
+    {phases.map((phase) => {
+      const state = states[phase] ?? 'pending';
+      const dotClass =
+        state === 'completed' ? 'bg-emerald-500'
+        : state === 'failed' ? 'bg-red-500'
+        : state === 'needs_input' ? 'bg-amber-500'
+        : state === 'active' ? 'bg-brand-primary animate-pulse'
+        : 'bg-slate-300 dark:bg-slate-600';
+      return (
+        <span
+          key={phase}
+          title={labels[phase] ?? phase}
+          className={`w-2.5 h-2.5 rounded-full shrink-0 ${dotClass}`}
+        />
+      );
+    })}
+  </div>
+);
+
 const GeneratorUI: React.FC = () => {
   const { generatorConfig, setGeneratorConfig, modelConfigs, lastGenerationMetadata } = useAppStore();
   const { currentProjectId } = useProjectStore();
@@ -236,6 +270,14 @@ const GeneratorUI: React.FC = () => {
     }
   });
   const [promptValue, setPromptValue] = useState('');
+
+  // Deploy Now — inline confirmation panel (no reusable deployment modal exists).
+  const [deployConfirmOpen, setDeployConfirmOpen] = useState(false);
+  const [deploySubmitting, setDeploySubmitting] = useState(false);
+
+  // Sticky mini-rail: pinned once the full PipelineRail scrolls out of view.
+  const railSectionRef = useRef<HTMLDivElement | null>(null);
+  const [railScrolledPast, setRailScrolledPast] = useState(false);
 
   const addLog = useCallback((newLog: Omit<LogEntry, 'timestamp'>) => {
     const timestamp = new Date().toISOString();
@@ -905,6 +947,32 @@ const GeneratorUI: React.FC = () => {
     }
   }, [jobId, lastCompletedJobId, addLog]);
 
+  // Action: Deploy Now — creates a deployment from the completed generation
+  // (files live under the session id), then hands off to the deployments page.
+  const handleConfirmDeploy = async () => {
+    const generationId = jobId || lastCompletedJobId;
+    if (!generationId || !currentProjectId) {
+      toast.error('No completed generation available to deploy.');
+      return;
+    }
+    setDeploySubmitting(true);
+    try {
+      await deploymentService.createDeployment(currentProjectId, {
+        generationId,
+        provider: String(provider),
+        region: 'us-west-2',
+        credentialsId: '',
+      });
+      toast.success('Deployment created from the latest generation.');
+      setDeployConfirmOpen(false);
+      navigateInternal('/deployments');
+    } catch (err: any) {
+      toast.error(`Failed to create deployment: ${err.message || 'Unknown error'}`);
+    } finally {
+      setDeploySubmitting(false);
+    }
+  };
+
   // Action: Approval Resumption (human review approve)
   const handleApproveResumption = async () => {
     if (!jobId) return;
@@ -991,6 +1059,27 @@ const GeneratorUI: React.FC = () => {
   }, [currentProjectId, setGeneratorConfig]);
 
   const isLoading = generationStatus === 'running';
+
+  // Whether the full PipelineRail is on screen at all (same gate as its render).
+  const railVisible =
+    (isLoading || generationStatus === 'failed' || generationStatus === 'completed') &&
+    phaseHistory.length > 0;
+
+  // Sticky mini-rail observer — flips `railScrolledPast` when the full rail
+  // leaves the viewport so the compact 32px progress bar can take its place.
+  useEffect(() => {
+    const node = railSectionRef.current;
+    if (!node || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[0];
+        setRailScrolledPast(entry ? !entry.isIntersecting : false);
+      },
+      { threshold: 0 }
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [railVisible]);
   
   // Validate if the model selection is local or if we have a custom configuration
   const isLocalModel = model && model.startsWith('ollama-');
@@ -1144,65 +1233,73 @@ const GeneratorUI: React.FC = () => {
         </div>
       </div>
 
-      {/* Git suggestion — slim neutral strip (a secondary suggestion must not
-          outrank the primary task); dismissible for the session. */}
-      {!loadingGitRepos && gitRepos.length === 0 && !gitBannerDismissed && (
-        <div className="max-w-3xl mx-auto flex items-center gap-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-4 py-3 shadow-sm animate-fadeIn">
-          <div className="flex-shrink-0 w-8 h-8 rounded-lg bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-400 flex items-center justify-center">
-            <GitBranch size={16} />
+      {/* Merged context bar — ONE dismissible strip above the workspace.
+          Priority: model config (blocks generation) outranks the git suggestion.
+          Dismissing hides the whole bar for the session. */}
+      {(() => {
+        if (gitBannerDismissed) return null;
+        const showModelConfig = !canGenerate;
+        const showGitSuggestion = !showModelConfig && !loadingGitRepos && gitRepos.length === 0;
+        if (!showModelConfig && !showGitSuggestion) return null;
+        return (
+          <div
+            role="status"
+            data-testid="generator-context-bar"
+            className="max-w-3xl mx-auto flex items-center gap-3 bg-slate-50 dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 px-4 py-2 text-sm animate-fadeIn"
+          >
+            {showModelConfig ? (
+              <>
+                <AlertTriangle size={16} className="shrink-0 text-amber-500" />
+                <p className="flex-1 font-medium text-amber-800 dark:text-amber-300 truncate">
+                  Model configuration required — configure an AI model or pick a local Ollama model to generate.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    window.location.hash = 'model-config';
+                    useAppStore.getState().navigate('settings');
+                  }}
+                  className="shrink-0 font-semibold text-brand-primary hover:underline"
+                >
+                  Configure model
+                </button>
+              </>
+            ) : (
+              <>
+                <GitBranch size={16} className="shrink-0 text-slate-500 dark:text-slate-400" />
+                <p className="flex-1 font-medium text-slate-600 dark:text-slate-300 truncate">
+                  Connect a Git repository to version, review, and sync generated code.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    window.location.hash = 'git';
+                    useAppStore.getState().navigate('settings');
+                  }}
+                  className="shrink-0 font-semibold text-brand-primary hover:underline"
+                >
+                  Connect
+                </button>
+              </>
+            )}
+            <button
+              type="button"
+              aria-label="Dismiss context bar"
+              onClick={() => {
+                try {
+                  sessionStorage.setItem('iacgenie_git_banner_dismissed', '1');
+                } catch {
+                  // Storage unavailable — dismissal stays in-memory for this mount.
+                }
+                setGitBannerDismissed(true);
+              }}
+              className="shrink-0 text-slate-400 hover:text-slate-500 dark:hover:text-slate-300 transition-colors"
+            >
+              <X size={15} />
+            </button>
           </div>
-          <p className="flex-1 text-[13px] font-medium text-slate-600 dark:text-slate-300">
-            Connect a Git repository to version, review, and sync generated code.
-          </p>
-          <button
-            type="button"
-            onClick={() => {
-              window.location.hash = 'git';
-              useAppStore.getState().navigate('settings');
-            }}
-            className="shrink-0 text-[13px] font-semibold text-brand-primary hover:underline"
-          >
-            Connect
-          </button>
-          <button
-            type="button"
-            aria-label="Dismiss Git suggestion"
-            onClick={() => {
-              try {
-                sessionStorage.setItem('iacgenie_git_banner_dismissed', '1');
-              } catch {
-                // Storage unavailable — dismissal stays in-memory for this mount.
-              }
-              setGitBannerDismissed(true);
-            }}
-            className="shrink-0 text-slate-400 hover:text-slate-500 dark:hover:text-slate-300 transition-colors"
-          >
-            <X size={15} />
-          </button>
-        </div>
-      )}
-
-      {/* Model configuration required — amber strip (input-needed semantics) */}
-      {!canGenerate && (
-        <div className="max-w-3xl mx-auto flex items-center gap-3 rounded-xl border border-amber-200 dark:border-amber-900/40 bg-white dark:bg-slate-800 px-4 py-3 shadow-sm animate-fadeIn">
-          <div className="flex-shrink-0 w-8 h-8 rounded-lg bg-amber-50 dark:bg-amber-950/40 text-amber-500 flex items-center justify-center">
-            <AlertTriangle size={16} />
-          </div>
-          <p className="flex-1 text-[13px] font-medium text-amber-800 dark:text-amber-300">
-            Model configuration required — configure an AI model or pick a local Ollama model to generate.
-          </p>
-          <button
-            type="button"
-            onClick={() => {
-              window.location.hash = 'model-config';
-              useAppStore.getState().navigate('settings');
-            }}
-            className="shrink-0 h-8 px-3 rounded-lg bg-brand-primary hover:bg-brand-primary-hover text-white text-[13px] font-semibold transition-colors"
-          >
-            Configure model
-          </button>
-        </div>
-      )}
+        );
+      })()}
 
       {generationStatus === 'pending' || generationStatus === 'failed' ? (
         <PromptCanvas
@@ -1255,65 +1352,13 @@ const GeneratorUI: React.FC = () => {
         </div>
       )}
 
-      {/* AnimatePresence Block for PipelineRail */}
-      <AnimatePresence>
-        {(isLoading || generationStatus === 'failed' || generationStatus === 'completed') && phaseHistory.length > 0 && (
-          <motion.div
-            layout
-            initial={{ opacity: 0, height: 0 }}
-            animate={{ opacity: 1, height: 'auto' }}
-            exit={{ opacity: 0, height: 0 }}
-            className="w-full max-w-6xl mx-auto"
-          >
-            <PipelineRail
-              phases={pipelinePhaseOrder}
-              currentPhase={currentPhase}
-              phaseStates={railPhaseStates}
-            />
-          </motion.div>
-        )}
-      </AnimatePresence>
-
-      <div className="w-full max-w-6xl mx-auto flex flex-col space-y-6 relative">
-        <AnimatePresence>
-          {/* Clarification UI */}
-          {(wsRawStatus === 'CLARIFY' || (wsRawStatus === 'HUMAN_REVIEW' && clarifyQuestions.length > 0)) && clarifyQuestions.length > 0 && (
-            <ConversationalClarifyAgent
-              key="clarify"
-              questions={clarifyQuestions}
-              options={wsClarifyOptions}
-              onSubmit={handleClarifySubmit}
-              onCancel={handleClarifyCancel}
-              isLoading={submittingClarification}
-            />
-          )}
-
-          {/* T4 — Design review panel (additive; approval works in every diagram state) */}
-          {wsRawStatus === 'HUMAN_REVIEW' && clarifyQuestions.length === 0 && diagramInfo && (
-            <DesignReviewPanel
-              key="design-review"
-              sessionId={jobId!}
-              diagram={diagramInfo}
-              onReexported={() => { void fetchDiagram(jobId!); }}
-            />
-          )}
-
-          {/* Human Review UI */}
-          {/* F2: gated purely on the OBSERVED status. `interruptModalOpen` is
-              driven by an effect that watches the same status flip, so it is
-              redundant here and fatal when the frame precedes the subscription
-              or gets coalesced away — the review gate then never appeared. */}
-          {wsRawStatus === 'HUMAN_REVIEW' && clarifyQuestions.length === 0 && (
-            <InlineReviewPanel
-              key="review"
-              onApprove={handleApproveResumption}
-              onAbort={handleAbortResumption}
-              isLoading={loadingApproval}
-              refinedSpec={refinedSpec}
-            />
-          )}
-        </AnimatePresence>
-
+      {/* Split-pane workspace — below lg a single vertical stack (mobile-friendly);
+          at lg+ the editor + chat own the left 60% and the activity feed (rail,
+          review/clarify prompts, reasoning stream) the right 40%, each pane
+          scrolling independently. */}
+      <div className="flex flex-col lg:flex-row gap-6 w-full max-w-7xl mx-auto min-h-0 relative">
+        {/* LEFT PANE — Monaco workspace + AI chat prompt bar */}
+        <div className="lg:w-3/5 flex flex-col min-h-0 gap-6 lg:overflow-y-auto">
         <AnimatePresence>
           {/* Monaco Editor Workspace */}
           {((isLoading && currentPhase !== 'clarify') || generationStatus === 'failed' || generationStatus === 'completed') && (
@@ -1400,8 +1445,7 @@ const GeneratorUI: React.FC = () => {
             </motion.div>
           )}
         </AnimatePresence>
-
-        <AnimatePresence>
+          <AnimatePresence>
           {/* AI Chat Prompt Bar */}
           {((isLoading && currentPhase !== 'clarify') || generationStatus === 'failed' || generationStatus === 'completed') && generatedCode && generatedCode.length > 0 && (
             <motion.div
@@ -1424,29 +1468,7 @@ const GeneratorUI: React.FC = () => {
               />
             </motion.div>
           )}
-
-          {/* Unified Agent Log */}
-          {((isLoading && currentPhase !== 'clarify') || generationStatus === 'failed' || generationStatus === 'completed') && (
-            <motion.div
-              layout
-              ref={agentLogRef}
-              key="agent-log"
-              initial={{ opacity: 0, y: 20 }}
-              animate={{ opacity: 1, y: 0 }}
-              className="w-full"
-            >
-              <UnifiedAgentLog
-                logs={validationLogs.map((log) => ({
-                  timestamp: log.timestamp || new Date().toISOString(),
-                  stage: log.stage,
-                  status: log.status,
-                  message: log.message,
-                }))}
-                isExpanded={!(generatedCode && generatedCode.length > 0) || generationStatus === 'failed'}
-              />
-            </motion.div>
-          )}
-
+          </AnimatePresence>
           {/* Success banner + metadata */}
           {generationStatus === 'completed' && generatedCode && (
             <motion.div
@@ -1493,16 +1515,159 @@ const GeneratorUI: React.FC = () => {
                   <Button
                     variant="primary"
                     size="sm"
-                    onClick={() => useAppStore.getState().navigate('deployments')}
+                    data-testid="deploy-now-button"
+                    onClick={() => setDeployConfirmOpen(true)}
                     className="bg-brand-primary hover:bg-brand-primary-hover text-white border-none shadow-sm"
                   >
                     Deploy Now
                   </Button>
+                  <button
+                    type="button"
+                    onClick={() => useAppStore.getState().navigate('deployments')}
+                    className="text-[13px] font-medium text-slate-500 dark:text-slate-400 hover:text-brand-primary underline underline-offset-2 transition-colors"
+                  >
+                    View in Deployments
+                  </button>
                 </div>
               </div>
             </motion.div>
           )}
+          {/* Deploy Now — inline confirmation pre-filled with this generation's
+              artifacts (no standalone deployment-modal component exists yet). */}
+          {deployConfirmOpen && generationStatus === 'completed' && (
+            <div
+              data-testid="deploy-confirm-panel"
+              className="w-full rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-4 shadow-sm"
+            >
+              <h3 className="text-sm font-bold text-slate-900 dark:text-slate-50">
+                Deploy this infrastructure?
+              </h3>
+              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                {(generatedCode?.length ?? 0)} file{(generatedCode?.length ?? 0) !== 1 ? 's' : ''} • Provider: {String(provider)} • Model: {lastGenerationMetadata?.modelUsed || model}
+              </p>
+              <ul className="mt-2 max-h-24 overflow-y-auto list-disc pl-5 text-xs font-mono text-slate-600 dark:text-slate-300">
+                {(generatedCode ?? []).map((file) => (
+                  <li key={file.name}>{file.name}</li>
+                ))}
+              </ul>
+              <div className="mt-3 flex items-center justify-end gap-2">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => setDeployConfirmOpen(false)}
+                  disabled={deploySubmitting}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  onClick={() => { void handleConfirmDeploy(); }}
+                  disabled={deploySubmitting}
+                  className="bg-brand-primary hover:bg-brand-primary-hover text-white border-none shadow-sm"
+                >
+                  {deploySubmitting ? 'Deploying…' : 'Confirm'}
+                </Button>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* RIGHT PANE — pipeline activity feed: sticky mini-rail, full rail,
+            review/clarify prompts and the unified reasoning log. */}
+        <div className="lg:w-2/5 flex flex-col min-h-0 gap-6 lg:overflow-y-auto">
+          {/* Sticky mini-rail — compact 32px phase progress pinned while the
+              user scrolls past the full PipelineRail. */}
+          {railVisible && railScrolledPast && (
+            <StickyMiniRail
+              phases={pipelinePhaseOrder.filter(
+                (phase) => railPhaseStates[phase] !== undefined || phase === currentPhase
+              )}
+              states={railPhaseStates}
+              labels={PHASE_LABELS}
+            />
+          )}
+      {/* AnimatePresence Block for PipelineRail */}
+      <AnimatePresence>
+        {(isLoading || generationStatus === 'failed' || generationStatus === 'completed') && phaseHistory.length > 0 && (
+          <motion.div
+            ref={railSectionRef}
+            layout
+            initial={{ opacity: 0, height: 0 }}
+            animate={{ opacity: 1, height: 'auto' }}
+            exit={{ opacity: 0, height: 0 }}
+            className="w-full max-w-6xl mx-auto"
+          >
+            <PipelineRail
+              phases={pipelinePhaseOrder}
+              currentPhase={currentPhase}
+              phaseStates={railPhaseStates}
+            />
+          </motion.div>
+        )}
+      </AnimatePresence>
+        <AnimatePresence>
+          {/* Clarification UI */}
+          {(wsRawStatus === 'CLARIFY' || (wsRawStatus === 'HUMAN_REVIEW' && clarifyQuestions.length > 0)) && clarifyQuestions.length > 0 && (
+            <ConversationalClarifyAgent
+              key="clarify"
+              questions={clarifyQuestions}
+              options={wsClarifyOptions}
+              onSubmit={handleClarifySubmit}
+              onCancel={handleClarifyCancel}
+              isLoading={submittingClarification}
+            />
+          )}
+
+          {/* T4 — Design review panel (additive; approval works in every diagram state) */}
+          {wsRawStatus === 'HUMAN_REVIEW' && clarifyQuestions.length === 0 && diagramInfo && (
+            <DesignReviewPanel
+              key="design-review"
+              sessionId={jobId!}
+              diagram={diagramInfo}
+              onReexported={() => { void fetchDiagram(jobId!); }}
+            />
+          )}
+
+          {/* Human Review UI */}
+          {/* F2: gated purely on the OBSERVED status. `interruptModalOpen` is
+              driven by an effect that watches the same status flip, so it is
+              redundant here and fatal when the frame precedes the subscription
+              or gets coalesced away — the review gate then never appeared. */}
+          {wsRawStatus === 'HUMAN_REVIEW' && clarifyQuestions.length === 0 && (
+            <InlineReviewPanel
+              key="review"
+              onApprove={handleApproveResumption}
+              onAbort={handleAbortResumption}
+              isLoading={loadingApproval}
+              refinedSpec={refinedSpec}
+            />
+          )}
         </AnimatePresence>
+          <AnimatePresence>
+          {/* Unified Agent Log */}
+          {((isLoading && currentPhase !== 'clarify') || generationStatus === 'failed' || generationStatus === 'completed') && (
+            <motion.div
+              layout
+              ref={agentLogRef}
+              key="agent-log"
+              initial={{ opacity: 0, y: 20 }}
+              animate={{ opacity: 1, y: 0 }}
+              className="w-full"
+            >
+              <UnifiedAgentLog
+                logs={validationLogs.map((log) => ({
+                  timestamp: log.timestamp || new Date().toISOString(),
+                  stage: log.stage,
+                  status: log.status,
+                  message: log.message,
+                }))}
+                isExpanded={!(generatedCode && generatedCode.length > 0) || generationStatus === 'failed'}
+              />
+            </motion.div>
+          )}
+          </AnimatePresence>
+        </div>
 
       {/* U1.2 — provider reachability gate (blocking, but skippable) */}
       <ProviderUnreachableDialog
