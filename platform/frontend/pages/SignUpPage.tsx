@@ -13,6 +13,8 @@ import OTPInput from '../ui/OTPInput';
 import ResendTimer from '../ui/ResendTimer';
 import { useAuthStore } from '../store/useAuthStore';
 import type { SignupCredentials, SignupResult } from '../services/localAuthService';
+import AuthLayout from '../components/auth/AuthLayout';
+import Reveal from '../components/Reveal';
 
 interface SignUpPageProps {
     onNavigate: (view: View) => void;
@@ -183,71 +185,171 @@ const SignUpPage: React.FC<SignUpPageProps> = ({ onNavigate }) => {
     // 1. Success View
     if (status === 'success') {
         return (
-            <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-slate-900 py-8 px-4 sm:px-6 lg:px-8" data-testid="signup-success-page">
-                <div className="max-w-md w-full">
-                    <Card className="shadow-xl">
-                        <div className="p-8 text-center animate-fade-in">
-                            <div className="mx-auto h-16 w-16 bg-green-100 dark:bg-green-900/30 rounded-full flex items-center justify-center mb-6">
-                                <svg className="h-8 w-8 text-green-600 dark:text-green-400 animate-bounce" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M5 13l4 4L19 7" />
-                                </svg>
+            <AuthLayout>
+                <div className="max-w-md w-full" data-testid="signup-success-page">
+                    <Reveal>
+                        <Card className="shadow-xl">
+                            <div className="p-8 text-center animate-fade-in">
+                                <div className="mx-auto h-16 w-16 bg-green-100 dark:bg-green-900/30 rounded-full flex items-center justify-center mb-6">
+                                    <svg className="h-8 w-8 text-green-600 dark:text-green-400 animate-bounce" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M5 13l4 4L19 7" />
+                                    </svg>
+                                </div>
+                                <h1 className="text-2xl font-extrabold text-slate-900 dark:text-slate-50 mb-4">Email Verified!</h1>
+                                <p className="text-slate-600 dark:text-slate-400 mb-6 font-medium">{message}</p>
+                                <Button
+                                    onClick={() => onNavigate('signin')}
+                                    size="lg"
+                                    className="w-full"
+                                    data-testid="signup-success-signin-button"
+                                >
+                                    Sign In
+                                </Button>
                             </div>
-                            <h1 className="text-2xl font-extrabold text-slate-900 dark:text-slate-50 mb-4">Email Verified!</h1>
-                            <p className="text-slate-600 dark:text-slate-400 mb-6 font-medium">{message}</p>
-                            <Button
-                                onClick={() => onNavigate('signin')}
-                                size="lg"
-                                className="w-full"
-                                data-testid="signup-success-signin-button"
-                            >
-                                Sign In
-                            </Button>
-                        </div>
-                    </Card>
+                        </Card>
+                    </Reveal>
                 </div>
-            </div>
+            </AuthLayout>
         );
     }
     // 2. Verification Link Sent View (Keycloak link-based flow)
     if (status === 'verify_email_sent') {
         return (
-            <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-slate-900 py-8 px-4 sm:px-6 lg:px-8" data-testid="signup-verify-email-sent-page">
-                <div className="max-w-md w-full">
-                    <Card className="shadow-xl">
-                        <div className="p-8 text-center animate-fade-in">
-                            <div className="mx-auto h-16 w-16 bg-brand-primary/10 rounded-full flex items-center justify-center mb-6">
-                                <svg className="h-8 w-8 text-brand-primary" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M3 8l7.89 4.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
-                                </svg>
+            <AuthLayout>
+                <div className="max-w-md w-full" data-testid="signup-verify-email-sent-page">
+                    <Reveal>
+                        <Card className="shadow-xl">
+                            <div className="p-8 text-center animate-fade-in">
+                                <div className="mx-auto h-16 w-16 bg-brand-primary/10 rounded-full flex items-center justify-center mb-6">
+                                    <svg className="h-8 w-8 text-brand-primary" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M3 8l7.89 4.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
+                                    </svg>
+                                </div>
+                                <h1 className="text-2xl font-extrabold text-slate-900 dark:text-slate-50 mb-4">Check Your Email</h1>
+                                <p className="text-slate-600 dark:text-slate-400 mb-2 font-medium">
+                                    We sent a verification link to
+                                </p>
+                                <p className="text-brand-primary font-bold mb-6">{email}</p>
+                                <p className="text-slate-500 dark:text-slate-400 text-sm mb-8">
+                                    {message || 'Click the link in the email to verify your account. The link expires in 24 hours.'}
+                                </p>
+                                <Button
+                                    onClick={() => onNavigate('signin')}
+                                    size="lg"
+                                    className="w-full"
+                                    data-testid="verify-email-sent-signin-button"
+                                >
+                                    Go to Sign In
+                                </Button>
                             </div>
-                            <h1 className="text-2xl font-extrabold text-slate-900 dark:text-slate-50 mb-4">Check Your Email</h1>
-                            <p className="text-slate-600 dark:text-slate-400 mb-2 font-medium">
-                                We sent a verification link to
-                            </p>
-                            <p className="text-brand-primary font-bold mb-6">{email}</p>
-                            <p className="text-slate-500 dark:text-slate-400 text-sm mb-8">
-                                {message || 'Click the link in the email to verify your account. The link expires in 24 hours.'}
-                            </p>
-                            <Button
-                                onClick={() => onNavigate('signin')}
-                                size="lg"
-                                className="w-full"
-                                data-testid="verify-email-sent-signin-button"
-                            >
-                                Go to Sign In
-                            </Button>
-                        </div>
-                    </Card>
+                        </Card>
+                    </Reveal>
                 </div>
-            </div>
+            </AuthLayout>
         );
     }
 
     // 3. OTP Code Verification Step
     if (status === 'otp_required') {
         return (
-            <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-slate-900 py-8 px-4 sm:px-6 lg:px-8" data-testid="signup-otp-page">
-                <div className="max-w-md w-full">
+            <AuthLayout>
+                <div className="max-w-md w-full" data-testid="signup-otp-page">
+                    <Reveal>
+                        {/* Header */}
+                        <div className="text-center mb-8">
+                            <button
+                                type="button"
+                                onClick={() => onNavigate('landing')}
+                                title="Go to home"
+                                aria-label="Go to home"
+                                className="mx-auto h-16 w-16 bg-brand-primary rounded-xl flex items-center justify-center mb-6 shadow-sm transform hover:scale-105 transition-transform duration-300 focus:outline-none focus:ring-4 focus:ring-brand-primary/20"
+                            >
+                                <svg className="h-8 w-8 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M3 8l7.89 4.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
+                                </svg>
+                            </button>
+                            <h1 className="text-3xl font-extrabold text-slate-900 dark:text-slate-50 mb-2">Enter Verification Code</h1>
+                            <p className="text-slate-600 dark:text-slate-400 font-medium">
+                                We've sent a 6-digit code to<br/>
+                                <span className="text-brand-primary font-bold">{email}</span>
+                            </p>
+                        </div>
+
+                        {/* Auth Card */}
+                        <Card className="shadow-xl">
+                            <div className="p-6 sm:p-8 space-y-6">
+                                <div>
+                                    <label htmlFor="otp" className="block text-xs font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider mb-3 text-center">
+                                        6-digit OTP Code
+                                    </label>
+                                    <OTPInput
+                                        value={otpDigits}
+                                        onChange={setOtpDigits}
+                                        length={6}
+                                        disabled={isLoading}
+                                        error={!!error}
+                                    />
+                                </div>
+
+                                {/* Messages & Errors */}
+                                {error && (
+                                    <div className="p-3 bg-red-50 border border-red-200 rounded-xl text-center">
+                                        <p className="text-red-600 text-xs font-semibold">{error}</p>
+                                    </div>
+                                )}
+
+                                {message && (
+                                    <div className="p-3 bg-green-50 border border-green-200 rounded-xl text-center animate-fade-in">
+                                        <p className="text-green-700 text-xs font-semibold">{message}</p>
+                                    </div>
+                                )}
+
+                                {/* Verify Button */}
+                                <Button
+                                    type="button"
+                                    onClick={handleVerifyOtp}
+                                    disabled={otpDigits.some(d => d === '')}
+                                    isLoading={isLoading}
+                                    size="lg"
+                                    className="w-full"
+                                    data-testid="otp-verify-button"
+                                >
+                                    Verify Code
+                                </Button>
+
+                                {/* Reusable Resend Timer */}
+                                <ResendTimer
+                                    initialSeconds={60}
+                                    onResend={handleResendOtp}
+                                    disabled={isLoading}
+                                />
+
+                                {/* Back to Sign In Link */}
+                                <div className="mt-6 text-center border-t border-slate-100 dark:border-slate-600 pt-6">
+                                    <p className="text-sm font-semibold text-slate-500 dark:text-slate-400">
+                                        Already have an account?{' '}
+                                        <button
+                                            type="button"
+                                            onClick={() => onNavigate('signin')}
+                                            className="font-bold text-brand-primary hover:text-brand-primary/80 hover:underline transition-colors duration-200"
+                                        >
+                                            Sign in
+                                        </button>
+                                    </p>
+                                </div>
+                            </div>
+                        </Card>
+                    </Reveal>
+                </div>
+            </AuthLayout>
+        );
+    }
+
+    // 3. Main Sign Up Form
+    return (
+        <AuthLayout>
+            <div className="max-w-md w-full" data-testid="signup-page">
+                <Reveal>
                     {/* Header */}
                     <div className="text-center mb-8">
                         <button
@@ -258,73 +360,176 @@ const SignUpPage: React.FC<SignUpPageProps> = ({ onNavigate }) => {
                             className="mx-auto h-16 w-16 bg-brand-primary rounded-xl flex items-center justify-center mb-6 shadow-sm transform hover:scale-105 transition-transform duration-300 focus:outline-none focus:ring-4 focus:ring-brand-primary/20"
                         >
                             <svg className="h-8 w-8 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M3 8l7.89 4.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
+                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M18 9v3m0 0v3m0-3h3m-3 0h-3m-2-5a4 4 0 11-8 0 4 4 0 018 0zM3 20a6 6 0 0112 0v1H3v-1z" />
                             </svg>
                         </button>
-                        <h1 className="text-3xl font-extrabold text-slate-900 dark:text-slate-50 mb-2">Enter Verification Code</h1>
-                        <p className="text-slate-600 dark:text-slate-400 font-medium">
-                            We've sent a 6-digit code to<br/>
-                            <span className="text-brand-primary font-bold">{email}</span>
-                        </p>
+                        <h1 className="text-3xl font-extrabold text-slate-900 dark:text-slate-50 tracking-tight mb-2">Create your account</h1>
+                        <p className="text-slate-600 dark:text-slate-400 font-medium">Join Iacgenie to start building infrastructure</p>
                     </div>
 
                     {/* Auth Card */}
                     <Card className="shadow-xl">
-                        <div className="p-6 sm:p-8 space-y-6">
-                            <div>
-                                <label htmlFor="otp" className="block text-xs font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider mb-3 text-center">
-                                    6-digit OTP Code
-                                </label>
-                                <OTPInput
-                                    value={otpDigits}
-                                    onChange={setOtpDigits}
-                                    length={6}
+                        <div className="p-6 sm:p-8">
+                            <FormGroup onSubmit={handleSubmit} isSubmitting={isLoading}>
+                                {/* First Name Field */}
+                                <div>
+                                    <label htmlFor="firstName" className="block text-xs font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider mb-2">
+                                        First name
+                                    </label>
+                                    <div className="relative">
+                                        <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
+                                            <svg className="h-5 w-5 text-slate-400 dark:text-slate-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
+                                            </svg>
+                                        </div>
+                                        <input
+                                            id="firstName"
+                                            name="firstName"
+                                            type="text"
+                                            autoComplete="given-name"
+                                            required
+                                            value={firstName}
+                                            onChange={(e) => setFirstName(e.target.value)}
+                                            className="block w-full pl-10 pr-3 py-3 border bg-white dark:bg-slate-800 rounded-xl shadow-sm placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-brand-primary focus:border-brand-primary transition-all duration-200 hover:border-slate-450 dark:hover:border-slate-500 text-slate-900 dark:text-slate-50 border-slate-200 dark:border-slate-700"
+                                            placeholder="Enter your first name"
+                                            disabled={isLoading}
+                                            data-testid="signup-first-name-input"
+                                        />
+                                    </div>
+                                </div>
+
+                                {/* Last Name Field */}
+                                <div>
+                                    <label htmlFor="lastName" className="block text-xs font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider mb-2">
+                                        Last name
+                                    </label>
+                                    <div className="relative">
+                                        <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
+                                            <svg className="h-5 w-5 text-slate-400 dark:text-slate-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
+                                            </svg>
+                                        </div>
+                                        <input
+                                            id="lastName"
+                                            name="lastName"
+                                            type="text"
+                                            autoComplete="family-name"
+                                            required
+                                            value={lastName}
+                                            onChange={(e) => setLastName(e.target.value)}
+                                            className="block w-full pl-10 pr-3 py-3 border bg-white dark:bg-slate-800 rounded-xl shadow-sm placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-brand-primary focus:border-brand-primary transition-all duration-200 hover:border-slate-450 dark:hover:border-slate-500 text-slate-900 dark:text-slate-50 border-slate-200 dark:border-slate-700"
+                                            placeholder="Enter your last name"
+                                            disabled={isLoading}
+                                            data-testid="signup-last-name-input"
+                                        />
+                                    </div>
+                                </div>
+
+                                {/* Email Field */}
+                                <div>
+                                    <label htmlFor="email" className="block text-xs font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider mb-2">
+                                        Email address
+                                    </label>
+                                    <div className="relative">
+                                        <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
+                                            <svg className="h-5 w-5 text-slate-400 dark:text-slate-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M3 8l7.89 4.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
+                                            </svg>
+                                        </div>
+                                        <input
+                                            id="email"
+                                            name="email"
+                                            type="email"
+                                            autoComplete="email"
+                                            required
+                                            value={email}
+                                            onChange={(e) => setEmail(e.target.value)}
+                                            className={`block w-full pl-10 pr-3 py-3 border bg-white dark:bg-slate-800 rounded-xl shadow-sm placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-brand-primary focus:border-brand-primary transition-all duration-200 hover:border-slate-450 dark:hover:border-slate-500 text-slate-900 dark:text-slate-50 ${
+                                                email && !isValidEmail(email) ? 'border-red-300' : 'border-slate-200 dark:border-slate-700'
+                                            }`}
+                                            placeholder="Enter your email"
+                                            disabled={isLoading}
+                                            data-testid="signup-email-input"
+                                        />
+                                    </div>
+                                    {email && !isValidEmail(email) && (
+                                        <p className="mt-1.5 text-xs font-semibold text-red-500">Please enter a valid email address</p>
+                                    )}
+                                </div>
+
+                                {/* Password Field */}
+                                <div>
+                                    <SecurePasswordInput
+                                        label="Password"
+                                        id="password"
+                                        name="password"
+                                        autoComplete="new-password"
+                                        required
+                                        value={password}
+                                        onChange={(e) => setPassword(e.target.value)}
+                                        placeholder="Create a password"
+                                        disabled={isLoading}
+                                        data-testid="signup-password-input"
+                                    />
+                                
+                                    {/* Reusable Password Strength Indicator */}
+                                    <PasswordStrengthMeter password={password} />
+                                </div>
+
+                                {/* Confirm Password Field */}
+                                <SecurePasswordInput
+                                    label="Confirm Password"
+                                    id="confirmPassword"
+                                    name="confirmPassword"
+                                    autoComplete="new-password"
+                                    required
+                                    value={confirmPassword}
+                                    onChange={(e) => setConfirmPassword(e.target.value)}
+                                    placeholder="Confirm your password"
                                     disabled={isLoading}
-                                    error={!!error}
+                                    error={confirmPassword && !passwordsMatch ? "Passwords do not match" : undefined}
+                                    helperText={confirmPassword && passwordsMatch ? "Passwords match" : undefined}
+                                    data-testid="signup-confirm-password-input"
+                                />
+
+                                {/* Error Messages */}
+                                {error && (
+                                    <div className="p-3 bg-red-50 border border-red-200 rounded-xl">
+                                        <p className="text-red-600 text-xs font-semibold text-center">{error}</p>
+                                    </div>
+                                )}
+
+                                {/* Sign Up Button */}
+                                <Button
+                                    type="submit"
+                                    disabled={!isValidEmail(email) || password.length < 8 || !passwordsMatch}
+                                    isLoading={isLoading}
+                                    size="lg"
+                                    className="w-full"
+                                    data-testid="signup-submit-button"
+                                >
+                                    Create account
+                                </Button>
+                            </FormGroup>
+
+                            {/* Social Registration Options */}
+                            <div className="mt-6">
+                                <SocialLogin
+                                    onSSOClick={() => setIsSSOOpen(true)}
+                                    disabled={isLoading}
                                 />
                             </div>
 
-                            {/* Messages & Errors */}
-                            {error && (
-                                <div className="p-3 bg-red-50 border border-red-200 rounded-xl text-center">
-                                    <p className="text-red-600 text-xs font-semibold">{error}</p>
-                                </div>
-                            )}
-
-                            {message && (
-                                <div className="p-3 bg-green-50 border border-green-200 rounded-xl text-center animate-fade-in">
-                                    <p className="text-green-700 text-xs font-semibold">{message}</p>
-                                </div>
-                            )}
-
-                            {/* Verify Button */}
-                            <Button
-                                type="button"
-                                onClick={handleVerifyOtp}
-                                disabled={otpDigits.some(d => d === '')}
-                                isLoading={isLoading}
-                                size="lg"
-                                className="w-full"
-                                data-testid="otp-verify-button"
-                            >
-                                Verify Code
-                            </Button>
-
-                            {/* Reusable Resend Timer */}
-                            <ResendTimer
-                                initialSeconds={60}
-                                onResend={handleResendOtp}
-                                disabled={isLoading}
-                            />
-
-                            {/* Back to Sign In Link */}
-                            <div className="mt-6 text-center border-t border-slate-100 dark:border-slate-600 pt-6">
+                            {/* Sign In Link */}
+                            <div className="mt-8 text-center border-t border-slate-100 dark:border-slate-600 pt-6">
                                 <p className="text-sm font-semibold text-slate-500 dark:text-slate-400">
                                     Already have an account?{' '}
                                     <button
                                         type="button"
                                         onClick={() => onNavigate('signin')}
-                                        className="font-bold text-brand-primary hover:text-brand-primary/80 hover:underline transition-colors duration-200"
+                                        className="font-bold text-brand-primary hover:text-brand-primary/80 hover:underline transition-colors"
+                                        disabled={isLoading}
+                                        data-testid="signup-signin-link"
                                     >
                                         Sign in
                                     </button>
@@ -332,202 +537,7 @@ const SignUpPage: React.FC<SignUpPageProps> = ({ onNavigate }) => {
                             </div>
                         </div>
                     </Card>
-                </div>
-            </div>
-        );
-    }
-
-    // 3. Main Sign Up Form
-    return (
-        <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-slate-900 py-8 px-4 sm:px-6 lg:px-8" data-testid="signup-page">
-            <div className="max-w-md w-full">
-                {/* Header */}
-                <div className="text-center mb-8">
-                    <button
-                        type="button"
-                        onClick={() => onNavigate('landing')}
-                        title="Go to home"
-                        aria-label="Go to home"
-                        className="mx-auto h-16 w-16 bg-brand-primary rounded-xl flex items-center justify-center mb-6 shadow-sm transform hover:scale-105 transition-transform duration-300 focus:outline-none focus:ring-4 focus:ring-brand-primary/20"
-                    >
-                        <svg className="h-8 w-8 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M18 9v3m0 0v3m0-3h3m-3 0h-3m-2-5a4 4 0 11-8 0 4 4 0 018 0zM3 20a6 6 0 0112 0v1H3v-1z" />
-                        </svg>
-                    </button>
-                    <h1 className="text-3xl font-extrabold text-slate-900 dark:text-slate-50 tracking-tight mb-2">Create your account</h1>
-                    <p className="text-slate-600 dark:text-slate-400 font-medium">Join Iacgenie to start building infrastructure</p>
-                </div>
-
-                {/* Auth Card */}
-                <Card className="shadow-xl">
-                    <div className="p-6 sm:p-8">
-                        <FormGroup onSubmit={handleSubmit} isSubmitting={isLoading}>
-                            {/* First Name Field */}
-                            <div>
-                                <label htmlFor="firstName" className="block text-xs font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider mb-2">
-                                    First name
-                                </label>
-                                <div className="relative">
-                                    <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                                        <svg className="h-5 w-5 text-slate-400 dark:text-slate-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
-                                        </svg>
-                                    </div>
-                                    <input
-                                        id="firstName"
-                                        name="firstName"
-                                        type="text"
-                                        autoComplete="given-name"
-                                        required
-                                        value={firstName}
-                                        onChange={(e) => setFirstName(e.target.value)}
-                                        className="block w-full pl-10 pr-3 py-3 border bg-white dark:bg-slate-800 rounded-xl shadow-sm placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-brand-primary focus:border-brand-primary transition-all duration-200 hover:border-slate-450 dark:hover:border-slate-500 text-slate-900 dark:text-slate-50 border-slate-200 dark:border-slate-700"
-                                        placeholder="Enter your first name"
-                                        disabled={isLoading}
-                                        data-testid="signup-first-name-input"
-                                    />
-                                </div>
-                            </div>
-
-                            {/* Last Name Field */}
-                            <div>
-                                <label htmlFor="lastName" className="block text-xs font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider mb-2">
-                                    Last name
-                                </label>
-                                <div className="relative">
-                                    <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                                        <svg className="h-5 w-5 text-slate-400 dark:text-slate-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
-                                        </svg>
-                                    </div>
-                                    <input
-                                        id="lastName"
-                                        name="lastName"
-                                        type="text"
-                                        autoComplete="family-name"
-                                        required
-                                        value={lastName}
-                                        onChange={(e) => setLastName(e.target.value)}
-                                        className="block w-full pl-10 pr-3 py-3 border bg-white dark:bg-slate-800 rounded-xl shadow-sm placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-brand-primary focus:border-brand-primary transition-all duration-200 hover:border-slate-450 dark:hover:border-slate-500 text-slate-900 dark:text-slate-50 border-slate-200 dark:border-slate-700"
-                                        placeholder="Enter your last name"
-                                        disabled={isLoading}
-                                        data-testid="signup-last-name-input"
-                                    />
-                                </div>
-                            </div>
-
-                            {/* Email Field */}
-                            <div>
-                                <label htmlFor="email" className="block text-xs font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider mb-2">
-                                    Email address
-                                </label>
-                                <div className="relative">
-                                    <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                                        <svg className="h-5 w-5 text-slate-400 dark:text-slate-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M3 8l7.89 4.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
-                                        </svg>
-                                    </div>
-                                    <input
-                                        id="email"
-                                        name="email"
-                                        type="email"
-                                        autoComplete="email"
-                                        required
-                                        value={email}
-                                        onChange={(e) => setEmail(e.target.value)}
-                                        className={`block w-full pl-10 pr-3 py-3 border bg-white dark:bg-slate-800 rounded-xl shadow-sm placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-brand-primary focus:border-brand-primary transition-all duration-200 hover:border-slate-450 dark:hover:border-slate-500 text-slate-900 dark:text-slate-50 ${
-                                            email && !isValidEmail(email) ? 'border-red-300' : 'border-slate-200 dark:border-slate-700'
-                                        }`}
-                                        placeholder="Enter your email"
-                                        disabled={isLoading}
-                                        data-testid="signup-email-input"
-                                    />
-                                </div>
-                                {email && !isValidEmail(email) && (
-                                    <p className="mt-1.5 text-xs font-semibold text-red-500">Please enter a valid email address</p>
-                                )}
-                            </div>
-
-                            {/* Password Field */}
-                            <div>
-                                <SecurePasswordInput
-                                    label="Password"
-                                    id="password"
-                                    name="password"
-                                    autoComplete="new-password"
-                                    required
-                                    value={password}
-                                    onChange={(e) => setPassword(e.target.value)}
-                                    placeholder="Create a password"
-                                    disabled={isLoading}
-                                    data-testid="signup-password-input"
-                                />
-                                
-                                {/* Reusable Password Strength Indicator */}
-                                <PasswordStrengthMeter password={password} />
-                            </div>
-
-                            {/* Confirm Password Field */}
-                            <SecurePasswordInput
-                                label="Confirm Password"
-                                id="confirmPassword"
-                                name="confirmPassword"
-                                autoComplete="new-password"
-                                required
-                                value={confirmPassword}
-                                onChange={(e) => setConfirmPassword(e.target.value)}
-                                placeholder="Confirm your password"
-                                disabled={isLoading}
-                                error={confirmPassword && !passwordsMatch ? "Passwords do not match" : undefined}
-                                helperText={confirmPassword && passwordsMatch ? "Passwords match" : undefined}
-                                data-testid="signup-confirm-password-input"
-                            />
-
-                            {/* Error Messages */}
-                            {error && (
-                                <div className="p-3 bg-red-50 border border-red-200 rounded-xl">
-                                    <p className="text-red-600 text-xs font-semibold text-center">{error}</p>
-                                </div>
-                            )}
-
-                            {/* Sign Up Button */}
-                            <Button
-                                type="submit"
-                                disabled={!isValidEmail(email) || password.length < 8 || !passwordsMatch}
-                                isLoading={isLoading}
-                                size="lg"
-                                className="w-full"
-                                data-testid="signup-submit-button"
-                            >
-                                Create account
-                            </Button>
-                        </FormGroup>
-
-                        {/* Social Registration Options */}
-                        <div className="mt-6">
-                            <SocialLogin
-                                onSSOClick={() => setIsSSOOpen(true)}
-                                disabled={isLoading}
-                            />
-                        </div>
-
-                        {/* Sign In Link */}
-                        <div className="mt-8 text-center border-t border-slate-100 dark:border-slate-600 pt-6">
-                            <p className="text-sm font-semibold text-slate-500 dark:text-slate-400">
-                                Already have an account?{' '}
-                                <button
-                                    type="button"
-                                    onClick={() => onNavigate('signin')}
-                                    className="font-bold text-brand-primary hover:text-brand-primary/80 hover:underline transition-colors"
-                                    disabled={isLoading}
-                                    data-testid="signup-signin-link"
-                                >
-                                    Sign in
-                                </button>
-                            </p>
-                        </div>
-                    </div>
-                </Card>
+                </Reveal>
             </div>
 
             {/* SSO Modal Dialog */}
@@ -536,7 +546,7 @@ const SignUpPage: React.FC<SignUpPageProps> = ({ onNavigate }) => {
                 onClose={() => setIsSSOOpen(false)}
                 onSubmit={handleSSOSubmit}
             />
-        </div>
+        </AuthLayout>
     );
 };
 
