@@ -195,6 +195,10 @@ interface AppState {
     // Model Configuration Actions
     fetchModelConfigs: () => Promise<void>;
     createModelConfig: (config: Omit<ModelConfig, 'id' | 'userId' | 'createdAt' | 'updatedAt'> & { api_key: string }) => Promise<void>;
+    updateModelConfig: (
+      configId: string,
+      config: Partial<Omit<ModelConfig, 'id' | 'userId' | 'projectId' | 'createdAt' | 'updatedAt'>> & { api_key?: string }
+    ) => Promise<boolean>;
     deleteModelConfig: (configId: string) => Promise<void>;
     testModelConfig: (configId: string) => Promise<void>;
     setActiveModelConfig: (config: ModelConfig | null) => void;
@@ -636,6 +640,52 @@ export const useAppStore = create<AppState>((set, get) => ({
                 modelConfigError: error instanceof Error ? error.message : 'Failed to create model config',
                 isConfiguringModel: false 
             });
+        }
+    },
+    
+    // NOTE: parameters are annotated explicitly because this file's
+    // pre-existing unresolved imports ('./types', zustand) defeat contextual
+    // typing and would otherwise add NEW implicit-any tsc signatures.
+    updateModelConfig: async (
+        configId: string,
+        config: Partial<Omit<ModelConfig, 'id' | 'userId' | 'projectId' | 'createdAt' | 'updatedAt'>> & { api_key?: string }
+    ) => {
+        try {
+            set({ isConfiguringModel: true, modelConfigError: null });
+
+            const token = localAuthService.getAuthToken();
+            if (!token) {
+                throw new Error('User not authenticated - No token found');
+            }
+
+            const projectId = get().currentProject?.id;
+            if (!projectId) {
+                throw new Error('Select a project before updating a model configuration');
+            }
+
+            const response = await fetch(`/api/model-configs/${projectId}/${configId}`, {
+                method: 'PUT',
+                headers: {
+                    'Authorization': `Bearer ${token}`,
+                    'Content-Type': 'application/json',
+                },
+                body: JSON.stringify(config),
+            });
+
+            if (!response.ok) {
+                // FastAPI errors carry `detail`; tolerate `message` too.
+                const errorData = await response.json().catch(() => ({}));
+                throw new Error(errorData.detail || errorData.message || `Failed to update model config: ${response.statusText}`);
+            }
+
+            await get().fetchModelConfigs();
+            return true;
+        } catch (error) {
+            set({
+                modelConfigError: error instanceof Error ? error.message : 'Failed to update model config',
+                isConfiguringModel: false,
+            });
+            return false;
         }
     },
     

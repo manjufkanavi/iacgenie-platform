@@ -14,7 +14,8 @@ import { APIKeyInput } from './model-config/APIKeyInput';
 import { AdvancedConfigAccordion } from './model-config/AdvancedConfigAccordion';
 import { ConnectionTestButton, TestStatus, TestResult } from './model-config/ConnectionTestButton';
 import { StepIndicator, Step } from './model-config/StepIndicator';
-import { DEFAULT_LOCAL_LLM_BASE_URL } from './services/llmHealth';
+import { DEFAULT_LOCAL_LLM_BASE_URL, normalizeLlmBaseUrl, probeModelHealth } from './services/llmHealth';
+import toast from 'react-hot-toast';
 import { ModelConfigCard } from './model-config/ModelConfigCard';
 import { baseUrlErrorMessage, isCustomProvider } from './model-config/customProvider';
 import { ModelConnectivityResult, testModelConfigNow } from './services/modelConfigService';
@@ -86,6 +87,7 @@ const ModelConfigPanel: React.FC = () => {
     testResults,
     fetchModelConfigs,
     createModelConfig,
+    updateModelConfig,
     deleteModelConfig,
     testModelConfig,
     clearModelConfigError,
@@ -96,6 +98,7 @@ const ModelConfigPanel: React.FC = () => {
   const projectId = currentProject?.id;
 
   const [showModal, setShowModal] = useState(false);
+  const [editingConfigId, setEditingConfigId] = useState<string | null>(null);
   const [configToDelete, setConfigToDelete] = useState<string | null>(null);
   const [currentStep, setCurrentStep] = useState(0);
   const [searchTerm, setSearchTerm] = useState('');
@@ -146,45 +149,59 @@ const ModelConfigPanel: React.FC = () => {
   }, [projectId, showModal]);
 
   useEffect(() => {
-    if (currentStep === 1 && formData.provider === 'lmstudio') {
-      const fetchLmStudioModels = async () => {
-        setIsDetectingModels(true);
-        setDetectModelsError(null);
-        try {
-          const modelsUrl = formData.base_url.replace(/\/chat\/completions\/?$/, '').replace(/\/$/, '') + '/models';
-          const response = await fetch(modelsUrl);
-          if (!response.ok) {
-            throw new Error(`HTTP error! status: ${response.status}`);
-          }
-          const data = await response.json();
-          if (data && data.data && Array.isArray(data.data) && data.data.length > 0) {
-            const fetchedModels: ModelDefinition[] = data.data.map((m: any) => ({
-              id: m.id,
-              displayName: m.id,
-              contextWindow: 8192,
-              capabilities: ['code'],
-              tier: 'standard',
-              notes: 'Auto-detected from LM Studio',
-            }));
-            setDynamicModels(fetchedModels);
-            if (!formData.model_name) {
-              setFormData(p => ({ ...p, model_name: fetchedModels[0].id }));
-            }
-          } else {
-            setDetectModelsError('No models found running on port 1234. Please ensure a model is loaded in LM Studio.');
+    if (currentStep !== 1 || formData.provider !== 'lmstudio') return;
+    let cancelled = false;
+
+    const detectLocalModels = async () => {
+      setIsDetectingModels(true);
+      setDetectModelsError(null);
+      const base = normalizeLlmBaseUrl(formData.base_url);
+      try {
+        // Leg 1: SERVER-SIDE reachability via the existing relay — this is the
+        // only leg that works when the dashboard is not on the inference box.
+        const health = await probeModelHealth(base);
+        if (!health.ok) {
+          if (!cancelled) {
+            setDetectModelsError(health.detail || `Cannot reach ${base} — start the local model server, or pick another provider.`);
             setDynamicModels([]);
           }
-        } catch (error) {
-          console.error('Error fetching LM Studio models:', error);
-          setDetectModelsError('Could not connect to LM Studio. Please ensure the server is running on port 1234.');
-          setDynamicModels([]);
-        } finally {
-          setIsDetectingModels(false);
+          return;
         }
-      };
+        // Leg 2: enumerate models. A direct <base>/models fetch only answers
+        // when the browser shares a network with the server; say so honestly.
+        const response = await fetch(`${base}/models`, { headers: { Accept: 'application/json' } });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const data = await response.json();
+        if (cancelled) return;
+        if (data && Array.isArray(data.data) && data.data.length > 0) {
+          const fetchedModels: ModelDefinition[] = data.data.map((m: any) => ({
+            id: m.id,
+            displayName: m.id,
+            contextWindow: 8192,
+            capabilities: ['code'],
+            tier: 'standard',
+            notes: 'Auto-detected from the local server',
+          }));
+          setDynamicModels(fetchedModels);
+          setFormData(p => (p.model_name ? p : { ...p, model_name: fetchedModels[0].id }));
+        } else {
+          setDetectModelsError(`Reached ${base}, but it reports no loaded models. Load one, then retry.`);
+          setDynamicModels([]);
+        }
+      } catch {
+        if (!cancelled) {
+          setDetectModelsError(
+            `The server answered from the backend, but this browser cannot list its models directly (loopback/CORS). Type the model name below — it accepts any OpenAI-compatible id.`
+          );
+          setDynamicModels([]);
+        }
+      } finally {
+        if (!cancelled) setIsDetectingModels(false);
+      }
+    };
 
-      fetchLmStudioModels();
-    }
+    detectLocalModels();
+    return () => { cancelled = true; };
   }, [currentStep, formData.provider]);
 
   // Handle provider selection
@@ -265,26 +282,40 @@ const ModelConfigPanel: React.FC = () => {
       return;
     }
 
+    const shared = {
+      provider: formData.provider,
+      model_name: formData.model_name,
+      base_url: formData.base_url,
+      max_tokens: formData.advanced.max_tokens,
+      temperature: formData.advanced.temperature,
+      timeout: formData.advanced.timeout,
+      retry_attempts: formData.advanced.retry_attempts,
+      retry_delay: formData.advanced.retry_delay,
+      headers: formData.advanced.headers,
+      metadata: formData.advanced.metadata,
+    };
+
     try {
-      await createModelConfig({
-        projectId: formData.projectId,
-        provider: formData.provider,
-        model_name: formData.model_name,
-        base_url: formData.base_url,
-        api_key: formData.api_key,
-        max_tokens: formData.advanced.max_tokens,
-        temperature: formData.advanced.temperature,
-        timeout: formData.advanced.timeout,
-        retry_attempts: formData.advanced.retry_attempts,
-        retry_delay: formData.advanced.retry_delay,
-        headers: formData.advanced.headers,
-        metadata: formData.advanced.metadata,
-        secure: true
-      });
-      
+      if (editingConfigId) {
+        // BLANK KEY IS OMITTED, NOT SENT AS "": the adapters blank the stored
+        // key when an explicit empty string arrives (crud.py exclude_unset ->
+        // postgres_adapter `else` branch). Omitted = preserved.
+        const trimmedKey = formData.api_key.trim();
+        const payload = trimmedKey ? { ...shared, api_key: trimmedKey } : shared;
+        const ok = await updateModelConfig(editingConfigId, payload);
+        if (ok) {
+          toast.success('Model configuration updated');
+          closeModal();
+        } else {
+          toast.error('Could not update the model configuration — see the error above');
+        }
+        return;
+      }
+
+      await createModelConfig({ ...shared, projectId: formData.projectId, api_key: formData.api_key, secure: true });
       closeModal();
     } catch (error) {
-      console.error('Failed to create model config:', error);
+      console.error('Failed to save model config:', error);
     }
   };
 
@@ -296,6 +327,7 @@ const ModelConfigPanel: React.FC = () => {
       setTestStatus('idle');
       setCurrentTestResult(null);
       setSearchTerm('');
+      setEditingConfigId(null);
     }, 300);
   };
 
@@ -305,6 +337,10 @@ const ModelConfigPanel: React.FC = () => {
   const isCustomSelected = isCustomProvider(formData.provider);
   const baseUrlProblem = isCustomSelected ? baseUrlErrorMessage(formData.base_url) : null;
   const modelNameMissing = !formData.model_name.trim();
+
+  // Editing with the key blank: the probe would run WITHOUT the stored key
+  // (test-body only sees what is typed), so offer to continue untested instead.
+  const editBlankKey = Boolean(editingConfigId) && selectedProviderDef?.supportsApiKey === true && !formData.api_key.trim();
 
   // Compute steps status
   const stepsWithStatus = STEPS.map((s, i) => ({
@@ -380,6 +416,13 @@ const ModelConfigPanel: React.FC = () => {
       ? dynamicModels 
       : MODELS[selectedProviderDef.id] || [];
 
+    // Custom endpoints have no curated catalogue at all; lmstudio falls back to
+    // free text once detection has finished WITHOUT yielding any model, so a
+    // failed detect is never a dead end.
+    const allowManualModelName =
+      isCustomProvider(selectedProviderDef.id) ||
+      (selectedProviderDef.id === 'lmstudio' && !isDetectingModels && dynamicModels.length === 0);
+
     return (
       <div className="space-y-6">
         <div className="flex items-center justify-between p-3 bg-slate-50 dark:bg-slate-800 rounded-lg border border-slate-200 dark:border-slate-700">
@@ -416,7 +459,7 @@ const ModelConfigPanel: React.FC = () => {
                 </svg>
                 <span>Detecting running models...</span>
               </div>
-            ) : isCustomProvider(selectedProviderDef.id) ? (
+            ) : allowManualModelName ? (
               // No curated catalogue exists for arbitrary OpenAI-compatible servers.
               <input
                 type="text"
@@ -447,13 +490,13 @@ const ModelConfigPanel: React.FC = () => {
           {selectedProviderDef.supportsApiKey && (
             <div>
               <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
-                API Key *
+                API Key {editingConfigId ? '' : '*'}
               </label>
               <APIKeyInput
                 value={formData.api_key}
                 onChange={(v) => setFormData(p => ({ ...p, api_key: v }))}
                 provider={selectedProviderDef.name}
-                hint={selectedProviderDef.keyHint}
+                hint={editingConfigId ? 'Leave blank to keep the current key.' : selectedProviderDef.keyHint}
               />
             </div>
           )}
@@ -498,6 +541,13 @@ const ModelConfigPanel: React.FC = () => {
           <Button variant="secondary" onClick={closeModal}>Cancel</Button>
           <div className="flex gap-2">
             <Button variant="secondary" onClick={() => setCurrentStep(0)}>← Back</Button>
+            {editBlankKey && (
+              // Editing with the key blank: the probe would run WITHOUT the stored
+              // key (test-body only sees what is typed), so offer to continue untested.
+              <Button variant="secondary" onClick={() => setCurrentStep(2)} data-testid="model-continue-button">
+                Continue →
+              </Button>
+            )}
             <Button 
               variant="primary" 
               onClick={() => {
@@ -507,7 +557,8 @@ const ModelConfigPanel: React.FC = () => {
               disabled={
                 Boolean(baseUrlProblem) ||
                 modelNameMissing ||
-                (selectedProviderDef.supportsApiKey && !formData.api_key)
+                (selectedProviderDef.supportsApiKey && !formData.api_key) ||
+                editBlankKey
               }
               data-testid="model-test-connection-button"
             >
@@ -571,7 +622,9 @@ const ModelConfigPanel: React.FC = () => {
                   onClick={handleSaveConfig}
                   disabled={testStatus === 'testing' || isConfiguringModel}
                 >
-                  {isConfiguringModel ? 'Saving...' : 'Save Configuration ✓'}
+                  {editingConfigId
+                    ? (isConfiguringModel ? 'Updating...' : 'Update Configuration ✓')
+                    : (isConfiguringModel ? 'Saving...' : 'Save Configuration ✓')}
                 </Button>
               </>
             )}
@@ -669,7 +722,29 @@ const ModelConfigPanel: React.FC = () => {
                 await testModelConfig(config.id);
               }}
               onEdit={() => {
-                // Not fully implemented in this iteration, just open modal
+                const defaults = DEFAULT_CONFIGS[config.provider] || DEFAULT_CONFIGS.custom;
+                const rawTemp = typeof config.temperature === 'number' ? config.temperature : (defaults.temperature ?? 0.1);
+                setFormData({
+                  projectId: config.projectId || projectId || '',
+                  provider: config.provider,
+                  model_name: config.model_name || '',
+                  base_url: config.base_url || '',
+                  // NEVER prefill the key: blank + "keep current" hint is the contract.
+                  api_key: '',
+                  advanced: {
+                    max_tokens: config.max_tokens ?? defaults.max_tokens ?? 8192,
+                    // Postgres stores temperature*100 (postgres_adapter list/update);
+                    // supabase stores the float. Normalize the percent-scale spelling.
+                    temperature: rawTemp > 2 ? rawTemp / 100 : rawTemp,
+                    timeout: config.timeout ?? defaults.timeout ?? 120,
+                    retry_attempts: config.retry_attempts ?? defaults.retry_attempts ?? 3,
+                    retry_delay: config.retry_delay ?? defaults.retry_delay ?? 1.0,
+                    headers: config.headers ?? {},
+                    metadata: config.metadata ?? {},
+                  },
+                });
+                setEditingConfigId(config.id);
+                setCurrentStep(1); // Model & Key — provider is preselected
                 setShowModal(true);
               }}
               onDeleteRequest={() => setConfigToDelete(config.id)}
@@ -683,7 +758,7 @@ const ModelConfigPanel: React.FC = () => {
       <Modal
         isOpen={showModal}
         onClose={closeModal}
-        title="Add Model Configuration"
+        title={editingConfigId ? 'Edit Model Configuration' : 'Add Model Configuration'}
         size="2xl"
       >
         <div className="mt-4">
