@@ -63,35 +63,35 @@ const HowItWorksSection: React.FC<HowItWorksSectionProps> = ({ showToast }) => {
   ];
 
   const stepColorClasses = {
-    blue: 'bg-blue-500/20 text-blue-500 group-hover:bg-blue-500/30',
-    purple: 'bg-purple-500/20 text-purple-500 group-hover:bg-purple-500/30',
-    orange: 'bg-brand-primary/20 text-brand-primary group-hover:bg-brand-primary/30',
+    blue: 'bg-blue-500/20 text-blue-500 group-hover:bg-blue-500/30 dark:bg-blue-500/30 dark:text-blue-400 dark:group-hover:bg-blue-500/40',
+    purple: 'bg-purple-500/20 text-purple-500 group-hover:bg-purple-500/30 dark:bg-purple-500/30 dark:text-purple-400 dark:group-hover:bg-purple-500/40',
+    orange: 'bg-brand-primary/20 text-brand-primary group-hover:bg-brand-primary/30 dark:bg-brand-primary/30 dark:text-brand-primary dark:group-hover:bg-brand-primary/40',
   };
 
   return (
-    <section className="py-20 bg-white border-y border-gray-200">
+    <section className="py-20 bg-white dark:bg-slate-950 border-y border-slate-200 dark:border-slate-800">
       <Reveal className="text-center mb-16 max-w-3xl mx-auto px-4">
-        <h2 className="text-3xl md:text-4xl font-bold text-gray-900 mb-4">How Iacgenie Works</h2>
-        <h3 className="text-lg text-gray-600">From idea to infrastructure in 3 steps</h3>
+        <h2 className="text-3xl md:text-4xl font-bold text-slate-900 dark:text-slate-50 mb-4">How Iacgenie Works</h2>
+        <h3 className="text-lg text-slate-600 dark:text-slate-400">From idea to infrastructure in 3 steps</h3>
       </Reveal>
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6 max-w-7xl mx-auto px-4">
         {steps.map((step) => (
           <Reveal key={step.number} delay={stagger(step.number - 1)}>
             <div
-              className="h-full bg-white border border-gray-200 rounded-xl p-6 hover:border-slate-300 dark:hover:border-slate-500 transition-all duration-300 hover:-translate-y-2 hover:shadow-xl group flex flex-col items-center text-center"
+              className="h-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-6 hover:border-slate-300 dark:hover:border-slate-500 transition-all duration-300 hover:-translate-y-2 hover:shadow-xl group flex flex-col items-center text-center"
             >
-            <div className="text-4xl font-bold text-gray-400 mb-2">{step.number}</div>
+            <div className="text-4xl font-bold text-slate-400 dark:text-slate-500 mb-2">{step.number}</div>
             
             <div className={`h-16 w-16 rounded-lg ${stepColorClasses[step.color]} flex items-center justify-center mb-4 group-hover:scale-110 transition-transform duration-300`}>
               {step.icon}
             </div>
 
-            <h3 className="text-xl font-semibold text-gray-900 mb-2">{step.title}</h3>
+            <h3 className="text-xl font-semibold text-slate-900 dark:text-slate-50 mb-2">{step.title}</h3>
             {step.subtitle.map((sub, i) => (
-              <p key={i} className="text-sm text-gray-500 mb-2">{sub}</p>
+              <p key={i} className="text-sm text-slate-500 dark:text-slate-400 mb-2">{sub}</p>
             ))}
-              <p className="text-gray-600 leading-relaxed flex-1">{step.description}</p>
+              <p className="text-slate-600 dark:text-slate-400 leading-relaxed flex-1">{step.description}</p>
             </div>
           </Reveal>
         ))}

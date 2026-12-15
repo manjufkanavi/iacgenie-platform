@@ -35,7 +35,7 @@ const TrustLogoGrid: React.FC<TrustLogoGridProps> = ({ logos }) => {
     )},
     { name: 'Kubernetes', alt: 'Kubernetes', icon: (
       <svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 24 24">
-        <path fill="#306988" d="M17.5 12.5l-1-3h4l-1 3h-1zm-7 0l-1-3h4l-1 3h-1zM5.5 2L3 7h4L9 2H5.5zm13 0l-2.5 5h4l2.5-5H18.5zM5.5 22l2.5-5h-4L3 22h2.5zm13 0l-2.5-5h4L21 22h-2.5zM3 12l2 8h14l2-8H3zm7.5 3.5l1.5 3 1.5-3H10.5z"/>
+        <path fill="#326CE5" d="M17.5 12.5l-1-3h4l-1 3h-1zm-7 0l-1-3h4l-1 3h-1zM5.5 2L3 7h4L9 2H5.5zm13 0l-2.5 5h4l2.5-5H18.5zM5.5 22l2.5-5h-4L3 22h2.5zm13 0l-2.5-5h4L21 22h-2.5zM3 12l2 8h14l2-8H3zm7.5 3.5l1.5 3 1.5-3H10.5z"/>
       </svg>
     )},
     { name: 'Docker', alt: 'Docker', icon: (
@@ -48,12 +48,12 @@ const TrustLogoGrid: React.FC<TrustLogoGridProps> = ({ logos }) => {
   const displayLogos = logos || defaultLogos;
 
   return (
-    <div className="bg-gray-50 py-12 border-y border-gray-200">
+    <div className="bg-slate-50 dark:bg-slate-900 py-12 border-y border-slate-200 dark:border-slate-700">
       <div className="flex flex-wrap justify-center items-center gap-8 md:gap-16 max-w-6xl mx-auto px-4">
         {displayLogos.map((logo, index) => (
           <div 
             key={index}
-            className="h-12 w-auto opacity-60 hover:opacity-100 transition-all duration-200 grayscale hover:grayscale-0 filter hover:scale-105 transform"
+            className="h-12 w-auto opacity-60 hover:opacity-100 dark:opacity-50 dark:hover:opacity-100 transition-all duration-200 hover:scale-105 transform"
             title={logo.alt}
           >
             {logo.icon}
