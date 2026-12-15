@@ -47,7 +47,7 @@ const ContactUsPage: React.FC = () => {
                     subject: `[Iacgenie Contact] ${formData.subject}`,
                     html_body: `
                         <div style="font-family: Arial, sans-serif; line-height: 1.6;">
-                            <h2 style="color: #333;">New Contact Form Submission</h2>
+                            <h2 style="color: #1e293b;">New Contact Form Submission</h2>
                             <p><strong>Name:</strong> ${formData.name}</p>
                             <p><strong>Email:</strong> ${formData.email}</p>
                             <p><strong>Subject:</strong> ${formData.subject}</p>
@@ -82,22 +82,22 @@ const ContactUsPage: React.FC = () => {
     };
 
     return (
-        <div className="bg-gray-50 dark:bg-slate-950 py-16 sm:py-24 transition-colors duration-200">
+        <div className="bg-slate-50 dark:bg-slate-950 py-16 sm:py-24 transition-colors duration-200">
             <div className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8">
                 <div className="text-center">
-                    <h1 className="text-4xl font-extrabold text-gray-900 dark:text-white sm:text-5xl">Contact Us</h1>
-                    <p className="mt-4 text-lg text-gray-600 dark:text-slate-400">
+                    <h1 className="text-4xl font-extrabold text-slate-900 dark:text-white sm:text-5xl">Contact Us</h1>
+                    <p className="mt-4 text-lg text-slate-600 dark:text-slate-400">
                         Have a question or feedback? We'd love to hear from you.
                     </p>
                 </div>
 
                 {formStatus && (
-                    <div className={`mt-4 p-4 rounded-lg ${formStatus.type === 'success' ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'}`}>
+                    <div className={`mt-4 p-4 rounded-lg ${formStatus.type === 'success' ? 'bg-green-100 text-green-700 border border-green-200 dark:bg-green-900/50 dark:border-green-800 dark:text-green-300' : 'bg-red-100 text-red-700 border border-red-200 dark:bg-red-900/50 dark:border-red-800 dark:text-red-300'}`}>
                         {formStatus.message}
                     </div>
                 )}
 
-                <Card className="mt-12">
+                <Card className="mt-12 text-slate-800 dark:text-slate-200">
                     <FormGroup onSubmit={handleSubmit} isSubmitting={isSubmitting}>
                         <Input 
                             id="name" 
