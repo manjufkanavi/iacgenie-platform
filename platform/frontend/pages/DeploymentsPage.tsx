@@ -6,6 +6,7 @@ import Badge from '../ui/Badge';
 import Select from '../ui/Select';
 import Modal from '../ui/Modal';
 import ConfirmDialog from '../ui/ConfirmDialog';
+import { Skeleton } from '../ui/Skeleton';
 import PageHeader from '../layout/PageHeader';
 import Input from '../ui/Input';
 import DeploymentPreviewModal from '../common/DeploymentPreviewModal';
@@ -21,7 +22,7 @@ import { getStatusVariant } from './DashboardPage'; // Re-using this handy funct
 import { useAppStore } from '../store/useAppStore';
 import { useProjectStore } from '../store/useProjectStore';
 import { toast } from 'react-hot-toast';
-import { AlertTriangle } from 'lucide-react';
+import { AlertTriangle, Check, Copy, X } from 'lucide-react';
 import { DeploymentLog } from '../types';
 
 const ProviderLogo: React.FC<{ provider: CloudProvider }> = ({ provider }) => {
@@ -32,6 +33,28 @@ const ProviderLogo: React.FC<{ provider: CloudProvider }> = ({ provider }) => {
     };
     return <div className="w-6 h-6">{logos[provider]}</div>;
 }
+
+// UX-R9 — chip labels mirror the <option> copy above the table verbatim, so a chip
+// never claims a status spelling the select does not offer.
+const STATUS_FILTER_LABELS: Record<string, string> = {
+    success: 'Success',
+    running: 'Running',
+    failed: 'Failed',
+    pending: 'Pending',
+};
+
+const PROVIDER_FILTER_LABELS: Record<string, string> = {
+    aws: 'AWS',
+    gcp: 'GCP',
+    azure: 'Azure',
+};
+
+/** How long the copy button wears its check mark. */
+const COPY_FEEDBACK_MS = 1500;
+
+// UX-R9 — deployment ids are UUID-ish; 36 characters of hash in a table cell is noise.
+// Threshold 16 keeps short/human ids (and every existing fixture) rendering whole.
+const truncateId = (id: string): string => (id.length > 16 ? `${id.slice(0, 8)}…${id.slice(-4)}` : id);
 
 const DeploymentsPage: React.FC = () => {
   const { currentProjectId } = useProjectStore();
@@ -69,6 +92,9 @@ const DeploymentsPage: React.FC = () => {
 
   // UX-R2 — teardown confirms in-page; the native confirm dialog is gone from this page.
   const [pendingTeardownId, setPendingTeardownId] = useState<string | null>(null);
+
+  // UX-R9 — which row's id is currently wearing its "copied" confirmation.
+  const [copiedId, setCopiedId] = useState<string | null>(null);
 
   useEffect(() => {
     const fetchData = async () => {
@@ -142,11 +168,56 @@ const DeploymentsPage: React.FC = () => {
     setDeploymentLogs(null);
   }
 
+  // UX-R9 — the clipboard is absent off-HTTPS and in locked-down browsers; fail
+  // loudly rather than pretending the id landed. House shape: LicensePage.copyInstanceId.
+  const handleCopyId = async (id: string) => {
+    try {
+      await navigator.clipboard.writeText(id);
+      setCopiedId(id);
+      window.setTimeout(() => setCopiedId((current) => (current === id ? null : current)), COPY_FEEDBACK_MS);
+    } catch {
+      toast.error('Clipboard unavailable — copy the ID manually');
+    }
+  };
+
+  // UX-R9 — a row click is a convenience duplicate of the row's own "View Logs"
+  // action. A click that STARTED on a control inside the row belongs to that control
+  // alone, which is why the permission-gated buttons below stay byte-for-byte untouched.
+  const handleRowOpen = (event: React.MouseEvent<HTMLTableRowElement>, dep: DeploymentRecord) => {
+    if ((event.target as HTMLElement).closest('button, a, input, select, textarea')) return;
+    void handleViewLogs(dep);
+  };
+
   const filteredDeployments = useMemo(() => {
     return deployments
       .filter(d => statusFilter === 'all' || d.status.toLowerCase() === statusFilter)
       .filter(d => providerFilter === 'all' || d.provider === providerFilter);
   }, [deployments, statusFilter, providerFilter]);
+
+  // UX-R9 — chips mirror the selects. 'all' means "no filter", so it never chips.
+  const activeFilters = useMemo(() => {
+    const chips: Array<{ key: string; label: string; clear: () => void }> = [];
+    if (statusFilter !== 'all') {
+      chips.push({
+        key: 'status',
+        label: `Status: ${STATUS_FILTER_LABELS[statusFilter] ?? statusFilter}`,
+        clear: () => setStatusFilter('all'),
+      });
+    }
+    if (providerFilter !== 'all') {
+      chips.push({
+        key: 'provider',
+        label: `Provider: ${PROVIDER_FILTER_LABELS[providerFilter] ?? providerFilter}`,
+        clear: () => setProviderFilter('all'),
+      });
+    }
+    return chips;
+  }, [statusFilter, providerFilter]);
+
+  const clearFilters = () => {
+    setStatusFilter('all');
+    setProviderFilter('all');
+  };
 
   // Get available generations for deployment creation
   const availableGenerations = generations.filter(g => g.status === 'COMPLETED');
@@ -374,26 +445,89 @@ const DeploymentsPage: React.FC = () => {
         {/* Filters and Table Card */}
         <Card padding="none">
             {/* Filter Controls */}
-            <div className="p-4 grid grid-cols-1 md:grid-cols-3 gap-4 border-b border-slate-200 dark:border-slate-600">
-                <Select label="Filter by Status" value={statusFilter} onChange={e => setStatusFilter(e.target.value)}>
-                    <option value="all">All Statuses</option>
-                    <option value="success">Success</option>
-                    <option value="running">Running</option>
-                    <option value="failed">Failed</option>
-                    <option value="pending">Pending</option>
-                </Select>
-                 <Select label="Filter by Provider" value={providerFilter} onChange={e => setProviderFilter(e.target.value)}>
-                    <option value="all">All Providers</option>
-                    <option value="aws">AWS</option>
-                    <option value="gcp">GCP</option>
-                    <option value="azure">Azure</option>
-                </Select>
-                {/* Date filter could be added here */}
+            <div className="border-b border-slate-200 dark:border-slate-600">
+                <div className="p-4 grid grid-cols-1 md:grid-cols-3 gap-4">
+                    <Select id="deployment-status-filter" label="Filter by Status" value={statusFilter} onChange={e => setStatusFilter(e.target.value)}>
+                        <option value="all">All Statuses</option>
+                        <option value="success">Success</option>
+                        <option value="running">Running</option>
+                        <option value="failed">Failed</option>
+                        <option value="pending">Pending</option>
+                    </Select>
+                     <Select id="deployment-provider-filter" label="Filter by Provider" value={providerFilter} onChange={e => setProviderFilter(e.target.value)}>
+                        <option value="all">All Providers</option>
+                        <option value="aws">AWS</option>
+                        <option value="gcp">GCP</option>
+                        <option value="azure">Azure</option>
+                    </Select>
+                    {/* Date filter could be added here */}
+                </div>
+
+                {/* UX-R9 — applied filters echo as removable chips; nothing chips while
+                    both selects sit on 'all', so the row cannot nag an unfiltered view. */}
+                {activeFilters.length > 0 && (
+                    <div
+                        role="group"
+                        aria-label="Active filters"
+                        data-testid="deployments-filter-chips"
+                        className="flex flex-wrap items-center gap-2 px-4 pb-4"
+                    >
+                        {activeFilters.map(filter => (
+                            <span
+                                key={filter.key}
+                                data-testid={`deployments-filter-chip-${filter.key}`}
+                                className="inline-flex items-center gap-1 rounded-full border border-slate-300 bg-white px-3 py-1 text-xs font-semibold text-slate-700 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-300"
+                            >
+                                {filter.label}
+                                <button
+                                    type="button"
+                                    data-testid={`deployments-filter-remove-${filter.key}`}
+                                    aria-label={`Remove ${filter.label} filter`}
+                                    onClick={filter.clear}
+                                    className="-mr-1 rounded-full p-0.5 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary dark:hover:bg-slate-700 dark:hover:text-slate-200"
+                                >
+                                    <X className="h-3 w-3" aria-hidden="true" />
+                                </button>
+                            </span>
+                        ))}
+                        <Button
+                            variant="ghost"
+                            size="sm"
+                            data-testid="deployments-clear-filters"
+                            onClick={clearFilters}
+                        >
+                            <X className="mr-1 h-3.5 w-3.5" aria-hidden="true" />
+                            Clear all
+                        </Button>
+                    </div>
+                )}
             </div>
 
             {/* Deployments Table */}
             {isLoading ? (
-                 <div className="text-center p-16 text-slate-500 dark:text-slate-400">Loading deployments...</div>
+                // UX-R9 — shape-matched rows instead of a bare sentence. The sentence
+                // survives for assistive tech as sr-only copy (house shape: the
+                // analytics/review-queue/drift-inbox loading frames).
+                <div
+                    className="p-6"
+                    data-testid="deployments-loading-state"
+                    role="status"
+                    aria-live="polite"
+                >
+                    <span className="sr-only">Loading deployments…</span>
+                    <div className="space-y-4" aria-hidden="true">
+                        {[0, 1, 2].map(row => (
+                            <div key={row} className="grid grid-cols-2 gap-4 md:grid-cols-6">
+                                <Skeleton className="h-4 w-32" />
+                                <Skeleton className="h-4 w-20" />
+                                <Skeleton className="h-4 w-24" />
+                                <Skeleton className="h-5 w-16 rounded-full" />
+                                <Skeleton className="h-4 w-24" />
+                                <Skeleton className="h-4 w-28" />
+                            </div>
+                        ))}
+                    </div>
+                </div>
             ) : filteredDeployments.length === 0 ? (
                 renderEmptyState()
             ) : (
@@ -409,12 +543,44 @@ const DeploymentsPage: React.FC = () => {
                                 <th scope="col" className="relative px-6 py-3"><span className="sr-only">Actions</span></th>
                             </tr>
                         </thead>
-                        <tbody className="bg-white divide-y divide-slate-200 dark:divide-slate-600">
+                        <tbody className="bg-white dark:bg-slate-800 divide-y divide-slate-200 dark:divide-slate-600">
                             {filteredDeployments.map(dep => (
-                                <tr key={dep.id}>
+                                <tr
+                                    key={dep.id}
+                                    data-testid={`deployment-row-${dep.id}`}
+                                    onClick={event => handleRowOpen(event, dep)}
+                                    className="cursor-pointer transition-colors hover:bg-slate-50 dark:hover:bg-slate-700/50"
+                                >
                                     <td className="px-6 py-4 whitespace-nowrap">
-                                        <div className="text-sm font-medium text-slate-900 dark:text-slate-50">{dep.id}</div>
-                                        <div className="text-sm text-slate-500 dark:text-slate-400">Generation: {dep.generationId}</div>
+                                        <div className="flex items-center gap-1.5">
+                                            <span
+                                                className="font-mono text-sm font-medium text-slate-900 dark:text-slate-50"
+                                                title={dep.id}
+                                                data-testid={`deployment-id-${dep.id}`}
+                                            >
+                                                {truncateId(dep.id)}
+                                            </span>
+                                            <button
+                                                type="button"
+                                                data-testid={`deployment-copy-${dep.id}`}
+                                                aria-label={copiedId === dep.id ? 'Deployment ID copied' : `Copy deployment ID ${dep.id}`}
+                                                title={copiedId === dep.id ? 'Copied' : 'Copy deployment ID'}
+                                                onClick={() => void handleCopyId(dep.id)}
+                                                className="rounded p-1 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary dark:hover:bg-slate-700 dark:hover:text-slate-200"
+                                            >
+                                                {copiedId === dep.id ? (
+                                                    <Check className="h-3.5 w-3.5 text-emerald-500 dark:text-emerald-400" aria-hidden="true" />
+                                                ) : (
+                                                    <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                                                )}
+                                            </button>
+                                        </div>
+                                        <div
+                                            className="max-w-[16rem] truncate text-sm text-slate-500 dark:text-slate-400"
+                                            title={dep.generationId}
+                                        >
+                                            Generation: {dep.generationId}
+                                        </div>
                                     </td>
                                     <td className="px-6 py-4 whitespace-nowrap">
                                         <div className="flex items-center">
