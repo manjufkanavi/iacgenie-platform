@@ -51,16 +51,4 @@ export const auditLogService = {
     const data = await response.json();
     return data.result;
   },
-
-  async deleteAuditLog(projectId: string, logId: string): Promise<void> {
-    const headers = getAuthHeaders();
-    const response = await fetch(`/api/audit-logs/${projectId}/${logId}`, {
-      method: 'DELETE',
-      headers,
-    });
-
-    if (!response.ok) {
-      throw new Error(`Failed to delete audit log: ${response.statusText}`);
-    }
-  },
 }; 

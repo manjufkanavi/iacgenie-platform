@@ -8,7 +8,6 @@ from fastapi import APIRouter, Depends
 from fastapi.responses import JSONResponse
 
 from pydantic import BaseModel, Field
-from sqlalchemy import delete
 
 from db.db_provider import db_provider
 from utils.serialization import prepare_api_response
@@ -115,32 +114,6 @@ class AuditLogService:
             logger.error(f"Error creating audit log: {str(e)}")
             raise e
 
-    @staticmethod
-    async def delete_audit_log(uid: str, log_id: str) -> Dict[str, Any]:
-        """Delete an audit log entry (admin only)"""
-        try:
-            from db.adapters.postgres_adapter import postgres_adapter
-
-            if not postgres_adapter._is_initialized:
-                raise ValueError("Database not initialized")
-            async with postgres_adapter.async_session_factory() as session:  # type: ignore[misc]
-                stmt = (
-                    delete(postgres_adapter.audit_logs_table)
-                    .where(postgres_adapter.audit_logs_table.c.id == log_id)
-                    .where(postgres_adapter.audit_logs_table.c.user_id == uid)
-                )
-                result = await session.execute(stmt)
-                await session.commit()
-                if result.rowcount == 0:
-                    raise ValueError("Audit log not found")
-            return {
-                "success": True,
-                "message": "Audit log deleted successfully",
-                "log_id": log_id,
-            }
-        except Exception as e:
-            logger.error(f"Error deleting audit log: {str(e)}")
-            raise e
 
 
 # Initialize service
@@ -215,39 +188,5 @@ async def create_audit_log(
             content={
                 "success": False,
                 "message": f"Failed to create audit log: {str(e)}",
-            },
-        )
-
-
-@router.delete("/{project_id}/{log_id}")
-async def delete_audit_log(
-    project_id: str, log_id: str, user: Any = Depends(verify_access_token)
-) -> Any:
-    """Delete an audit log entry (admin only)"""
-    try:
-        uid = user.get("uid")
-        if not uid:
-            logger.error("Invalid user token: UID missing")
-            return JSONResponse(
-                status_code=401,
-                content={"success": False, "message": "Invalid user token"},
-            )
-        result = await audit_log_service.delete_audit_log(uid, log_id)
-        response_content = {"success": True, "result": result}
-        return JSONResponse(
-            status_code=200, content=prepare_api_response(response_content)
-        )
-    except ValueError as e:
-        logger.error(f"Validation error: {str(e)}")
-        return JSONResponse(
-            status_code=400, content={"success": False, "message": str(e)}
-        )
-    except Exception as e:
-        logger.error(f"Failed to delete audit log: {str(e)}")
-        return JSONResponse(
-            status_code=500,
-            content={
-                "success": False,
-                "message": f"Failed to delete audit log: {str(e)}",
             },
         )

@@ -111,10 +111,12 @@ scripts/compliance/collect_backup_drill.sh
 Reading notes:
 
 * The audit trail is the strongest asset here and the weakest guarantee. Writes funnel
-  through `services/audit.py`, which is exactly what makes an export trustworthy — but
-  `routers/audit_logs.py` still mounts `DELETE /api/audit-logs/{project_id}/{log_id}`,
-  there is no retention/WORM policy, and `AUDIT_WRITE_DISABLED` can silence the trail
-  globally with no database-visible record of having been set. See **GAP-AUD-1/2/3**.
+  through `services/audit.py`, which is exactly what makes an export trustworthy — the
+  `DELETE /api/audit-logs/{project_id}/{log_id}` route once mounted by
+  `routers/audit_logs.py` was removed on 2026-12-15 (ST-8/GAP-AUD-1, fenced by
+  `tests/test_audit_append_only.py`), but there is still no retention/WORM policy, and
+  `AUDIT_WRITE_DISABLED` can still silence the trail globally with no database-visible
+  record of having been set. See **GAP-AUD-2/3**.
 * Tenant separation is unusually well evidenced for a product this young: the isolation
   suite is a merge gate with a declared tally contract, and the RLS proofs run against a
   real PostgreSQL service rather than a SQLite proxy. What is missing is the *period*
@@ -219,13 +221,20 @@ stop on it.
 > a named owner and deputy per quarter, and record the slip-escalation rule from §8 in the
 > ops rota. **Done when:** two consecutive quarters show entries in the §9 log.
 
-### GAP-AUD-1 — Make the audit trail append-only *(blocking)*
+### GAP-AUD-1 — Make the audit trail append-only *(blocking)* — **RESOLVED at the API layer (2026-12-15)**
 **Owner:** `iacgenie-backend` · **Effort:** M
-> `platform/backend/routers/audit_logs.py` exposes `DELETE /api/audit-logs/{project_id}/{log_id}`
-> gated only by `verify_access_token`. Either remove the route or restrict it to a
-> break-glass role that writes a compensating audit record, and add a database-level guard
-> (revoke DELETE for the application role). **Done when:** no authenticated path deletes an
-> audit row, covered by a test in `platform/backend/tests/`.
+> **Resolved (ST-8, 2026-12-15).** `platform/backend/routers/audit_logs.py` no longer
+> mounts `DELETE /api/audit-logs/{project_id}/{log_id}`; the route and its `delete_audit_log`
+> service method were removed, and the append-only guarantee is fenced by
+> `platform/backend/tests/test_audit_append_only.py` (source fence + route-table check +
+> 405 surface check). Honest residual: the ticket's database-level guard ("revoke DELETE
+> for the application role") remains **open** as ops hardening under **GAP-AUD-2**.
+> Original ticket text: `platform/backend/routers/audit_logs.py` exposed
+> `DELETE /api/audit-logs/{project_id}/{log_id}` gated only by `verify_access_token`.
+> Either remove the route or restrict it to a break-glass role that writes a compensating
+> audit record, and add a database-level guard (revoke DELETE for the application role).
+> **Done when:** no authenticated path deletes an audit row, covered by a test in
+> `platform/backend/tests/`.
 
 ### GAP-AUD-2 — Define and implement audit retention *(blocking)*
 **Owner:** `iacgenie-backend` + `iacgenie-security` · **Effort:** M
@@ -341,9 +350,9 @@ Counts are of the rows in §3–§7 of this file (regenerate after editing the t
 
 Sequencing advice, cheapest first: the XS/S tickets (GAP-CM-1, GAP-CM-2, GAP-AUD-3,
 GAP-SDLC-1, GAP-PRIV-2) convert several PARTIALs into evidenced controls in under a day
-each. The two that unlock everything else are **GAP-AVL-1** (perform the drill — without it
-Availability has no operating evidence at all) and **GAP-AUD-1** (close the audit-delete
-route — until it goes, every audit export is negotiable).
+each. The ticket that unlocks everything else is **GAP-AVL-1** (perform the drill —
+without it Availability has no operating evidence at all). (GAP-AUD-1 closed at the API
+layer on 2026-12-15; remaining audit work is retention under **GAP-AUD-2**.)
 
 ---
 

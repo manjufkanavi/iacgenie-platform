@@ -4,7 +4,6 @@ import Card from '../ui/Card';
 import Button from '../ui/Button';
 import Input from '../ui/Input';
 import Select from '../ui/Select';
-import Modal from '../ui/Modal';
 import { auditLogService, AuditLog } from '../services/auditLogService';
 import useCurrentProject from '../hooks/useCurrentProject';
 import toast from 'react-hot-toast';
@@ -43,12 +42,6 @@ const AuditLogPage: React.FC = () => {
     const [actionFilter, setActionFilter] = useState('all');
     const [actorFilter, setActorFilter] = useState('all');
     const [dateFilter, setDateFilter] = useState('all');
-
-    // Admin features state
-    const [isAdmin] = useState(false); // TODO: Get from user context
-    const [selectedLogs, setSelectedLogs] = useState<string[]>([]);
-    const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
-    const [isDeleting, setIsDeleting] = useState(false);
 
     useEffect(() => {
         const fetchAuditLogs = async () => {
@@ -115,45 +108,6 @@ const AuditLogPage: React.FC = () => {
     // Get unique actions and actors for filters
     const uniqueActions = [...new Set(auditLogs.map(log => log.action))];
     const uniqueActors = [...new Set(auditLogs.map(log => log.actor.email))];
-
-    const handleSelectLog = (logId: string) => {
-        setSelectedLogs(prev => 
-            prev.includes(logId) 
-                ? prev.filter(id => id !== logId)
-                : [...prev, logId]
-        );
-    };
-
-    const handleSelectAll = () => {
-        if (selectedLogs.length === filteredLogs.length) {
-            setSelectedLogs([]);
-        } else {
-            setSelectedLogs(filteredLogs.map(log => log.id));
-        }
-    };
-
-    const handleDeleteSelected = async () => {
-        if (!projectId || selectedLogs.length === 0) return;
-        
-        setIsDeleting(true);
-        try {
-            // Delete logs in parallel
-            await Promise.all(selectedLogs.map(logId => 
-                auditLogService.deleteAuditLog(projectId, logId)
-            ));
-            
-            // Remove from local state
-            setAuditLogs(prev => prev.filter(log => !selectedLogs.includes(log.id)));
-            setSelectedLogs([]);
-            setIsDeleteModalOpen(false);
-            toast.success(`Deleted ${selectedLogs.length} audit log(s)`);
-        } catch (err) {
-            const errorMessage = err instanceof Error ? err.message : 'Failed to delete audit logs';
-            toast.error(errorMessage);
-        } finally {
-            setIsDeleting(false);
-        }
-    };
 
     const exportLogs = () => {
         const csvContent = [
@@ -260,21 +214,6 @@ const AuditLogPage: React.FC = () => {
 
     return (
         <div className="space-y-8">
-            {/* Delete Confirmation Modal */}
-            <Modal isOpen={isDeleteModalOpen} onClose={() => setIsDeleteModalOpen(false)} title="Delete Audit Logs">
-                <p className="text-sm text-slate-500 dark:text-slate-400">
-                    Are you sure you want to delete {selectedLogs.length} audit log(s)? This action cannot be undone.
-                </p>
-                <div className="mt-6 flex justify-end space-x-3">
-                    <Button variant="secondary" onClick={() => setIsDeleteModalOpen(false)} disabled={isDeleting}>
-                        Cancel
-                    </Button>
-                    <Button variant="danger" onClick={handleDeleteSelected} disabled={isDeleting}>
-                        {isDeleting ? 'Deleting...' : 'Delete Logs'}
-                    </Button>
-                </div>
-            </Modal>
-
             {/* Page Header */}
             <div className="flex justify-between items-start">
                 <div>
@@ -285,11 +224,6 @@ const AuditLogPage: React.FC = () => {
                     <Button variant="secondary" onClick={exportLogs}>
                         Export CSV
                     </Button>
-                    {isAdmin && selectedLogs.length > 0 && (
-                        <Button variant="danger" onClick={() => setIsDeleteModalOpen(true)}>
-                            Delete Selected ({selectedLogs.length})
-                        </Button>
-                    )}
                 </div>
             </div>
 
@@ -329,19 +263,9 @@ const AuditLogPage: React.FC = () => {
                 {filteredLogs.length > 0 && (
                     <div className="p-4 border-b border-slate-200 dark:border-slate-600">
                         <div className="flex items-center justify-between">
-                            <div className="flex items-center space-x-3">
-                                {isAdmin && (
-                                    <input
-                                        type="checkbox"
-                                        checked={selectedLogs.length === filteredLogs.length}
-                                        onChange={handleSelectAll}
-                                        className="rounded border-slate-300 dark:border-slate-500 text-brand-primary focus:ring-brand-primary"
-                                    />
-                                )}
-                                <span className="text-sm text-slate-500 dark:text-slate-400">
-                                    {filteredLogs.length} log(s) found
-                                </span>
-                            </div>
+                            <span className="text-sm text-slate-500 dark:text-slate-400">
+                                {filteredLogs.length} log(s) found
+                            </span>
                             <div className="text-sm text-slate-500 dark:text-slate-400">
                                 Showing {filteredLogs.length} of {auditLogs.length} total logs
                             </div>
@@ -357,7 +281,6 @@ const AuditLogPage: React.FC = () => {
                         <table className="min-w-full divide-y divide-slate-200 dark:divide-slate-600">
                             <thead className="bg-slate-50 dark:bg-slate-700/50">
                                 <tr>
-                                    {isAdmin && <th scope="col" className="px-6 py-3"><span className="sr-only">Select</span></th>}
                                     <th scope="col" className="px-6 py-3 text-left text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">Actor</th>
                                     <th scope="col" className="px-6 py-3 text-left text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">Action</th>
                                     <th scope="col" className="px-6 py-3 text-left text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">Resource</th>
@@ -368,16 +291,6 @@ const AuditLogPage: React.FC = () => {
                             <tbody className="bg-white divide-y divide-slate-200 dark:divide-slate-600">
                                 {filteredLogs.map(log => (
                                     <tr key={log.id} className="hover:bg-slate-50 dark:bg-slate-700/50">
-                                        {isAdmin && (
-                                            <td className="px-6 py-4 whitespace-nowrap">
-                                                <input
-                                                    type="checkbox"
-                                                    checked={selectedLogs.includes(log.id)}
-                                                    onChange={() => handleSelectLog(log.id)}
-                                                    className="rounded border-slate-300 dark:border-slate-500 text-brand-primary focus:ring-brand-primary"
-                                                />
-                                            </td>
-                                        )}
                                         <td className="px-6 py-4 whitespace-nowrap">
                                             <div className="text-sm font-medium text-slate-900 dark:text-slate-50">{log.actor.name}</div>
                                             <div className="text-sm text-slate-500 dark:text-slate-400">{log.actor.email}</div>
