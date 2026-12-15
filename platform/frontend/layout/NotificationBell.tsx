@@ -185,13 +185,13 @@ const NotificationBell: React.FC = () => {
         onClick={() => setIsOpen(!isOpen)}
         data-testid="top-bar-notifications"
         aria-label={`View notifications, ${unreadCount} unread${loadError ? ', feed unavailable' : ''}`}
-        className="relative p-2 rounded-lg text-gray-500 hover:text-gray-800 hover:bg-gray-50 border border-transparent hover:border-gray-200 transition min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0"
+        className="relative p-2 rounded-lg text-gray-500 dark:text-slate-400 hover:text-gray-800 dark:hover:text-slate-200 hover:bg-gray-50 dark:hover:bg-slate-700 border border-transparent hover:border-gray-200 dark:hover:border-slate-600 transition min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0"
       >
         <Bell className="h-5 w-5" />
         {unreadCount > 0 && (
           <span
             data-testid="notifications-unread-count"
-            className="absolute top-1.5 right-1.5 h-4 w-4 rounded-full bg-red-500 text-xs text-white flex items-center justify-center font-bold ring-2 ring-white"
+            className="absolute top-1.5 right-1.5 h-4 w-4 rounded-full bg-red-500 text-xs text-white flex items-center justify-center font-bold ring-2 ring-white dark:ring-slate-900"
           >
             {unreadCount}
           </span>
@@ -201,18 +201,18 @@ const NotificationBell: React.FC = () => {
             aria-hidden="true"
             title="Notification feed unavailable"
             data-testid="notifications-feed-error"
-            className="absolute top-1.5 right-1.5 h-2 w-2 rounded-full bg-amber-400 ring-2 ring-white"
+            className="absolute top-1.5 right-1.5 h-2 w-2 rounded-full bg-amber-400 ring-2 ring-white dark:ring-slate-900"
           />
         )}
       </button>
 
       {isOpen && (
         <div
-          className="absolute right-0 mt-2 w-80 rounded-xl border border-gray-150 bg-white shadow-xl z-55 overflow-hidden py-1 animate-in fade-in slide-in-from-top-2 duration-200"
+          className="absolute right-0 mt-2 w-80 rounded-xl border border-gray-150 dark:border-slate-700 bg-white dark:bg-slate-800 shadow-xl z-55 overflow-hidden py-1 animate-in fade-in slide-in-from-top-2 duration-200"
           role="menu"
         >
-          <div className="flex items-center justify-between px-4 py-2.5 border-b border-gray-100 bg-gray-50/50">
-            <span className="text-sm font-semibold text-gray-700">Notifications</span>
+          <div className="flex items-center justify-between px-4 py-2.5 border-b border-gray-100 dark:border-slate-700 bg-gray-50/50 dark:bg-slate-700/30">
+            <span className="text-sm font-semibold text-gray-700 dark:text-slate-200">Notifications</span>
             {unreadCount > 0 && (
               <button
                 onClick={handleMarkAllRead}
@@ -225,9 +225,9 @@ const NotificationBell: React.FC = () => {
             )}
           </div>
 
-          <div className="max-h-72 overflow-y-auto divide-y divide-gray-50">
+          <div className="max-h-72 overflow-y-auto divide-y divide-gray-50 dark:divide-slate-700">
             {loadError && (
-              <div className="py-6 px-4 text-center text-xs text-gray-500" data-testid="notifications-error">
+              <div className="py-6 px-4 text-center text-xs text-gray-500 dark:text-slate-400" data-testid="notifications-error">
                 Notifications are unavailable right now ({loadError}).
               </div>
             )}
@@ -237,7 +237,7 @@ const NotificationBell: React.FC = () => {
                 key={item.id}
                 data-testid={`notification-row-${item.id}`}
                 onClick={() => handleOpen(item)}
-                className={`p-3 transition-colors relative flex items-start gap-3 hover:bg-gray-50/80 ${
+                className={`p-3 transition-colors relative flex items-start gap-3 hover:bg-gray-50/80 dark:hover:bg-slate-700/50 ${
                   item.unread ? 'bg-brand-primary/5' : ''
                 } ${item.kind === 'drift_alert' && item.driftEventId ? 'cursor-pointer' : ''}`}
               >
@@ -249,10 +249,10 @@ const NotificationBell: React.FC = () => {
 
                 <div className="flex-1">
                   <div className="flex items-center justify-between gap-1">
-                    <span className="text-xs font-bold text-gray-800 line-clamp-1">{item.title}</span>
-                    <span className="text-xs text-gray-400 whitespace-nowrap">{item.time}</span>
+                    <span className="text-xs font-bold text-gray-800 dark:text-slate-100 line-clamp-1">{item.title}</span>
+                    <span className="text-xs text-gray-400 dark:text-slate-500 whitespace-nowrap">{item.time}</span>
                   </div>
-                  <p className="text-xs text-gray-500 mt-0.5 leading-relaxed">{item.message}</p>
+                  <p className="text-xs text-gray-500 dark:text-slate-400 mt-0.5 leading-relaxed">{item.message}</p>
 
                   <div className="flex gap-3 mt-2">
                     {item.unread ? (
@@ -262,7 +262,7 @@ const NotificationBell: React.FC = () => {
                           void handleMarkRead(item.id);
                         }}
                         data-testid={`notification-mark-read-${item.id}`}
-                        className="text-xs text-gray-400 hover:text-gray-600 transition font-medium"
+                        className="text-xs text-gray-400 dark:text-slate-500 hover:text-gray-600 dark:hover:text-slate-300 transition font-medium"
                       >
                         Mark Read
                       </button>
@@ -270,7 +270,7 @@ const NotificationBell: React.FC = () => {
                       // NO "Mark Unread": the server records `read_at` once and offers
                       // no inverse, so a toggle would be a lie the next poll corrects.
                       // Read rows simply stop offering the action.
-                      <span className="text-xs text-gray-300 font-medium">Read</span>
+                      <span className="text-xs text-gray-300 dark:text-slate-600 font-medium">Read</span>
                     )}
                     <button
                       onClick={(mouseEvent) => {
@@ -288,7 +288,7 @@ const NotificationBell: React.FC = () => {
             ))}
 
             {notifications.length === 0 && !loadError && (
-              <div className="py-8 text-center text-gray-400 italic text-xs">
+              <div className="py-8 text-center text-gray-400 dark:text-slate-500 italic text-xs">
                 No notifications to display
               </div>
             )}
