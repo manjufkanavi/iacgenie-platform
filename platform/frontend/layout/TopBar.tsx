@@ -87,7 +87,7 @@ const TopBar: React.FC<TopBarProps> = ({ onToggleMobileSidebar }) => {
             data-testid="top-bar-search-trigger"
             aria-label="Search pages, projects, runs and actions"
             aria-keyshortcuts="Meta+K Control+K"
-            className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-500 dark:text-slate-400 transition-colors hover:border-slate-300 hover:bg-slate-50 hover:text-slate-600 dark:border-slate-600 dark:bg-slate-900 dark:hover:border-slate-500 dark:hover:bg-slate-700 dark:hover:text-slate-300 sm:w-44"
+            className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-500 dark:text-slate-400 transition-colors hover:border-slate-300 hover:bg-slate-50 hover:text-slate-600 dark:border-slate-600 dark:bg-slate-900 dark:hover:border-slate-500 dark:hover:bg-slate-700 dark:hover:text-slate-300 sm:w-44 max-md:min-h-[44px] max-md:min-w-[44px]"
           >
             <Search className="h-4 w-4 flex-shrink-0" aria-hidden="true" />
             <span className="hidden flex-1 truncate text-left sm:inline">Search...</span>

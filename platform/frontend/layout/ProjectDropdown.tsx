@@ -43,7 +43,7 @@ const ProjectDropdown: React.FC = () => {
       <button
         onClick={() => setIsOpen(!isOpen)}
         data-testid="top-bar-project-dropdown"
-        className="flex items-center gap-2 px-3 py-1.5 rounded-lg border border-transparent hover:border-slate-300 dark:hover:border-slate-500 hover:bg-gray-50 dark:hover:bg-slate-700 transition-all text-sm font-medium text-gray-700 dark:text-slate-200 bg-white dark:bg-slate-900"
+        className="flex items-center gap-2 px-3 py-1.5 rounded-lg border border-transparent hover:border-slate-300 dark:hover:border-slate-500 hover:bg-gray-50 dark:hover:bg-slate-700 transition-all text-sm font-medium text-gray-700 dark:text-slate-200 bg-white dark:bg-slate-900 max-md:min-h-[44px]"
       >
         <Folder className="h-4 w-4 text-brand-primary" />
         <span className="max-w-[220px] truncate" title={currentProject ? displayNames.get(currentProject.id) ?? currentProject.name : undefined}>

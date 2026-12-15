@@ -383,7 +383,7 @@ const DriftInboxPage: React.FC = () => {
                 aria-pressed={severities.includes(severity)}
                 data-testid={`drift-severity-${severity}`}
                 onClick={() => toggleSeverity(severity)}
-                className={`px-3 py-1 rounded-full text-xs font-semibold capitalize border transition ${
+                className={`px-3 py-1 rounded-full text-xs font-semibold capitalize border transition max-md:min-h-[44px] max-md:px-3 max-md:py-2 {
                   severities.includes(severity)
                     ? 'bg-brand-primary text-white border-brand-primary'
                     : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-600'
@@ -406,7 +406,7 @@ const DriftInboxPage: React.FC = () => {
                 aria-pressed={statuses.includes(status)}
                 data-testid={`drift-status-${status}`}
                 onClick={() => toggleStatus(status)}
-                className={`px-3 py-1 rounded-full text-xs font-semibold capitalize border transition ${
+                className={`px-3 py-1 rounded-full text-xs font-semibold capitalize border transition max-md:min-h-[44px] max-md:px-3 max-md:py-2 {
                   statuses.includes(status)
                     ? 'bg-brand-primary text-white border-brand-primary'
                     : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-600'

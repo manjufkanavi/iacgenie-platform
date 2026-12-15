@@ -69,7 +69,7 @@ const FinalCTASection: React.FC<FinalCTASectionProps> = ({
           <div className="mt-6">
             <button
               onClick={handleTryDemoClick}
-              className="text-brand-primary hover:text-brand-primary/80 font-bold hover:underline transition-colors"
+              className="text-brand-primary hover:text-brand-primary/80 font-bold hover:underline transition-colors max-md:min-h-[44px] max-md:flex max-md:items-center max-md:justify-center"
             >
               Try Interactive Demo
             </button>
@@ -78,7 +78,7 @@ const FinalCTASection: React.FC<FinalCTASectionProps> = ({
           {tertiaryLink && (
             <button
               onClick={tertiaryLink.onClick}
-              className="text-brand-primary hover:text-orange-600 font-bold mt-6 inline-block hover:underline transition-colors"
+              className="text-brand-primary hover:text-orange-600 font-bold mt-6 inline-block hover:underline transition-colors max-md:min-h-[44px] max-md:flex max-md:items-center"
             >
               {tertiaryLink.text}
             </button>

@@ -484,7 +484,7 @@ const DeploymentsPage: React.FC = () => {
                                     data-testid={`deployments-filter-remove-${filter.key}`}
                                     aria-label={`Remove ${filter.label} filter`}
                                     onClick={filter.clear}
-                                    className="-mr-1 rounded-full p-0.5 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary dark:hover:bg-slate-700 dark:hover:text-slate-200"
+                                    className="-mr-1 rounded-full p-0.5 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary dark:hover:bg-slate-700 dark:hover:text-slate-200 max-md:min-h-[44px] max-md:min-w-[44px]"
                                 >
                                     <X className="h-3 w-3" aria-hidden="true" />
                                 </button>
@@ -566,7 +566,7 @@ const DeploymentsPage: React.FC = () => {
                                                 aria-label={copiedId === dep.id ? 'Deployment ID copied' : `Copy deployment ID ${dep.id}`}
                                                 title={copiedId === dep.id ? 'Copied' : 'Copy deployment ID'}
                                                 onClick={() => void handleCopyId(dep.id)}
-                                                className="rounded p-1 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary dark:hover:bg-slate-700 dark:hover:text-slate-200"
+                                                className="rounded p-1 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary dark:hover:bg-slate-700 dark:hover:text-slate-200 max-md:min-h-[44px] max-md:min-w-[44px]"
                                             >
                                                 {copiedId === dep.id ? (
                                                     <Check className="h-3.5 w-3.5 text-emerald-500 dark:text-emerald-400" aria-hidden="true" />

@@ -63,7 +63,7 @@ const Breadcrumb: React.FC = () => {
             ) : (
               <button
                 onClick={() => crumb.view && navigate(crumb.view)}
-                className="hover:text-gray-900 transition flex items-center gap-1 focus:outline-none"
+                className="hover:text-gray-900 transition flex items-center gap-1 focus:outline-none max-md:min-h-[44px] max-md:items-center"
               >
                 {index === 0 && <Home className="h-3.5 w-3.5" />}
                 <span>{crumb.label}</span>

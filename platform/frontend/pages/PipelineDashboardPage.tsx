@@ -250,7 +250,7 @@ const PipelineDashboardPage: React.FC = () => {
                 aria-pressed={isActive}
                 data-testid={`runs-status-chip-${chip.value}`}
                 onClick={() => setStatusBucket(chip.value === 'all' ? null : (chip.value as RunBucket))}
-                className={`px-3 py-1 rounded-full text-xs font-semibold border transition-colors ${
+                className={`px-3 py-1 rounded-full text-xs font-semibold border transition-colors max-md:min-h-[44px] max-md:px-3 max-md:py-2 {
                   isActive
                     ? 'bg-brand-primary text-white border-brand-primary'
                     : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-300 dark:border-slate-600 hover:border-brand-primary'
@@ -359,7 +359,7 @@ const PipelineDashboardPage: React.FC = () => {
                               data-testid={`run-retry-button-${run.id}`}
                               disabled={rerunningId === run.id}
                               onClick={(event) => { event.stopPropagation(); void handleRerun(run.id); }}
-                              className="px-3 py-1.5 text-xs font-semibold rounded-md border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 hover:border-brand-primary disabled:opacity-50"
+                              className="px-3 py-1.5 text-xs font-semibold rounded-md border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 hover:border-brand-primary disabled:opacity-50 max-md:min-h-[44px] max-md:min-w-[44px]"
                             >
                               {rerunningId === run.id ? 'Starting…' : 'Retry'}
                             </button>
@@ -371,7 +371,7 @@ const PipelineDashboardPage: React.FC = () => {
                               aria-label={`Retry ${label} — requires backend rerun endpoint`}
                               data-testid={`run-retry-button-${run.id}`}
                               onClick={(event) => event.stopPropagation()}
-                              className="px-3 py-1.5 text-xs font-semibold rounded-md border border-slate-200 dark:border-slate-600 text-slate-500 dark:text-slate-400 opacity-50 cursor-not-allowed"
+                              className="px-3 py-1.5 text-xs font-semibold rounded-md border border-slate-200 dark:border-slate-600 text-slate-500 dark:text-slate-400 opacity-50 cursor-not-allowed max-md:min-h-[44px] max-md:min-w-[44px]"
                             >
                               Retry
                             </button>
@@ -380,7 +380,7 @@ const PipelineDashboardPage: React.FC = () => {
                             type="button"
                             data-testid={`run-open-button-${run.id}`}
                             onClick={(event) => { event.stopPropagation(); openRun(run.id); }}
-                            className="text-brand-primary hover:text-brand-primary/80 dark:text-brand-primary text-sm font-medium"
+                            className="text-brand-primary hover:text-brand-primary/80 dark:text-brand-primary text-sm font-medium max-md:min-h-[44px] max-md:min-w-[44px] max-md:flex max-md:items-center"
                           >
                             View
                           </button>

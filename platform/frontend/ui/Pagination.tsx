@@ -66,7 +66,7 @@ export const Pagination: React.FC<PaginationProps> = ({
         <button
           onClick={() => onPageChange(currentPage - 1)}
           disabled={currentPage <= 1}
-          className="p-2 rounded-md border border-gray-300 hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed transition-colors min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0"
+          className="p-2 rounded-md border border-gray-300 hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed transition-colors max-md:min-h-[44px] max-md:min-w-[44px]"
           aria-label="Go to previous page"
         >
           <ChevronLeft className="w-4 h-4" />
@@ -77,7 +77,7 @@ export const Pagination: React.FC<PaginationProps> = ({
             key={index}
             onClick={() => typeof page === 'number' && onPageChange(page)}
             disabled={page === '...'}
-            className={`w-10 h-10 min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 rounded-md text-sm font-medium transition-colors ${
+            className={`w-10 h-10 max-md:min-h-[44px] max-md:min-w-[44px] rounded-md text-sm font-medium transition-colors ${
               page === currentPage
                 ? 'bg-brand-primary text-white'
                 : page === '...'
@@ -94,7 +94,7 @@ export const Pagination: React.FC<PaginationProps> = ({
         <button
           onClick={() => onPageChange(currentPage + 1)}
           disabled={currentPage >= totalPages}
-          className="p-2 rounded-md border border-gray-300 hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed transition-colors min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0"
+          className="p-2 rounded-md border border-gray-300 hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed transition-colors max-md:min-h-[44px] max-md:min-w-[44px]"
           aria-label="Go to next page"
         >
           <ChevronRight className="w-4 h-4" />

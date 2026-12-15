@@ -100,7 +100,7 @@ const HowItWorksSection: React.FC<HowItWorksSectionProps> = ({ showToast }) => {
       <div className="mt-12 text-center">
         <button
           onClick={() => showToast?.('Demo coming soon', 'warning')}
-          className="text-brand-primary hover:text-brand-primary/80 font-semibold inline-flex items-center gap-2"
+          className="text-brand-primary hover:text-brand-primary/80 font-semibold inline-flex items-center gap-2 max-md:min-h-[44px] max-md:justify-center"
         >
           Try Interactive Demo →
         </button>
