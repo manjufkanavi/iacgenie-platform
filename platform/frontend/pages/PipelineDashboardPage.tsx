@@ -334,7 +334,7 @@ const PipelineDashboardPage: React.FC = () => {
                         <div className="font-medium text-slate-900 dark:text-slate-50" data-testid={`run-label-${run.id}`}>
                           {label}
                         </div>
-                        <div className="text-xs text-slate-400 dark:text-slate-500" title={run.id}>
+                        <div className="text-xs text-slate-500 dark:text-slate-400" title={run.id}>
                           {sanitizeIdDisplay(run.id)}
                         </div>
                       </td>
@@ -395,7 +395,7 @@ const PipelineDashboardPage: React.FC = () => {
 
           {!rerun && (
             <p
-              className="px-6 py-3 text-xs text-slate-400 dark:text-slate-500 border-t border-slate-200 dark:border-slate-600 dark:border-slate-700"
+              className="px-6 py-3 text-xs text-slate-500 dark:text-slate-400 border-t border-slate-200 dark:border-slate-600 dark:border-slate-700"
               data-testid="runs-retry-limitation-note"
             >
               Replaying a finished run needs a backend rerun endpoint — until it exists, Retry stays disabled rather than

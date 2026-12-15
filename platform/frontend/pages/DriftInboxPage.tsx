@@ -513,14 +513,14 @@ const DriftInboxPage: React.FC = () => {
                 </span>
                 {/* BADGE THE EFFECTIVE STATUS: a snooze expires by arithmetic. */}
                 <span
-                  className="px-2 py-0.5 rounded-full text-[11px] font-semibold capitalize bg-slate-100 text-slate-700 border border-slate-200 dark:bg-slate-700 dark:text-slate-200 dark:border-slate-600"
+                  className="px-2 py-0.5 rounded-full text-xs font-semibold capitalize bg-slate-100 text-slate-700 border border-slate-200 dark:bg-slate-700 dark:text-slate-200 dark:border-slate-600"
                   data-testid={`drift-row-status-${event.id}`}
                 >
                   {event.effective_status}
                 </span>
                 {event.advisory_only && (
                   <span
-                    className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-100 text-amber-800 border border-amber-200"
+                    className="px-2 py-0.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-800 border border-amber-200"
                     data-testid={`drift-row-advisory-${event.id}`}
                   >
                     simulated
@@ -694,7 +694,7 @@ const DriftEventDetailPanel: React.FC<DriftEventDetailPanelProps> = ({
             <div className="flex items-center gap-2 mt-1">
               <Badge variant={severityBadgeVariant(event.severity)}>{event.severity}</Badge>
               <span
-                className="px-2 py-0.5 rounded-full text-[11px] font-semibold capitalize bg-slate-100 text-slate-700 border border-slate-200 dark:bg-slate-700 dark:text-slate-200 dark:border-slate-600"
+                className="px-2 py-0.5 rounded-full text-xs font-semibold capitalize bg-slate-100 text-slate-700 border border-slate-200 dark:bg-slate-700 dark:text-slate-200 dark:border-slate-600"
                 data-testid="drift-detail-effective-status"
               >
                 {event.effective_status}

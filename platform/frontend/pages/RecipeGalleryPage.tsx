@@ -146,7 +146,7 @@ const RecipeCard: React.FC<{ recipe: GalleryRecipe; onOpen: (id: string) => void
         <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-50 line-clamp-1">
           {recipe.title}
         </h3>
-        <span className="text-xs text-slate-400 whitespace-nowrap">v{recipe.version}</span>
+        <span className="text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap">v{recipe.version}</span>
       </div>
       <p className="text-xs text-slate-500 dark:text-slate-400 line-clamp-2">
         {recipe.description || 'No description provided.'}
@@ -159,7 +159,7 @@ const RecipeCard: React.FC<{ recipe: GalleryRecipe; onOpen: (id: string) => void
         {recipe.submitted_by && (
           <span
             data-testid={`recipe-provider-chip-${recipe.id}`}
-            className="inline-flex max-w-[140px] items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-medium text-slate-500 dark:border-slate-600 dark:bg-slate-700/50 dark:text-slate-300"
+            className="inline-flex max-w-[140px] items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-xs font-medium text-slate-500 dark:border-slate-600 dark:bg-slate-700/50 dark:text-slate-300"
           >
             <User className="h-3 w-3 flex-shrink-0" aria-hidden="true" />
             <span className="truncate">by {recipe.submitted_by}</span>
@@ -174,7 +174,7 @@ const RecipeCard: React.FC<{ recipe: GalleryRecipe; onOpen: (id: string) => void
         {(recipe.tags || []).slice(0, 3).map((tag) => (
           <span
             key={tag}
-            className="inline-flex items-center rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-medium text-slate-500 dark:border-slate-600 dark:bg-slate-700/50 dark:text-slate-300"
+            className="inline-flex items-center rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-xs font-medium text-slate-500 dark:border-slate-600 dark:bg-slate-700/50 dark:text-slate-300"
           >
             #{tag}
           </span>
@@ -182,7 +182,7 @@ const RecipeCard: React.FC<{ recipe: GalleryRecipe; onOpen: (id: string) => void
       </div>
       <div className="mt-auto flex items-center justify-between pt-1">
         <Stars value={Number(recipe.rating_avg) || 0} size="h-3.5 w-3.5" />
-        <span className="text-[11px] text-slate-400">
+        <span className="text-xs text-slate-500 dark:text-slate-400">
           {recipe.rating_count > 0
             ? `${Number(recipe.rating_avg).toFixed(1)} (${recipe.rating_count})`
             : 'Not rated yet'}
@@ -414,7 +414,7 @@ const RecipeGalleryPage: React.FC = () => {
         <>
           <form onSubmit={handleSearch} className="flex flex-wrap items-end gap-3">
             <div className="flex-1 min-w-[200px]">
-              <label htmlFor="recipe-search" className="block text-xs font-medium text-slate-500 mb-1">Search</label>
+              <label htmlFor="recipe-search" className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">Search</label>
               <div className="relative">
                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
                 <input
@@ -509,14 +509,14 @@ const RecipeGalleryPage: React.FC = () => {
           </div>
           {total > PAGE_SIZE && (
             <div className="flex items-center justify-between">
-              <span className="text-xs text-slate-400">
+              <span className="text-xs text-slate-500 dark:text-slate-400">
                 {offset + 1}-{Math.min(offset + PAGE_SIZE, total)} of {total}
               </span>
               <div className="flex items-center gap-2">
                 <Button variant="outline" size="sm" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))}>
                   <ChevronLeft className="h-4 w-4" /> Prev
                 </Button>
-                <span className="text-xs text-slate-500">Page {Math.floor(offset / PAGE_SIZE) + 1} / {pageCount}</span>
+                <span className="text-xs text-slate-500 dark:text-slate-400">Page {Math.floor(offset / PAGE_SIZE) + 1} / {pageCount}</span>
                 <Button variant="outline" size="sm" disabled={offset + PAGE_SIZE >= total} onClick={() => setOffset(offset + PAGE_SIZE)}>
                   Next <ChevronRight className="h-4 w-4" />
                 </Button>
@@ -534,10 +534,10 @@ const RecipeGalleryPage: React.FC = () => {
             <div className="flex items-start justify-between gap-3">
               <div>
                 <h2 className="text-lg font-bold text-slate-900 dark:text-slate-50">{detail.title}</h2>
-                <p className="text-xs text-slate-400 font-mono">{detail.slug} · v{detail.version}</p>
+                <p className="text-xs text-slate-500 dark:text-slate-400 font-mono">{detail.slug} · v{detail.version}</p>
               </div>
               <button type="button" onClick={closeDetail} aria-label="Close details" className="p-1 rounded hover:bg-slate-100 dark:hover:bg-slate-800">
-                <X className="h-5 w-5 text-slate-500" />
+                <X className="h-5 w-5 text-slate-500 dark:text-slate-400" />
               </button>
             </div>
 
@@ -557,10 +557,10 @@ const RecipeGalleryPage: React.FC = () => {
             </div>
 
             <div className="rounded-lg border border-slate-200 dark:border-slate-700 p-3 space-y-2">
-              <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide">Community rating</p>
+              <p className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wide">Community rating</p>
               <div className="flex items-center gap-3">
                 <Stars value={(detail.my_rating ?? Number(detail.rating_avg)) || 0} onSelect={(value) => void handleRate(value)} />
-                <span className="text-xs text-slate-500">
+                <span className="text-xs text-slate-500 dark:text-slate-400">
                   {detail.rating_count > 0
                     ? `${Number(detail.rating_avg).toFixed(1)} average · ${detail.rating_count} vote${detail.rating_count === 1 ? '' : 's'}`
                     : 'No votes yet - be the first'}
@@ -573,7 +573,7 @@ const RecipeGalleryPage: React.FC = () => {
 
             {lineage.length > 1 && (
               <div className="space-y-1">
-                <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide">Version lineage</p>
+                <p className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wide">Version lineage</p>
                 <ul className="space-y-1">
                   {lineage.map((entry) => (
                     <li key={entry.id} className="flex items-center justify-between text-xs text-slate-600 dark:text-slate-300">
@@ -608,7 +608,7 @@ const RecipeGalleryPage: React.FC = () => {
               {detail.moderation_status === 'approved' ? 'Instantiate into architect session' : 'Available after approval'}
             </Button>
             {!currentProjectId && detail.moderation_status === 'approved' && (
-              <p className="text-[11px] text-slate-400">No active project selected - pick one to instantiate.</p>
+              <p className="text-xs text-slate-500 dark:text-slate-400">No active project selected - pick one to instantiate.</p>
             )}
           </aside>
         </div>

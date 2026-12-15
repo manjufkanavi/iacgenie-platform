@@ -187,7 +187,7 @@ const PaymentMethodsContainer: React.FC = () => {
                     <p className="text-sm font-bold text-gray-900">
                       •••• •••• •••• {method.last4}
                       {method.isDefault && (
-                        <span className="ml-2.5 inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-orange-50 text-orange-600 border border-orange-200">
+                        <span className="ml-2.5 inline-flex items-center px-2 py-0.5 rounded-full text-xs font-black uppercase tracking-wider bg-orange-50 text-orange-600 border border-orange-200">
                           Default
                         </span>
                       )}

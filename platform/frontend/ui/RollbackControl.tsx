@@ -52,7 +52,7 @@ const EMPTY_COPY =
 const SUCCESS_TOAST = 'Rollback complete — re-plan and approve before applying again.';
 
 const TRIGGER_CLASSNAME =
-  'flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-semibold rounded-md border ' +
+  'flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-md border ' +
   'border-red-300 dark:border-red-900/60 text-red-600 dark:text-red-400 ' +
   'hover:bg-red-50 dark:hover:bg-red-950/20 transition-all active:scale-95 disabled:opacity-50';
 
@@ -216,7 +216,7 @@ const RollbackControl: React.FC<RollbackControlProps> = ({
               aria-hidden="true"
               className="mt-0.5 shrink-0 text-red-600 dark:text-red-400"
             />
-            <p className="text-[11px] leading-relaxed text-red-700 dark:text-red-300">
+            <p className="text-xs leading-relaxed text-red-700 dark:text-red-300">
               {WARNING_COPY}
             </p>
           </div>
@@ -251,7 +251,7 @@ const RollbackControl: React.FC<RollbackControlProps> = ({
 
           {phase === 'ready' && selectable.length > 0 && (
             <fieldset className="space-y-1.5" disabled={pending}>
-              <legend className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+              <legend className="text-xs font-semibold text-slate-500 dark:text-slate-400">
                 Rollback points (newest first)
               </legend>
               <ul className="space-y-1.5">

@@ -554,10 +554,10 @@ const TeamManagementPage: React.FC = () => {
                                               />
                                             )}
                                             {!canManagePeople && !abilityOverrodeRole && (
-                                              <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">{manageTeamHint}</p>
+                                              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">{manageTeamHint}</p>
                                             )}
                                             {overridesError && (
-                                              <p className="mt-1 text-[11px] text-amber-700 dark:text-amber-300" data-testid="overrides-error">
+                                              <p className="mt-1 text-xs text-amber-700 dark:text-amber-300" data-testid="overrides-error">
                                                 {overridesError}
                                               </p>
                                             )}
@@ -604,7 +604,7 @@ const TeamManagementPage: React.FC = () => {
                                                     </button>
                                                 ) : roleAllowsManaging && !abilityAllowsRemoving ? null : (
                                                     <span
-                                                        className="text-xs text-slate-400 dark:text-slate-500"
+                                                        className="text-xs text-slate-500 dark:text-slate-400"
                                                         title={manageTeamHint ?? undefined}
                                                         data-testid={`remove-hidden-${member.id}`}
                                                     >
@@ -747,7 +747,7 @@ const TeamManagementPage: React.FC = () => {
                                                 </Button>
                                             ) : (
                                                 <span
-                                                    className="text-xs text-slate-400 dark:text-slate-500"
+                                                    className="text-xs text-slate-500 dark:text-slate-400"
                                                     title={manageTeamHint ?? undefined}
                                                     data-testid={`invitation-revoke-hidden-${invitation.id}`}
                                                 >

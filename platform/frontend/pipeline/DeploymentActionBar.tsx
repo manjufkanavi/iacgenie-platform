@@ -41,7 +41,7 @@ export const DeploymentActionBar: React.FC<DeploymentActionBarProps> = ({
       >
         {/* State Information */}
         <div className="select-none">
-          <h4 className="text-xs font-black uppercase tracking-widest text-slate-400">
+          <h4 className="text-xs font-black uppercase tracking-widest text-slate-600 dark:text-slate-400">
             Deployment Orchestration
           </h4>
           <p className="text-xs text-slate-500 dark:text-slate-400 font-semibold mt-0.5">
@@ -122,7 +122,7 @@ export const DeploymentActionBar: React.FC<DeploymentActionBarProps> = ({
             {/* RBAC Tooltip Hover Overlay */}
             {!hasPermission && (
               <div 
-                className="pointer-events-none absolute bottom-full left-1/2 -translate-x-1/2 mb-2 w-48 bg-slate-900 border border-slate-800 text-[10px] text-amber-400 font-bold p-2 rounded-lg shadow-xl opacity-0 group-hover:opacity-100 transition duration-150 text-center select-none z-[100]"
+                className="pointer-events-none absolute bottom-full left-1/2 -translate-x-1/2 mb-2 w-48 bg-slate-900 border border-slate-800 text-xs text-amber-400 font-bold p-2 rounded-lg shadow-xl opacity-0 group-hover:opacity-100 transition duration-150 text-center select-none z-[100]"
                 role="tooltip"
               >
                 Cannot deploy: insufficient permissions

@@ -108,7 +108,7 @@ export const ArchitectCompareTable: React.FC<ArchitectCompareTableProps> = ({
               <th
                 key={column.key}
                 scope="col"
-                className="whitespace-nowrap px-4 py-2.5 text-[10px] font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400"
+                className="whitespace-nowrap px-4 py-2.5 text-xs font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400"
               >
                 {column.label}
               </th>
@@ -143,18 +143,18 @@ export const ArchitectCompareTable: React.FC<ArchitectCompareTableProps> = ({
                     {isCheapest ? (
                       <span
                         data-testid="cheapest-marker"
-                        className="rounded-full border border-emerald-300 bg-emerald-100 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-emerald-700 dark:border-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300"
+                        className="rounded-full border border-emerald-300 bg-emerald-100 px-1.5 py-0.5 text-xs font-bold uppercase tracking-wide text-emerald-700 dark:border-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300"
                       >
                         cheapest
                       </span>
                     ) : null}
                     {isSelected ? (
-                      <span className="rounded-full border border-sky-300 bg-sky-50 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-sky-700 dark:border-sky-700 dark:bg-sky-950/40 dark:text-sky-300">
+                      <span className="rounded-full border border-sky-300 bg-sky-50 px-1.5 py-0.5 text-xs font-bold uppercase tracking-wide text-sky-700 dark:border-sky-700 dark:bg-sky-950/40 dark:text-sky-300">
                         selected
                       </span>
                     ) : null}
                   </span>
-                  <span className="mt-0.5 block font-mono text-[10px] font-normal text-slate-400">
+                  <span className="mt-0.5 block font-mono text-xs font-normal text-slate-500 dark:text-slate-400">
                     #{index + 1} · {option.recipe_slug}/{option.variant_key}
                   </span>
                 </th>
@@ -164,11 +164,11 @@ export const ArchitectCompareTable: React.FC<ArchitectCompareTableProps> = ({
                     <span className="flex flex-col gap-0.5">
                       <span
                         data-testid="compare-unknown-cost"
-                        className="w-fit rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-amber-700 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-300"
+                        className="w-fit rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-xs font-bold uppercase tracking-wide text-amber-700 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-300"
                       >
                         unknown
                       </span>
-                      <span className="text-[10px] italic text-amber-700 dark:text-amber-400">
+                      <span className="text-xs italic text-amber-700 dark:text-amber-400">
                         {option.note || 'no catalogue price — fail-closed, not $0'}
                       </span>
                     </span>
@@ -184,7 +184,7 @@ export const ArchitectCompareTable: React.FC<ArchitectCompareTableProps> = ({
                 <td className="whitespace-nowrap px-4 py-3">
                   <span
                     data-testid="compare-confidence"
-                    className="rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-semibold text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                    className="rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-xs font-semibold text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
                   >
                     {option.confidence || 'low'}
                   </span>
@@ -198,7 +198,7 @@ export const ArchitectCompareTable: React.FC<ArchitectCompareTableProps> = ({
                           key={`${option.id}-${badge}`}
                           data-testid="compare-badge"
                           data-tone={classifyBadge(badge)}
-                          className={clsx('rounded-full border px-1.5 py-0.5 text-[9px] font-semibold', BADGE_CHIP[classifyBadge(badge)])}
+                          className={clsx('rounded-full border px-1.5 py-0.5 text-xs font-semibold', BADGE_CHIP[classifyBadge(badge)])}
                         >
                           {badge}
                         </span>
@@ -218,7 +218,7 @@ export const ArchitectCompareTable: React.FC<ArchitectCompareTableProps> = ({
                       disabled={Boolean(selectedId) && selectedId === option.id}
                       aria-label={`Select this design: ${option.title}`}
                       data-testid="compare-select-button"
-                      className="mt-1 block rounded-md border border-slate-200 px-2 py-1 text-[10px] font-bold text-slate-600 hover:border-brand-primary hover:text-brand-primary disabled:opacity-50 dark:border-slate-700 dark:text-slate-300"
+                      className="mt-1 block rounded-md border border-slate-200 px-2 py-1 text-xs font-bold text-slate-600 hover:border-brand-primary hover:text-brand-primary disabled:opacity-50 dark:border-slate-700 dark:text-slate-300"
                     >
                       {selectedId === option.id ? 'Selected' : 'Select'}
                     </button>
@@ -229,7 +229,7 @@ export const ArchitectCompareTable: React.FC<ArchitectCompareTableProps> = ({
           })}
         </tbody>
       </table>
-      <p className="border-t border-slate-100 px-4 py-2 text-[10px] text-slate-400 dark:border-slate-700 dark:text-slate-500">
+      <p className="border-t border-slate-100 px-4 py-2 text-xs text-slate-500 dark:border-slate-700 dark:text-slate-400">
         Note: designs without a catalogue price sort last and are excluded from the total —
         an unknown cost is never displayed as $0.
       </p>

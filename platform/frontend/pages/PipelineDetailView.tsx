@@ -539,7 +539,7 @@ const PipelineDetailView: React.FC = () => {
       <Card className="p-6 border border-slate-100 dark:border-slate-800 shadow-md">
         <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
           <div>
-            <h3 className="text-sm font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider mb-1">Run orchestration options</h3>
+            <h3 className="text-sm font-bold text-slate-600 dark:text-slate-400 uppercase tracking-wider mb-1">Run orchestration options</h3>
             <p className="text-xs text-slate-500 dark:text-slate-400 font-semibold">Manually alter the current execution state or escalate issues.</p>
           </div>
           <div className="flex flex-wrap gap-2 w-full sm:w-auto justify-end">
@@ -614,7 +614,7 @@ const PipelineDetailView: React.FC = () => {
               className={`px-4 py-2.5 text-xs font-bold uppercase tracking-wider border-b-2 transition-colors ${
                 topLevelTab === tab.key
                   ? 'border-brand-primary text-brand-primary'
-                  : 'border-transparent text-slate-500 hover:text-slate-300 hover:border-slate-300'
+                  : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-300 hover:border-slate-300'
               }`}
             >
               {tab.label}
@@ -695,22 +695,22 @@ const PipelineDetailView: React.FC = () => {
                   <Card padding="lg" className="border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/20 h-full flex flex-col justify-between">
                     <div>
                       <h4 className="text-sm font-bold text-gray-800 dark:text-slate-200">Active State Information</h4>
-                      <p className="text-xs text-slate-500 mt-1">OpenTofu state registry containing active tracked records.</p>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">OpenTofu state registry containing active tracked records.</p>
                       
                       <div className="grid grid-cols-2 gap-4 mt-6">
                         <div className="bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800 p-4 rounded-xl shadow-sm">
-                          <span className="text-xs text-slate-500 font-bold uppercase block">Tracked Resources</span>
+                          <span className="text-xs text-slate-500 dark:text-slate-400 font-bold uppercase block">Tracked Resources</span>
                           <strong className="text-2xl text-slate-900 dark:text-slate-100 font-black mt-1 block">3</strong>
                         </div>
                         <div className="bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800 p-4 rounded-xl shadow-sm">
-                          <span className="text-xs text-slate-500 font-bold uppercase block">Monthly Total Cost</span>
+                          <span className="text-xs text-slate-500 dark:text-slate-400 font-bold uppercase block">Monthly Total Cost</span>
                           <strong className="text-2xl text-green-600 dark:text-green-400 font-black mt-1 block">$47.00</strong>
                         </div>
                       </div>
                     </div>
 
                     <div className="border-t border-slate-200 dark:border-slate-800 pt-4 mt-8 flex justify-end">
-                      <span className="text-xs font-mono text-slate-400 font-semibold select-none flex items-center gap-1">
+                      <span className="text-xs font-mono text-slate-500 dark:text-slate-400 font-semibold select-none flex items-center gap-1">
                         state_version: v4 • serial: 1
                       </span>
                     </div>
@@ -722,7 +722,7 @@ const PipelineDetailView: React.FC = () => {
                     
                     {/* Left list (span 3) */}
                     <div className="md:col-span-3 border-r border-slate-800 bg-slate-900/60 p-3.5 space-y-2 select-none">
-                      <h4 className="text-[10px] font-black uppercase tracking-widest text-slate-500 mb-2">HCL Configuration Files</h4>
+                      <h4 className="text-xs font-black uppercase tracking-widest text-slate-500 dark:text-slate-400 mb-2">HCL Configuration Files</h4>
                       <div className="space-y-1">
                         {MOCK_FILES.map((file, idx) => (
                           <button
@@ -743,7 +743,7 @@ const PipelineDetailView: React.FC = () => {
 
                     {/* Right File Preview editor (span 7) */}
                     <div className="md:col-span-7 flex flex-col p-4 overflow-y-auto">
-                      <div className="text-[10px] font-black text-slate-500 font-mono mb-2 uppercase select-none flex justify-between">
+                      <div className="text-xs font-black text-slate-500 dark:text-slate-400 font-mono mb-2 uppercase select-none flex justify-between">
                         <span>PREVIEW AREA: {activeFile.name}</span>
                         <span className="text-green-500 font-bold">READY</span>
                       </div>
@@ -823,20 +823,20 @@ const PipelineDetailView: React.FC = () => {
               <Card padding="lg" className="border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/20 h-full flex flex-col justify-between">
                 <div>
                   <h4 className="text-sm font-bold text-gray-800 dark:text-slate-200">Active State Information</h4>
-                  <p className="text-xs text-slate-500 mt-1">OpenTofu state registry containing active tracked records.</p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">OpenTofu state registry containing active tracked records.</p>
                   <div className="grid grid-cols-2 gap-4 mt-6">
                     <div className="bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800 p-4 rounded-xl shadow-sm">
-                      <span className="text-xs text-slate-500 font-bold uppercase block">Tracked Resources</span>
+                      <span className="text-xs text-slate-500 dark:text-slate-400 font-bold uppercase block">Tracked Resources</span>
                       <strong className="text-2xl text-slate-900 dark:text-slate-100 font-black mt-1 block">3</strong>
                     </div>
                     <div className="bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800 p-4 rounded-xl shadow-sm">
-                      <span className="text-xs text-slate-500 font-bold uppercase block">Monthly Total Cost</span>
+                      <span className="text-xs text-slate-500 dark:text-slate-400 font-bold uppercase block">Monthly Total Cost</span>
                       <strong className="text-2xl text-green-600 dark:text-green-400 font-black mt-1 block">$47.00</strong>
                     </div>
                   </div>
                 </div>
                 <div className="border-t border-slate-200 dark:border-slate-800 pt-4 mt-8 flex justify-end">
-                  <span className="text-xs font-mono text-slate-400 font-semibold select-none flex items-center gap-1">
+                  <span className="text-xs font-mono text-slate-500 dark:text-slate-400 font-semibold select-none flex items-center gap-1">
                     state_version: v4 • serial: 1
                   </span>
                 </div>
@@ -845,7 +845,7 @@ const PipelineDetailView: React.FC = () => {
             {activeTab === 'files' && (
               <div className="grid grid-cols-1 md:grid-cols-10 h-full min-h-[350px] border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden bg-slate-950">
                 <div className="md:col-span-3 border-r border-slate-800 bg-slate-900/60 p-3.5 space-y-2 select-none">
-                  <h4 className="text-[10px] font-black uppercase tracking-widest text-slate-500 mb-2">HCL Configuration Files</h4>
+                  <h4 className="text-xs font-black uppercase tracking-widest text-slate-500 dark:text-slate-400 mb-2">HCL Configuration Files</h4>
                   <div className="space-y-1">
                     {MOCK_FILES.map((file, idx) => (
                       <button
@@ -864,7 +864,7 @@ const PipelineDetailView: React.FC = () => {
                   </div>
                 </div>
                 <div className="md:col-span-7 flex flex-col p-4 overflow-y-auto">
-                  <div className="text-[10px] font-black text-slate-500 font-mono mb-2 uppercase select-none flex justify-between">
+                  <div className="text-xs font-black text-slate-500 dark:text-slate-400 font-mono mb-2 uppercase select-none flex justify-between">
                     <span>PREVIEW AREA: {activeFile.name}</span>
                     <span className="text-green-500 font-bold">READY</span>
                   </div>
@@ -919,7 +919,7 @@ const PipelineDetailView: React.FC = () => {
           <Card padding="lg" className="shadow-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
             <div>
               <h3 className="text-sm font-bold text-slate-800 dark:text-slate-100">Sandbox Environment Active</h3>
-              <p className="text-xs text-slate-500 mt-1">Resources are simulated locally. You can browse them in the LocalStack Web Console.</p>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">Resources are simulated locally. You can browse them in the LocalStack Web Console.</p>
             </div>
             <div className="flex flex-wrap items-center gap-3">
               <a href="https://app.localstack.cloud/inst/default/resources" target="_blank" rel="noreferrer" className="text-xs font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 px-4 py-2 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-700 transition">
@@ -940,7 +940,7 @@ const PipelineDetailView: React.FC = () => {
       {/* Completed Phase History panel */}
       {safePhaseHistory.length > 0 && (
         <Card padding="lg" className="shadow-lg border-0 bg-slate-900">
-          <h3 className="text-xs font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider mb-4">Completed Phase History</h3>
+          <h3 className="text-xs font-bold text-slate-600 dark:text-slate-400 uppercase tracking-wider mb-4">Completed Phase History</h3>
           <div className="space-y-3.5">
             {safePhaseHistory.map((entry, idx) => (
               <div key={idx} className="flex items-center justify-between text-sm border-b border-slate-800 pb-3 last:border-0 last:pb-0">

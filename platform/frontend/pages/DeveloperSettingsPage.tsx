@@ -109,7 +109,7 @@ const DeveloperSettingsPage: React.FC = () => {
                 {pageHeader}
                 <div className="text-center py-8">
                 <p className="text-slate-500 dark:text-slate-400 mb-4">No project selected</p>
-                <p className="text-sm text-slate-400 dark:text-slate-500">Please create or select a project to manage API keys.</p>
+                <p className="text-sm text-slate-500 dark:text-slate-400">Please create or select a project to manage API keys.</p>
                 <Button
                     variant="primary"
                     onClick={() => useAppStore.getState().navigate('settings')}
@@ -225,7 +225,7 @@ const DeveloperSettingsPage: React.FC = () => {
                 </div>
                 {apiKeys.length === 0 ? (
                     <div className="text-center p-16">
-                        <div className="mx-auto h-12 w-12 text-slate-400 dark:text-slate-500">
+                        <div className="mx-auto h-12 w-12 text-slate-500 dark:text-slate-400">
                             <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                                 <polyline points="16 18 22 12 16 6" />
                                 <polyline points="8 6 2 12 8 18" />

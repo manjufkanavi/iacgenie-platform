@@ -278,9 +278,9 @@ const CommandPalette: React.FC<CommandPaletteProps> = ({ isOpen: controlledOpen,
               setActiveIndex(0);
             }}
             onKeyDown={handleKeyDown}
-            className="w-full bg-transparent text-sm text-slate-800 dark:text-slate-100 placeholder:text-slate-400 outline-none"
+            className="w-full bg-transparent text-sm text-slate-800 dark:text-slate-100 placeholder:text-slate-500 outline-none"
           />
-          <kbd className="px-1.5 py-0.5 rounded border border-slate-200 dark:border-slate-600 text-[10px] font-bold uppercase text-slate-400">
+          <kbd className="px-1.5 py-0.5 rounded border border-slate-200 dark:border-slate-600 text-xs font-bold uppercase text-slate-600 dark:text-slate-400">
             esc
           </kbd>
         </div>
@@ -288,7 +288,7 @@ const CommandPalette: React.FC<CommandPaletteProps> = ({ isOpen: controlledOpen,
         <div id="command-palette-results" role="listbox" className="max-h-[60vh] overflow-y-auto p-2">
           {visibleGroups.map((group) => (
             <section key={group.id} data-testid={`palette-group-${group.id}`} className="mb-2">
-              <h4 className="px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              <h4 className="px-3 py-1 text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400">
                 {FALLBACK_LABELS[group.id] || group.label}
               </h4>
               <ul>
@@ -315,7 +315,7 @@ const CommandPalette: React.FC<CommandPaletteProps> = ({ isOpen: controlledOpen,
                         <span className="min-w-0">
                           <span className="block truncate font-medium">{item.title}</span>
                           {item.subtitle && (
-                            <span className="block truncate text-xs text-slate-400">{item.subtitle}</span>
+                            <span className="block truncate text-xs text-slate-500 dark:text-slate-400">{item.subtitle}</span>
                           )}
                         </span>
                         {selected && <CornerDownLeft className="h-3.5 w-3.5 flex-shrink-0" />}
@@ -328,7 +328,7 @@ const CommandPalette: React.FC<CommandPaletteProps> = ({ isOpen: controlledOpen,
           ))}
 
           {flatItems.length === 0 && (
-            <p data-testid="command-palette-empty" className="px-4 py-10 text-center text-sm text-slate-500">
+            <p data-testid="command-palette-empty" className="px-4 py-10 text-center text-sm text-slate-500 dark:text-slate-400">
               No matches for “{query}”.
             </p>
           )}

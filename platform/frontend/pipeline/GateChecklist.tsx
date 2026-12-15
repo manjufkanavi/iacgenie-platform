@@ -143,18 +143,18 @@ const GateRow: React.FC<GateRowProps> = ({ row }) => {
   return (
     <li className="px-3 py-2">
       <div className="flex items-center gap-2">
-        <span className="shrink-0 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] uppercase text-slate-500 dark:text-slate-400">
+        <span className="shrink-0 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-1.5 py-0.5 font-mono text-xs uppercase text-slate-500 dark:text-slate-400">
           {row.id}
         </span>
         <span className="min-w-0 flex-1 truncate text-xs font-medium text-slate-700 dark:text-slate-300">
           {row.label}
         </span>
         <span
-          className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${badge.classes}`}
+          className={`shrink-0 rounded-full border px-2 py-0.5 text-xs font-semibold uppercase tracking-wide ${badge.classes}`}
         >
           {badge.label}
         </span>
-        <span className="shrink-0 font-mono text-[10px] text-slate-400 dark:text-slate-500">
+        <span className="shrink-0 font-mono text-xs text-slate-500 dark:text-slate-400">
           {dash(row.ranAt)}
         </span>
         {disclosable && (
@@ -172,7 +172,7 @@ const GateRow: React.FC<GateRowProps> = ({ row }) => {
       </div>
 
       {!row.evaluated && (
-        <p className="mt-1 pl-1 text-[11px] italic text-slate-500 dark:text-slate-500">
+        <p className="mt-1 pl-1 text-xs italic text-slate-500 dark:text-slate-400">
           Not evaluated yet.
         </p>
       )}
@@ -185,14 +185,14 @@ const GateRow: React.FC<GateRowProps> = ({ row }) => {
                 {row.reasons.map((reason, index) => (
                   <li
                     key={`${row.id}-reason-${index}`}
-                    className="text-[11px] text-slate-600 dark:text-slate-400"
+                    className="text-xs text-slate-600 dark:text-slate-400"
                   >
                     {reason}
                   </li>
                 ))}
               </ul>
             ) : (
-              <p className="text-[11px] italic text-slate-500 dark:text-slate-500">
+              <p className="text-xs italic text-slate-500 dark:text-slate-400">
                 No reasons recorded.
               </p>
             ))}
@@ -213,7 +213,7 @@ const GateChecklist: React.FC<GateChecklistProps> = ({ gates, className = '' }) 
       className={`rounded-lg border border-slate-200 dark:border-slate-700 overflow-hidden ${className}`}
     >
       <div className="px-3 py-2 bg-slate-50 dark:bg-slate-800/50 border-b border-slate-200 dark:border-slate-700">
-        <h3 className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+        <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
           Deterministic gates
         </h3>
         <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-400">

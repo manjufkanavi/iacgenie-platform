@@ -169,7 +169,7 @@ export const SandboxWarningBanner: React.FC<SandboxWarningBannerProps> = ({
                   color: styles.text,
                   borderColor: styles.text + '30',
                 }}
-                className="px-3 py-1.5 border rounded-lg text-[10px] font-sans font-extrabold uppercase tracking-wider hover:bg-black/5 dark:hover:bg-white/5 transition"
+                className="px-3 py-1.5 border rounded-lg text-xs font-sans font-extrabold uppercase tracking-wider hover:bg-black/5 dark:hover:bg-white/5 transition"
               >
                 Learn More
               </a>
@@ -177,7 +177,7 @@ export const SandboxWarningBanner: React.FC<SandboxWarningBannerProps> = ({
             <button
               onClick={handleDismiss}
               style={{ color: styles.text }}
-              className="text-[10px] font-sans font-extrabold uppercase tracking-wider hover:underline"
+              className="text-xs font-sans font-extrabold uppercase tracking-wider hover:underline"
             >
               Dismiss warning
             </button>

@@ -191,7 +191,7 @@ const NotificationBell: React.FC = () => {
         {unreadCount > 0 && (
           <span
             data-testid="notifications-unread-count"
-            className="absolute top-1.5 right-1.5 h-4 w-4 rounded-full bg-red-500 text-[10px] text-white flex items-center justify-center font-bold ring-2 ring-white"
+            className="absolute top-1.5 right-1.5 h-4 w-4 rounded-full bg-red-500 text-xs text-white flex items-center justify-center font-bold ring-2 ring-white"
           >
             {unreadCount}
           </span>
@@ -250,7 +250,7 @@ const NotificationBell: React.FC = () => {
                 <div className="flex-1">
                   <div className="flex items-center justify-between gap-1">
                     <span className="text-xs font-bold text-gray-800 line-clamp-1">{item.title}</span>
-                    <span className="text-[10px] text-gray-400 whitespace-nowrap">{item.time}</span>
+                    <span className="text-xs text-gray-400 whitespace-nowrap">{item.time}</span>
                   </div>
                   <p className="text-xs text-gray-500 mt-0.5 leading-relaxed">{item.message}</p>
 
@@ -262,7 +262,7 @@ const NotificationBell: React.FC = () => {
                           void handleMarkRead(item.id);
                         }}
                         data-testid={`notification-mark-read-${item.id}`}
-                        className="text-[10px] text-gray-400 hover:text-gray-600 transition font-medium"
+                        className="text-xs text-gray-400 hover:text-gray-600 transition font-medium"
                       >
                         Mark Read
                       </button>
@@ -270,7 +270,7 @@ const NotificationBell: React.FC = () => {
                       // NO "Mark Unread": the server records `read_at` once and offers
                       // no inverse, so a toggle would be a lie the next poll corrects.
                       // Read rows simply stop offering the action.
-                      <span className="text-[10px] text-gray-300 font-medium">Read</span>
+                      <span className="text-xs text-gray-300 font-medium">Read</span>
                     )}
                     <button
                       onClick={(mouseEvent) => {
@@ -278,7 +278,7 @@ const NotificationBell: React.FC = () => {
                         void handleDismiss(item.id);
                       }}
                       data-testid={`notification-dismiss-${item.id}`}
-                      className="text-[10px] text-red-400 hover:text-red-600 transition font-medium flex items-center gap-0.5"
+                      className="text-xs text-red-400 hover:text-red-600 transition font-medium flex items-center gap-0.5"
                     >
                       <Trash className="h-2.5 w-2.5" /> Dismiss
                     </button>

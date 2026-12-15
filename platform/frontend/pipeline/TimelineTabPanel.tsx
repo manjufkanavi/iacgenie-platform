@@ -64,21 +64,21 @@ const TimelineTabPanel: React.FC<TimelineTabPanelProps> = ({ pipelineId, stateHi
           <p className="text-sm text-slate-200">{pipelineId ? `Pipeline: ${pipelineId}` : 'Pipeline State Timeline'}</p>
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4 pt-4">
             <div>
-              <span className="text-xs text-slate-500">Model</span>
+              <span className="text-xs text-slate-500 dark:text-slate-400">Model</span>
               <p className="text-sm font-medium text-slate-200">gemini-1.5-pro</p>
             </div>
             <div>
-              <span className="text-xs text-slate-500">Provider</span>
+              <span className="text-xs text-slate-500 dark:text-slate-400">Provider</span>
               <p className="text-sm font-medium text-slate-200">AWS</p>
             </div>
             <div>
-              <span className="text-xs text-slate-500">Started</span>
+              <span className="text-xs text-slate-500 dark:text-slate-400">Started</span>
               <p className="text-sm font-medium text-slate-200">
                 {new Date(stateHistory[0]?.timestamp || Date.now()).toLocaleString()}
               </p>
             </div>
             <div>
-              <span className="text-xs text-slate-500">Completed</span>
+              <span className="text-xs text-slate-500 dark:text-slate-400">Completed</span>
               <p className="text-sm font-medium text-slate-200">
                 {stateHistory.length > 0
                   ? new Date(stateHistory[stateHistory.length - 1].timestamp).toLocaleString()
@@ -93,7 +93,7 @@ const TimelineTabPanel: React.FC<TimelineTabPanelProps> = ({ pipelineId, stateHi
       {/* State Machine Diagram */}
       <Card>
         <div className="flex items-center justify-between mb-4">
-          <h3 className="text-sm font-semibold text-slate-400 dark:text-slate-500">State Machine Diagram</h3>
+          <h3 className="text-sm font-semibold text-slate-500 dark:text-slate-400">State Machine Diagram</h3>
           <Button variant="secondary" size="sm">Export Timeline</Button>
         </div>
         <StateMachineVisualizer
@@ -105,7 +105,7 @@ const TimelineTabPanel: React.FC<TimelineTabPanelProps> = ({ pipelineId, stateHi
 
       {/* State Transition Timeline */}
       <Card>
-        <h3 className="text-sm font-semibold text-slate-400 dark:text-slate-500 mb-4">State Transition Timeline</h3>
+        <h3 className="text-sm font-semibold text-slate-500 dark:text-slate-400 mb-4">State Transition Timeline</h3>
         <StateTimeline
           transitions={stateHistory}
           showDetails
@@ -118,7 +118,7 @@ const TimelineTabPanel: React.FC<TimelineTabPanelProps> = ({ pipelineId, stateHi
 
       {/* State Statistics */}
       <Card>
-        <h3 className="text-sm font-semibold text-slate-400 dark:text-slate-500 mb-4">State Statistics</h3>
+        <h3 className="text-sm font-semibold text-slate-500 dark:text-slate-400 mb-4">State Statistics</h3>
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
           <div className="text-center p-4 bg-slate-50 dark:bg-slate-700/50 rounded-lg">
             <div className="text-2xl font-bold text-slate-900 dark:text-slate-50">{stateHistory.length}</div>
@@ -144,28 +144,28 @@ const TimelineTabPanel: React.FC<TimelineTabPanelProps> = ({ pipelineId, stateHi
         {selectedStateIndex !== null && stateHistory[selectedStateIndex] && (
           <div className="space-y-6">
             <Card>
-              <h3 className="text-sm font-semibold text-slate-400 dark:text-slate-500 mb-4">State Information</h3>
+              <h3 className="text-sm font-semibold text-slate-500 dark:text-slate-400 mb-4">State Information</h3>
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
-                  <span className="text-sm text-slate-500">From State</span>
+                  <span className="text-sm text-slate-500 dark:text-slate-400">From State</span>
                   <span className="text-sm font-mono font-semibold text-slate-200">
                     {stateHistory[selectedStateIndex].fromState}
                   </span>
                 </div>
                 <div className="flex items-center justify-between">
-                  <span className="text-sm text-slate-500">To State</span>
+                  <span className="text-sm text-slate-500 dark:text-slate-400">To State</span>
                   <span className="text-sm font-mono font-semibold text-slate-200">
                     {stateHistory[selectedStateIndex].toState}
                   </span>
                 </div>
                 <div className="flex items-center justify-between">
-                  <span className="text-sm text-slate-500">Timestamp</span>
+                  <span className="text-sm text-slate-500 dark:text-slate-400">Timestamp</span>
                   <span className="text-sm font-mono text-slate-200">
                     {new Date(stateHistory[selectedStateIndex].timestamp).toLocaleString()}
                   </span>
                 </div>
                 <div className="flex items-center justify-between">
-                  <span className="text-sm text-slate-500">Duration</span>
+                  <span className="text-sm text-slate-500 dark:text-slate-400">Duration</span>
                   <span className="text-sm font-semibold text-slate-200">
                     {stateHistory[selectedStateIndex].duration
                       ? `${Math.round(stateHistory[selectedStateIndex].duration)} seconds`
@@ -176,7 +176,7 @@ const TimelineTabPanel: React.FC<TimelineTabPanelProps> = ({ pipelineId, stateHi
               </div>
             </Card>
             <Card>
-              <h3 className="text-sm font-semibold text-slate-400 dark:text-slate-500 mb-2">Event Description</h3>
+              <h3 className="text-sm font-semibold text-slate-500 dark:text-slate-400 mb-2">Event Description</h3>
               <p className="text-sm text-slate-200">
                 {stateHistory[selectedStateIndex].eventDescription}
               </p>

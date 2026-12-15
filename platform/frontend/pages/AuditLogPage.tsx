@@ -23,7 +23,7 @@ const SimulatedActionChip: React.FC<{ action: string }> = ({ action }) => {
     return (
         <span
             title="Runs against Floci — local AWS emulator, no real cloud"
-            className="ml-2 px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/30"
+            className="ml-2 px-1.5 py-0.5 rounded text-xs font-bold bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/30"
         >
             SIMULATED
         </span>
@@ -139,7 +139,7 @@ const AuditLogPage: React.FC = () => {
                     <p className="mt-1 text-slate-600 dark:text-slate-300">A record of all actions taken within your project.</p>
                 </div>
                 <Card className="p-8 text-center">
-                    <div className="mx-auto h-12 w-12 text-slate-400 dark:text-slate-500 mb-4">
+                    <div className="mx-auto h-12 w-12 text-slate-500 dark:text-slate-400 mb-4">
                         <ICONS.AUDIT_LOG size={48} />
                     </div>
                     <h2 className="text-xl font-semibold text-slate-900 dark:text-slate-50 mb-2">No Project Selected</h2>
@@ -204,7 +204,7 @@ const AuditLogPage: React.FC = () => {
 
     const renderEmptyState = () => (
         <div className="text-center p-16">
-            <div className="mx-auto h-12 w-12 text-slate-400 dark:text-slate-500">
+            <div className="mx-auto h-12 w-12 text-slate-500 dark:text-slate-400">
                 <ICONS.AUDIT_LOG size={48} />
             </div>
             <h2 className="mt-6 text-xl font-semibold text-slate-900 dark:text-slate-50">No Audit Logs Found</h2>

@@ -162,7 +162,7 @@ const TofuWorkflowStatusBar: React.FC<TofuWorkflowStatusBarProps> = ({
                         ? 'text-slate-700 dark:text-slate-300 font-medium'
                         : stage.status === 'failed'
                         ? 'text-red-500 font-bold'
-                        : 'text-slate-500 dark:text-slate-500'
+                        : 'text-slate-500 dark:text-slate-400'
                     }`}
                   >
                     {stage.label}
@@ -170,7 +170,7 @@ const TofuWorkflowStatusBar: React.FC<TofuWorkflowStatusBarProps> = ({
 
                   {/* Self-repair chip (VFY-1.4) — only on the stage being repaired */}
                   {repairChip && repairChip.stageId === stage.id && (
-                    <span className="ml-1.5 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30 animate-pulse">
+                    <span className="ml-1.5 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-xs font-semibold bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30 animate-pulse">
                       <Sparkles size={10} />
                       AI repairing · {repairChip.attempt}/{repairChip.maxAttempts}
                     </span>

@@ -111,16 +111,16 @@ const ObservabilityTabPanel: React.FC<ObservabilityTabPanelProps> = ({ runId: _r
 
       {/* Phase Performance Metrics */}
       <Card>
-        <h3 className="text-sm font-semibold text-slate-400 dark:text-slate-500 mb-4">Phase Performance Metrics</h3>
+        <h3 className="text-sm font-semibold text-slate-500 dark:text-slate-400 mb-4">Phase Performance Metrics</h3>
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-slate-200 dark:border-slate-700">
-                <th className="text-left py-2 px-3 text-xs font-bold text-slate-500 uppercase tracking-wider">Phase</th>
-                <th className="text-right py-2 px-3 text-xs font-bold text-slate-500 uppercase tracking-wider">Avg Duration</th>
-                <th className="text-right py-2 px-3 text-xs font-bold text-slate-500 uppercase tracking-wider">Success Rate</th>
-                <th className="text-right py-2 px-3 text-xs font-bold text-slate-500 uppercase tracking-wider">Failures</th>
-                <th className="text-right py-2 px-3 text-xs font-bold text-slate-500 uppercase tracking-wider">Total Runs</th>
+                <th className="text-left py-2 px-3 text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">Phase</th>
+                <th className="text-right py-2 px-3 text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">Avg Duration</th>
+                <th className="text-right py-2 px-3 text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">Success Rate</th>
+                <th className="text-right py-2 px-3 text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">Failures</th>
+                <th className="text-right py-2 px-3 text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">Total Runs</th>
               </tr>
             </thead>
             <tbody>
@@ -144,13 +144,13 @@ const ObservabilityTabPanel: React.FC<ObservabilityTabPanelProps> = ({ runId: _r
 
       {/* Logs Viewer with Filters */}
       <Card>
-        <h3 className="text-sm font-semibold text-slate-400 dark:text-slate-500 mb-4">Execution Logs</h3>
+        <h3 className="text-sm font-semibold text-slate-500 dark:text-slate-400 mb-4">Execution Logs</h3>
 
         {/* Filter Bar */}
         <div className="flex flex-wrap gap-3 mb-4">
           <div className="flex-1 min-w-[200px] relative">
             <div className="absolute inset-y-0 left-3 flex items-center pointer-events-none">
-              <Search className="w-4 h-4 text-slate-500" />
+              <Search className="w-4 h-4 text-slate-500 dark:text-slate-400" />
             </div>
             <input
               type="text"
@@ -193,17 +193,17 @@ const ObservabilityTabPanel: React.FC<ObservabilityTabPanelProps> = ({ runId: _r
         {/* Logs List */}
         <div className="bg-black/50 rounded-lg p-4 max-h-80 overflow-y-auto">
           {filteredLogs.length === 0 ? (
-            <p className="text-xs text-slate-500 text-center py-8">No logs match your filters.</p>
+            <p className="text-xs text-slate-500 dark:text-slate-400 text-center py-8">No logs match your filters.</p>
           ) : (
             <div className="space-y-1">
               {filteredLogs.map((log, index) => (
                 <div key={index} className="text-xs font-mono">
-                  <span className="text-slate-500">{new Date(log.timestamp).toLocaleTimeString()}</span>
-                  <span className={`ml-2 px-1.5 py-0.5 rounded text-[10px] font-bold uppercase ${
+                  <span className="text-slate-500 dark:text-slate-400">{new Date(log.timestamp).toLocaleTimeString()}</span>
+                  <span className={`ml-2 px-1.5 py-0.5 rounded text-xs font-bold uppercase ${
                     log.severity === 'info' ? 'text-blue-400 bg-blue-500/10' :
                     log.severity === 'warn' ? 'text-amber-400 bg-amber-500/10' :
                     log.severity === 'error' ? 'text-red-400 bg-red-500/10' :
-                    'text-slate-400 bg-slate-500/10'
+                    'text-slate-500 dark:text-slate-400 bg-slate-500/10'
                   }`}>
                     {log.phase}
                   </span>
@@ -217,7 +217,7 @@ const ObservabilityTabPanel: React.FC<ObservabilityTabPanelProps> = ({ runId: _r
 
       {/* Distributed Traces Explorer */}
       <Card>
-        <h3 className="text-sm font-semibold text-slate-400 dark:text-slate-500 mb-4">Distributed Traces</h3>
+        <h3 className="text-sm font-semibold text-slate-500 dark:text-slate-400 mb-4">Distributed Traces</h3>
         <div className="space-y-3">
           {[
             { traceId: 'trace-001', duration: '2.3s', spans: 12, status: 'completed' },
@@ -226,9 +226,9 @@ const ObservabilityTabPanel: React.FC<ObservabilityTabPanelProps> = ({ runId: _r
           ].map((trace) => (
             <div key={trace.traceId} className="flex items-center justify-between p-3 rounded-lg bg-slate-50 dark:bg-slate-800/50 border border-slate-100 dark:border-slate-700">
               <div className="flex items-center gap-3">
-                <span className="text-xs font-mono text-slate-500">{trace.traceId}</span>
-                <span className="text-xs text-slate-400">{trace.duration}</span>
-                <span className="text-xs text-slate-400">{trace.spans} spans</span>
+                <span className="text-xs font-mono text-slate-500 dark:text-slate-400">{trace.traceId}</span>
+                <span className="text-xs text-slate-500 dark:text-slate-400">{trace.duration}</span>
+                <span className="text-xs text-slate-500 dark:text-slate-400">{trace.spans} spans</span>
               </div>
               <span className={`text-xs font-bold uppercase ${
                 trace.status === 'completed' ? 'text-emerald-400' : 'text-rose-400'

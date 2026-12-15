@@ -248,11 +248,11 @@ const ClarifyAgentPanel: React.FC = () => {
                 <span className="w-2.5 h-2.5 rounded-full bg-brand-primary animate-ping" />
                 <span className="text-brand-primary font-bold uppercase tracking-wider">Agent Running</span>
               </span>
-              <span className="text-slate-400 dark:text-slate-500">|</span>
+              <span className="text-slate-500 dark:text-slate-400">|</span>
               <span className="text-slate-500 dark:text-slate-400">
                 Turns: <span className="font-bold text-slate-800 dark:text-slate-200">{messages.filter((m) => m.role === 'agent').length}</span>
               </span>
-              <span className="text-slate-400 dark:text-slate-500">|</span>
+              <span className="text-slate-500 dark:text-slate-400">|</span>
               <span className="px-2.5 py-1 bg-slate-100 dark:bg-slate-700 rounded-lg text-slate-600 dark:text-slate-300">
                 Model: Gemini 1.5 Pro
               </span>
@@ -266,7 +266,7 @@ const ClarifyAgentPanel: React.FC = () => {
         {/* Chat Panel (2 columns) */}
         <div className="lg:col-span-2">
           <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-lg p-6 sm:p-8 flex flex-col h-[650px] border border-slate-100 dark:border-slate-600">
-            <h2 className="text-sm font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider mb-6 flex items-center gap-2">
+            <h2 className="text-sm font-bold text-slate-600 dark:text-slate-400 uppercase tracking-wider mb-6 flex items-center gap-2">
               <HelpCircle className="w-4 h-4 text-brand-primary" />
               Agent Conversation Thread
             </h2>
@@ -301,10 +301,10 @@ const ClarifyAgentPanel: React.FC = () => {
                     >
                       {/* Header */}
                       <div className={`flex items-center gap-2 mb-2 ${msg.role === 'user' ? 'justify-end' : ''}`}>
-                        <span className="text-xs font-black uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                        <span className="text-xs font-black uppercase tracking-wider text-slate-600 dark:text-slate-400">
                           {msg.role === 'agent' ? 'Clarify Agent' : 'You'}
                         </span>
-                        <span className="text-[10px] font-semibold text-slate-400 dark:text-slate-500">
+                        <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
                           {new Date(msg.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                         </span>
                       </div>
@@ -315,7 +315,7 @@ const ClarifyAgentPanel: React.FC = () => {
                       {/* Confidence Badge */}
                       {msg.confidence && msg.role === 'agent' && (
                         <div className="mt-3">
-                          <span className="px-2 py-0.5 bg-brand-primary/10 text-brand-primary rounded-lg text-[10px] font-bold uppercase tracking-wider">
+                          <span className="px-2 py-0.5 bg-brand-primary/10 text-brand-primary rounded-lg text-xs font-bold uppercase tracking-wider">
                             Confidence: {msg.confidence}%
                           </span>
                         </div>
@@ -379,7 +379,7 @@ const ClarifyAgentPanel: React.FC = () => {
 
               <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between mt-3 gap-3">
                 <div className="flex items-center gap-2">
-                  <span className="text-xs font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider">Quick Actions:</span>
+                  <span className="text-xs font-bold text-slate-600 dark:text-slate-400 uppercase tracking-wider">Quick Actions:</span>
                   <button
                     onClick={() => handleSuggestionClick('AWS setup in region us-west-2')}
                     className="px-3 py-1 bg-slate-50 dark:bg-slate-700/50 border border-slate-200 dark:border-slate-600 rounded-lg text-xs font-bold text-slate-600 dark:text-slate-300 hover:border-brand-primary hover:text-brand-primary transition"
@@ -412,14 +412,14 @@ const ClarifyAgentPanel: React.FC = () => {
             {/* Version Draft Tabs */}
             <div className="border-b border-slate-200 dark:border-slate-600 pb-3 mb-4">
               <div className="flex items-center justify-between mb-3">
-                <h2 className="text-xs font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider flex items-center gap-2">
+                <h2 className="text-xs font-bold text-slate-600 dark:text-slate-400 uppercase tracking-wider flex items-center gap-2">
                   <FileCode className="w-4 h-4 text-green-500" />
                   Spec Version Drafts
                 </h2>
                 <div className="flex items-center gap-1">
                   <button
                     onClick={handleCopySpec}
-                    className="p-1.5 text-slate-400 dark:text-slate-500 hover:text-brand-primary hover:bg-brand-primary-subtle rounded-lg transition"
+                    className="p-1.5 text-slate-500 dark:text-slate-400 hover:text-brand-primary hover:bg-brand-primary-subtle rounded-lg transition"
                     title="Copy specification to clipboard"
                   >
                     <Copy className="w-4 h-4" />
@@ -447,7 +447,7 @@ const ClarifyAgentPanel: React.FC = () => {
             </div>
 
             {/* Spec JSON Code Editor Viewer */}
-            <div className="flex-1 bg-slate-900 rounded-xl p-4 font-mono text-[11px] overflow-auto shadow-inner text-green-400 border border-slate-850 h-[380px]">
+            <div className="flex-1 bg-slate-900 rounded-xl p-4 font-mono text-xs overflow-auto shadow-inner text-green-400 border border-slate-850 h-[380px]">
               {drafts[activeDraftTab] ? (
                 <pre>{drafts[activeDraftTab]}</pre>
               ) : (

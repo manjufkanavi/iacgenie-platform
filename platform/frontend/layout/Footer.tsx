@@ -107,7 +107,7 @@ const Footer: React.FC<FooterProps> = ({ onNavigate, showToast }) => {
 
         {/* Bottom Section */}
         <div className="pt-8 border-t border-slate-200 dark:border-slate-700 mt-8 text-center text-sm">
-          <p className="text-slate-400 dark:text-slate-500">&copy; {new Date().getFullYear()} Iacgenie. All rights reserved.</p>
+          <p className="text-slate-500 dark:text-slate-400">&copy; {new Date().getFullYear()} Iacgenie. All rights reserved.</p>
         </div>
       </div>
     </footer>

@@ -100,7 +100,7 @@ function SummaryView({ resources: incomingResources, selectedResource, onResourc
           </div>
           <div className="p-3 space-y-1.5 max-h-48 overflow-y-auto">
             {createResources.length === 0 ? (
-              <p className="text-xs text-gray-400 dark:text-slate-500 text-center py-4">None</p>
+              <p className="text-xs text-gray-400 dark:text-slate-400 text-center py-4">None</p>
             ) : (
               createResources.map((resource) => (
                 <button
@@ -133,7 +133,7 @@ function SummaryView({ resources: incomingResources, selectedResource, onResourc
           </div>
           <div className="p-3 space-y-1.5 max-h-48 overflow-y-auto">
             {updateResources.length === 0 ? (
-              <p className="text-xs text-gray-400 dark:text-slate-500 text-center py-4">None</p>
+              <p className="text-xs text-gray-400 dark:text-slate-400 text-center py-4">None</p>
             ) : (
               updateResources.map((resource) => (
                 <button
@@ -166,7 +166,7 @@ function SummaryView({ resources: incomingResources, selectedResource, onResourc
           </div>
           <div className="p-3 space-y-1.5 max-h-48 overflow-y-auto">
             {destroyResources.length === 0 ? (
-              <p className="text-xs text-gray-400 dark:text-slate-500 text-center py-4">None</p>
+              <p className="text-xs text-gray-400 dark:text-slate-400 text-center py-4">None</p>
             ) : (
               destroyResources.map((resource) => (
                 <button

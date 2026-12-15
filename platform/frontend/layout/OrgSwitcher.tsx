@@ -125,7 +125,7 @@ const OrgSwitcher: React.FC = () => {
                   <span className="truncate">{org.name}</span>
                   <span className="flex items-center gap-2 pl-2 shrink-0">
                     {org.role ? (
-                      <span className="text-[10px] uppercase tracking-wide text-gray-400">
+                      <span className="text-xs uppercase tracking-wide text-gray-400">
                         {roleLabel(org.role)}
                       </span>
                     ) : null}

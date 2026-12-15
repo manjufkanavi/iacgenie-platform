@@ -173,7 +173,7 @@ const UsageAnalyticsPage: React.FC = () => {
         {/* UX-R8 y-axis scale: window max on top, 0 floor below. Decorative —
             the bars and tooltips carry the real values. */}
         <div
-          className="flex h-44 flex-col justify-between py-3 text-[10px] font-bold text-slate-400 dark:text-slate-500"
+          className="flex h-44 flex-col justify-between py-3 text-xs font-bold text-slate-500 dark:text-slate-400"
           aria-hidden="true"
         >
           <span>{maxValue}</span>
@@ -196,14 +196,14 @@ const UsageAnalyticsPage: React.FC = () => {
                 onMouseEnter={() => setHoveredDataPoint(item)}
                 onMouseLeave={() => setHoveredDataPoint(null)}
               >
-                <div className="pointer-events-none absolute -top-12 scale-0 rounded border border-slate-700 bg-slate-800 px-2 py-1 text-[10px] font-bold text-white shadow-lg transition group-hover:scale-100">
+                <div className="pointer-events-none absolute -top-12 scale-0 rounded border border-slate-700 bg-slate-800 px-2 py-1 text-xs font-bold text-white shadow-lg transition group-hover:scale-100">
                   {item.count} deployments
                 </div>
                 <div
                   className="w-full rounded-t-lg bg-gradient-to-t from-brand-primary to-red-500 transition-all duration-300"
                   style={{ height: `${Math.max(heightPercentage, 2)}%` }}
                 />
-                <span className="text-[10px] font-bold text-slate-500">{formatAxisDay(item.date)}</span>
+                <span className="text-xs font-bold text-slate-500 dark:text-slate-400">{formatAxisDay(item.date)}</span>
               </div>
             );
           })}
@@ -263,7 +263,7 @@ const UsageAnalyticsPage: React.FC = () => {
                 would distort SVG text). Fades in after the draw-in lands. */}
             <span
               data-testid="line-last-value"
-              className="chart-label-in pointer-events-none absolute z-10 -translate-x-1/2 -translate-y-1/2 whitespace-nowrap rounded-md border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-black text-slate-800 shadow-sm dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100"
+              className="chart-label-in pointer-events-none absolute z-10 -translate-x-1/2 -translate-y-1/2 whitespace-nowrap rounded-md border border-slate-200 bg-white px-1.5 py-0.5 text-xs font-black text-slate-800 shadow-sm dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100"
               style={{ left: `${labelLeft}%`, top: `${labelTop}%` }}
             >
               {last.count}
@@ -271,7 +271,7 @@ const UsageAnalyticsPage: React.FC = () => {
           </div>
           <div className="mt-2 flex justify-between px-1">
             {data.map((item, index) => (
-              <span key={item.date || index} className="text-[10px] font-bold text-slate-500">
+              <span key={item.date || index} className="text-xs font-bold text-slate-500 dark:text-slate-400">
                 {formatAxisDay(item.date)}
               </span>
             ))}
@@ -409,7 +409,7 @@ const UsageAnalyticsPage: React.FC = () => {
         <Card className="mb-6 rounded-xl border border-brand-primary/20 bg-brand-primary/5 p-4" data-testid="custom-date-inputs">
           <div className="flex flex-col items-stretch gap-4 sm:flex-row sm:items-end">
             <div className="flex w-full flex-col gap-1">
-              <label htmlFor="custom-start" className="text-[10px] font-black uppercase tracking-wider text-slate-500">
+              <label htmlFor="custom-start" className="text-xs font-black uppercase tracking-wider text-slate-500 dark:text-slate-400">
                 Start date
               </label>
               <input
@@ -422,7 +422,7 @@ const UsageAnalyticsPage: React.FC = () => {
               />
             </div>
             <div className="flex w-full flex-col gap-1">
-              <label htmlFor="custom-end" className="text-[10px] font-black uppercase tracking-wider text-slate-500">
+              <label htmlFor="custom-end" className="text-xs font-black uppercase tracking-wider text-slate-500 dark:text-slate-400">
                 End date
               </label>
               <input
@@ -525,7 +525,7 @@ const UsageAnalyticsPage: React.FC = () => {
           <div className="mb-8 grid grid-cols-1 gap-8 lg:grid-cols-2">
             <Card className="border border-slate-100 p-6 shadow-md dark:border-slate-600">
               <div className="mb-4 flex items-center justify-between">
-                <h3 className="flex items-center gap-2 text-sm font-bold uppercase tracking-wider text-slate-500">
+                <h3 className="flex items-center gap-2 text-sm font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                   <TrendingUp className="h-4 w-4 text-brand-primary" aria-hidden="true" />
                   Generations timeline
                 </h3>
@@ -544,7 +544,7 @@ const UsageAnalyticsPage: React.FC = () => {
 
             <Card className="border border-slate-100 p-6 shadow-md dark:border-slate-600">
               <div className="mb-4 flex items-center justify-between">
-                <h3 className="flex items-center gap-2 text-sm font-bold uppercase tracking-wider text-slate-500">
+                <h3 className="flex items-center gap-2 text-sm font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                   <BarChart3 className="h-4 w-4 text-brand-primary" aria-hidden="true" />
                   Deployments volume
                 </h3>
@@ -560,7 +560,7 @@ const UsageAnalyticsPage: React.FC = () => {
           {/* Model reliability + provider split */}
           <div className="mb-8 grid grid-cols-1 gap-8 lg:grid-cols-2">
             <Card className="border border-slate-100 p-6 shadow-md dark:border-slate-600">
-              <h3 className="mb-5 flex items-center gap-2 text-sm font-bold uppercase tracking-wider text-slate-500">
+              <h3 className="mb-5 flex items-center gap-2 text-sm font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                 <Cpu className="h-4 w-4 text-brand-primary" aria-hidden="true" />
                 Model reliability
               </h3>
@@ -575,7 +575,7 @@ const UsageAnalyticsPage: React.FC = () => {
                         <span className="text-xs font-bold uppercase tracking-wider text-slate-800 dark:text-slate-100">
                           {model.modelName}
                         </span>
-                        <p className="text-[10px] font-semibold text-slate-400">{model.provider}</p>
+                        <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">{model.provider}</p>
                       </div>
                       <div className="flex-1">
                         <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-700">
@@ -597,7 +597,7 @@ const UsageAnalyticsPage: React.FC = () => {
             </Card>
 
             <Card className="border border-slate-100 p-6 shadow-md dark:border-slate-600">
-              <h3 className="mb-5 flex items-center gap-2 text-sm font-bold uppercase tracking-wider text-slate-500">
+              <h3 className="mb-5 flex items-center gap-2 text-sm font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                 <HelpCircle className="h-4 w-4 text-brand-primary" aria-hidden="true" />
                 Cloud provider distribution
               </h3>
@@ -613,22 +613,22 @@ const UsageAnalyticsPage: React.FC = () => {
           <div className="grid grid-cols-1 gap-8 md:grid-cols-2">
             <Card className="flex h-56 flex-col justify-between border border-slate-100 p-6 shadow-md dark:border-slate-600">
               <div>
-                <h3 className="mb-3 text-sm font-bold uppercase tracking-wider text-slate-500">Cost summary</h3>
-                <p className="text-xs font-semibold text-slate-500">Spending for the active project.</p>
+                <h3 className="mb-3 text-sm font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Cost summary</h3>
+                <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">Spending for the active project.</p>
               </div>
               <div className="space-y-3">
                 <div className="flex items-center justify-between text-sm">
-                  <span className="font-semibold text-slate-500">Current month spend</span>
+                  <span className="font-semibold text-slate-500 dark:text-slate-400">Current month spend</span>
                   <span className="font-extrabold text-slate-900 dark:text-slate-50">${costMetrics.currentMonthCost.toFixed(2)}</span>
                 </div>
                 <div className="flex items-center justify-between text-sm">
-                  <span className="font-semibold text-slate-500">Projected end of month</span>
+                  <span className="font-semibold text-slate-500 dark:text-slate-400">Projected end of month</span>
                   <span className="font-extrabold text-slate-700 dark:text-slate-200">
                     ${costMetrics.projectedEndOfMonthCost.toFixed(2)}
                   </span>
                 </div>
                 <div className="flex items-center justify-between text-sm">
-                  <span className="font-semibold text-slate-500">Savings vs last month</span>
+                  <span className="font-semibold text-slate-500 dark:text-slate-400">Savings vs last month</span>
                   <span className="font-extrabold text-green-600">{costMetrics.savingsVsLastMonth}%</span>
                 </div>
               </div>
@@ -637,13 +637,13 @@ const UsageAnalyticsPage: React.FC = () => {
             <Card className="flex h-56 flex-col justify-between bg-slate-900 p-6 text-white shadow-md">
               <div>
                 <h3 className="mb-1 text-sm font-bold uppercase tracking-wider text-slate-400">Forecast</h3>
-                <p className="text-xs font-semibold text-slate-400">Projected spend over the next 30 days.</p>
+                <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">Projected spend over the next 30 days.</p>
               </div>
               <div className="text-center">
                 <div className="bg-gradient-to-r from-brand-primary to-red-500 bg-clip-text text-4xl font-black text-transparent">
                   ${costMetrics.projectedEndOfMonthCost.toFixed(2)}
                 </div>
-                <p className="mt-1 text-[10px] font-extrabold uppercase tracking-wider text-slate-500">
+                <p className="mt-1 text-xs font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                   Projected end of month spend
                 </p>
               </div>

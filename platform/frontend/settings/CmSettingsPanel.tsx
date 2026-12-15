@@ -311,7 +311,7 @@ const CmSettingsPanel: React.FC<CmSettingsPanelProps> = ({ projectId }) => {
           { term: 'Best for', value: TOOL_OPTIONS.find((option) => option.id === tool)?.bestFor ?? '—' },
         ].map((cell) => (
           <div key={cell.term} className="rounded-lg bg-slate-50/70 dark:bg-slate-800/60 px-2 py-1.5">
-            <dt className="uppercase tracking-wide text-slate-400 dark:text-slate-500">{cell.term}</dt>
+            <dt className="uppercase tracking-wide text-slate-600 dark:text-slate-400">{cell.term}</dt>
             <dd className="text-slate-700 dark:text-slate-200">{cell.value}</dd>
           </div>
         ))}

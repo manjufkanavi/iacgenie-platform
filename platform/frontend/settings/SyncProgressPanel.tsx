@@ -100,7 +100,7 @@ const SyncProgressPanel: React.FC<SyncProgressPanelProps> = ({
             case 'not-connected':
                 return {
                     label: 'Not Monitored',
-                    color: 'text-slate-400',
+                    color: 'text-slate-500 dark:text-slate-400',
                     dotColor: 'bg-slate-400',
                     bgClass: 'bg-slate-500/10 border-slate-500/20 text-slate-700 dark:text-slate-300',
                     icon: <HelpCircle className="w-5 h-5 text-slate-400" />
@@ -134,7 +134,7 @@ const SyncProgressPanel: React.FC<SyncProgressPanelProps> = ({
                 <Card className={`p-5 flex flex-col justify-between border relative overflow-hidden ${healthConfig.bgClass}`}>
                     <div className="flex justify-between items-start">
                         <div>
-                            <span className="text-[10px] uppercase font-bold tracking-wider text-slate-500 dark:text-slate-400 block mb-1">Sync Status</span>
+                            <span className="text-xs uppercase font-bold tracking-wider text-slate-500 dark:text-slate-400 block mb-1">Sync Status</span>
                             <h4 className="text-lg font-bold tracking-wide flex items-center gap-2">
                                 <span className={`w-2.5 h-2.5 rounded-full ${healthConfig.dotColor} ${health.state === 'in-progress' ? 'animate-ping' : ''}`} />
                                 {healthConfig.label}
@@ -169,7 +169,7 @@ const SyncProgressPanel: React.FC<SyncProgressPanelProps> = ({
                 <Card className="col-span-1 md:col-span-2 p-5 flex flex-col justify-between border border-slate-200 dark:border-slate-700/50">
                     <div className="flex justify-between items-center mb-4">
                         <div>
-                            <span className="text-[10px] uppercase font-bold tracking-wider text-slate-500 dark:text-slate-400 block">Observability Metrics</span>
+                            <span className="text-xs uppercase font-bold tracking-wider text-slate-500 dark:text-slate-400 block">Observability Metrics</span>
                             <h4 className="text-lg font-bold text-slate-800 dark:text-slate-100 flex items-center gap-1.5">
                                 <BarChart2 className="w-4 h-4 text-brand-primary" /> Webhook Actions History
                             </h4>
@@ -188,18 +188,18 @@ const SyncProgressPanel: React.FC<SyncProgressPanelProps> = ({
 
                     <div className="grid grid-cols-3 gap-4 text-center mt-2">
                         <div className="bg-slate-50 dark:bg-slate-800/40 p-3 rounded-xl border border-slate-200/50 dark:border-slate-700/50">
-                            <span className="text-[10px] text-slate-500 dark:text-slate-400 uppercase font-semibold">Total Runs</span>
+                            <span className="text-xs text-slate-500 dark:text-slate-400 uppercase font-semibold">Total Runs</span>
                             <p className="text-xl font-bold text-slate-800 dark:text-slate-100 mt-1">{totalRuns}</p>
                         </div>
                         <div className="bg-slate-50 dark:bg-slate-800/40 p-3 rounded-xl border border-slate-200/50 dark:border-slate-700/50">
-                            <span className="text-[10px] text-slate-500 dark:text-slate-400 uppercase font-semibold">Success Rate</span>
-                            <p className={`text-xl font-bold mt-1 ${successRate === null ? 'text-slate-400' : 'text-green-500'}`}>
+                            <span className="text-xs text-slate-500 dark:text-slate-400 uppercase font-semibold">Success Rate</span>
+                            <p className={`text-xl font-bold mt-1 ${successRate === null ? 'text-slate-500 dark:text-slate-400' : 'text-green-500'}`}>
                                 {successRate === null ? '—' : `${successRate}%`}
                             </p>
                         </div>
                         <div className="bg-slate-50 dark:bg-slate-800/40 p-3 rounded-xl border border-slate-200/50 dark:border-slate-700/50">
-                            <span className="text-[10px] text-slate-500 dark:text-slate-400 uppercase font-semibold">Avg Duration</span>
-                            <p className={`text-xl font-bold mt-1 ${avgDuration === null ? 'text-slate-400' : 'text-indigo-500'}`}>
+                            <span className="text-xs text-slate-500 dark:text-slate-400 uppercase font-semibold">Avg Duration</span>
+                            <p className={`text-xl font-bold mt-1 ${avgDuration === null ? 'text-slate-500 dark:text-slate-400' : 'text-indigo-500'}`}>
                                 {avgDuration === null ? '—' : `${avgDuration}s`}
                             </p>
                         </div>
@@ -231,7 +231,7 @@ const SyncProgressPanel: React.FC<SyncProgressPanelProps> = ({
                 {filteredRuns.length === 0 ? (
                     <Card className="p-8 text-center border-dashed">
                         <Terminal className="w-10 h-10 text-slate-500 dark:text-slate-400 mx-auto mb-2" />
-                        <h4 className="font-bold text-slate-600">No Execution History</h4>
+                        <h4 className="font-bold text-slate-600 dark:text-slate-400">No Execution History</h4>
                         <p className="text-xs text-slate-500 dark:text-slate-400">There are no matching Digger plan/apply execution runs for this repository.</p>
                     </Card>
                 ) : (
@@ -271,11 +271,11 @@ const SyncProgressPanel: React.FC<SyncProgressPanelProps> = ({
                                                 <span className="font-bold text-slate-800 dark:text-slate-100 text-sm uppercase">
                                                     digger {run.type}
                                                 </span>
-                                                <div className={`px-2 py-0.5 rounded-full border text-[10px] font-bold inline-flex items-center gap-1.5 ${statusConfig.bg}`}>
+                                                <div className={`px-2 py-0.5 rounded-full border text-xs font-bold inline-flex items-center gap-1.5 ${statusConfig.bg}`}>
                                                     {statusConfig.icon}
                                                     {statusConfig.label}
                                                 </div>
-                                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-slate-100 dark:bg-slate-800 text-slate-500">
+                                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-xs font-semibold bg-slate-100 dark:bg-slate-800 text-slate-500">
                                                     {run.provider === 'github' ? <Github className="w-3 h-3 text-[var(--color-git-provider-github)]" /> : <Gitlab className="w-3 h-3 text-[var(--color-git-provider-gitlab)]" />}
                                                     {run.provider.toUpperCase()}
                                                 </span>
@@ -307,9 +307,9 @@ const SyncProgressPanel: React.FC<SyncProgressPanelProps> = ({
                                                 style={{ animation: 'git-comment-expand var(--duration-git-comment-expand) var(--ease-default)' }}
                                             >
                                                 {/* Header console tab */}
-                                                <div className="bg-slate-900 border-b border-slate-800 px-4 py-2 flex items-center justify-between text-slate-500 dark:text-slate-400 font-mono text-[10px]">
+                                                <div className="bg-slate-900 border-b border-slate-800 px-4 py-2 flex items-center justify-between text-slate-500 dark:text-slate-400 font-mono text-xs">
                                                     <span className="flex items-center gap-1.5"><Terminal className="w-3.5 h-3.5 text-brand-primary" /> execution_run_logs.sh</span>
-                                                    <span className="text-slate-500">PAGER=cat</span>
+                                                    <span className="text-slate-500 dark:text-slate-400">PAGER=cat</span>
                                                 </div>
                                                 
                                                 {/* Log stream console */}

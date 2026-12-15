@@ -32,7 +32,7 @@ const IterativePromptBar: React.FC<IterativePromptBarProps> = ({ onIterate, isLo
           value={prompt}
           onChange={(e) => setPrompt(e.target.value)}
           placeholder="Refine this generation (e.g. 'Add a load balancer', 'Make it highly available')..."
-          className="flex-1 bg-transparent border-none outline-none text-slate-800 dark:text-slate-200 placeholder:text-slate-400 text-base py-3"
+          className="flex-1 bg-transparent border-none outline-none text-slate-800 dark:text-slate-200 placeholder:text-slate-500 text-base py-3"
           disabled={isLoading}
         />
         <button
@@ -40,7 +40,7 @@ const IterativePromptBar: React.FC<IterativePromptBarProps> = ({ onIterate, isLo
           disabled={isLoading || !prompt.trim()}
           className={`flex items-center justify-center w-12 h-12 rounded-full ml-2 shrink-0 transition-all duration-300
             ${isLoading || !prompt.trim()
-              ? 'bg-slate-100 dark:bg-slate-800 text-slate-400 cursor-not-allowed'
+              ? 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 cursor-not-allowed'
               : 'bg-gradient-to-br from-brand-primary to-red-500 text-white shadow-lg shadow-orange-500/20 hover:scale-105 active:scale-95'
             }`}
         >

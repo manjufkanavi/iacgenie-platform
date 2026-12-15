@@ -139,13 +139,13 @@ const SpecSummary: React.FC<{ spec: Record<string, unknown>; rawText: string }> 
               key={fact.label}
               className="rounded-xl border border-[#fde68a]/60 dark:border-[#78350f]/40 bg-white/70 dark:bg-[#1e293b]/60 p-3"
             >
-              <p className="text-[11px] font-bold uppercase tracking-wide text-[#b45309]">{fact.label}</p>
+              <p className="text-xs font-bold uppercase tracking-wide text-[#b45309]">{fact.label}</p>
               <p className="text-sm font-semibold text-[#0f172a] dark:text-white truncate">{fact.value}</p>
             </div>
           ))}
           {resourceCount !== null && (
             <div className="rounded-xl border border-[#fde68a]/60 dark:border-[#78350f]/40 bg-white/70 dark:bg-[#1e293b]/60 p-3">
-              <p className="text-[11px] font-bold uppercase tracking-wide text-[#b45309]">Resources</p>
+              <p className="text-xs font-bold uppercase tracking-wide text-[#b45309]">Resources</p>
               <p className="text-sm font-semibold text-[#0f172a] dark:text-white">{resourceCount}</p>
             </div>
           )}
@@ -155,7 +155,7 @@ const SpecSummary: React.FC<{ spec: Record<string, unknown>; rawText: string }> 
       <dl className="mt-2">
         {visibleEntries.map(([key, value]) => (
           <div key={key}>
-            <dt className="text-[11px] font-bold uppercase tracking-wide text-[#92400e] dark:text-[#fcd34d] mt-4">
+            <dt className="text-xs font-bold uppercase tracking-wide text-[#92400e] dark:text-[#fcd34d] mt-4">
               {key}
             </dt>
             <dd>
@@ -233,7 +233,7 @@ const InlineReviewPanel: React.FC<InlineReviewPanelProps> = ({
           <div className="flex-1 w-full overflow-hidden">
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="text-lg font-bold text-gray-900 dark:text-gray-100">Human Review Required</h2>
-              <span className="rounded-full bg-[#fffbeb] dark:bg-[#451a03]/40 border border-[#fde68a] dark:border-[#78350f]/40 text-[#b45309] dark:text-[#fbbf24] px-2.5 py-1 text-[11px] font-bold uppercase tracking-wide">
+              <span className="rounded-full bg-[#fffbeb] dark:bg-[#451a03]/40 border border-[#fde68a] dark:border-[#78350f]/40 text-[#b45309] dark:text-[#fbbf24] px-2.5 py-1 text-xs font-bold uppercase tracking-wide">
                 Awaiting your approval
               </span>
             </div>

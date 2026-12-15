@@ -84,7 +84,7 @@ export const APIKeyInput: React.FC<APIKeyInputProps> = ({
         </div>
       </div>
       {(error || hint) && (
-        <p className={`mt-1 text-xs ${error ? 'text-red-500' : 'text-slate-500'}`}>
+        <p className={`mt-1 text-xs ${error ? 'text-red-500' : 'text-slate-500 dark:text-slate-400'}`}>
           {error || hint}
         </p>
       )}

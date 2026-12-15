@@ -66,10 +66,10 @@ const PromptCanvas: React.FC<PromptCanvasProps> = ({
           <span className="text-[13px] text-slate-600 dark:text-slate-400 truncate">{prompt}</span>
         </div>
         <div className="flex gap-2 shrink-0">
-          <span className="rounded-full bg-[#f1f5f9] dark:bg-[#334155] px-2.5 py-0.5 text-[11px] font-semibold text-[#475569] dark:text-[#94a3b8]">
+          <span className="rounded-full bg-[#f1f5f9] dark:bg-[#334155] px-2.5 py-0.5 text-xs font-semibold text-[#475569] dark:text-[#94a3b8]">
             {provider}
           </span>
-          <span className="rounded-full bg-[#f1f5f9] dark:bg-[#334155] px-2.5 py-0.5 text-[11px] font-semibold text-[#475569] dark:text-[#94a3b8]">
+          <span className="rounded-full bg-[#f1f5f9] dark:bg-[#334155] px-2.5 py-0.5 text-xs font-semibold text-[#475569] dark:text-[#94a3b8]">
             {model}
           </span>
         </div>
@@ -87,7 +87,7 @@ const PromptCanvas: React.FC<PromptCanvasProps> = ({
           onKeyDown={handleKeyDown}
           placeholder="e.g. Deploy a VPC with public and private subnets across two AZs…"
           aria-label="Infrastructure prompt"
-          className="w-full bg-transparent resize-none outline-none p-5 text-base leading-relaxed text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 min-h-[140px] max-h-[280px]"
+          className="w-full bg-transparent resize-none outline-none p-5 text-base leading-relaxed text-slate-900 dark:text-slate-100 placeholder:text-slate-500 dark:placeholder:text-slate-500 min-h-[140px] max-h-[280px]"
           disabled={isLoading}
         />
 

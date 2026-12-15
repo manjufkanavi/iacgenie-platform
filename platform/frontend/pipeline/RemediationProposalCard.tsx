@@ -84,10 +84,10 @@ const STATUS_PILLS: Record<ProposalStatus, string> = {
 const AMBER_BANNER =
   'rounded-md border border-amber-200 dark:border-amber-900 bg-amber-50 dark:bg-amber-950/30 px-3 py-2 text-xs text-amber-800 dark:text-amber-200';
 
-const MUTED_LINE = 'px-4 pb-3 text-xs text-slate-500 dark:text-slate-500';
+const MUTED_LINE = 'px-4 pb-3 text-xs text-slate-500 dark:text-slate-400';
 
 const SECTION_TITLE =
-  'text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400';
+  'text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400';
 
 const formatMonthlyCost = (amount: number): string =>
   `${amount >= 0 ? '+' : '-'}$${Math.abs(amount).toFixed(2)}/mo`;
@@ -106,7 +106,7 @@ const StatTile: React.FC<StatTileProps> = ({ label, value, danger = false }) => 
         : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50'
     }`}
   >
-    <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+    <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
       {label}
     </dt>
     <dd
@@ -132,7 +132,7 @@ const RemediationProposalCard: React.FC<RemediationProposalCardProps> = (props) 
         <p className="text-sm font-semibold text-red-700 dark:text-red-300">
           Could not load proposal.
         </p>
-        <p className="mt-1 break-all font-mono text-[11px] text-red-700 dark:text-red-300">
+        <p className="mt-1 break-all font-mono text-xs text-red-700 dark:text-red-300">
           {error}
         </p>
       </div>
@@ -256,7 +256,7 @@ const LoadedCard: React.FC<RemediationProposalCardProps & { proposal: Remediatio
             {dash(proposal.title)}
           </h3>
           <span
-            className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${
+            className={`shrink-0 rounded-full border px-2 py-0.5 text-xs font-semibold uppercase tracking-wide ${
               STATUS_PILLS[proposal.status] ?? NEUTRAL_PILL
             }`}
           >
@@ -264,7 +264,7 @@ const LoadedCard: React.FC<RemediationProposalCardProps & { proposal: Remediatio
           </span>
         </div>
         {/* One span per fact so a tester (or a screen reader pause) can isolate it. */}
-        <p className="mt-1 flex flex-wrap items-center gap-x-1.5 text-[11px] font-mono text-slate-500 dark:text-slate-400">
+        <p className="mt-1 flex flex-wrap items-center gap-x-1.5 text-xs font-mono text-slate-500 dark:text-slate-400">
           {metaFacts.map((fact, index) => (
             <React.Fragment key={`${fact}-${index}`}>
               {index > 0 && (
@@ -285,7 +285,7 @@ const LoadedCard: React.FC<RemediationProposalCardProps & { proposal: Remediatio
       {evaluation.configured &&
         (evaluation.inWindow ? (
           <p className="px-4 pt-3">
-            <span className="inline-flex items-center gap-1.5 rounded-md border border-emerald-200 dark:border-emerald-900 bg-emerald-50 dark:bg-emerald-950/30 px-2.5 py-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+            <span className="inline-flex items-center gap-1.5 rounded-md border border-emerald-200 dark:border-emerald-900 bg-emerald-50 dark:bg-emerald-950/30 px-2.5 py-1 text-xs font-medium text-emerald-700 dark:text-emerald-300">
               {evaluation.label}
             </span>
           </p>
@@ -314,7 +314,7 @@ const LoadedCard: React.FC<RemediationProposalCardProps & { proposal: Remediatio
             <p className="text-xs font-semibold text-red-700 dark:text-red-300">
               Approval blocked — {failedGates.length} gate(s) failed.
             </p>
-            <ul className="mt-1 list-disc pl-4 text-[11px] text-red-700 dark:text-red-300">
+            <ul className="mt-1 list-disc pl-4 text-xs text-red-700 dark:text-red-300">
               {failedGates.map((gate, index) => (
                 <li key={`${gate.gate}-${index}`}>{gateLabel(String(gate.gate))}</li>
               ))}
@@ -353,7 +353,7 @@ const LoadedCard: React.FC<RemediationProposalCardProps & { proposal: Remediatio
             />
           </dl>
           {Array.isArray(blast.notes) && blast.notes.length > 0 && (
-            <ul className="list-disc pl-4 text-[11px] text-slate-600 dark:text-slate-400">
+            <ul className="list-disc pl-4 text-xs text-slate-600 dark:text-slate-400">
               {blast.notes.map((note, index) => (
                 <li key={`blast-note-${index}`}>{note}</li>
               ))}
@@ -394,17 +394,17 @@ const LoadedCard: React.FC<RemediationProposalCardProps & { proposal: Remediatio
                     key={field.label}
                     className="rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 px-2.5 py-2"
                   >
-                    <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                    <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
                       {field.label}
                     </dt>
-                    <dd className="mt-0.5 break-all font-mono text-[11px] text-slate-700 dark:text-slate-300">
+                    <dd className="mt-0.5 break-all font-mono text-xs text-slate-700 dark:text-slate-300">
                       {dash(field.value)}
                     </dd>
                   </div>
                 ))}
               </dl>
               {Array.isArray(rollbackPlan.steps) && rollbackPlan.steps.length > 0 && (
-                <ol className="ml-4 list-decimal space-y-0.5 text-[11px] text-slate-600 dark:text-slate-400">
+                <ol className="ml-4 list-decimal space-y-0.5 text-xs text-slate-600 dark:text-slate-400">
                   {rollbackPlan.steps.map((step, index) => (
                     <li key={`rollback-step-${index}`}>{step}</li>
                   ))}
@@ -489,7 +489,7 @@ const LoadedCard: React.FC<RemediationProposalCardProps & { proposal: Remediatio
 
         {approveHint && decidable && (
           <p
-            className={`mt-2 text-[11px] ${
+            className={`mt-2 text-xs ${
               approveHintIsAmber
                 ? 'text-amber-700 dark:text-amber-300'
                 : 'text-slate-500 dark:text-slate-400'
@@ -500,7 +500,7 @@ const LoadedCard: React.FC<RemediationProposalCardProps & { proposal: Remediatio
         )}
 
         {proposal.status === 'applied' && !canDecide && (
-          <p className="mt-2 text-[11px] text-slate-500 dark:text-slate-400">
+          <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
             {PERMISSION_HINTS.manageTeam}
           </p>
         )}
@@ -509,7 +509,7 @@ const LoadedCard: React.FC<RemediationProposalCardProps & { proposal: Remediatio
           <div className="mt-2 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2">
             <label
               htmlFor="remediation-reject-reason"
-              className="block text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400"
+              className="block text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400"
             >
               Reason (optional)
             </label>

@@ -203,7 +203,7 @@ function StageRail({ stages }: StageRailProps): React.ReactElement {
             >
               {stage.label}
             </span>
-            {stage.note && <span className="mt-0.5 block text-xs text-slate-500">{stage.note}</span>}
+            {stage.note && <span className="mt-0.5 block text-xs text-slate-500 dark:text-slate-400">{stage.note}</span>}
           </span>
         </li>
       ))}
@@ -294,14 +294,14 @@ function StepRail({ currentStep, furthestIndex, onSelect }: StepRailProps): Reac
                       ? 'border-emerald-500 bg-emerald-500 text-white'
                       : isCurrent
                         ? 'border-indigo-600 bg-indigo-600 text-white'
-                        : 'border-slate-300 bg-white text-slate-400'
+                        : 'border-slate-300 bg-white text-slate-500 dark:text-slate-400'
                   }`}
                 >
                   {isFinished ? <Check className="h-3.5 w-3.5" aria-hidden="true" /> : index + 1}
                 </span>
                 <span
                   className={`whitespace-nowrap ${
-                    isCurrent ? 'font-semibold text-indigo-700' : 'text-slate-500'
+                    isCurrent ? 'font-semibold text-indigo-700' : 'text-slate-500 dark:text-slate-400'
                   }`}
                 >
                   {STEP_LABELS[step]}
@@ -733,10 +733,10 @@ const ImportWizardPage: React.FC = () => {
     return (
       <div className="space-y-5" data-testid="import-step-panel-connect">
         <div className="rounded-xl border border-slate-200 bg-white p-5">
-          <h2 className="text-sm font-bold uppercase tracking-wide text-slate-500">
+          <h2 className="text-sm font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">
             AssumeRole credentials
           </h2>
-          <p className="mt-1 text-xs text-slate-500">
+          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
             Discovery assumes a read-mostly role in your AWS account. Credentials are referenced, never
             stored in the project.
           </p>
@@ -859,7 +859,7 @@ const ImportWizardPage: React.FC = () => {
               className="[&_input]:min-h-[44px]"
             />
           </div>
-          <p className="mt-3 text-xs text-slate-500">
+          <p className="mt-3 text-xs text-slate-500 dark:text-slate-400">
             IAM resources are inventoried like any other service but flagged below: they rarely map
             cleanly to generated config.
           </p>
@@ -914,14 +914,14 @@ const ImportWizardPage: React.FC = () => {
                         <span
                           title="IAM resources rarely map cleanly to generated config — roles, policies and instance profiles usually need manual cleanup."
                           data-testid={`import-rough-edges-${item.id}`}
-                          className="ml-2 inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-700"
+                          className="ml-2 inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-xs font-semibold text-amber-700"
                         >
                           <AlertTriangle className="h-3.5 w-3.5 text-amber-500" aria-hidden="true" />
                           rough edges
                         </span>
                       )}
                     </td>
-                    <td className="px-4 py-3 font-mono text-xs text-slate-600">{item.cloud_id}</td>
+                    <td className="px-4 py-3 font-mono text-xs text-slate-600 dark:text-slate-400">{item.cloud_id}</td>
                     <td className="px-4 py-3">
                       <span className="flex flex-wrap items-center gap-1">
                         {shownTags.map(([tagKey, tagValue]) => (
@@ -930,7 +930,7 @@ const ImportWizardPage: React.FC = () => {
                           </Badge>
                         ))}
                         {hiddenTagCount > 0 && (
-                          <span className="text-xs font-semibold text-slate-500">+{hiddenTagCount}</span>
+                          <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">+{hiddenTagCount}</span>
                         )}
                       </span>
                     </td>
@@ -944,7 +944,7 @@ const ImportWizardPage: React.FC = () => {
           </table>
         </div>
 
-        <p className="text-xs font-semibold text-slate-500" data-testid="import-selection-count">
+        <p className="text-xs font-semibold text-slate-500 dark:text-slate-400" data-testid="import-selection-count">
           {`${selectedIds.size} of ${inventory.length} resources selected`}
         </p>
       </div>
@@ -978,7 +978,7 @@ const ImportWizardPage: React.FC = () => {
     return (
       <div className="space-y-5" data-testid="import-step-panel-generate">
         <div className="rounded-xl border border-slate-200 bg-white p-5">
-          <h2 className="text-sm font-bold uppercase tracking-wide text-slate-500">Generation progress</h2>
+          <h2 className="text-sm font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">Generation progress</h2>
           <div className="mt-4">
             <StageRail stages={stages} />
           </div>
@@ -1014,8 +1014,8 @@ const ImportWizardPage: React.FC = () => {
     return (
       <div className="space-y-5" data-testid="import-step-panel-review">
         <section className="rounded-xl border border-slate-200 bg-white p-5">
-          <h2 className="text-sm font-bold uppercase tracking-wide text-slate-500">Residual diff</h2>
-          <p className="mt-1 text-xs text-slate-500">
+          <h2 className="text-sm font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">Residual diff</h2>
+          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
             Generated with guards ON — this is the difference the generator could not reconcile.
           </p>
 
@@ -1039,7 +1039,7 @@ const ImportWizardPage: React.FC = () => {
               <DiffPanel resources={residualRows} />
             ) : (
               <p
-                className="rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-600"
+                className="rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-600 dark:text-slate-400"
                 data-testid="import-plan-converged"
               >
                 Plan converged to empty — no residual differences.
@@ -1049,7 +1049,7 @@ const ImportWizardPage: React.FC = () => {
         </section>
 
         <section className="rounded-xl border border-slate-200 bg-white p-5">
-          <h2 className="flex items-center gap-2 text-sm font-bold uppercase tracking-wide text-slate-500">
+          <h2 className="flex items-center gap-2 text-sm font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">
             <ShieldCheck className="h-4 w-4 text-indigo-600" aria-hidden="true" />
             Adoption guards
           </h2>
@@ -1074,7 +1074,7 @@ const ImportWizardPage: React.FC = () => {
                     {row.label}
                   </label>
                 </div>
-                <p className="mt-1 pl-7 text-xs text-slate-500">{row.description}</p>
+                <p className="mt-1 pl-7 text-xs text-slate-500 dark:text-slate-400">{row.description}</p>
               </div>
             ))}
           </div>
@@ -1127,13 +1127,13 @@ const ImportWizardPage: React.FC = () => {
           </h2>
           <dl className="mx-auto mt-5 max-w-xl space-y-3 text-left">
             <div>
-              <dt className="text-xs font-bold uppercase tracking-wide text-slate-500">Migration branch</dt>
+              <dt className="text-xs font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">Migration branch</dt>
               <dd className="mt-1 font-mono text-xs text-slate-800 dark:text-slate-100">
                 {adoptResult ? `${adoptResult.repo_ref} @ ${adoptResult.branch}` : '—'}
               </dd>
             </div>
             <div>
-              <dt className="text-xs font-bold uppercase tracking-wide text-slate-500">State versions</dt>
+              <dt className="text-xs font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">State versions</dt>
               <dd className="mt-1 text-sm text-slate-800 dark:text-slate-100">
                 {adoptResult
                   ? `v${adoptResult.state_version_before} -> v${adoptResult.state_version_after}`
@@ -1141,7 +1141,7 @@ const ImportWizardPage: React.FC = () => {
               </dd>
             </div>
             <div>
-              <dt className="text-xs font-bold uppercase tracking-wide text-slate-500">Guards</dt>
+              <dt className="text-xs font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">Guards</dt>
               <dd className="mt-1 text-sm text-slate-800 dark:text-slate-100">
                 prevent_destroy + ignore_changes active — relax them after the first clean plan.
               </dd>
@@ -1175,7 +1175,7 @@ const ImportWizardPage: React.FC = () => {
         role="status"
       >
         <Spinner size="lg" className="text-indigo-600" aria-label="Adopting" />
-        <p className="text-sm text-slate-600">Creating Gitea migration branch and importing state…</p>
+        <p className="text-sm text-slate-600 dark:text-slate-400">Creating Gitea migration branch and importing state…</p>
       </div>
     );
   };
@@ -1299,7 +1299,7 @@ const ImportWizardPage: React.FC = () => {
             className="[&_input]:min-h-[44px]"
           />
 
-          <ul className="space-y-1 rounded-lg border border-slate-200 bg-slate-50 p-4 text-xs text-slate-600">
+          <ul className="space-y-1 rounded-lg border border-slate-200 bg-slate-50 p-4 text-xs text-slate-600 dark:text-slate-400">
             <li>prevent_destroy: {guards.prevent_destroy ? 'on' : 'off'}</li>
             <li>ignore_changes = all: {guards.ignore_changes_all ? 'on' : 'off'}</li>
             <li>Regions scanned: {Math.max(parseRegions(regionsInput).length, 1)}</li>

@@ -314,7 +314,7 @@ const DesignReviewPanel: React.FC<DesignReviewPanelProps> = ({
           {/* RIGHT rail — status + actions beside the artifact */}
           <div className="w-full space-y-2 lg:sticky lg:top-4 self-start">
             <span
-              className={`inline-flex items-center rounded-full px-2.5 py-1 text-[11px] font-bold uppercase tracking-wide border ${statusChip}`}
+              className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-bold uppercase tracking-wide border ${statusChip}`}
             >
               {diagram.status === 'ready'
                 ? 'Diagram ready'

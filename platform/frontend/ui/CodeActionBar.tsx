@@ -99,7 +99,7 @@ const CodeActionBar: React.FC<CodeActionBarProps> = ({
         <span>Validate</span>
         {validationIssues.length > 0 && (
           <span
-            className="flex items-center justify-center min-w-[16px] h-[16px] px-1 rounded-full text-[11px] font-bold"
+            className="flex items-center justify-center min-w-[16px] h-[16px] px-1 rounded-full text-xs font-bold"
             style={{
               background:
                 validationIssues.some((i) => i.severity === 'error')
@@ -187,7 +187,7 @@ const CodeActionBar: React.FC<CodeActionBarProps> = ({
 
       {/* Status bar text (right side) */}
       <div
-        className="flex items-center ml-auto text-[11px] font-mono"
+        className="flex items-center ml-auto text-xs font-mono"
         style={{
           color: 'var(--color-m7-statusbar-text)',
         }}

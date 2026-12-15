@@ -25,7 +25,7 @@ const Select: React.FC<SelectProps> = ({ label, children, onChange, ...props }) 
         >
           {children}
         </select>
-        <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center px-3 text-slate-400 dark:text-slate-500">
+        <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center px-3 text-slate-500 dark:text-slate-400">
           <ChevronDown className="w-4 h-4" />
         </div>
       </div>

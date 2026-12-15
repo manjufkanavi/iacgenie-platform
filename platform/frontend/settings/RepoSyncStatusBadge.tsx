@@ -126,7 +126,7 @@ const RepoSyncStatusBadge: React.FC<RepoSyncStatusBadgeProps> = ({
             </div>
 
             {showMetadata && lastSyncedAt && (
-                <span className="text-xs text-slate-400 dark:text-slate-500 font-medium">
+                <span className="text-xs text-slate-500 dark:text-slate-400 font-medium">
                     Last synced: {formattedLastSync}
                 </span>
             )}
@@ -156,16 +156,16 @@ const RepoSyncStatusBadge: React.FC<RepoSyncStatusBadgeProps> = ({
                         ) : (
                             <>
                                 <div className="flex justify-between">
-                                    <span className="text-slate-500 font-medium">State:</span>
+                                    <span className="text-slate-500 dark:text-slate-400 font-medium">State:</span>
                                     <span className="font-semibold text-white">{config.label}</span>
                                 </div>
                                 <div className="flex justify-between">
-                                    <span className="text-slate-500 font-medium">Last Synced:</span>
+                                    <span className="text-slate-500 dark:text-slate-400 font-medium">Last Synced:</span>
                                     <span>{formattedLastSync}</span>
                                 </div>
                                 {expectedSyncAt && (
                                     <div className="flex justify-between">
-                                        <span className="text-slate-500 font-medium">Next Expected:</span>
+                                        <span className="text-slate-500 dark:text-slate-400 font-medium">Next Expected:</span>
                                         <span>{new Intl.DateTimeFormat('en', { hour: '2-digit', minute: '2-digit' }).format(new Date(expectedSyncAt))}</span>
                                     </div>
                                 )}
@@ -176,11 +176,11 @@ const RepoSyncStatusBadge: React.FC<RepoSyncStatusBadgeProps> = ({
                     {/* Out of Sync Drift Details */}
                     {syncState === 'out-of-sync' && (
                         <div className="mt-3 bg-amber-500/10 border border-amber-500/20 rounded-lg p-2.5">
-                            <span className="text-[11px] font-bold text-amber-400 flex items-center gap-1.5">
+                            <span className="text-xs font-bold text-amber-400 flex items-center gap-1.5">
                                 <AlertTriangle className="w-3.5 h-3.5" />
                                 {driftCount || driftResources.length || 2} resources out of sync (drift):
                             </span>
-                            <ul className="mt-1.5 space-y-1 text-[10px] font-mono text-amber-300/90 list-disc list-inside">
+                            <ul className="mt-1.5 space-y-1 text-xs font-mono text-amber-300/90 list-disc list-inside">
                                 {driftResources.length > 0 ? (
                                     driftResources.map((res, idx) => <li key={idx} className="truncate">{res}</li>)
                                 ) : (
@@ -194,7 +194,7 @@ const RepoSyncStatusBadge: React.FC<RepoSyncStatusBadgeProps> = ({
                                 <button
                                     onClick={handleResolveClick}
                                     disabled={isResolving}
-                                    className="w-full mt-2.5 py-1.5 bg-amber-500 hover:bg-amber-600 active:bg-amber-700 text-slate-950 font-bold uppercase tracking-wider text-[10px] rounded-md transition duration-200 flex items-center justify-center gap-1 disabled:opacity-50"
+                                    className="w-full mt-2.5 py-1.5 bg-amber-500 hover:bg-amber-600 active:bg-amber-700 text-slate-950 font-bold uppercase tracking-wider text-xs rounded-md transition duration-200 flex items-center justify-center gap-1 disabled:opacity-50"
                                 >
                                     {isResolving ? (
                                         <Loader2 className="w-3 h-3 animate-spin" />

@@ -94,7 +94,7 @@ export const ResourceImpactSummary: React.FC<ResourceImpactSummaryProps> = ({
                       e.stopPropagation();
                       setActiveColumn(activeColumn === 'create' ? null : 'create');
                     }}
-                    className="text-[10px] font-extrabold text-[var(--color-impact-create-text)] hover:underline"
+                    className="text-xs font-extrabold text-[var(--color-impact-create-text)] hover:underline"
                   >
                     {activeColumn === 'create' ? 'Hide' : 'View'}
                   </button>
@@ -102,7 +102,7 @@ export const ResourceImpactSummary: React.FC<ResourceImpactSummaryProps> = ({
               </div>
               <div className="p-3 space-y-2 max-h-36 overflow-y-auto">
                 {createResources.length === 0 ? (
-                  <div className="text-[11px] text-[var(--color-text-muted)] italic py-2 text-center select-none">
+                  <div className="text-xs text-[var(--color-text-muted)] italic py-2 text-center select-none">
                     No resources to create
                   </div>
                 ) : (
@@ -113,8 +113,8 @@ export const ResourceImpactSummary: React.FC<ResourceImpactSummaryProps> = ({
                       className="w-full flex flex-col items-start text-left p-2 rounded-lg bg-white dark:bg-slate-900/60 border border-green-50 dark:border-green-950 hover:border-green-300 dark:hover:border-green-800 transition"
                       aria-label={`View details for ${res.address}`}
                     >
-                      <span className="text-[11px] font-bold text-gray-800 dark:text-slate-200 truncate w-full">{res.type}</span>
-                      <span className="text-[10px] text-gray-500 dark:text-slate-400 font-mono truncate w-full">"{res.name}"</span>
+                      <span className="text-xs font-bold text-gray-800 dark:text-slate-200 truncate w-full">{res.type}</span>
+                      <span className="text-xs text-gray-500 dark:text-slate-400 font-mono truncate w-full">"{res.name}"</span>
                     </button>
                   ))
                 )}
@@ -136,7 +136,7 @@ export const ResourceImpactSummary: React.FC<ResourceImpactSummaryProps> = ({
                       e.stopPropagation();
                       setActiveColumn(activeColumn === 'update' ? null : 'update');
                     }}
-                    className="text-[10px] font-extrabold text-[var(--color-impact-update-text)] hover:underline"
+                    className="text-xs font-extrabold text-[var(--color-impact-update-text)] hover:underline"
                   >
                     {activeColumn === 'update' ? 'Hide' : 'View'}
                   </button>
@@ -144,7 +144,7 @@ export const ResourceImpactSummary: React.FC<ResourceImpactSummaryProps> = ({
               </div>
               <div className="p-3 space-y-2 max-h-36 overflow-y-auto">
                 {updateResources.length === 0 ? (
-                  <div className="text-[11px] text-[var(--color-text-muted)] italic py-2 text-center select-none">
+                  <div className="text-xs text-[var(--color-text-muted)] italic py-2 text-center select-none">
                     No resources to update
                   </div>
                 ) : (
@@ -155,8 +155,8 @@ export const ResourceImpactSummary: React.FC<ResourceImpactSummaryProps> = ({
                       className="w-full flex flex-col items-start text-left p-2 rounded-lg bg-white dark:bg-slate-900/60 border border-blue-50 dark:border-blue-950 hover:border-blue-300 dark:hover:border-blue-800 transition"
                       aria-label={`View details for ${res.address}`}
                     >
-                      <span className="text-[11px] font-bold text-gray-800 dark:text-slate-200 truncate w-full">{res.type}</span>
-                      <span className="text-[10px] text-gray-500 dark:text-slate-400 font-mono truncate w-full">"{res.name}"</span>
+                      <span className="text-xs font-bold text-gray-800 dark:text-slate-200 truncate w-full">{res.type}</span>
+                      <span className="text-xs text-gray-500 dark:text-slate-400 font-mono truncate w-full">"{res.name}"</span>
                     </button>
                   ))
                 )}
@@ -178,7 +178,7 @@ export const ResourceImpactSummary: React.FC<ResourceImpactSummaryProps> = ({
                       e.stopPropagation();
                       setActiveColumn(activeColumn === 'destroy' ? null : 'destroy');
                     }}
-                    className="text-[10px] font-extrabold text-[var(--color-impact-destroy-text)] hover:underline"
+                    className="text-xs font-extrabold text-[var(--color-impact-destroy-text)] hover:underline"
                   >
                     {activeColumn === 'destroy' ? 'Hide' : 'View'}
                   </button>
@@ -186,7 +186,7 @@ export const ResourceImpactSummary: React.FC<ResourceImpactSummaryProps> = ({
               </div>
               <div className="p-3 space-y-2 max-h-36 overflow-y-auto">
                 {destroyResources.length === 0 ? (
-                  <div className="text-[11px] text-[var(--color-text-muted)] italic py-2 text-center select-none">
+                  <div className="text-xs text-[var(--color-text-muted)] italic py-2 text-center select-none">
                     No resources to destroy
                   </div>
                 ) : (
@@ -197,8 +197,8 @@ export const ResourceImpactSummary: React.FC<ResourceImpactSummaryProps> = ({
                       className="w-full flex flex-col items-start text-left p-2 rounded-lg bg-white dark:bg-slate-900/60 border border-red-50 dark:border-red-950 hover:border-red-300 dark:hover:border-red-800 transition"
                       aria-label={`View details for ${res.address}`}
                     >
-                      <span className="text-[11px] font-bold text-gray-800 dark:text-slate-200 truncate w-full">{res.type}</span>
-                      <span className="text-[10px] text-gray-500 dark:text-slate-400 font-mono truncate w-full">"{res.name}"</span>
+                      <span className="text-xs font-bold text-gray-800 dark:text-slate-200 truncate w-full">{res.type}</span>
+                      <span className="text-xs text-gray-500 dark:text-slate-400 font-mono truncate w-full">"{res.name}"</span>
                     </button>
                   ))
                 )}
@@ -233,7 +233,7 @@ export const ResourceImpactSummary: React.FC<ResourceImpactSummaryProps> = ({
                 <div className="bg-slate-950 border border-slate-800 rounded-xl overflow-hidden animate-[console-log-enter_150ms_ease-out]">
                   <table className="w-full text-left text-xs font-mono select-text" role="table" aria-label="Monthly Cost Breakdown Details">
                     <thead>
-                      <tr className="border-b border-slate-800 bg-slate-900/60 text-slate-400 text-[10px] font-bold uppercase tracking-widest">
+                      <tr className="border-b border-slate-800 bg-slate-900/60 text-slate-400 text-xs font-bold uppercase tracking-widest">
                         <th className="px-4 py-2">Resource Address</th>
                         <th className="px-4 py-2">Details</th>
                         <th className="px-4 py-2 text-right">Cost Delta</th>
@@ -246,11 +246,11 @@ export const ResourceImpactSummary: React.FC<ResourceImpactSummaryProps> = ({
                         return (
                           <tr key={res.address} className="hover:bg-slate-900/40 transition">
                             <td className="px-4 py-2 text-slate-400 font-semibold">{res.address}</td>
-                            <td className="px-4 py-2 text-[10px]">
+                            <td className="px-4 py-2 text-xs">
                               {isDestroyed ? (
                                 <span className="text-[var(--color-impact-destroy-text)] font-semibold uppercase tracking-wider">Destroyed</span>
                               ) : (
-                                <span className="text-slate-500">{res.type} ({res.action})</span>
+                                <span className="text-slate-500 dark:text-slate-400">{res.type} ({res.action})</span>
                               )}
                             </td>
                             <td className={`px-4 py-2 text-right font-bold ${getCostColorClass(cost)}`}>

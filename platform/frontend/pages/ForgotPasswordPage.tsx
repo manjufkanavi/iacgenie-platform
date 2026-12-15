@@ -181,12 +181,12 @@ const ForgotPasswordPage: React.FC<ForgotPasswordPageProps> = ({ onNavigate }) =
                             <form onSubmit={handleSendOtp} className="space-y-6">
                                 {/* Email Field */}
                                 <div>
-                                    <label htmlFor="email" className="block text-xs font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider mb-2">
+                                    <label htmlFor="email" className="block text-xs font-bold text-slate-600 dark:text-slate-400 uppercase tracking-wider mb-2">
                                         Email address
                                     </label>
                                     <div className="relative">
                                         <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                                            <svg className="h-5 w-5 text-slate-400 dark:text-slate-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                            <svg className="h-5 w-5 text-slate-500 dark:text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 8l7.89 4.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
                                             </svg>
                                         </div>
@@ -276,7 +276,7 @@ const ForgotPasswordPage: React.FC<ForgotPasswordPageProps> = ({ onNavigate }) =
 
                                 {/* Reusable OTPInput component */}
                                 <div>
-                                    <label htmlFor="otp" className="block text-xs font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider mb-3 text-center">
+                                    <label htmlFor="otp" className="block text-xs font-bold text-slate-600 dark:text-slate-400 uppercase tracking-wider mb-3 text-center">
                                         6-digit Verification Code
                                     </label>
                                     <OTPInput

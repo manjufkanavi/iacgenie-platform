@@ -143,7 +143,7 @@ const SummaryChip: React.FC<SummaryChipProps> = ({ label, count, meta }) => {
     >
       <Icon size={14} className={meta.textClass} />
       <span className={`text-lg font-black tabular-nums leading-none ${meta.textClass}`}>{count}</span>
-      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+      <span className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
         {label}
       </span>
     </div>
@@ -230,7 +230,7 @@ const AttributeDiffList: React.FC<AttributeDiffListProps> = ({ resource }) => {
 
   if (!hasAny) {
     return (
-      <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400 italic">
+      <p className="text-xs font-mono text-slate-500 dark:text-slate-400 italic">
         No attribute-level differences reported
         {attributes.unchanged > 0 ? ` (${attributes.unchanged} unchanged)` : ''}.
       </p>
@@ -241,14 +241,14 @@ const AttributeDiffList: React.FC<AttributeDiffListProps> = ({ resource }) => {
     <div className="space-y-2">
       {attributes.added.length > 0 && (
         <div>
-          <p className="text-[10px] font-bold uppercase tracking-wider text-[var(--color-plan-create)] mb-1">
+          <p className="text-xs font-bold uppercase tracking-wider text-[var(--color-plan-create)] mb-1">
             Added ({attributes.added.length})
           </p>
           <div className="flex flex-wrap gap-1">
             {attributes.added.map((path) => (
               <code
                 key={`add-${path}`}
-                className="px-1.5 py-0.5 rounded bg-[var(--color-impact-create-bg)] text-[var(--color-plan-create)] text-[10px] font-mono"
+                className="px-1.5 py-0.5 rounded bg-[var(--color-impact-create-bg)] text-[var(--color-plan-create)] text-xs font-mono"
               >
                 + {path}
               </code>
@@ -259,14 +259,14 @@ const AttributeDiffList: React.FC<AttributeDiffListProps> = ({ resource }) => {
 
       {attributes.removed.length > 0 && (
         <div>
-          <p className="text-[10px] font-bold uppercase tracking-wider text-[var(--color-plan-destroy)] mb-1">
+          <p className="text-xs font-bold uppercase tracking-wider text-[var(--color-plan-destroy)] mb-1">
             Removed ({attributes.removed.length})
           </p>
           <div className="flex flex-wrap gap-1">
             {attributes.removed.map((path) => (
               <code
                 key={`rm-${path}`}
-                className="px-1.5 py-0.5 rounded bg-[var(--color-impact-destroy-bg)] text-[var(--color-plan-destroy)] text-[10px] font-mono"
+                className="px-1.5 py-0.5 rounded bg-[var(--color-impact-destroy-bg)] text-[var(--color-plan-destroy)] text-xs font-mono"
               >
                 − {path}
               </code>
@@ -277,12 +277,12 @@ const AttributeDiffList: React.FC<AttributeDiffListProps> = ({ resource }) => {
 
       {attributes.updated.length > 0 && (
         <div>
-          <p className="text-[10px] font-bold uppercase tracking-wider text-[var(--color-plan-update)] mb-1">
+          <p className="text-xs font-bold uppercase tracking-wider text-[var(--color-plan-update)] mb-1">
             Updated ({attributes.updated.length})
           </p>
           <ul className="space-y-1">
             {attributes.updated.map((row) => (
-              <li key={`upd-${row.attribute}`} className="text-[11px] font-mono leading-relaxed">
+              <li key={`upd-${row.attribute}`} className="text-xs font-mono leading-relaxed">
                 <span className="text-slate-600 dark:text-slate-300">{row.attribute}</span>{' '}
                 <span className="text-[var(--color-plan-destroy)] line-through decoration-1">
                   {row.before ?? '∅'}
@@ -296,7 +296,7 @@ const AttributeDiffList: React.FC<AttributeDiffListProps> = ({ resource }) => {
       )}
 
       {attributes.unchanged > 0 && (
-        <p className="text-[10px] font-mono text-slate-400 dark:text-slate-500">
+        <p className="text-xs font-mono text-slate-400 dark:text-slate-400">
           {attributes.unchanged} unchanged attribute(s)
         </p>
       )}
@@ -331,7 +331,7 @@ const ResourceRow: React.FC<ResourceRowProps> = ({ resource, expanded, onToggle,
         ) : (
           <ChevronRight size={14} className="text-slate-400 shrink-0" />
         )}
-        <span className={`flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold uppercase ${meta.bgClass} ${meta.textClass} shrink-0`}>
+        <span className={`flex items-center gap-1 px-1.5 py-0.5 rounded text-xs font-bold uppercase ${meta.bgClass} ${meta.textClass} shrink-0`}>
           <Icon size={11} />
           {meta.label}
         </span>
@@ -346,12 +346,12 @@ const ResourceRow: React.FC<ResourceRowProps> = ({ resource, expanded, onToggle,
           {resource.address}
         </code>
         {actions.length > 0 && (
-          <span className="hidden sm:inline text-[10px] font-mono text-slate-400 shrink-0">
+          <span className="hidden sm:inline text-xs font-mono text-slate-500 dark:text-slate-400 shrink-0">
             [{actions.join(',')}]
           </span>
         )}
         {attrCount > 0 && (
-          <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400 shrink-0">
+          <span className="text-xs font-bold text-slate-500 dark:text-slate-400 shrink-0">
             {attrCount} attr{attrCount === 1 ? '' : 's'}
           </span>
         )}
@@ -360,7 +360,7 @@ const ResourceRow: React.FC<ResourceRowProps> = ({ resource, expanded, onToggle,
       {expanded && (
         <div className="px-3 pb-3 pt-1 border-t border-slate-100 dark:border-slate-800/60 bg-slate-50/40 dark:bg-slate-900/30">
           {(resource.type || resource.provider_name) && (
-            <p className="text-[10px] font-mono text-slate-400 dark:text-slate-500 mb-2">
+            <p className="text-xs font-mono text-slate-400 dark:text-slate-400 mb-2">
               {resource.type && <>type: {resource.type}</>}
               {resource.provider_name && <> · provider: {resource.provider_name}</>}
               {resource.mode && resource.mode !== 'managed' && <> · mode: {resource.mode}</>}
@@ -465,7 +465,7 @@ const TofuStructuredPlan: React.FC<TofuStructuredPlanProps> = ({
               {approved ? 'Plan approved — apply unlocked' : 'Awaiting approval — apply is locked'}
             </p>
             {meta?.planSha256 && (
-              <p className="text-[10px] font-mono text-slate-500 dark:text-slate-400 truncate">
+              <p className="text-xs font-mono text-slate-500 dark:text-slate-400 truncate">
                 sha256: {shortHash(meta.planSha256)}
                 {meta.approvedAt ? ` · ${formatTime(meta.approvedAt)}` : ''}
                 {meta.approvedBy ? ` · by ${meta.approvedBy}` : ''}
@@ -504,7 +504,7 @@ const TofuStructuredPlan: React.FC<TofuStructuredPlanProps> = ({
           <button
             type="button"
             onClick={() => setView('table')}
-            className={`flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-bold rounded-md transition ${
+            className={`flex items-center gap-1.5 px-2.5 py-1 text-xs font-bold rounded-md transition ${
               view === 'table'
                 ? 'bg-[var(--color-brand-primary)] text-white'
                 : 'text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
@@ -515,7 +515,7 @@ const TofuStructuredPlan: React.FC<TofuStructuredPlanProps> = ({
           <button
             type="button"
             onClick={() => setView('json')}
-            className={`flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-bold rounded-md transition ${
+            className={`flex items-center gap-1.5 px-2.5 py-1 text-xs font-bold rounded-md transition ${
               view === 'json'
                 ? 'bg-[var(--color-brand-primary)] text-white'
                 : 'text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
@@ -525,19 +525,19 @@ const TofuStructuredPlan: React.FC<TofuStructuredPlanProps> = ({
           </button>
         </div>
         {safePlan.terraform_version && (
-          <span className="text-[10px] font-mono text-slate-400 dark:text-slate-500">
+          <span className="text-xs font-mono text-slate-400 dark:text-slate-400">
             tofu {safePlan.terraform_version}
           </span>
         )}
         {safePlan.timestamp && (
-          <span className="text-[10px] font-mono text-slate-400 dark:text-slate-500">
+          <span className="text-xs font-mono text-slate-400 dark:text-slate-400">
             {formatTime(safePlan.timestamp)}
           </span>
         )}
       </div>
 
       {view === 'json' ? (
-        <pre className="overflow-auto p-4 font-mono text-[11px] leading-relaxed text-slate-700 dark:text-slate-300 bg-[var(--color-tofu-bg)] max-h-[520px] select-text">
+        <pre className="overflow-auto p-4 font-mono text-xs leading-relaxed text-slate-700 dark:text-slate-300 bg-[var(--color-tofu-bg)] max-h-[520px] select-text">
           <code>{JSON.stringify(safePlan, null, 2)}</code>
         </pre>
       ) : (
@@ -552,7 +552,7 @@ const TofuStructuredPlan: React.FC<TofuStructuredPlanProps> = ({
           </div>
 
           {safePlan.resources_truncated && (
-            <p className="text-[11px] font-mono text-[var(--color-severity-warning)]">
+            <p className="text-xs font-mono text-[var(--color-severity-warning)]">
               Showing the first {resources.length} resources — the full plan contains more.
             </p>
           )}
@@ -585,7 +585,7 @@ const TofuStructuredPlan: React.FC<TofuStructuredPlanProps> = ({
                       <span className={`text-xs font-bold uppercase tracking-wider ${metaCat.textClass}`}>
                         {metaCat.label}
                       </span>
-                      <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400">
+                      <span className="text-xs font-bold text-slate-500 dark:text-slate-400">
                         ({items.length})
                       </span>
                       <span className="flex-1 border-t border-slate-200 dark:border-slate-800 ml-1" />
@@ -831,13 +831,13 @@ export const TofuPlanOutput: React.FC<TofuPlanOutputProps> = ({
     <Card padding="none" className={`overflow-hidden border border-slate-800 bg-[var(--color-tofu-bg)] rounded-xl ${className}`}>
       {/* Header toolbar */}
       <div className="flex items-center gap-3 px-4 py-3 border-b border-slate-800 bg-slate-950/60 select-none">
-        <span className="text-xs font-black uppercase tracking-widest text-slate-400">
+        <span className="text-xs font-black uppercase tracking-widest text-slate-600 dark:text-slate-400">
           {mode.toUpperCase()} OUTPUT
         </span>
 
         {/* Search */}
         <div className="relative flex-1 max-w-xs ml-auto">
-          <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2" />
+          <Search className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
           <input
             type="text"
             placeholder="Filter lines..."

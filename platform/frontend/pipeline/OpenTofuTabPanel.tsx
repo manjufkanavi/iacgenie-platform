@@ -78,7 +78,7 @@ export const OpenTofuTabPanel: React.FC<OpenTofuTabPanelProps> = ({
               
               {/* Count / Status indicator badge */}
               {tab.count !== undefined && tab.count > 0 && (
-                <span className="flex items-center justify-center min-w-4 h-4 rounded-full bg-[var(--color-brand-primary)] text-white text-[9px] px-1 select-none font-bold">
+                <span className="flex items-center justify-center min-w-4 h-[18px] rounded-full bg-[var(--color-brand-primary)] text-white text-xs px-1 select-none font-bold">
                   {tab.count > 9 ? '9+' : tab.count}
                 </span>
               )}

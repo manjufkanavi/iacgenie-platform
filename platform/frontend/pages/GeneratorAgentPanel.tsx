@@ -236,7 +236,7 @@ Generated automatically by Iacgenie AI Generator Agent.
             style={{ width: `${generationProgress}%` }}
           />
         </div>
-        <div className="flex items-center gap-2 text-xs font-semibold text-slate-400 dark:text-slate-500">
+        <div className="flex items-center gap-2 text-xs font-semibold text-slate-500 dark:text-slate-400">
           <Clock className="w-3.5 h-3.5 text-brand-primary" />
           <span>Estimated synthesis remaining: {isGenerating ? '~30 seconds' : 'Done'}</span>
         </div>
@@ -248,7 +248,7 @@ Generated automatically by Iacgenie AI Generator Agent.
         <div className="lg:col-span-2 flex flex-col gap-6">
           <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-lg p-6 border border-slate-100 dark:border-slate-600 flex flex-col h-[520px]">
             <div className="flex items-center justify-between mb-5">
-              <h2 className="text-sm font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider flex items-center gap-2">
+              <h2 className="text-sm font-bold text-slate-600 dark:text-slate-400 uppercase tracking-wider flex items-center gap-2">
                 <FileCode className="w-4 h-4 text-brand-primary" />
                 Generated file tree
               </h2>
@@ -272,7 +272,7 @@ Generated automatically by Iacgenie AI Generator Agent.
                   ) : file.warning ? (
                     <AlertTriangle className="w-5 h-5 text-amber-500 mb-1.5 animate-pulse" />
                   ) : (
-                    <FileCode className="w-5 h-5 text-slate-400 dark:text-slate-500 mb-1.5" />
+                    <FileCode className="w-5 h-5 text-slate-500 dark:text-slate-400 mb-1.5" />
                   )}
                   <span className="text-xs truncate w-full text-center">{file.path}</span>
                 </button>
@@ -290,7 +290,7 @@ Generated automatically by Iacgenie AI Generator Agent.
         <div className="lg:col-span-1 flex flex-col gap-6">
           {/* Active warnings and auto-fix block */}
           <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-lg p-6 border border-slate-100 dark:border-slate-600 flex flex-col h-[520px]">
-            <h2 className="text-sm font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider mb-5 flex items-center gap-2">
+            <h2 className="text-sm font-bold text-slate-600 dark:text-slate-400 uppercase tracking-wider mb-5 flex items-center gap-2">
               <Sparkles className="w-4 h-4 text-brand-primary" />
               Validation & Auto-Fixes
             </h2>
@@ -304,7 +304,7 @@ Generated automatically by Iacgenie AI Generator Agent.
                     file.warning
                       ? 'bg-amber-50/50 border-amber-200 text-amber-900'
                       : file.status === 'locked'
-                      ? 'bg-slate-50 dark:bg-slate-700/50 border-slate-200 dark:border-slate-600 text-slate-400 dark:text-slate-500'
+                      ? 'bg-slate-50 dark:bg-slate-700/50 border-slate-200 dark:border-slate-600 text-slate-500 dark:text-slate-400'
                       : 'bg-green-50/50 border-green-200 text-green-900'
                   }`}
                   data-testid={`validation-card-${file.path.replace('.', '-')}`}
@@ -312,9 +312,9 @@ Generated automatically by Iacgenie AI Generator Agent.
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-bold uppercase tracking-wider">{file.path}</span>
                     {file.warning ? (
-                      <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-black uppercase">Warning</span>
+                      <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-800 text-xs font-black uppercase">Warning</span>
                     ) : (
-                      <span className="px-2 py-0.5 rounded bg-green-100 text-green-800 text-[10px] font-black uppercase">Passed</span>
+                      <span className="px-2 py-0.5 rounded bg-green-100 text-green-800 text-xs font-black uppercase">Passed</span>
                     )}
                   </div>
 
@@ -344,15 +344,15 @@ Generated automatically by Iacgenie AI Generator Agent.
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-6">
         {/* Terminal Logs console */}
         <div className="md:col-span-2 bg-slate-900 rounded-2xl shadow-xl p-5 font-mono text-xs text-white border border-slate-800 h-64 overflow-y-auto">
-          <div className="flex items-center justify-between pb-3 border-b border-slate-800 mb-3 text-slate-500 font-bold uppercase text-[10px] tracking-wider">
+          <div className="flex items-center justify-between pb-3 border-b border-slate-800 mb-3 text-slate-500 dark:text-slate-400 font-bold uppercase text-xs tracking-wider">
             <span>Terminal Outputs & Validator Streams</span>
             <span>gemini-engine // active</span>
           </div>
           <div className="space-y-2">
             {logs.map((log, idx) => (
               <div key={idx} className="flex items-start gap-2">
-                <span className="text-slate-600 flex-shrink-0">[{log.timestamp}]</span>
-                <span className={`font-extrabold flex-shrink-0 text-[10px] tracking-wider ${
+                <span className="text-slate-600 dark:text-slate-400 flex-shrink-0">[{log.timestamp}]</span>
+                <span className={`font-extrabold flex-shrink-0 text-xs tracking-wider ${
                   log.level === 'warning' ? 'text-amber-500' : log.level === 'error' ? 'text-red-500' : 'text-blue-400'
                 }`}>
                   [{log.stage}]

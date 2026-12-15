@@ -387,7 +387,7 @@ const DriftAlertChannelsPanel: React.FC<DriftAlertChannelsPanelProps> = ({
                     placeholder={hadStoredSecret ? '•••••••• (unchanged)' : 'optional HMAC secret'}
                     className="w-full bg-white border border-slate-300 rounded-md py-2 px-3 text-sm dark:bg-slate-800 dark:border-slate-600"
                   />
-                  <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
                     Requests carry <code className="font-mono">X-IACGenie-Timestamp</code> and{' '}
                     <code className="font-mono">X-IACGenie-Signature: sha256=…</code>.
                   </p>
@@ -444,7 +444,7 @@ const DriftAlertChannelsPanel: React.FC<DriftAlertChannelsPanelProps> = ({
                     ) : null}
                   </div>
                   {/* The MASK is the only thing this page ever knew about the URL. */}
-                  <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
                     Stored:{' '}
                     <span className="font-mono" data-testid="channels-slack-stored">
                       {slackStored ?? 'not configured'}
@@ -506,7 +506,7 @@ const DriftAlertChannelsPanel: React.FC<DriftAlertChannelsPanelProps> = ({
                       </Button>
                     ) : null}
                   </div>
-                  <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
                     Stored:{' '}
                     <span className="font-mono" data-testid="channels-teams-stored">
                       {teamsStored ?? 'not configured'}

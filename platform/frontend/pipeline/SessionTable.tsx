@@ -130,7 +130,7 @@ interface EmptyStateProps {
 function EmptyState({ message, onAction }: EmptyStateProps): React.ReactElement {
   return (
     <div className="flex flex-col items-center justify-center py-16 px-4">
-      <div className="w-12 h-12 mb-4 text-gray-300 dark:text-slate-500">
+      <div className="w-12 h-12 mb-4 text-gray-300 dark:text-slate-400">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" className="w-full h-full">
           <rect x="3" y="3" width="18" height="18" rx="2" />
           <line x1="9" y1="9" x2="15" y2="15" />
@@ -138,7 +138,7 @@ function EmptyState({ message, onAction }: EmptyStateProps): React.ReactElement 
         </svg>
       </div>
       <p className="text-sm font-medium text-gray-600 dark:text-slate-400 mb-1">No runs found</p>
-      <p className="text-xs text-gray-400 dark:text-slate-500 mb-4 text-center max-w-xs">
+      <p className="text-xs text-gray-400 dark:text-slate-400 mb-4 text-center max-w-xs">
         {message || 'Try adjusting your filters or start a new run to get started.'}
       </p>
       {onAction && (
@@ -413,7 +413,7 @@ const SessionTable: React.FC<SessionTableProps> = ({
                   {formatDuration(session.duration || 0)}
                 </td>
                 
-                <td className="px-4 py-3 text-gray-500 dark:text-slate-500">
+                <td className="px-4 py-3 text-gray-500 dark:text-slate-400">
                   {formatRelativeTime(session.createdAt)}
                 </td>
               </tr>

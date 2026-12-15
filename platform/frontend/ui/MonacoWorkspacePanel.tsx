@@ -827,7 +827,7 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
           <div className="text-lg font-medium mb-2 text-slate-700 dark:text-slate-300">
             No Files Generated
           </div>
-          <div className="text-sm text-slate-500">
+          <div className="text-sm text-slate-500 dark:text-slate-400">
             Generate infrastructure code to see it here
           </div>
         </div>
@@ -892,7 +892,7 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
             <AlertCircle size={13} />
             Problems
             {problems.length > 0 && (
-              <span className="px-1.5 rounded-full text-[10px] font-bold bg-red-500/15 text-red-600 dark:text-red-400 border border-red-500/30">
+              <span className="px-1.5 rounded-full text-xs font-bold bg-red-500/15 text-red-600 dark:text-red-400 border border-red-500/30">
                 {problems.length}
               </span>
             )}
@@ -906,7 +906,7 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
             <GitPullRequestArrow size={13} />
             Repairs
             {repairHistory.length > 0 && (
-              <span className="px-1.5 rounded-full text-[10px] font-bold bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+              <span className="px-1.5 rounded-full text-xs font-bold bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
                 {repairHistory.length}
               </span>
             )}
@@ -1158,13 +1158,13 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
             {/* Compact summary chips (only once a plan is loaded) */}
             {planStatus === 'loaded' && planResp?.plan && (
               <div className="flex items-center gap-1.5 ml-2">
-                <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-[var(--color-impact-create-bg)] text-[var(--color-plan-create)]">
+                <span className="px-1.5 py-0.5 rounded text-xs font-bold bg-[var(--color-impact-create-bg)] text-[var(--color-plan-create)]">
                   +{planResp.plan.resource_summary.add}
                 </span>
-                <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-[var(--color-impact-update-bg)] text-[var(--color-plan-update)]">
+                <span className="px-1.5 py-0.5 rounded text-xs font-bold bg-[var(--color-impact-update-bg)] text-[var(--color-plan-update)]">
                   ~{planResp.plan.resource_summary.change}
                 </span>
-                <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-[var(--color-impact-destroy-bg)] text-[var(--color-plan-destroy)]">
+                <span className="px-1.5 py-0.5 rounded text-xs font-bold bg-[var(--color-impact-destroy-bg)] text-[var(--color-plan-destroy)]">
                   −{planResp.plan.resource_summary.destroy}
                 </span>
               </div>
@@ -1173,7 +1173,7 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
             {/* Approval state pill */}
             {planStatus === 'loaded' && (
               <span
-                className={`ml-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                className={`ml-1 px-2 py-0.5 rounded-full text-xs font-bold ${
                   planResp?.approved
                     ? 'bg-[var(--color-impact-create-bg)] text-[var(--color-plan-create)]'
                     : 'bg-[var(--color-permission-banner-bg)] text-[var(--color-permission-banner-text)]'
@@ -1203,7 +1203,7 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
                 void loadPlan();
               }}
               disabled={planStatus === 'loading' || approvalPending}
-              className="flex items-center gap-1 px-2 py-1 text-[11px] font-semibold rounded-md border border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50 transition-all active:scale-95"
+              className="flex items-center gap-1 px-2 py-1 text-xs font-semibold rounded-md border border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50 transition-all active:scale-95"
               title="Reload plan"
             >
               <RefreshCw size={12} className={planStatus === 'loading' ? 'animate-spin' : ''} />
@@ -1241,7 +1241,7 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
                 <div className="flex flex-col items-center gap-1.5 text-center py-8 text-slate-500 dark:text-slate-400">
                   <Inbox size={20} />
                   <p className="text-xs font-semibold">No plan recorded yet.</p>
-                  <p className="text-[11px]">
+                  <p className="text-xs">
                     Run Format → Init → Validate → Plan to generate a reviewable plan.
                   </p>
                 </div>

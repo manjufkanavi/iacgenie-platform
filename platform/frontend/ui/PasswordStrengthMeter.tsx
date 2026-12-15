@@ -67,7 +67,7 @@ const PasswordStrengthMeter: React.FC<PasswordStrengthMeterProps> = ({ password 
         {requirements.map((req, i) => (
           <li key={i} className="flex items-center text-xs space-x-1.5">
             <span
-              className={`flex-shrink-0 w-3.5 h-3.5 rounded-full flex items-center justify-center text-[9px] font-bold ${
+              className={`flex-shrink-0 w-4 h-4 rounded-full flex items-center justify-center text-xs font-bold ${
                 req.met
                   ? 'bg-green-50 text-green-600 border border-green-200'
                   : 'bg-gray-50 text-gray-400 border border-gray-200'

@@ -158,7 +158,7 @@ const RepairDiffModal: React.FC<RepairDiffModalProps> = ({
                 <>AI repair{meta && meta.stage ? ` — ${meta.stage}` : ''}</>
               )}
             </h2>
-            <p className="mt-0.5 text-[11px] font-mono text-slate-500 dark:text-slate-400 truncate">
+            <p className="mt-0.5 text-xs font-mono text-slate-500 dark:text-slate-400 truncate">
               {meta ? (
                 <>
                   {meta.snapshotName}
@@ -224,9 +224,9 @@ const RepairDiffModal: React.FC<RepairDiffModalProps> = ({
                       <span className="text-xs font-mono text-slate-700 dark:text-slate-300 truncate">
                         {diff.path}
                       </span>
-                      <span className="shrink-0 text-[10px] font-mono">
+                      <span className="shrink-0 text-xs font-mono">
                         <span className="text-emerald-600 dark:text-emerald-400">+{diff.added}</span>
-                        <span className="mx-1 text-slate-400">·</span>
+                        <span className="mx-1 text-slate-500 dark:text-slate-400">·</span>
                         <span className="text-red-600 dark:text-red-400">−{diff.removed}</span>
                       </span>
                     </button>
@@ -249,18 +249,18 @@ const RepairDiffModal: React.FC<RepairDiffModalProps> = ({
           {/* History ledger */}
           <div className="rounded-lg border border-slate-200 dark:border-slate-700 overflow-hidden">
             <div className="px-3 py-2 bg-slate-50 dark:bg-slate-800/50 border-b border-slate-200 dark:border-slate-700">
-              <h3 className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+              <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
                 Run history
               </h3>
             </div>
             {rows.length === 0 ? (
-              <p className="px-3 py-3 text-xs text-slate-500 dark:text-slate-500">
+              <p className="px-3 py-3 text-xs text-slate-500 dark:text-slate-400">
                 No runs recorded for this session yet.
               </p>
             ) : (
               <table className="w-full text-xs">
                 <thead>
-                  <tr className="text-left text-[10px] uppercase tracking-wide text-slate-500 dark:text-slate-500">
+                  <tr className="text-left text-xs uppercase tracking-wide text-slate-500 dark:text-slate-400">
                     <th className="px-3 py-1.5 font-semibold">Stage</th>
                     <th className="px-3 py-1.5 font-semibold">Attempt</th>
                     <th className="px-3 py-1.5 font-semibold">Status</th>
@@ -287,7 +287,7 @@ const RepairDiffModal: React.FC<RepairDiffModalProps> = ({
                       <td className="px-3 py-1.5 font-mono text-slate-600 dark:text-slate-400">
                         {dash(row.duration_ms)}
                       </td>
-                      <td className="px-3 py-1.5 font-mono text-slate-500 dark:text-slate-500">
+                      <td className="px-3 py-1.5 font-mono text-slate-500 dark:text-slate-400">
                         {dash(row.created_at)}
                       </td>
                     </tr>

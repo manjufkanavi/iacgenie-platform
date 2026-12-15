@@ -304,7 +304,7 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 )}
                 {sectionData.items.length === 0 && (
                     <div className="text-center py-10 border-2 border-dashed border-slate-200 dark:border-slate-600 rounded-xl">
-                        <div className="text-slate-400 dark:text-slate-500 mb-3">
+                        <div className="text-slate-500 dark:text-slate-400 mb-3">
                             <svg className="w-10 h-10 mx-auto" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
                                 <path strokeLinecap="round" strokeLinejoin="round" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" />
                             </svg>

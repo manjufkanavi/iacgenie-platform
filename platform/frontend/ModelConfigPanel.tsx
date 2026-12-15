@@ -356,7 +356,7 @@ const ModelConfigPanel: React.FC = () => {
     <div className="space-y-6">
       <div>
         <h3 className="text-lg font-bold text-slate-900 dark:text-white">Choose a provider</h3>
-        <p className="text-sm text-slate-500">Select an AI provider to configure for infrastructure generation.</p>
+        <p className="text-sm text-slate-500 dark:text-slate-400">Select an AI provider to configure for infrastructure generation.</p>
       </div>
 
       <div className="relative">
@@ -452,7 +452,7 @@ const ModelConfigPanel: React.FC = () => {
               Model *
             </label>
             {selectedProviderDef.id === 'lmstudio' && isDetectingModels ? (
-              <div className="flex items-center space-x-2 text-sm text-slate-500 py-2">
+              <div className="flex items-center space-x-2 text-sm text-slate-500 dark:text-slate-400 py-2">
                 <svg className="animate-spin h-4 w-4 text-brand-primary" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
                   <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
                   <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
@@ -519,7 +519,7 @@ const ModelConfigPanel: React.FC = () => {
                 {baseUrlProblem}
               </p>
             ) : (
-              <p className="mt-1 text-xs text-slate-500">
+              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
                 {isCustomSelected
                   ? 'Any OpenAI-compatible server (vLLM, LocalAI, LiteLLM…). Must start with http:// or https://'
                   : <>Leave blank to use the provider default, or point at a custom proxy. Local servers usually listen on{' '}
@@ -578,13 +578,13 @@ const ModelConfigPanel: React.FC = () => {
         <div className="p-4 border border-slate-200 dark:border-slate-700 rounded-lg bg-slate-50 dark:bg-slate-800">
           <h4 className="text-sm font-bold text-slate-900 dark:text-white mb-3">Configuration Summary</h4>
           <div className="grid grid-cols-[100px_1fr] gap-2 text-sm">
-            <span className="text-slate-500">Provider:</span>
+            <span className="text-slate-500 dark:text-slate-400">Provider:</span>
             <span className="font-medium text-slate-900 dark:text-white flex items-center gap-2">
               {selectedProviderDef.name}
             </span>
-            <span className="text-slate-500">Model:</span>
+            <span className="text-slate-500 dark:text-slate-400">Model:</span>
             <span className="font-medium text-slate-900 dark:text-white">{formData.model_name}</span>
-            <span className="text-slate-500">Endpoint:</span>
+            <span className="text-slate-500 dark:text-slate-400">Endpoint:</span>
             <span className="font-medium text-slate-900 dark:text-white truncate" title={formData.base_url}>
               {formData.base_url}
             </span>
@@ -695,10 +695,10 @@ const ModelConfigPanel: React.FC = () => {
                 </svg>
               </div>
               <h3 className="text-lg font-bold text-slate-900 dark:text-white mb-2">No model configurations</h3>
-              <p className="text-sm text-slate-500 max-w-sm mx-auto mb-2">
+              <p className="text-sm text-slate-500 dark:text-slate-400 max-w-sm mx-auto mb-2">
                 Connect your first AI provider to start generating infrastructure code.
               </p>
-              <p data-testid="model-default-endpoint-hint" className="text-xs text-slate-400 max-w-md mx-auto mb-6">
+              <p data-testid="model-default-endpoint-hint" className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto mb-6">
                 Nothing configured yet? The documented default is a local OpenAI-compatible server at{' '}
                 <span className="font-mono">{DEFAULT_LOCAL_LLM_BASE_URL}</span>. Reachability is checked against that
                 base URL’s <span className="font-mono">/models</span> route.

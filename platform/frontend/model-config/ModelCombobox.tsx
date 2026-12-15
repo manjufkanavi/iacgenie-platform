@@ -58,7 +58,7 @@ export const ModelCombobox: React.FC<ModelComboboxProps> = ({
     <div className="relative w-full" ref={wrapperRef}>
       <div
         className={`relative flex items-center w-full px-3 py-2 bg-white dark:bg-slate-800 border rounded-md shadow-sm 
-          ${disabled ? 'bg-slate-50 border-slate-200 text-slate-400 cursor-not-allowed' : 'border-slate-300 dark:border-slate-600 focus-within:ring-1 focus-within:ring-brand-primary focus-within:border-brand-primary cursor-text'}
+          ${disabled ? 'bg-slate-50 border-slate-200 text-slate-500 dark:text-slate-400 cursor-not-allowed' : 'border-slate-300 dark:border-slate-600 focus-within:ring-1 focus-within:ring-brand-primary focus-within:border-brand-primary cursor-text'}
         `}
         onClick={() => !disabled && setIsOpen(true)}
       >
@@ -116,12 +116,12 @@ export const ModelCombobox: React.FC<ModelComboboxProps> = ({
                         {model.id === value && <div className="w-1.5 h-1.5 rounded-full bg-brand-primary"></div>}
                       </div>
                       <span className="font-semibold text-sm text-slate-900 dark:text-slate-100">{model.id}</span>
-                      <span className="text-xs text-slate-500">{formatContext(model.contextWindow)} ctx</span>
+                      <span className="text-xs text-slate-500 dark:text-slate-400">{formatContext(model.contextWindow)} ctx</span>
                     </div>
                     {model.tier === 'recommended' && <Badge variant="warning">★ Recommended</Badge>}
                   </div>
                   <div className="pl-5 flex flex-wrap items-center gap-2 mt-1">
-                    <span className="text-xs text-slate-500">{model.displayName}</span>
+                    <span className="text-xs text-slate-500 dark:text-slate-400">{model.displayName}</span>
                     {model.capabilities.includes('vision') && <Badge variant="info">Vision</Badge>}
                     {model.capabilities.includes('code') && <Badge variant="success">Code</Badge>}
                     {model.capabilities.includes('reasoning') && <Badge variant="info">Reasoning</Badge>}
@@ -130,7 +130,7 @@ export const ModelCombobox: React.FC<ModelComboboxProps> = ({
               ))}
             </ul>
           ) : (
-            <div className="px-4 py-3 text-sm text-slate-500">
+            <div className="px-4 py-3 text-sm text-slate-500 dark:text-slate-400">
               No models found for "{searchTerm}"
             </div>
           )}

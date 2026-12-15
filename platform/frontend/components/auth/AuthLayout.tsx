@@ -68,13 +68,13 @@ const AuthLayout: React.FC<AuthLayoutProps> = ({ children }) => (
                             <Icon className="mt-0.5 h-5 w-5 shrink-0 text-brand-primary" aria-hidden="true" />
                             <span>
                                 <span className="block text-sm font-bold text-white">{title}</span>
-                                <span className="block text-sm text-slate-400">{description}</span>
+                                <span className="block text-sm text-slate-500 dark:text-slate-400">{description}</span>
                             </span>
                         </li>
                     ))}
                 </ul>
             </div>
-            <p className="relative text-xs font-semibold text-slate-400 dark:text-slate-500">
+            <p className="relative text-xs font-semibold text-slate-400 dark:text-slate-400">
                 Role-based access control · SOC2 compliant · Complete audit trails
             </p>
         </aside>

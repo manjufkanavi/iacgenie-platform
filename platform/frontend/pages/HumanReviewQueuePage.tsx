@@ -335,7 +335,7 @@ const HumanReviewQueuePage: React.FC<{ onNavigate?: (view: View) => void }> = ({
                           <Link
                             to={runDetailPath(review.id)}
                             data-testid={`review-jump-link-${review.id}`}
-                            className="font-mono text-slate-400 hover:text-brand-primary hover:underline"
+                            className="font-mono text-slate-500 dark:text-slate-400 hover:text-brand-primary hover:underline"
                             title="Open the run this review belongs to"
                           >
                             {review.generationId}
@@ -453,14 +453,14 @@ const HumanReviewDetailPanel: React.FC<HumanReviewDetailPanelProps> = ({
         <div className="flex-1 p-6 overflow-y-auto space-y-6">
           {/* Original Prompt */}
           <Card>
-            <h3 className="text-sm font-semibold text-slate-400 uppercase tracking-wider mb-2">Original Prompt</h3>
+            <h3 className="text-sm font-semibold text-slate-600 dark:text-slate-400 uppercase tracking-wider mb-2">Original Prompt</h3>
             <p className="text-slate-200">{review.prompt}</p>
           </Card>
 
           {/* Test Results */}
           {review.testResults && review.testResults.length > 0 && (
             <Card>
-              <h3 className="text-sm font-semibold text-slate-400 uppercase tracking-wider mb-4">Automated Test Results</h3>
+              <h3 className="text-sm font-semibold text-slate-600 dark:text-slate-400 uppercase tracking-wider mb-4">Automated Test Results</h3>
               <div className="space-y-2">
                 {review.testResults.map((result, index) => (
                   <div key={index} className="flex items-center justify-between p-3 bg-slate-800 rounded-lg">
@@ -480,7 +480,7 @@ const HumanReviewDetailPanel: React.FC<HumanReviewDetailPanelProps> = ({
 
           {/* Reviewer Comments */}
           <Card>
-            <h3 className="text-sm font-semibold text-slate-400 uppercase tracking-wider mb-2">Reviewer Comments</h3>
+            <h3 className="text-sm font-semibold text-slate-600 dark:text-slate-400 uppercase tracking-wider mb-2">Reviewer Comments</h3>
             <textarea
               className="w-full h-32 px-3 py-2 bg-slate-800 border border-slate-700 rounded-md text-slate-200 placeholder-slate-500 dark:placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-brand-primary"
               placeholder="Add your review comments here..."

@@ -278,7 +278,7 @@ const DeploymentsPage: React.FC = () => {
         {pageHeader}
         <div className="text-center py-8">
         <p className="text-slate-500 dark:text-slate-400 mb-4">No project selected</p>
-        <p className="text-sm text-slate-400 dark:text-slate-500">Please create or select a project to view deployments.</p>
+        <p className="text-sm text-slate-500 dark:text-slate-400">Please create or select a project to view deployments.</p>
         <Button
           variant="primary"
           onClick={() => useAppStore.getState().navigate('settings')}

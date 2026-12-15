@@ -400,7 +400,7 @@ export function SimApplyConfirmModal({
             <h2 id="sim-confirm-title" className="text-sm font-bold text-slate-800 dark:text-slate-100">
               Confirm simulated apply
             </h2>
-            <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
               Session{' '}
               <span className="font-mono">{sessionId ? sessionId : '(unbound)'}</span>
               {profileLabel ? ` · profile ${profileLabel}` : ''}
@@ -411,7 +411,7 @@ export function SimApplyConfirmModal({
         <div className="px-4 pt-3">
           <div className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/5 px-3 py-2">
             <SimulatedWatermarkBadge compact />
-            <p className="text-[11px] text-slate-600 dark:text-slate-300">
+            <p className="text-xs text-slate-600 dark:text-slate-300">
               This apply runs against <strong>Floci (local AWS emulator :4566)</strong> — no real
               cloud resources are created.
             </p>
@@ -420,12 +420,12 @@ export function SimApplyConfirmModal({
 
         <div className="px-4 py-3 max-h-72 overflow-y-auto">
           {emptyPlan ? (
-            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+            <p className="text-xs text-slate-500 dark:text-slate-400">
               No plan document loaded — the server apply gate will refuse without an approved plan.
             </p>
           ) : (
             <div className="space-y-2">
-              <p className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+              <p className="text-xs font-semibold text-slate-600 dark:text-slate-300">
                 Planned actions
                 {hasResources ? (
                   <span className="ml-2 font-normal text-slate-500 dark:text-slate-400">
@@ -449,11 +449,11 @@ export function SimApplyConfirmModal({
                   return (
                     <li key={row.key} className="flex items-center gap-2 px-2 py-1.5">
                       <span
-                        className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold ${chip.className}`}
+                        className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-xs font-bold ${chip.className}`}
                       >
                         {chip.glyph} {chip.word}
                       </span>
-                      <span className="font-mono text-[11px] text-slate-700 dark:text-slate-200 truncate">
+                      <span className="font-mono text-xs text-slate-700 dark:text-slate-200 truncate">
                         {row.address}
                       </span>
                     </li>
@@ -462,13 +462,13 @@ export function SimApplyConfirmModal({
               </ul>
 
               {buckets.quiet > 0 && (
-                <p className="text-[10px] text-slate-500 dark:text-slate-400">
+                <p className="text-xs text-slate-500 dark:text-slate-400">
                   + {buckets.quiet} unchanged / read-only entr{buckets.quiet === 1 ? 'y' : 'ies'} — nothing to do.
                 </p>
               )}
 
               {!hasResources && summary && (
-                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                <p className="text-xs text-slate-500 dark:text-slate-400">
                   Per-resource detail is not loaded; the plan summary promises{' '}
                   <span className="font-mono">
                     +{summary.add} / ~{summary.change} / −{summary.destroy}
@@ -478,7 +478,7 @@ export function SimApplyConfirmModal({
               )}
 
               {truncated && (
-                <p className="flex items-start gap-1.5 text-[10px] text-amber-600 dark:text-amber-400">
+                <p className="flex items-start gap-1.5 text-xs text-amber-600 dark:text-amber-400">
                   <AlertCircle size={12} className="mt-0.5 shrink-0" />
                   Resource list truncated by the server — the enumeration above is incomplete.
                 </p>
@@ -1129,13 +1129,13 @@ export default function SimulatedApplySection({
         className="relative z-10 flex flex-wrap items-center gap-2 px-4 pt-2.5"
       >
         <SimulatedWatermarkBadge />
-        <span className="text-[11px] text-slate-500 dark:text-slate-400">
+        <span className="text-xs text-slate-500 dark:text-slate-400">
           Simulated apply — Floci local AWS emulator (:4566). No real cloud is touched.
         </span>
         {tornDown && (
           <span
             data-testid="sim-torn-down-note"
-            className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400"
+            className="text-xs font-semibold text-emerald-600 dark:text-emerald-400"
           >
             {proofNote || 'Torn down — namespace empty (all_gone=true proof)'}
           </span>
@@ -1153,13 +1153,13 @@ export default function SimulatedApplySection({
           {collapsed ? <ChevronDown size={15} /> : <ChevronUp size={15} />}
           Simulated apply
         </button>
-        <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${phaseMeta.className}`}>
+        <span className={`px-2 py-0.5 rounded-full text-xs font-bold ${phaseMeta.className}`}>
           {phaseMeta.label}
         </span>
         {collapsed && notes.length > 0 && (
           <span
             data-testid="sim-inline-note"
-            className="flex min-w-0 items-center gap-1.5 text-[10px] text-slate-500 dark:text-slate-400"
+            className="flex min-w-0 items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400"
             title={notes.join('\n')}
           >
             <AlertCircle size={11} className="shrink-0 text-amber-500" />
@@ -1169,7 +1169,7 @@ export default function SimulatedApplySection({
 
         <div className="flex-1" />
         {view.appliedAt && (
-          <span className="text-[10px] text-slate-400 dark:text-slate-500">
+          <span className="text-xs text-slate-500 dark:text-slate-400">
             applied {view.appliedAt}
           </span>
         )}
@@ -1180,7 +1180,7 @@ export default function SimulatedApplySection({
           {/* Server-resolved policy */}
           <p
             data-testid="sim-policy-line"
-            className="font-mono text-[11px] text-slate-500 dark:text-slate-400"
+            className="font-mono text-xs text-slate-500 dark:text-slate-400"
           >
             {policy
               ? `Server-resolved policy: target=${policy.sim_target} · profile=${
@@ -1194,7 +1194,7 @@ export default function SimulatedApplySection({
               {notes.map((note) => (
                 <p
                   key={note}
-                  className="flex items-start gap-1.5 text-[11px] text-slate-500 dark:text-slate-400"
+                  className="flex items-start gap-1.5 text-xs text-slate-500 dark:text-slate-400"
                 >
                   <AlertCircle size={12} className="mt-0.5 shrink-0 text-amber-500" />
                   {note}
@@ -1209,7 +1209,7 @@ export default function SimulatedApplySection({
               <div className="flex flex-wrap items-center gap-2">
                 <label
                   htmlFor="sim-profile-select"
-                  className="text-[11px] font-semibold text-slate-600 dark:text-slate-300"
+                  className="text-xs font-semibold text-slate-600 dark:text-slate-300"
                 >
                   Simulation profile
                 </label>
@@ -1219,7 +1219,7 @@ export default function SimulatedApplySection({
                   value={profile}
                   onChange={handleProfilePick}
                   disabled={busy !== null}
-                  className="px-2 py-1 text-[11px] rounded-md border border-slate-200 dark:border-slate-800 bg-transparent text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-amber-500/40"
+                  className="px-2 py-1 text-xs rounded-md border border-slate-200 dark:border-slate-800 bg-transparent text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-amber-500/40"
                 >
                   {PROFILE_CHOICES.map((choice) => (
                     <option key={choice.id} value={choice.id}>
@@ -1235,7 +1235,7 @@ export default function SimulatedApplySection({
                       value={variant}
                       onChange={handleVariantPick}
                       disabled={busy !== null}
-                      className="px-2 py-1 text-[11px] rounded-md border border-slate-200 dark:border-slate-800 bg-transparent text-slate-700 dark:text-slate-200"
+                      className="px-2 py-1 text-xs rounded-md border border-slate-200 dark:border-slate-800 bg-transparent text-slate-700 dark:text-slate-200"
                       title="Curated Floci-ready stack to stage in the sandbox"
                     >
                       {variants.length === 0 ? (
@@ -1254,7 +1254,7 @@ export default function SimulatedApplySection({
                       data-testid="sim-materialize-btn"
                       onClick={() => void handleMaterialize()}
                       disabled={busy !== null}
-                      className="flex items-center gap-1.5 px-2 py-1 text-[11px] font-semibold rounded-md border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50 transition-colors"
+                      className="flex items-center gap-1.5 px-2 py-1 text-xs font-semibold rounded-md border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50 transition-colors"
                     >
                       {busy === 'materialize' ? (
                         <Loader2 size={12} className="animate-spin" />
@@ -1273,7 +1273,7 @@ export default function SimulatedApplySection({
                   data-testid="sim-enable-btn"
                   onClick={() => void handlePolicyChange('floci')}
                   disabled={busy !== null}
-                  className="flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold rounded-md bg-amber-500 text-white hover:bg-amber-600 active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed transition-all"
+                  className="flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-md bg-amber-500 text-white hover:bg-amber-600 active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed transition-all"
                 >
                   {busy === 'enable' ? <Loader2 size={12} className="animate-spin" /> : <Power size={12} />}
                   Enable simulated apply (Floci)
@@ -1283,14 +1283,14 @@ export default function SimulatedApplySection({
                   data-testid="sim-disable-btn"
                   onClick={() => void handlePolicyChange('none')}
                   disabled={busy !== null}
-                  className="flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold rounded-md border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50 transition-colors"
+                  className="flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-md border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50 transition-colors"
                 >
                   <PowerOff size={12} />
                   Disable (back to none)
                 </button>
               </div>
 
-              <p className="text-[10px] italic text-slate-400 dark:text-slate-500">
+              <p className="text-xs italic text-slate-500 dark:text-slate-400">
                 The server enforces the profile deterministically at apply time (fail-closed
                 guard); this picker provisions the session&apos;s intent.
               </p>
@@ -1299,20 +1299,20 @@ export default function SimulatedApplySection({
 
           {/* Live console */}
           <div className="space-y-1">
-            <p className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+            <p className="text-xs font-semibold text-slate-600 dark:text-slate-300">
               Simulated apply log
             </p>
             <div
               data-testid="sim-log-console"
               ref={consoleRef}
-              className="max-h-40 overflow-auto rounded-md border border-slate-200 dark:border-slate-800 bg-slate-950 px-2.5 py-2 font-mono text-[11px] leading-relaxed"
+              className="max-h-40 overflow-auto rounded-md border border-slate-200 dark:border-slate-800 bg-slate-950 px-2.5 py-2 font-mono text-xs leading-relaxed"
             >
               {logs.length === 0 ? (
-                <p className="text-slate-500">quiet — no simulated activity recorded yet.</p>
+                <p className="text-slate-500 dark:text-slate-400">quiet — no simulated activity recorded yet.</p>
               ) : (
                 logs.map((entry) => (
                   <p key={entry.id} className={LOG_LINE_CLASS[entry.kind]}>
-                    <span className="mr-2 text-slate-600">{entry.ts}</span>
+                    <span className="mr-2 text-slate-600 dark:text-slate-400">{entry.ts}</span>
                     {entry.line}
                   </p>
                 ))
@@ -1324,20 +1324,20 @@ export default function SimulatedApplySection({
           {checklist && counts && (
             <div data-testid="sim-checklist" className="space-y-2">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-slate-500/10 text-slate-600 dark:text-slate-300">
+                <span className="px-1.5 py-0.5 rounded text-xs font-bold bg-slate-500/10 text-slate-600 dark:text-slate-300">
                   {counts.found}/{counts.total} found
                 </span>
                 {counts.allFound ? (
                   <span
                     data-testid="sim-checklist-verdict"
-                    className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+                    className="px-1.5 py-0.5 rounded text-xs font-bold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
                   >
                     all verified in Floci
                   </span>
                 ) : (
                   <span
                     data-testid="sim-checklist-verdict"
-                    className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-red-500/10 text-red-600 dark:text-red-400"
+                    className="px-1.5 py-0.5 rounded text-xs font-bold bg-red-500/10 text-red-600 dark:text-red-400"
                   >
                     {counts.missing} missing
                   </span>
@@ -1348,7 +1348,7 @@ export default function SimulatedApplySection({
                     data-testid="sim-reverify-btn"
                     onClick={() => void handleReverify()}
                     disabled={busy !== null}
-                    className="flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold rounded-md border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50 transition-colors"
+                    className="flex items-center gap-1 px-2 py-0.5 text-xs font-semibold rounded-md border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50 transition-colors"
                   >
                     {busy === 'verify' ? (
                       <Loader2 size={12} className="animate-spin" />
@@ -1377,43 +1377,43 @@ export default function SimulatedApplySection({
                       ) : item.found === false ? (
                         <X size={13} className="text-red-500 shrink-0" />
                       ) : (
-                        <span className="text-slate-400 dark:text-slate-500 shrink-0 font-mono text-[11px]">
+                        <span className="text-slate-500 dark:text-slate-400 shrink-0 font-mono text-xs">
                           ~
                         </span>
                       )}
                       <span
-                        className={`font-mono text-[11px] truncate ${
+                        className={`font-mono text-xs truncate ${
                           gone
-                            ? 'line-through text-slate-400 dark:text-slate-500'
+                            ? 'line-through text-slate-500 dark:text-slate-400'
                             : 'text-slate-700 dark:text-slate-200'
                         }`}
                       >
                         {item.resource}
                       </span>
                       {item.expected && (
-                        <span className="font-mono text-[10px] text-slate-400 dark:text-slate-500 truncate">
+                        <span className="font-mono text-xs text-slate-500 dark:text-slate-400 truncate">
                           {item.expected}
                         </span>
                       )}
                       <div className="flex-1" />
                       {gone ? (
-                        <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
+                        <span className="px-1.5 py-0.5 rounded text-xs font-bold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
                           GONE
                         </span>
                       ) : absentKnown === true ? (
-                        <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-500/10 text-amber-600 dark:text-amber-400">
+                        <span className="px-1.5 py-0.5 rounded text-xs font-bold bg-amber-500/10 text-amber-600 dark:text-amber-400">
                           STILL PRESENT
                         </span>
                       ) : item.found === true ? (
-                        <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
+                        <span className="px-1.5 py-0.5 rounded text-xs font-bold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
                           FOUND
                         </span>
                       ) : item.found === false ? (
-                        <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-red-500/10 text-red-600 dark:text-red-400">
+                        <span className="px-1.5 py-0.5 rounded text-xs font-bold bg-red-500/10 text-red-600 dark:text-red-400">
                           MISSING
                         </span>
                       ) : (
-                        <span className="text-[10px] text-slate-400 dark:text-slate-500">
+                        <span className="text-xs text-slate-500 dark:text-slate-400">
                           {item.note || 'derived configuration resource'}
                         </span>
                       )}
@@ -1423,7 +1423,7 @@ export default function SimulatedApplySection({
               </ul>
 
               {checklist.items.length === 0 && (
-                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                <p className="text-xs text-slate-500 dark:text-slate-400">
                   Nothing to enumerate yet — Floci reported an empty inventory for this session.
                 </p>
               )}
@@ -1436,7 +1436,7 @@ export default function SimulatedApplySection({
               {showCountdown && remainingMs !== null && (
                 <p
                   data-testid="sim-countdown"
-                  className="flex items-center gap-1.5 text-[11px] font-semibold text-amber-600 dark:text-amber-400"
+                  className="flex items-center gap-1.5 text-xs font-semibold text-amber-600 dark:text-amber-400"
                 >
                   <Clock size={12} />
                   auto-destroy in {formatRemaining(remainingMs)}
@@ -1448,7 +1448,7 @@ export default function SimulatedApplySection({
                   type="button"
                   data-testid="sim-destroy-btn"
                   onClick={() => setDestroyArmed(true)}
-                  className="flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold rounded-md border border-red-300 dark:border-red-500/40 text-red-600 dark:text-red-400 hover:bg-red-500/10 transition-colors"
+                  className="flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-md border border-red-300 dark:border-red-500/40 text-red-600 dark:text-red-400 hover:bg-red-500/10 transition-colors"
                 >
                   <Trash2 size={12} />
                   Destroy simulated stack
@@ -1460,7 +1460,7 @@ export default function SimulatedApplySection({
                   data-testid="sim-destroy-bar"
                   className="flex flex-wrap items-center gap-2 rounded-md border border-red-300 dark:border-red-500/40 bg-red-500/5 px-2.5 py-1.5"
                 >
-                  <span className="text-[11px] text-slate-600 dark:text-slate-300">
+                  <span className="text-xs text-slate-600 dark:text-slate-300">
                     Tears down the Floci stack now and proves the namespace empty.
                   </span>
                   <div className="flex-1" />
@@ -1469,7 +1469,7 @@ export default function SimulatedApplySection({
                     data-testid="sim-destroy-cancel"
                     onClick={() => setDestroyArmed(false)}
                     disabled={busy !== null}
-                    className="px-2 py-1 text-[11px] font-semibold rounded-md border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50 transition-colors"
+                    className="px-2 py-1 text-xs font-semibold rounded-md border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50 transition-colors"
                   >
                     Keep it
                   </button>
@@ -1478,7 +1478,7 @@ export default function SimulatedApplySection({
                     data-testid="sim-destroy-confirm"
                     onClick={() => void handleDestroy()}
                     disabled={busy !== null}
-                    className="flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold rounded-md bg-red-500 text-white hover:bg-red-600 active:scale-95 disabled:opacity-50 transition-all"
+                    className="flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-md bg-red-500 text-white hover:bg-red-600 active:scale-95 disabled:opacity-50 transition-all"
                   >
                     {busy === 'destroy' ? <Loader2 size={12} className="animate-spin" /> : <Trash2 size={12} />}
                     Yes, tear it down
@@ -1487,7 +1487,7 @@ export default function SimulatedApplySection({
               )}
 
               {tornDown && !absenceItems && (
-                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                <p className="text-xs text-slate-500 dark:text-slate-400">
                   Torn down — no per-resource absence receipt was retained for this session.
                 </p>
               )}
@@ -1496,7 +1496,7 @@ export default function SimulatedApplySection({
 
           {/* Read-only retention narration (PipelineDetailView) */}
           {readOnly && view.status !== 'none' && (
-            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+            <p className="text-xs text-slate-500 dark:text-slate-400">
               {tornDown || view.status === 'destroyed'
                 ? 'Torn down — the Floci namespace was emptied; nothing persists.'
                 : `Retained in Floci${
@@ -1515,7 +1515,7 @@ export default function SimulatedApplySection({
 
           {/* Pending plan hint (nothing applied yet) */}
           {phase === 'never-applied' && planTotals && (
-            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+            <p className="text-xs text-slate-500 dark:text-slate-400">
               Approved plan waits at{' '}
               <span className="font-mono">
                 +{planTotals.add} / ~{planTotals.change} / −{planTotals.destroy}

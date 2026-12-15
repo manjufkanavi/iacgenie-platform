@@ -83,7 +83,7 @@ export const SessionStreamIndicator: React.FC<SessionStreamIndicatorProps> = ({
       <span className={`text-xs font-bold font-sans tracking-wide ${currentConfig.colorClass}`}>
         {currentConfig.text}
         {state === 'connected' && latency !== null && (
-          <span className="text-slate-400 dark:text-slate-500 font-mono font-semibold ml-1.5">
+          <span className="text-slate-500 dark:text-slate-400 font-mono font-semibold ml-1.5">
             ({latency}ms)
           </span>
         )}
@@ -110,27 +110,27 @@ export const SessionStreamIndicator: React.FC<SessionStreamIndicatorProps> = ({
             {currentConfig.icon}
             Connection Diagnostics
           </h4>
-          <div className="space-y-1.5 font-mono text-[10px] tracking-wide text-slate-300">
+          <div className="space-y-1.5 font-mono text-xs tracking-wide text-slate-300">
             <div className="flex justify-between">
-              <span className="text-slate-500">Source:</span>
+              <span className="text-slate-500 dark:text-slate-400">Source:</span>
               <span className="truncate max-w-[150px] font-semibold text-right" title={endpoint}>{endpoint}</span>
             </div>
             <div className="flex justify-between">
-              <span className="text-slate-500">Events Recv:</span>
+              <span className="text-slate-500 dark:text-slate-400">Events Recv:</span>
               <span className="text-slate-100 font-bold">{eventsReceived}</span>
             </div>
             <div className="flex justify-between">
-              <span className="text-slate-500">Reconnects:</span>
+              <span className="text-slate-500 dark:text-slate-400">Reconnects:</span>
               <span className="text-slate-100 font-bold">{reconnects}</span>
             </div>
             {latency !== null && (
               <div className="flex justify-between">
-                <span className="text-slate-500">Avg Latency:</span>
+                <span className="text-slate-500 dark:text-slate-400">Avg Latency:</span>
                 <span className="text-green-400 font-bold">{latency}ms</span>
               </div>
             )}
             {errorMessage && (
-              <div className="mt-2.5 pt-2 border-t border-slate-800/80 text-red-400 flex items-start gap-1 font-sans text-[10px] leading-tight">
+              <div className="mt-2.5 pt-2 border-t border-slate-800/80 text-red-400 flex items-start gap-1 font-sans text-xs leading-tight">
                 <AlertCircle className="w-3 h-3 mt-0.5 shrink-0" />
                 <span>{errorMessage}</span>
               </div>

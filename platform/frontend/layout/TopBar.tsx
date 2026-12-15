@@ -87,11 +87,11 @@ const TopBar: React.FC<TopBarProps> = ({ onToggleMobileSidebar }) => {
             data-testid="top-bar-search-trigger"
             aria-label="Search pages, projects, runs and actions"
             aria-keyshortcuts="Meta+K Control+K"
-            className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-400 transition-colors hover:border-slate-300 hover:bg-slate-50 hover:text-slate-600 dark:border-slate-600 dark:bg-slate-900 dark:hover:border-slate-500 dark:hover:bg-slate-700 dark:hover:text-slate-300 sm:w-44"
+            className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-500 dark:text-slate-400 transition-colors hover:border-slate-300 hover:bg-slate-50 hover:text-slate-600 dark:border-slate-600 dark:bg-slate-900 dark:hover:border-slate-500 dark:hover:bg-slate-700 dark:hover:text-slate-300 sm:w-44"
           >
             <Search className="h-4 w-4 flex-shrink-0" aria-hidden="true" />
             <span className="hidden flex-1 truncate text-left sm:inline">Search...</span>
-            <kbd className="hidden rounded border border-slate-200 bg-slate-100 px-1.5 py-0.5 font-sans text-[10px] font-bold uppercase tracking-widest text-slate-400 dark:border-slate-600 dark:bg-slate-700 dark:text-slate-500 md:inline-block">
+            <kbd className="hidden rounded border border-slate-200 bg-slate-100 px-1.5 py-0.5 font-sans text-xs font-bold uppercase tracking-widest text-slate-600 dark:border-slate-600 dark:bg-slate-700 dark:text-slate-300 md:inline-block">
               ⌘K
             </kbd>
           </button>
@@ -134,7 +134,7 @@ const TopBar: React.FC<TopBarProps> = ({ onToggleMobileSidebar }) => {
               >
                 <div className="px-4 py-2.5 border-b border-slate-100 dark:border-slate-600">
                   <div className="text-xs font-bold text-slate-800 dark:text-slate-100 truncate">{user?.name || 'Iacgenie User'}</div>
-                  <div className="text-[10px] text-slate-400 dark:text-slate-500 truncate mt-0.5">{user?.email || 'user@iacgenie.ai'}</div>
+                  <div className="text-xs text-slate-500 dark:text-slate-400 truncate mt-0.5">{user?.email || 'user@iacgenie.ai'}</div>
                 </div>
 
                 <div className="py-1">
@@ -146,7 +146,7 @@ const TopBar: React.FC<TopBarProps> = ({ onToggleMobileSidebar }) => {
                     role="menuitem"
                     className="w-full flex items-center gap-2 px-4 py-2 text-sm text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 transition"
                   >
-                    <User className="h-4 w-4 text-slate-400 dark:text-slate-500" />
+                    <User className="h-4 w-4 text-slate-500 dark:text-slate-400" />
                     <span>Settings</span>
                   </button>
                   {/* P2.1 — Docs + API Reference left the sidebar; they live here now. */}
@@ -158,7 +158,7 @@ const TopBar: React.FC<TopBarProps> = ({ onToggleMobileSidebar }) => {
                     role="menuitem"
                     className="w-full flex items-center gap-2 px-4 py-2 text-sm text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 transition"
                   >
-                    <Book className="h-4 w-4 text-slate-400 dark:text-slate-500" />
+                    <Book className="h-4 w-4 text-slate-500 dark:text-slate-400" />
                     <span>Documentation</span>
                   </button>
                   <button
@@ -169,7 +169,7 @@ const TopBar: React.FC<TopBarProps> = ({ onToggleMobileSidebar }) => {
                     role="menuitem"
                     className="w-full flex items-center gap-2 px-4 py-2 text-sm text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 transition"
                   >
-                    <FileCode className="h-4 w-4 text-slate-400 dark:text-slate-500" />
+                    <FileCode className="h-4 w-4 text-slate-500 dark:text-slate-400" />
                     <span>API Reference</span>
                   </button>
                   <button

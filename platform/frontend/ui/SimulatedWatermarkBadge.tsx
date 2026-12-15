@@ -40,7 +40,7 @@ export const SimulatedWatermarkBadge: React.FC<SimulatedWatermarkBadgeProps> = (
   className = '',
   title,
 }) => {
-  const classes = ['inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px]',
+  const classes = ['inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs',
     'font-bold bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/40'];
   if (className) classes.push(className);
   return (
@@ -77,7 +77,7 @@ export const SimulatedWatermarkOverlay: React.FC<SimulatedWatermarkOverlayProps>
       {Array.from({ length: OVERLAY_ROWS }).map((_row, rowIndex) => (
         <div
           key={rowIndex}
-          className="whitespace-nowrap text-[11px] font-black uppercase tracking-[0.35em] text-amber-600 dark:text-amber-400"
+          className="whitespace-nowrap text-xs font-black uppercase tracking-[0.35em] text-amber-600 dark:text-amber-400"
           style={{ marginLeft: rowIndex % 2 === 0 ? '0' : '-10%' }}
         >
           {Array.from({ length: OVERLAY_REPEATS }).map((_repeat, repeatIndex) => (

@@ -1352,14 +1352,14 @@ const GeneratorUI: React.FC = () => {
                   gitRepos={gitRepos}
                 />
               ) : (generationStatus === 'failed' || (generationStatus === 'completed' && (!generatedCode || generatedCode.length === 0))) ? (
-                <div className="flex-1 flex flex-col items-center justify-center text-slate-400 p-8 text-center overflow-auto">
+                <div className="flex-1 flex flex-col items-center justify-center text-slate-500 dark:text-slate-400 p-8 text-center overflow-auto">
                   <div className="w-16 h-16 bg-red-500/10 text-red-500 rounded-2xl flex items-center justify-center mb-4">
                     <CircleAlert size={20} className="text-[#ef4444]" />
                   </div>
                   <h2 className="text-lg font-bold text-slate-800 dark:text-slate-200">Generation Failed</h2>
                   {lastErrorDetail && (
                     <>
-                      <p className="mt-3 text-[11px] font-bold uppercase tracking-wide text-[#94a3b8]">Last error</p>
+                      <p className="mt-3 text-xs font-bold uppercase tracking-wide text-[#94a3b8]">Last error</p>
                       <div className="max-w-lg w-full mt-2 rounded-lg bg-[#f8fafc] dark:bg-[#1e293b] border border-[#e2e8f0] dark:border-[#334155] p-3 text-left font-mono text-xs leading-relaxed text-[#b91c1c] dark:text-[#f87171] max-h-28 overflow-auto whitespace-pre-wrap">
                         {lastErrorDetail}
                       </div>

@@ -111,7 +111,7 @@ const LogViewer: React.FC<LogViewerProps> = ({
               <span className="flex-shrink-0 text-gray-500 dark:text-gray-600 tabular-nums">
                 {log.timestamp}
               </span>
-              <span className={`flex-shrink-0 px-1.5 py-0.5 rounded text-[10px] font-bold uppercase ${
+              <span className={`flex-shrink-0 px-1.5 py-0.5 rounded text-xs font-bold uppercase ${
                 levelBadge[log.level] || 'bg-gray-700 text-gray-400'
               }`}>
                 {log.level}

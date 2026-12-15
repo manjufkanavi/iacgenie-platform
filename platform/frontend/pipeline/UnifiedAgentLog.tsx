@@ -96,7 +96,7 @@ const UnifiedAgentLog: React.FC<UnifiedAgentLogProps> = ({
                   onChange={(e) => setSeverityFilter(e.target.value)}
                   aria-label="Filter logs by severity"
                   title="Filter logs by severity"
-                  className="bg-slate-900 border border-slate-700 text-slate-300 text-[11px] rounded px-2 py-0.5 outline-none focus:border-orange-500 transition-colors"
+                  className="bg-slate-900 border border-slate-700 text-slate-300 text-xs rounded px-2 py-0.5 outline-none focus:border-orange-500 transition-colors"
                 >
                   <option value="all">All Severities</option>
                   <option value="success">Success</option>
@@ -111,7 +111,7 @@ const UnifiedAgentLog: React.FC<UnifiedAgentLogProps> = ({
                   onChange={(e) => setAgentFilter(e.target.value)}
                   aria-label="Filter logs by agent"
                   title="Filter logs by agent"
-                  className="bg-slate-900 border border-slate-700 text-slate-300 text-[11px] rounded px-2 py-0.5 outline-none focus:border-orange-500 transition-colors"
+                  className="bg-slate-900 border border-slate-700 text-slate-300 text-xs rounded px-2 py-0.5 outline-none focus:border-orange-500 transition-colors"
                 >
                   <option value="all">All Agents</option>
                   {uniqueAgents.map(agent => (

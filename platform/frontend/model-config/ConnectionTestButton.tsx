@@ -42,7 +42,7 @@ export const ConnectionTestButton: React.FC<ConnectionTestButtonProps> = ({
           <div className="w-5 h-5 border-2 border-blue-600 border-t-transparent rounded-full animate-spin"></div>
           <div>
             <p className="text-sm font-medium text-slate-900 dark:text-slate-100">Testing connection...</p>
-            <p className="text-xs text-slate-500">Sending test request to provider</p>
+            <p className="text-xs text-slate-500 dark:text-slate-400">Sending test request to provider</p>
           </div>
         </div>
       )}

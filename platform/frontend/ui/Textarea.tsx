@@ -25,7 +25,7 @@ const Textarea: React.FC<TextareaProps> = ({ label, id, className, error, helper
         <p className="text-red-500 text-sm mt-1">{error}</p>
       )}
       {helperText && !error && (
-        <p className="text-slate-500 text-sm mt-1">{helperText}</p>
+        <p className="text-slate-500 dark:text-slate-400 text-sm mt-1">{helperText}</p>
       )}
     </div>
   );

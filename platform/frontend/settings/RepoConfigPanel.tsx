@@ -329,7 +329,7 @@ const RepoConfigPanel: React.FC = () => {
                         <Card className="p-8 text-center border border-slate-200">
                             <div className="flex flex-col items-center space-y-3">
                                 <Loader2 className="w-8 h-8 text-brand-primary animate-spin" />
-                                <span className="text-slate-500 text-sm">Loading configurations...</span>
+                                <span className="text-slate-500 dark:text-slate-400 text-sm">Loading configurations...</span>
                             </div>
                         </Card>
                     ) : repositories.length === 0 ? (
@@ -337,8 +337,8 @@ const RepoConfigPanel: React.FC = () => {
                             <div className="text-slate-300 mb-4">
                                 <Code className="w-16 h-16 mx-auto" />
                             </div>
-                            <h4 className="font-semibold text-slate-600 text-lg mb-1">No Configured Repositories</h4>
-                            <p className="text-sm text-slate-500 max-w-sm mx-auto">
+                            <h4 className="font-semibold text-slate-600 dark:text-slate-400 text-lg mb-1">No Configured Repositories</h4>
+                            <p className="text-sm text-slate-500 dark:text-slate-400 max-w-sm mx-auto">
                                 You haven’t configured any Git repositories for this project yet. Use the “+ Add Git Repository” button above to add one.
                             </p>
                         </Card>
@@ -377,9 +377,9 @@ const RepoConfigPanel: React.FC = () => {
                                                             />
                                                         </div>
                                                         <div className="flex items-center space-x-2 text-xs text-slate-500 dark:text-slate-400 font-semibold mt-0.5">
-                                                            <span className="uppercase text-slate-500">{repo.provider}</span>
+                                                            <span className="uppercase text-slate-500 dark:text-slate-400">{repo.provider}</span>
                                                             <span>•</span>
-                                                            <span className="font-mono text-slate-500">{repo.branch}</span>
+                                                            <span className="font-mono text-slate-500 dark:text-slate-400">{repo.branch}</span>
                                                         </div>
                                                     </div>
                                                 </div>
@@ -453,7 +453,7 @@ const RepoConfigPanel: React.FC = () => {
                                                     )}
                                                     <div>
                                                         <span className="font-bold">{tr.success ? 'Connected' : 'Connection Failed'}</span>
-                                                        <p className="text-xs text-slate-500 mt-0.5">{tr.message}</p>
+                                                        <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">{tr.message}</p>
                                                     </div>
                                                 </div>
                                             )}
@@ -465,7 +465,7 @@ const RepoConfigPanel: React.FC = () => {
                                                 {runsLoading[repo.id] && !runsList.length ? (
                                                     <div className="flex flex-col items-center py-8 space-y-3">
                                                         <Loader2 className="w-6 h-6 text-brand-primary animate-spin" />
-                                                        <span className="text-slate-500 text-sm">Loading run history...</span>
+                                                        <span className="text-slate-500 dark:text-slate-400 text-sm">Loading run history...</span>
                                                     </div>
                                                 ) : (
                                                     <SyncProgressPanel
@@ -553,7 +553,7 @@ const RepoConfigPanel: React.FC = () => {
                 size="md"
             >
                 <div className="mt-4">
-                    <p className="text-sm text-slate-500 mb-6">Configure credentials and repository details for GitOps continuous deployment.</p>
+                    <p className="text-sm text-slate-500 dark:text-slate-400 mb-6">Configure credentials and repository details for GitOps continuous deployment.</p>
                     <GitRepositoryForm
                         onSubmit={handleSave}
                         onCancel={() => setShowAddRepoModal(false)}

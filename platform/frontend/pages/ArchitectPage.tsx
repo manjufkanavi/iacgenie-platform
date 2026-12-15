@@ -92,7 +92,7 @@ const ArchitectPage: React.FC = () => {
             ))}
           </select>
           {listingFailed ? (
-            <p className="mt-2 text-[11px] text-rose-600 dark:text-rose-400">
+            <p className="mt-2 text-xs text-rose-600 dark:text-rose-400">
               Projects could not be loaded — pick one from the top bar instead.
             </p>
           ) : null}

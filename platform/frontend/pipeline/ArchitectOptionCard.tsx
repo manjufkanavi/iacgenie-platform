@@ -185,11 +185,11 @@ const LeverRow: React.FC<{ lever: CostLever }> = ({ lever }) => {
       <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">
         {lever?.title || lever?.id || 'Unnamed lever'}
       </span>
-      <span className="text-[11px] font-mono text-emerald-600 dark:text-emerald-400">
+      <span className="text-xs font-mono text-emerald-600 dark:text-emerald-400">
         {savings ? `saves ${savings}/mo` : 'saving not quantified'}
       </span>
       {lever?.basis ? (
-        <span className="text-[11px] text-slate-500 dark:text-slate-400">{lever.basis}</span>
+        <span className="text-xs text-slate-500 dark:text-slate-400">{lever.basis}</span>
       ) : null}
     </li>
   );
@@ -232,7 +232,7 @@ export const ArchitectOptionCard: React.FC<ArchitectOptionCardProps> = ({
     >
       <header className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <p className="truncate text-[11px] font-mono uppercase tracking-wide text-slate-400 dark:text-slate-500">
+          <p className="truncate text-xs font-mono uppercase tracking-wide text-slate-600 dark:text-slate-400">
             {option?.recipe_slug || 'unknown-recipe'} · {option?.variant_key || 'unknown-variant'}
           </p>
           <h3
@@ -245,7 +245,7 @@ export const ArchitectOptionCard: React.FC<ArchitectOptionCardProps> = ({
         {selected ? (
           <span
             data-testid="selected-chip"
-            className="shrink-0 rounded-full border border-emerald-300 bg-emerald-50 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-emerald-700 dark:border-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300"
+            className="shrink-0 rounded-full border border-emerald-300 bg-emerald-50 px-2 py-0.5 text-xs font-bold uppercase tracking-wide text-emerald-700 dark:border-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300"
           >
             Selected
           </span>
@@ -262,7 +262,7 @@ export const ArchitectOptionCard: React.FC<ArchitectOptionCardProps> = ({
                 data-testid="option-badge"
                 data-tone={tone}
                 className={clsx(
-                  'rounded-full border px-2 py-0.5 text-[10px] font-semibold',
+                  'rounded-full border px-2 py-0.5 text-xs font-semibold',
                   BADGE_CHIP[tone]
                 )}
               >
@@ -282,13 +282,13 @@ export const ArchitectOptionCard: React.FC<ArchitectOptionCardProps> = ({
         ) : (
           <dl className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
             <div className="flex items-baseline gap-1.5">
-              <dt className="text-[10px] font-bold uppercase tracking-wide text-slate-400">Monthly</dt>
+              <dt className="text-xs font-bold uppercase tracking-wide text-slate-600 dark:text-slate-400">Monthly</dt>
               <dd data-testid="option-monthly" className="font-mono text-base font-black text-slate-800 dark:text-slate-100">
                 {monthly}
               </dd>
             </div>
             <div className="flex items-baseline gap-1.5">
-              <dt className="text-[10px] font-bold uppercase tracking-wide text-slate-400">Annual</dt>
+              <dt className="text-xs font-bold uppercase tracking-wide text-slate-600 dark:text-slate-400">Annual</dt>
               <dd data-testid="option-annual" className="font-mono text-sm font-bold text-slate-700 dark:text-slate-200">
                 {annual || '—'}
               </dd>
@@ -299,14 +299,14 @@ export const ArchitectOptionCard: React.FC<ArchitectOptionCardProps> = ({
         <div className="mt-2 flex flex-wrap items-center gap-1.5">
           <span
             data-testid="option-confidence"
-            className={clsx('rounded-full border px-2 py-0.5 text-[10px] font-semibold', confidenceClass)}
+            className={clsx('rounded-full border px-2 py-0.5 text-xs font-semibold', confidenceClass)}
           >
             confidence: {confidence}
           </span>
           {stamp ? (
             <span
               data-testid="prices-as-of"
-              className="rounded-full border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-mono text-slate-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400"
+              className="rounded-full border border-slate-200 bg-white px-2 py-0.5 text-xs font-mono text-slate-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400"
             >
               prices as of {stamp}
             </span>
@@ -314,7 +314,7 @@ export const ArchitectOptionCard: React.FC<ArchitectOptionCardProps> = ({
         </div>
 
         {option?.note ? (
-          <p className="mt-2 text-[11px] italic text-slate-500 dark:text-slate-400">{option.note}</p>
+          <p className="mt-2 text-xs italic text-slate-500 dark:text-slate-400">{option.note}</p>
         ) : null}
       </div>
 
@@ -322,7 +322,7 @@ export const ArchitectOptionCard: React.FC<ArchitectOptionCardProps> = ({
       <p
         data-testid="option-validation"
         className={clsx(
-          'flex items-center gap-1.5 text-[11px] font-semibold',
+          'flex items-center gap-1.5 text-xs font-semibold',
           valid ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'
         )}
       >
@@ -338,7 +338,7 @@ export const ArchitectOptionCard: React.FC<ArchitectOptionCardProps> = ({
           </>
         )}
         {skippedTofu ? (
-          <span className="ml-1 rounded-full border border-slate-200 px-1.5 py-0.5 text-[10px] font-medium text-slate-500 dark:border-slate-700 dark:text-slate-400">
+          <span className="ml-1 rounded-full border border-slate-200 px-1.5 py-0.5 text-xs font-medium text-slate-500 dark:border-slate-700 dark:text-slate-400">
             tofu validation skipped
           </span>
         ) : null}
@@ -354,7 +354,7 @@ export const ArchitectOptionCard: React.FC<ArchitectOptionCardProps> = ({
             aria-controls={leversId}
             aria-label={`${leversOpen ? 'Hide' : 'Show'} cost-saving levers for ${option.title}`}
             data-testid="toggle-levers"
-            className="flex items-center gap-1 text-[11px] font-bold uppercase tracking-wide text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200"
+            className="flex items-center gap-1 text-xs font-bold uppercase tracking-wide text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200"
           >
             {leversOpen ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
             Levers ({levers.length})
@@ -372,13 +372,13 @@ export const ArchitectOptionCard: React.FC<ArchitectOptionCardProps> = ({
       {/* ---- Cost-driver mini bars ---- */}
       {drivers.length ? (
         <div data-testid="cost-drivers" className="space-y-1.5">
-          <p className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wide text-slate-400">
+          <p className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-slate-600 dark:text-slate-400">
             <Coins className="h-3 w-3" aria-hidden="true" />
             Cost drivers
           </p>
           {drivers.map((driver) => (
             <div key={`${option.id}-driver-${driver.label}`} data-testid="cost-driver" data-share={driver.share.toFixed(4)}>
-              <div className="flex items-center justify-between text-[11px] text-slate-600 dark:text-slate-300">
+              <div className="flex items-center justify-between text-xs text-slate-600 dark:text-slate-300">
                 <span className="truncate">{driver.label}</span>
                 <span className="font-mono">
                   {formatUsd(driver.amount)} · {Math.round(driver.share * 100)}%
@@ -413,7 +413,7 @@ export const ArchitectOptionCard: React.FC<ArchitectOptionCardProps> = ({
           {selected ? 'Selected' : 'Select this design'}
         </button>
         {option?.files_count ? (
-          <span className="flex items-center gap-1 text-[10px] font-mono text-slate-400">
+          <span className="flex items-center gap-1 text-xs font-mono text-slate-500 dark:text-slate-400">
             <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
             {option.files_count} file(s)
           </span>

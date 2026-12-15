@@ -197,7 +197,7 @@ const WebhookSetupForm: React.FC<WebhookSetupFormProps> = ({
                                     >
                                         <div className="mb-3 p-3 bg-slate-50 dark:bg-slate-700/50 rounded-2xl shadow-sm">{prov.icon}</div>
                                         <span className="font-extrabold text-sm">{prov.label}</span>
-                                        <span className="text-[10px] text-slate-400 mt-1">{prov.desc}</span>
+                                        <span className="text-xs text-slate-500 dark:text-slate-400 mt-1">{prov.desc}</span>
                                     </button>
                                 );
                             })}
@@ -283,7 +283,7 @@ const WebhookSetupForm: React.FC<WebhookSetupFormProps> = ({
                         <div className="space-y-5">
                             <div>
                                 <h4 className="text-sm font-bold text-slate-800 dark:text-slate-100">Webhook Details</h4>
-                                <p className="text-[10px] text-slate-400">Configure Webhook fields and establish connection validation.</p>
+                                <p className="text-xs text-slate-500 dark:text-slate-400">Configure Webhook fields and establish connection validation.</p>
                             </div>
 
                             <Input
@@ -305,7 +305,7 @@ const WebhookSetupForm: React.FC<WebhookSetupFormProps> = ({
                                         type="text"
                                         readOnly
                                         value={generatedUrl}
-                                        className="flex-1 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 rounded-xl px-4 py-2.5 outline-none font-mono text-[10px] select-all truncate"
+                                        className="flex-1 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 rounded-xl px-4 py-2.5 outline-none font-mono text-xs select-all truncate"
                                     />
                                     <Button
                                         type="button"
@@ -313,7 +313,7 @@ const WebhookSetupForm: React.FC<WebhookSetupFormProps> = ({
                                         onClick={() => handleCopy(generatedUrl, 'Payload URL')}
                                         className="px-3 py-2 flex items-center justify-center rounded-xl bg-slate-100 hover:bg-slate-200"
                                     >
-                                        <Copy className="w-4 h-4 text-slate-500" />
+                                        <Copy className="w-4 h-4 text-slate-500 dark:text-slate-400" />
                                     </Button>
                                 </div>
                             </div>
@@ -337,7 +337,7 @@ const WebhookSetupForm: React.FC<WebhookSetupFormProps> = ({
                                         type="button"
                                         variant="secondary"
                                         onClick={generateSecret}
-                                        className="text-xs px-3 font-semibold text-slate-600 border border-slate-300 rounded-xl"
+                                        className="text-xs px-3 font-semibold text-slate-600 dark:text-slate-400 border border-slate-300 rounded-xl"
                                     >
                                         Generate
                                     </Button>
@@ -345,7 +345,7 @@ const WebhookSetupForm: React.FC<WebhookSetupFormProps> = ({
                                 {errors.webhookSecret ? (
                                     <p className="text-red-500 text-xs mt-1 font-semibold">{errors.webhookSecret}</p>
                                 ) : (
-                                    <span className="text-[9px] text-slate-400 mt-1 block">Used by Digger to cryptographically assert signature authenticity.</span>
+                                    <span className="text-xs text-slate-500 dark:text-slate-400 mt-1 block">Used by Digger to cryptographically assert signature authenticity.</span>
                                 )}
                             </div>
 
@@ -365,7 +365,7 @@ const WebhookSetupForm: React.FC<WebhookSetupFormProps> = ({
                                             <XCircle className="w-4 h-4 text-red-500 mt-0.5 flex-shrink-0" />
                                             <div>
                                                 <span className="text-xs font-bold">Validation Error:</span>
-                                                <p className="text-[10px] text-red-600/90 mt-0.5">{formData.connectionTestError}</p>
+                                                <p className="text-xs text-red-600/90 mt-0.5">{formData.connectionTestError}</p>
                                             </div>
                                         </div>
                                     )}
@@ -375,7 +375,7 @@ const WebhookSetupForm: React.FC<WebhookSetupFormProps> = ({
                                     <Loader2 className="w-5 h-5 text-blue-500 animate-spin" />
                                     <div className="text-left">
                                         <span className="text-xs font-bold">Testing Webhook Connection...</span>
-                                        <p className="text-[10px] text-blue-600/90 mt-0.5">Firing ping event payload to webhook endpoint. Please wait.</p>
+                                        <p className="text-xs text-blue-600/90 mt-0.5">Firing ping event payload to webhook endpoint. Please wait.</p>
                                     </div>
                                 </div>
                             )}
@@ -398,28 +398,28 @@ const WebhookSetupForm: React.FC<WebhookSetupFormProps> = ({
                         
                         <div className="p-4 bg-slate-50 dark:bg-slate-800 rounded-2xl border border-slate-200/50 dark:border-slate-700/50 text-left text-xs font-mono space-y-2">
                             <div className="flex justify-between">
-                                <span className="text-slate-400">Endpoint Status:</span>
+                                <span className="text-slate-500 dark:text-slate-400">Endpoint Status:</span>
                                 <span className="text-green-500 font-semibold uppercase">
                                     {testResult?.statusCode ? `${testResult.statusCode} OK` : 'Active (200 OK)'}
                                 </span>
                             </div>
                             <div className="flex justify-between">
-                                <span className="text-slate-400">Response Speed:</span>
+                                <span className="text-slate-500 dark:text-slate-400">Response Speed:</span>
                                 <span className="text-slate-700 dark:text-slate-200">
                                     {testResult?.responseTime != null ? `${testResult.responseTime}ms` : '—'}
                                 </span>
                             </div>
                             <div className="flex justify-between">
-                                <span className="text-slate-400">Payload Format:</span>
+                                <span className="text-slate-500 dark:text-slate-400">Payload Format:</span>
                                 <span className="text-slate-700 dark:text-slate-200">application/json</span>
                             </div>
                             <div className="flex justify-between">
-                                <span className="text-slate-400">Webhook Type:</span>
+                                <span className="text-slate-500 dark:text-slate-400">Webhook Type:</span>
                                 <span className="text-slate-700 dark:text-slate-200">{formData.provider?.toUpperCase()} PR Hook</span>
                             </div>
                         </div>
 
-                        <p className="text-[11px] text-slate-400">
+                        <p className="text-xs text-slate-500 dark:text-slate-400">
                             Click **"Complete Setup"** below to save this webhook configuration and start listening for automated GitOps pull request comments.
                         </p>
                     </div>
@@ -460,7 +460,7 @@ const WebhookSetupForm: React.FC<WebhookSetupFormProps> = ({
                                 >
                                     {isCompleted ? <Check className="w-3.5 h-3.5" /> : index + 1}
                                 </div>
-                                <span className={`text-[11px] font-bold uppercase tracking-wider hidden sm:inline ${
+                                <span className={`text-xs font-bold uppercase tracking-wider hidden sm:inline ${
                                     isActive ? 'text-[var(--color-git-webhook-step-active)]' : isCompleted ? 'text-[var(--color-git-webhook-step-done)]' : 'text-[var(--color-git-webhook-step)]'
                                 }`}>
                                     {step.label}

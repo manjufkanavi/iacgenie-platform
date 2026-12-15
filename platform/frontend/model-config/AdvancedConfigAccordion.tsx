@@ -130,13 +130,13 @@ export const AdvancedConfigAccordion: React.FC<AdvancedConfigAccordionProps> = (
         aria-controls="advanced-config-panel"
       >
         <div className="flex items-center gap-2">
-          <svg className={`w-4 h-4 text-slate-500 transition-transform ${isOpen ? 'rotate-90' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <svg className={`w-4 h-4 text-slate-500 dark:text-slate-400 transition-transform ${isOpen ? 'rotate-90' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
           </svg>
           <span className="font-medium text-sm text-slate-700 dark:text-slate-200">Advanced Settings</span>
         </div>
         {!isOpen && (
-          <span className="text-xs text-slate-500">
+          <span className="text-xs text-slate-500 dark:text-slate-400">
             {values.max_tokens.toLocaleString()} tokens · {values.temperature} temp
           </span>
         )}

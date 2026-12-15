@@ -177,14 +177,14 @@ const DeleteConfirmModal: React.FC<DeleteConfirmModalProps> = ({
             />
             Also invalidate active sessions
           </label>
-          <p className="text-xs text-slate-500 dark:text-slate-500 mt-1 ml-6">Optional</p>
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 ml-6">Optional</p>
         </div>
       )}
 
       <div className="mb-4">
         <label htmlFor="delete-confirm-input" className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1.5">
           Type <span className="font-bold">{confirmWord}</span> to confirm:{' '}
-          {caseSensitive && <span className="text-xs font-normal text-slate-500">(exact, case-sensitive)</span>}
+          {caseSensitive && <span className="text-xs font-normal text-slate-500 dark:text-slate-400">(exact, case-sensitive)</span>}
         </label>
         {helpText && (
           <p className="mb-2 text-xs text-slate-500 dark:text-slate-400">{helpText}</p>

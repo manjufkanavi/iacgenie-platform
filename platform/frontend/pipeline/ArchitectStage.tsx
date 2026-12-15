@@ -218,7 +218,7 @@ export const ArchitectStage: React.FC<ArchitectStageProps> = ({
             placeholder="e.g. Serverless API for a photo thumbnailer with nightly batch reports"
             aria-label="Describe the architecture you want"
             data-testid="architect-prompt"
-            className="w-full resize-y rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800 placeholder:text-slate-400 focus:border-brand-primary focus:outline-none focus:ring-1 focus:ring-brand-primary dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+            className="w-full resize-y rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800 placeholder:text-slate-500 focus:border-brand-primary focus:outline-none focus:ring-1 focus:ring-brand-primary dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
           />
           <div className="flex flex-wrap items-center gap-2">
             <button
@@ -255,7 +255,7 @@ export const ArchitectStage: React.FC<ArchitectStageProps> = ({
       {notPersisted ? (
         <p
           data-testid="persisted-warning"
-          className="flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-[11px] font-semibold text-amber-800 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-300"
+          className="flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-300"
         >
           <AlertOctagon className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           This proposal was not persisted — the API answered from its process cache, so

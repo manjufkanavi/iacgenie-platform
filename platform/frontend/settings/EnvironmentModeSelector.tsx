@@ -136,7 +136,7 @@ export const EnvironmentModeSelector: React.FC<EnvironmentModeSelectorProps> = (
               </div>
 
               {/* Bottom part: Endpoint Info */}
-              <div className="mt-4 border-t border-slate-100 dark:border-slate-700/50 pt-3 flex justify-between items-center text-[10px] font-mono font-bold tracking-wide text-slate-400 dark:text-slate-500 select-all">
+              <div className="mt-4 border-t border-slate-100 dark:border-slate-700/50 pt-3 flex justify-between items-center text-xs font-mono font-bold tracking-wide text-slate-500 dark:text-slate-400 select-all">
                 <span>ENDPOINT:</span>
                 <span className="text-slate-600 dark:text-slate-300 truncate max-w-[160px]">
                   {card.endpoint}

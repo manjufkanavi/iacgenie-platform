@@ -331,7 +331,7 @@ export const CostEstimationPanel: React.FC<CostEstimationPanelProps> = ({
             role="status"
             className="flex items-start justify-between gap-3 border-b border-amber-200 bg-amber-50 px-5 py-3 dark:border-amber-900 dark:bg-amber-950/30"
           >
-            <p className="flex items-start gap-2 text-[11px] font-semibold text-amber-800 dark:text-amber-300">
+            <p className="flex items-start gap-2 text-xs font-semibold text-amber-800 dark:text-amber-300">
               <TriangleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               <span>
                 Plan-level pricing is unavailable — the simulation estimate below is all you
@@ -361,7 +361,7 @@ export const CostEstimationPanel: React.FC<CostEstimationPanelProps> = ({
                 {planDoc?.prices_as_of ? (
                   <span
                     data-testid="plan-prices-as-of"
-                    className="rounded-full border border-slate-200 px-2 py-0.5 text-[9px] font-mono font-medium normal-case text-slate-400 dark:border-slate-700"
+                    className="rounded-full border border-slate-200 px-2 py-0.5 text-xs font-mono font-medium normal-case text-slate-500 dark:text-slate-400 dark:border-slate-700"
                   >
                     prices as of {planDoc.prices_as_of}
                   </span>
@@ -382,15 +382,15 @@ export const CostEstimationPanel: React.FC<CostEstimationPanelProps> = ({
             {planSectionOpen ? (
               <div className="px-5 pb-4">
                 {planLoading ? (
-                  <p data-testid="plan-breakdown-loading" className="text-[11px] text-slate-500 dark:text-slate-400">
+                  <p data-testid="plan-breakdown-loading" className="text-xs text-slate-500 dark:text-slate-400">
                     Pricing the plan against the current catalogue…
                   </p>
                 ) : planDoc ? (
                   <>
-                    <table className="min-w-full text-left text-[11px]" data-testid="plan-breakdown-table">
+                    <table className="min-w-full text-left text-xs" data-testid="plan-breakdown-table">
                       <caption className="sr-only">Per-resource monthly cost from the pricing catalogue</caption>
                       <thead>
-                        <tr className="text-[10px] uppercase tracking-wide text-slate-400">
+                        <tr className="text-xs uppercase tracking-wide text-slate-600 dark:text-slate-400">
                           <th scope="col" className="py-1 pr-3 font-bold">Address</th>
                           <th scope="col" className="py-1 pr-3 font-bold">Type</th>
                           <th scope="col" className="py-1 pr-3 text-right font-bold">Monthly</th>
@@ -412,7 +412,7 @@ export const CostEstimationPanel: React.FC<CostEstimationPanelProps> = ({
                                 {amount === null ? (
                                   <span
                                     data-testid="plan-breakdown-unknown"
-                                    className="rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[9px] font-bold uppercase tracking-wide text-amber-700 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-300"
+                                    className="rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-xs font-bold uppercase tracking-wide text-amber-700 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-300"
                                   >
                                     unknown
                                   </span>
@@ -427,7 +427,7 @@ export const CostEstimationPanel: React.FC<CostEstimationPanelProps> = ({
                       </tbody>
                       <tfoot>
                         <tr className="border-t border-slate-200 dark:border-slate-700">
-                          <td className="py-2 pr-3 text-[11px] font-bold uppercase tracking-wide text-slate-600 dark:text-slate-300" colSpan={2}>
+                          <td className="py-2 pr-3 text-xs font-bold uppercase tracking-wide text-slate-600 dark:text-slate-300" colSpan={2}>
                             Total (priced resources)
                           </td>
                           <td className="py-2 pr-3 text-right" data-testid="plan-breakdown-total">
@@ -442,7 +442,7 @@ export const CostEstimationPanel: React.FC<CostEstimationPanelProps> = ({
 
                     <p
                       data-testid="plan-breakdown-coverage"
-                      className="mt-2 text-[11px] font-semibold text-slate-500 dark:text-slate-400"
+                      className="mt-2 text-xs font-semibold text-slate-500 dark:text-slate-400"
                     >
                       {(planDoc.coverage?.priced ?? 0)} of{' '}
                       {(planDoc.coverage?.priced ?? 0) + (planDoc.coverage?.unknown ?? 0)} resources priced —{' '}
@@ -478,13 +478,13 @@ export const CostEstimationPanel: React.FC<CostEstimationPanelProps> = ({
                         {renderIcon(metric.icon, 'text-slate-500 dark:text-slate-400')}
                         {metric.label}
                       </span>
-                      <span className="text-xs font-mono font-bold text-slate-400 dark:text-slate-500">
+                      <span className="text-xs font-mono font-bold text-slate-500 dark:text-slate-400">
                         {metric.estimatedCost === '0.00' ? (
-                          <span className="px-1.5 py-0.5 bg-slate-100 dark:bg-slate-800 text-[9px] text-slate-500 rounded font-sans uppercase">
+                          <span className="px-1.5 py-0.5 bg-slate-100 dark:bg-slate-800 text-xs text-slate-500 rounded font-sans uppercase">
                             Simulated
                           </span>
                         ) : (
-                          <span className="px-1.5 py-0.5 bg-emerald-50 dark:bg-emerald-950/40 text-[9px] text-emerald-600 rounded font-sans uppercase">
+                          <span className="px-1.5 py-0.5 bg-emerald-50 dark:bg-emerald-950/40 text-xs text-emerald-600 rounded font-sans uppercase">
                             Real AWS
                           </span>
                         )}
@@ -501,7 +501,7 @@ export const CostEstimationPanel: React.FC<CostEstimationPanelProps> = ({
                           <span className="text-slate-850 dark:text-slate-200 font-bold font-mono">
                             {item.value}
                             {item.simulated && (
-                              <span className="ml-1 text-[9px] text-slate-400 font-normal uppercase select-none">
+                              <span className="ml-1 text-xs text-slate-600 dark:text-slate-400 font-normal uppercase select-none">
                                 (simulated)
                               </span>
                             )}
@@ -513,7 +513,7 @@ export const CostEstimationPanel: React.FC<CostEstimationPanelProps> = ({
 
                   {/* Estimated cost box */}
                   <div className="mt-4 pt-3 border-t border-slate-100 dark:border-slate-800/50 flex justify-between items-center text-xs font-sans font-bold">
-                    <span className="text-slate-400">Category Total:</span>
+                    <span className="text-slate-500 dark:text-slate-400">Category Total:</span>
                     <span
                       style={{
                         color: metric.estimatedCost === '0.00' ? 'var(--color-cost-label)' : 'var(--color-cost-total)',
@@ -537,17 +537,17 @@ export const CostEstimationPanel: React.FC<CostEstimationPanelProps> = ({
             className="border p-4.5 rounded-xl flex flex-col sm:flex-row justify-between items-center gap-3 select-none"
           >
             <div className="text-center sm:text-left">
-              <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 block mb-0.5">
+              <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 block mb-0.5">
                 Total Real AWS Estimate
               </h4>
-              <p className="text-[10px] font-semibold text-slate-400">
+              <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
                 Accrued monthly equivalent based on calculated plan resources.
               </p>
             </div>
 
             <div className="flex items-center gap-5">
               <div className="text-center sm:text-right border-r border-slate-200/50 pr-5">
-                <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wide block mb-0.5">
+                <span className="text-xs font-bold text-slate-600 dark:text-slate-400 uppercase tracking-wide block mb-0.5">
                   AWS Equivalent
                 </span>
                 <span className="text-xl font-mono font-black text-slate-800 dark:text-slate-200">
@@ -555,7 +555,7 @@ export const CostEstimationPanel: React.FC<CostEstimationPanelProps> = ({
                 </span>
               </div>
               <div className="text-center sm:text-right">
-                <span className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400 uppercase tracking-wide block mb-0.5">
+                <span className="text-xs font-bold text-emerald-600 dark:text-emerald-400 uppercase tracking-wide block mb-0.5">
                   Saved via Simulation
                 </span>
                 <span
@@ -569,7 +569,7 @@ export const CostEstimationPanel: React.FC<CostEstimationPanelProps> = ({
           </div>
 
           {/* Last updated summary info */}
-          <div className="text-right text-[9px] font-mono font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wide select-none">
+          <div className="text-right text-xs font-mono font-bold text-slate-600 dark:text-slate-400 uppercase tracking-wide select-none">
             LAST SIMULATED UPDATED: {new Date(costData.lastUpdated).toLocaleTimeString()} • REFRESH IS AVAILABLE
           </div>
         </div>

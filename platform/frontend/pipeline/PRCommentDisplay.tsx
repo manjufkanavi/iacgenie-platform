@@ -114,13 +114,13 @@ const PRCommentDisplay: React.FC<PRCommentDisplayProps> = ({
                         </div>
                         <div>
                             <span className="font-extrabold text-sm text-slate-800 dark:text-slate-100">digger-bot</span>
-                            <span className="ml-1.5 px-1.5 py-0.2 bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-400 font-bold rounded text-[9px] uppercase tracking-wider scale-90">bot</span>
+                            <span className="ml-1.5 px-1.5 py-0.2 bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-400 font-bold rounded text-xs uppercase tracking-wider scale-90">bot</span>
                         </div>
-                        <span className="text-[10px] text-slate-400 font-semibold">• {relativeTime}</span>
+                        <span className="text-xs text-slate-500 dark:text-slate-400 font-semibold">• {relativeTime}</span>
                     </div>
 
                     <div className="flex items-center gap-2">
-                        <div className={`px-2 py-0.5 rounded-full border text-[9px] font-extrabold flex items-center gap-1 uppercase select-none tracking-wider ${statusConfig.badgeStyle}`}>
+                        <div className={`px-2 py-0.5 rounded-full border text-xs font-extrabold flex items-center gap-1 uppercase select-none tracking-wider ${statusConfig.badgeStyle}`}>
                             {statusConfig.icon}
                             {statusConfig.badgeText}
                         </div>
@@ -135,7 +135,7 @@ const PRCommentDisplay: React.FC<PRCommentDisplayProps> = ({
                             <h5 className="font-bold text-slate-800 dark:text-slate-100 text-sm flex items-center gap-2">
                                 {statusConfig.titleText}
                             </h5>
-                            <p className="text-xs text-slate-400 mt-0.5">{statusConfig.descText}</p>
+                            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">{statusConfig.descText}</p>
                         </div>
                         
                         <a 
@@ -199,7 +199,7 @@ const PRCommentDisplay: React.FC<PRCommentDisplayProps> = ({
                     )}
 
                     {/* Simulated Commit Hash Metadata Footer */}
-                    <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex justify-between items-center text-[10px] text-slate-400 font-semibold font-mono">
+                    <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex justify-between items-center text-xs text-slate-500 dark:text-slate-400 font-semibold font-mono">
                         <span>Commit Hash: {data.commitHash.slice(0, 7)}</span>
                         <span>Tofu Engine: v1.6.2</span>
                     </div>
@@ -209,7 +209,7 @@ const PRCommentDisplay: React.FC<PRCommentDisplayProps> = ({
                 {(data.state === 'plan-succeeded' || data.state === 'apply-pending' || data.state === 'plan-failed' || data.state === 'apply-failed') && (
                     <div className="bg-slate-50 dark:bg-slate-800/40 border-t border-slate-100 dark:border-slate-800 px-4 py-3 flex items-center justify-between gap-4">
                         {/* Display message comments trigger help info */}
-                        <div className="text-[10px] text-slate-400 flex items-center gap-1.5">
+                        <div className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
                             <MessageSquare className="w-3.5 h-3.5 text-brand-primary" />
                             <span>Comment <strong>"digger apply"</strong> to trigger production deploy.</span>
                         </div>

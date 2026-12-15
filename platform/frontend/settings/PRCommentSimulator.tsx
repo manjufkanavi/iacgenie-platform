@@ -232,7 +232,7 @@ const PRCommentSimulator: React.FC<PRCommentSimulatorProps> = ({
             <div>
                 <h3 className="text-xl font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
                     <Layers className="w-5 h-5 text-brand-primary" /> PR Comment Simulator
-                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/40">DEVELOPER AID</span>
+                    <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/40">DEVELOPER AID</span>
                 </h3>
                 <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
                     Sends synthetic webhook payloads to this project's receive endpoint so you can test Digger workflow wiring. A successful dispatch means the endpoint accepted the test payload — it does not guarantee a real PR comment was created on GitHub/GitLab.
@@ -243,11 +243,11 @@ const PRCommentSimulator: React.FC<PRCommentSimulatorProps> = ({
                 {/* Simulation controls column */}
                 <div className="lg:col-span-5 space-y-4">
                     <Card className="p-5 space-y-4 border border-slate-200 dark:border-slate-800">
-                        <span className="text-xs uppercase font-bold tracking-wider text-slate-400 dark:text-slate-500 block">Simulation Controls</span>
+                        <span className="text-xs uppercase font-bold tracking-wider text-slate-600 dark:text-slate-400 block">Simulation Controls</span>
                         
                         <div className="grid grid-cols-2 gap-4">
                             <div>
-                                <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wider mb-2">PR Number</label>
+                                <label className="block text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-2">PR Number</label>
                                 <input
                                     type="number"
                                     value={prNumber}
@@ -256,7 +256,7 @@ const PRCommentSimulator: React.FC<PRCommentSimulatorProps> = ({
                                 />
                             </div>
                             <div>
-                                <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wider mb-2">PR Source Branch</label>
+                                <label className="block text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-2">PR Source Branch</label>
                                 <input
                                     type="text"
                                     value={prBranch}
@@ -267,7 +267,7 @@ const PRCommentSimulator: React.FC<PRCommentSimulatorProps> = ({
                         </div>
 
                         <div>
-                            <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wider mb-2">Webhook Event Template</label>
+                            <label className="block text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-2">Webhook Event Template</label>
                             <div className="space-y-2">
                                 {[
                                     { id: 'pr-open', label: 'PR Opened (Run Plan)', desc: 'Simulate opening branch PR to trigger a tofu plan' },
@@ -321,7 +321,7 @@ const PRCommentSimulator: React.FC<PRCommentSimulatorProps> = ({
                     <Card className="p-0 overflow-hidden border border-slate-200 dark:border-slate-800">
                         <div className="bg-slate-900 border-b border-slate-800 px-4 py-2 flex items-center justify-between text-slate-500 dark:text-slate-400 font-mono text-xs">
                             <span className="flex items-center gap-1.5"><FileJson className="w-3.5 h-3.5 text-brand-primary" /> webhook_payload.json</span>
-                            <span className="text-slate-500">POST /api/webhooks/receive</span>
+                            <span className="text-slate-500 dark:text-slate-400">POST /api/webhooks/receive</span>
                         </div>
                         <pre className="bg-[var(--color-console-bg)] p-3 text-xs text-slate-500 dark:text-slate-400 font-mono max-h-[160px] overflow-y-auto select-all scrollbar-thin">
                             <code>{JSON.stringify(rawPayload, null, 2)}</code>
@@ -333,7 +333,7 @@ const PRCommentSimulator: React.FC<PRCommentSimulatorProps> = ({
                 <div className="lg:col-span-7 space-y-4">
                     <Card className="p-5 border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/40 min-h-[400px] flex flex-col justify-between">
                         <div>
-                            <span className="text-xs uppercase font-bold tracking-wider text-slate-400 dark:text-slate-500 block mb-4">Pull Request Conversation Feed</span>
+                            <span className="text-xs uppercase font-bold tracking-wider text-slate-600 dark:text-slate-400 block mb-4">Pull Request Conversation Feed</span>
 
                             {dispatchResult && (
                                 <div data-testid="dispatch-result" className={`mb-4 p-3 rounded-xl text-xs border flex items-start gap-2.5 ${dispatchResult.kind === 'accepted' ? 'bg-green-500/10 border-green-500/20 text-green-700 dark:text-green-400' : 'bg-red-500/10 border-red-500/20 text-red-700 dark:text-red-400'}`}>
@@ -358,7 +358,7 @@ const PRCommentSimulator: React.FC<PRCommentSimulatorProps> = ({
 
                             {prComment ? (
                                 <div className="animate-fadeIn">
-                                    <div data-testid="simulated-output-banner" className="mb-3 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/40">
+                                    <div data-testid="simulated-output-banner" className="mb-3 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/40">
                                         <FlaskConical className="w-3 h-3" aria-hidden="true" />
                                         SIMULATED OUTPUT — generated locally, not posted to GitHub/GitLab
                                     </div>
@@ -375,7 +375,7 @@ const PRCommentSimulator: React.FC<PRCommentSimulatorProps> = ({
                                 <div className="text-center py-20 border border-dashed border-slate-300 dark:border-slate-700 rounded-2xl p-6 bg-white dark:bg-slate-800">
                                     {provider === 'github' ? <Github className="w-12 h-12 text-slate-300 mx-auto mb-3" /> : <Gitlab className="w-12 h-12 text-slate-300 mx-auto mb-3" />}
                                     <h4 className="font-bold text-slate-700 dark:text-slate-200">No Webhook Dispatched Yet</h4>
-                                    <p className="text-xs text-slate-400 dark:text-slate-500 max-w-xs mx-auto mt-1 leading-relaxed">
+                                    <p className="text-xs text-slate-500 dark:text-slate-400 max-w-xs mx-auto mt-1 leading-relaxed">
                                         Use the simulator controls on the left to fire a test webhook event. The real dispatch outcome appears here; when the backend is unreachable, locally generated plan output (marked SIMULATED) appears instead.
                                     </p>
                                 </div>

@@ -161,7 +161,7 @@ const ConversationalClarifyAgent: React.FC<ConversationalClarifyAgentProps> = ({
               </p>
             </div>
             {questions.length > 1 && (
-              <span className="rounded-full bg-[#fef3c7] dark:bg-[#78350f]/40 px-2 py-0.5 text-[11px] font-bold font-mono text-[#b45309] dark:text-[#fbbf24] tabular-nums">
+              <span className="rounded-full bg-[#fef3c7] dark:bg-[#78350f]/40 px-2 py-0.5 text-xs font-bold font-mono text-[#b45309] dark:text-[#fbbf24] tabular-nums">
                 {Math.min(agentRoundCount + (lastAgentMessage ? 1 : 0), questions.length)} / {questions.length}
               </span>
             )}
@@ -233,7 +233,7 @@ const ConversationalClarifyAgent: React.FC<ConversationalClarifyAgentProps> = ({
                               disabled={isLoading}
                               className="w-full flex items-start gap-3 rounded-xl border border-[#e2e8f0] dark:border-[#334155] bg-white dark:bg-[#0f172a] px-4 py-3 text-left transition-colors hover:border-[#fdba74] hover:bg-[#fff7ed]/60 dark:hover:bg-[#431407]/30 disabled:opacity-50 disabled:cursor-not-allowed"
                             >
-                              <span className="shrink-0 w-5 h-5 rounded-md bg-[#f1f5f9] dark:bg-[#334155] text-[11px] font-bold font-mono text-[#64748b] flex items-center justify-center mt-0.5">
+                              <span className="shrink-0 w-5 h-5 rounded-md bg-[#f1f5f9] dark:bg-[#334155] text-xs font-bold font-mono text-[#64748b] flex items-center justify-center mt-0.5">
                                 {opt.index + 1}
                               </span>
                               <span className="flex-1">
@@ -249,7 +249,7 @@ const ConversationalClarifyAgent: React.FC<ConversationalClarifyAgentProps> = ({
                             </motion.button>
                           );
                         })}
-                        <p className="text-[11px] text-[#94a3b8]">Tip: press 1–3 to answer</p>
+                        <p className="text-xs text-[#94a3b8]">Tip: press 1–3 to answer</p>
                       </motion.div>
                     )}
                   </div>

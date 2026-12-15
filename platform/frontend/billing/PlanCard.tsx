@@ -37,7 +37,7 @@ const PlanCard: React.FC<PlanCardProps> = ({
       data-testid={`plan-card-${plan.toLowerCase()}`}
     >
       {isCurrent && (
-        <div className="absolute top-0 right-0 bg-orange-500 text-white text-[10px] font-black uppercase tracking-wider px-3 py-1 rounded-bl-xl shadow-md">
+        <div className="absolute top-0 right-0 bg-orange-500 text-white text-xs font-black uppercase tracking-wider px-3 py-1 rounded-bl-xl shadow-md">
           Current Plan
         </div>
       )}

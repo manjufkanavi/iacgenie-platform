@@ -93,9 +93,9 @@ const SummaryCard: React.FC<{
                 {icon}
             </div>
             <div className="ml-4 min-w-0 flex-1">
-                <p className="text-xs font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider truncate">{title}</p>
+                <p className="text-xs font-bold text-slate-600 dark:text-slate-400 uppercase tracking-wider truncate">{title}</p>
                 <p className="text-lg sm:text-xl font-bold text-slate-900 dark:text-slate-50 mt-0.5 truncate tabular-nums">{displayValue}</p>
-                {sub != null && (<p className="mt-0.5 text-xs text-slate-400 dark:text-slate-500 truncate">{sub}</p>)}
+                {sub != null && (<p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400 truncate">{sub}</p>)}
             </div>
         </Card>
     );
@@ -116,7 +116,7 @@ const SummaryCard: React.FC<{
 
 const UsageBar: React.FC<{ label: string, current: number, max: number }> = ({ label, current, max }) => (
     <div data-testid={`usage-bar-${label.toLowerCase()}`}>
-        <div className="flex justify-between text-xs font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider mb-1.5">
+        <div className="flex justify-between text-xs font-bold text-slate-600 dark:text-slate-400 uppercase tracking-wider mb-1.5">
             <span>{label}</span>
             <span className="text-slate-700 dark:text-slate-200">{current} / {max}</span>
         </div>
@@ -467,11 +467,11 @@ const DashboardPage: React.FC = () => {
           />
           {/* UX2 — the retired "Last Run" tile lives on here as an honest header line. */}
           {dashboardStats.lastRun !== 'Never' && (
-            <p className="mt-1 text-xs text-slate-400 dark:text-slate-500" data-testid="dashboard-last-activity">Last activity {dashboardStats.lastRun}</p>
+            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400" data-testid="dashboard-last-activity">Last activity {dashboardStats.lastRun}</p>
           )}
           {/* UX11 — freshness line + live in-progress indicator, under the header. */}
           {lastLoadedAt !== null && (
-            <p className="mt-0.5 text-xs text-slate-400 dark:text-slate-500" data-testid="dashboard-updated-at">
+            <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400" data-testid="dashboard-updated-at">
               Updated {formatUpdatedAgo()}
             </p>
           )}
@@ -622,13 +622,13 @@ const DashboardPage: React.FC = () => {
                               </td>
                               <td className="px-4 py-3">
                                 <div className="text-sm font-medium text-slate-900 dark:text-slate-50 truncate max-w-xs" title={gen.prompt}>{truncateAtWordBoundary(gen.prompt)}</div>
-                                <div className="text-xs text-slate-400 dark:text-slate-500 truncate max-w-xs font-mono" title={gen.id}>
+                                <div className="text-xs text-slate-500 dark:text-slate-400 truncate max-w-xs font-mono" title={gen.id}>
                                   {gen.id.slice(0, 8)}...
                                 </div>
                               </td>
                               <td className="px-4 py-3 whitespace-nowrap text-sm text-slate-500 dark:text-slate-400">
                                 <div>{displayGen.timestamp}</div>
-                                <div className="text-xs text-slate-400 dark:text-slate-500">
+                                <div className="text-xs text-slate-500 dark:text-slate-400">
                                   {(displayGen.provider || '').toUpperCase()} · {displayGen.output}
                                 </div>
                               </td>
@@ -667,7 +667,7 @@ const DashboardPage: React.FC = () => {
                                   )}
                                   {bucket === 'running' && (
                                     <span
-                                      className="text-xs text-slate-400 dark:text-slate-500"
+                                      className="text-xs text-slate-500 dark:text-slate-400"
                                       data-testid={`row-running-label-${gen.id}`}
                                     >
                                       Running…
@@ -719,10 +719,10 @@ const DashboardPage: React.FC = () => {
                               <Badge variant={getStatusVariant(displayGen.status)} className="normal-case">
                                 <span data-testid={`mobile-generation-status-badge-${gen.id}`}>{humanizeRunStatus(displayGen.status)}</span>
                               </Badge>
-                              <span className="text-xs text-slate-400 dark:text-slate-500">{displayGen.timestamp}</span>
+                              <span className="text-xs text-slate-500 dark:text-slate-400">{displayGen.timestamp}</span>
                             </div>
                             <div className="text-sm font-medium text-slate-900 dark:text-slate-50" title={gen.prompt}>{truncateAtWordBoundary(gen.prompt)}</div>
-                            <div className="text-xs text-slate-400 dark:text-slate-500 font-mono" title={gen.id}>
+                            <div className="text-xs text-slate-500 dark:text-slate-400 font-mono" title={gen.id}>
                               {gen.id.slice(0, 8)}...
                             </div>
                             <div className="flex items-center gap-2 pt-1">
@@ -759,7 +759,7 @@ const DashboardPage: React.FC = () => {
                               )}
                               {bucket === 'running' && (
                                 <span
-                                  className="text-xs text-slate-400 dark:text-slate-500"
+                                  className="text-xs text-slate-500 dark:text-slate-400"
                                   data-testid={`mobile-row-running-label-${gen.id}`}
                                 >
                                   Running…

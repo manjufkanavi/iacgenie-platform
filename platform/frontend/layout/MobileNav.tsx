@@ -51,7 +51,7 @@ const MobileNav: React.FC = () => {
               <span className="absolute top-0 h-0.5 w-8 bg-brand-primary rounded-full" aria-hidden="true" />
             )}
             <Icon className="h-5 w-5" aria-hidden="true" />
-            <span className="mt-1 max-w-[76px] text-center text-[10px] leading-tight tracking-tight">
+            <span className="mt-1 max-w-[76px] text-center text-xs leading-tight tracking-tight">
               {item.label}
             </span>
           </button>

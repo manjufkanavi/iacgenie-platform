@@ -307,7 +307,7 @@ const VerifyOtpPage: React.FC<VerifyOtpPageProps> = ({ onNavigate }) => {
               
               {/* Timer Reset Effect */}
               {status === 'enter-otp' && resendTimer > 0 && (
-                <p className="text-xs text-slate-400 dark:text-slate-500 mt-2">
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-2">
                   New OTP sent. You can request another in {resendTimer} seconds.
                 </p>
               )}

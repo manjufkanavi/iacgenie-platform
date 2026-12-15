@@ -49,7 +49,7 @@ const Breadcrumb: React.FC = () => {
   const crumbs = getBreadcrumbs(currentView);
 
   return (
-    <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-[10px] uppercase tracking-wider font-bold text-slate-500 dark:text-slate-400 py-1 mb-2 select-none">
+    <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-xs uppercase tracking-wider font-bold text-slate-500 dark:text-slate-400 py-1 mb-2 select-none">
       {crumbs.map((crumb, index) => {
         const isLast = index === crumbs.length - 1;
 

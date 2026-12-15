@@ -120,7 +120,7 @@ const DiffTabPanel: React.FC<DiffTabPanelProps> = ({ versions = DEFAULT_VERSIONS
               ))}
             </Select>
           </div>
-          <div className="text-2xl text-slate-400 dark:text-slate-500">{"↔"}</div>
+          <div className="text-2xl text-slate-500 dark:text-slate-400">{"↔"}</div>
           <div className="flex-1">
             <Select
               label="Right Version"
@@ -141,7 +141,7 @@ const DiffTabPanel: React.FC<DiffTabPanelProps> = ({ versions = DEFAULT_VERSIONS
       {/* Diff Summary */}
       {diffSummary && (
         <Card>
-          <h3 className="text-sm font-semibold text-slate-400 dark:text-slate-500 mb-4">Change Summary</h3>
+          <h3 className="text-sm font-semibold text-slate-500 dark:text-slate-400 mb-4">Change Summary</h3>
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
             <div className="text-center p-4 bg-slate-50 dark:bg-slate-700/50 rounded-lg">
               <div className="text-2xl font-bold text-slate-900 dark:text-slate-50">{diffSummary.filesChanged}</div>
@@ -165,7 +165,7 @@ const DiffTabPanel: React.FC<DiffTabPanelProps> = ({ versions = DEFAULT_VERSIONS
 
       {/* File List */}
       <Card>
-        <h3 className="text-sm font-semibold text-slate-400 dark:text-slate-500 mb-4">Files</h3>
+        <h3 className="text-sm font-semibold text-slate-500 dark:text-slate-400 mb-4">Files</h3>
         <div className="space-y-2">
           {MOCK_FILES.map((file) => (
             <button
@@ -188,7 +188,7 @@ const DiffTabPanel: React.FC<DiffTabPanelProps> = ({ versions = DEFAULT_VERSIONS
       {selectedFile && currentLeftVersion && currentRightVersion && (
         <Card>
           <div className="flex items-center justify-between mb-4">
-            <h3 className="text-sm font-semibold text-slate-400 dark:text-slate-500">{selectedFile}</h3>
+            <h3 className="text-sm font-semibold text-slate-500 dark:text-slate-400">{selectedFile}</h3>
             <div className="flex gap-2">
               <Button variant="secondary" size="sm">Download Diff</Button>
               {onRevert && (
@@ -206,7 +206,7 @@ const DiffTabPanel: React.FC<DiffTabPanelProps> = ({ versions = DEFAULT_VERSIONS
 
       {/* Version Timeline */}
       <Card>
-        <h3 className="text-sm font-semibold text-slate-400 dark:text-slate-500 mb-4">Version History</h3>
+        <h3 className="text-sm font-semibold text-slate-500 dark:text-slate-400 mb-4">Version History</h3>
         <div className="space-y-4">
           {versions.map((version) => (
             <div key={version.id} className="flex items-center gap-4">

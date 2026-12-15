@@ -430,13 +430,13 @@ const SettingsPage: React.FC = () => {
                             onKeyDown={e => e.key === 'Enter' && !isCreatingProject && handleCreateProject()}
                             placeholder="e.g. Production AWS Infrastructure"
                             disabled={isCreatingProject}
-                            className="w-full min-h-[44px] px-4 py-3 rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-700/50 text-slate-900 dark:text-slate-50 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-brand-primary/40 focus:border-brand-primary transition text-sm"
+                            className="w-full min-h-[44px] px-4 py-3 rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-700/50 text-slate-900 dark:text-slate-50 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-brand-primary/40 focus:border-brand-primary transition text-sm"
                         />
                     </div>
                     <div>
                         <label htmlFor="new-project-description" className="block text-sm font-semibold text-slate-700 dark:text-slate-200 mb-1.5">
                             Purpose / Description
-                            <span className="ml-2 text-xs font-normal text-slate-400">(optional)</span>
+                            <span className="ml-2 text-xs font-normal text-slate-500 dark:text-slate-400">(optional)</span>
                         </label>
                         <textarea
                             id="new-project-description"
@@ -445,7 +445,7 @@ const SettingsPage: React.FC = () => {
                             placeholder="What is this project for? e.g. Manages all Terraform configurations for our production VPC..."
                             rows={3}
                             disabled={isCreatingProject}
-                            className="w-full px-4 py-3 rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-700/50 text-slate-900 dark:text-slate-50 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-brand-primary/40 focus:border-brand-primary transition text-sm resize-none"
+                            className="w-full px-4 py-3 rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-700/50 text-slate-900 dark:text-slate-50 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-brand-primary/40 focus:border-brand-primary transition text-sm resize-none"
                         />
                     </div>
                 </div>

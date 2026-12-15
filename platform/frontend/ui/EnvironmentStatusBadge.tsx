@@ -109,21 +109,21 @@ export const EnvironmentStatusBadge: React.FC<EnvironmentStatusBadgeProps> = ({
               Environment Details
             </h4>
           </div>
-          <div className="space-y-1.5 text-[11px] font-sans text-slate-400">
+          <div className="space-y-1.5 text-xs font-sans text-slate-500 dark:text-slate-400">
             <div className="flex justify-between border-b border-slate-800 pb-1">
-              <span className="font-semibold text-slate-500">Provider:</span>
+              <span className="font-semibold text-slate-500 dark:text-slate-400">Provider:</span>
               <span className="text-slate-200 font-bold text-right">{config.details.provider}</span>
             </div>
             <div className="flex justify-between border-b border-slate-800 pb-1">
-              <span className="font-semibold text-slate-500">Endpoint:</span>
+              <span className="font-semibold text-slate-500 dark:text-slate-400">Endpoint:</span>
               <span className="text-slate-200 font-mono text-right">{config.details.endpoint}</span>
             </div>
             <div className="flex justify-between border-b border-slate-800 pb-1">
-              <span className="font-semibold text-slate-500">Services:</span>
+              <span className="font-semibold text-slate-500 dark:text-slate-400">Services:</span>
               <span className="text-slate-200 text-right">{config.details.services}</span>
             </div>
             <div className="flex justify-between pt-0.5">
-              <span className="font-semibold text-slate-500">Mode:</span>
+              <span className="font-semibold text-slate-500 dark:text-slate-400">Mode:</span>
               <span className="text-slate-200 text-right font-medium">{config.details.mode}</span>
             </div>
           </div>

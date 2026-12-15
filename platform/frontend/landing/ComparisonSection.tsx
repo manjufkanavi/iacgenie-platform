@@ -32,7 +32,7 @@ const ComparisonSection: React.FC = () => {
           <ul className="space-y-0">
             {comparisons.map((comp, index) => (
               <li key={index} className="flex items-start gap-3 py-4 border-b border-slate-200 dark:border-slate-700 last:border-0">
-                <span className="font-bold text-xs uppercase tracking-wide flex-shrink-0 w-24 text-slate-400 dark:text-slate-500">BEFORE</span>
+                <span className="font-bold text-xs uppercase tracking-wide flex-shrink-0 w-24 text-slate-600 dark:text-slate-400">BEFORE</span>
                 <span className="flex-1 text-slate-600 dark:text-slate-300 font-medium text-sm">{comp.before}</span>
               </li>
             ))}

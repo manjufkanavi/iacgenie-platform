@@ -168,7 +168,7 @@ const GitRepositoryForm: React.FC<GitRepositoryFormProps> = ({
                         <label htmlFor="enableGitOps" className="font-bold text-slate-800 dark:text-slate-200 uppercase tracking-wide cursor-pointer">
                             Enable Digger GitOps (PR-driven Automation)
                         </label>
-                        <p className="text-[10px] text-slate-500 mt-0.5">
+                        <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                             Automatically trigger plan & apply pipelines inside your pull requests when committing generated IaC code.
                         </p>
                     </div>
@@ -177,7 +177,7 @@ const GitRepositoryForm: React.FC<GitRepositoryFormProps> = ({
                 {formData.enableGitOps && (
                     <div className="bg-slate-50 dark:bg-slate-800/40 p-4 border border-slate-200 dark:border-slate-700/50 rounded-xl space-y-4 animate-slideDown">
                         <div className="flex items-center space-x-2">
-                            <span className="text-[10px] uppercase font-bold tracking-wider text-slate-400">Webhook Validation</span>
+                            <span className="text-xs uppercase font-bold tracking-wider text-slate-600 dark:text-slate-400">Webhook Validation</span>
                         </div>
                         
                         <div className="space-y-3">
@@ -204,9 +204,9 @@ const GitRepositoryForm: React.FC<GitRepositoryFormProps> = ({
                                     </button>
                                 </div>
                                 {errors.webhookSecret ? (
-                                    <p className="text-red-500 text-[10px] mt-1 font-semibold">{errors.webhookSecret}</p>
+                                    <p className="text-red-500 text-xs mt-1 font-semibold">{errors.webhookSecret}</p>
                                 ) : (
-                                    <span className="text-[9px] text-slate-400 mt-1 block">
+                                    <span className="text-xs text-slate-500 dark:text-slate-400 mt-1 block">
                                         Cryptographic token used to assert webhook signature authenticity.
                                     </span>
                                 )}

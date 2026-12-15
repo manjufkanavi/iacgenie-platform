@@ -68,22 +68,22 @@ const ProblemsPane: React.FC<ProblemsPaneProps> = ({
         <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">Problems</span>
 
         {errors > 0 && (
-          <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-red-500/15 text-red-600 dark:text-red-400 border border-red-500/30">
+          <span className="px-1.5 py-0.5 rounded-full text-xs font-bold bg-red-500/15 text-red-600 dark:text-red-400 border border-red-500/30">
             {errors}
           </span>
         )}
         {warnings > 0 && (
-          <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30">
+          <span className="px-1.5 py-0.5 rounded-full text-xs font-bold bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30">
             {warnings}
           </span>
         )}
         {infos > 0 && (
-          <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-sky-500/15 text-sky-600 dark:text-sky-400 border border-sky-500/30">
+          <span className="px-1.5 py-0.5 rounded-full text-xs font-bold bg-sky-500/15 text-sky-600 dark:text-sky-400 border border-sky-500/30">
             {infos}
           </span>
         )}
 
-        <span className="ml-auto text-[10px] font-mono text-slate-500 dark:text-slate-500">
+        <span className="ml-auto text-xs font-mono text-slate-500 dark:text-slate-400">
           {list.length} total
         </span>
       </button>
@@ -94,7 +94,7 @@ const ProblemsPane: React.FC<ProblemsPaneProps> = ({
           className="max-h-40 overflow-y-auto border-t border-slate-200 dark:border-slate-800 divide-y divide-slate-100 dark:divide-slate-800/60"
         >
           {list.length === 0 ? (
-            <p className="px-4 py-3 text-xs text-slate-500 dark:text-slate-500">No problems detected</p>
+            <p className="px-4 py-3 text-xs text-slate-500 dark:text-slate-400">No problems detected</p>
           ) : (
             list.map((problem) => (
               <button
@@ -113,13 +113,13 @@ const ProblemsPane: React.FC<ProblemsPaneProps> = ({
                     {problem.message}
                   </span>
                   {locate(problem) && (
-                    <span className="ml-auto shrink-0 pl-2 text-[10px] font-mono text-slate-500 dark:text-slate-500">
+                    <span className="ml-auto shrink-0 pl-2 text-xs font-mono text-slate-500 dark:text-slate-400">
                       {locate(problem)}
                     </span>
                   )}
                 </span>
                 {typeof problem.snippet === 'string' && problem.snippet.trim() && (
-                  <span className="pl-[19px] pr-2 text-[11px] font-mono italic text-slate-500 dark:text-slate-500 truncate w-full">
+                  <span className="pl-[19px] pr-2 text-xs font-mono italic text-slate-500 dark:text-slate-400 truncate w-full">
                     {problem.snippet}
                   </span>
                 )}

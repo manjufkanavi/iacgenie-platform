@@ -271,7 +271,7 @@ const IdpGroupMappingPanel: React.FC = () => {
         ) : null}
 
         {loading ? (
-          <p className="text-sm text-slate-500" data-testid="idp-mapping-loading">Loading mappings…</p>
+          <p className="text-sm text-slate-500 dark:text-slate-400" data-testid="idp-mapping-loading">Loading mappings…</p>
         ) : loadError ? (
           <p className="text-sm text-status-failed-text" data-testid="idp-mapping-error">{loadError}</p>
         ) : rows.length === 0 ? (

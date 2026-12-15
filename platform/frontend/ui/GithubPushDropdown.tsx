@@ -130,7 +130,7 @@ const GithubPushDropdown: React.FC<GithubPushDropdownProps> = ({
           <>
             {/* Branch Selection */}
             <div className="space-y-1.5">
-              <label className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider block">Branch</label>
+              <label className="text-xs font-semibold text-slate-400 uppercase tracking-wider block">Branch</label>
               <div className="flex items-center bg-slate-900 border border-[#2d2d39] rounded-lg px-2.5 py-1.5">
                 <GitBranch size={13} className="text-orange-500 mr-2 shrink-0" />
                 <select
@@ -146,10 +146,10 @@ const GithubPushDropdown: React.FC<GithubPushDropdownProps> = ({
 
             {/* Modified Files */}
             <div className="space-y-1.5">
-              <label className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider block">
+              <label className="text-xs font-semibold text-slate-400 uppercase tracking-wider block">
                 Modified Files ({modifiedFiles.length})
               </label>
-              <div className="bg-slate-900/60 border border-[#2d2d39] rounded-lg max-h-24 overflow-y-auto p-2 text-[11px] font-mono space-y-1 text-slate-350">
+              <div className="bg-slate-900/60 border border-[#2d2d39] rounded-lg max-h-24 overflow-y-auto p-2 text-xs font-mono space-y-1 text-slate-350">
                 {modifiedFiles.length > 0 ? (
                   modifiedFiles.map((file) => (
                     <div key={file} className="truncate flex items-center gap-1.5">
@@ -166,14 +166,14 @@ const GithubPushDropdown: React.FC<GithubPushDropdownProps> = ({
             {/* Commit Message Textarea */}
             <div className="space-y-1.5">
               <div className="flex justify-between items-center">
-                <label className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider block">
+                <label className="text-xs font-semibold text-slate-400 uppercase tracking-wider block">
                   Commit Message
                 </label>
                 <button
                   type="button"
                   onClick={handleAiGenerateMessage}
                   disabled={isGeneratingMsg}
-                  className="flex items-center gap-1 text-[10px] font-bold text-orange-500 hover:text-orange-400 disabled:opacity-50 transition-colors"
+                  className="flex items-center gap-1 text-xs font-bold text-orange-500 hover:text-orange-400 disabled:opacity-50 transition-colors"
                 >
                   {isGeneratingMsg ? (
                     <Loader2 size={10} className="animate-spin" />
@@ -187,13 +187,13 @@ const GithubPushDropdown: React.FC<GithubPushDropdownProps> = ({
                 value={commitMessage}
                 onChange={(e) => setCommitMessage(e.target.value)}
                 placeholder="Commit description (e.g. fix EKS cluster IAM role name)"
-                className="w-full h-20 bg-slate-900 border border-[#2d2d39] rounded-lg p-2.5 font-mono text-[11px] text-slate-200 placeholder:text-slate-500 focus:border-orange-500 outline-none resize-none focus:ring-1 focus:ring-orange-500"
+                className="w-full h-20 bg-slate-900 border border-[#2d2d39] rounded-lg p-2.5 font-mono text-xs text-slate-200 placeholder:text-slate-500 focus:border-orange-500 outline-none resize-none focus:ring-1 focus:ring-orange-500"
               />
             </div>
 
             {/* Error Message */}
             {pushResult === 'error' && (
-              <div className="flex items-start bg-red-950/20 border border-red-900/40 rounded-lg p-2.5 text-[11px] text-red-400 leading-relaxed gap-1.5">
+              <div className="flex items-start bg-red-950/20 border border-red-900/40 rounded-lg p-2.5 text-xs text-red-400 leading-relaxed gap-1.5">
                 <AlertCircle size={14} className="shrink-0 mt-0.5" />
                 <span>{errorMessage}</span>
               </div>

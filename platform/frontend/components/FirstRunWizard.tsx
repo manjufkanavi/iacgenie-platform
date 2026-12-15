@@ -218,7 +218,7 @@ const FirstRunWizard: React.FC<FirstRunWizardProps> = ({ isOpen, onClose, onStep
         {current.id === 'connect-model' && (
           <div data-testid="firstrun-step-connect-model" className="space-y-3">
             <div className="rounded-lg border border-slate-200 dark:border-slate-700 p-3">
-              <p className="text-xs uppercase tracking-wide text-slate-400">Endpoint</p>
+              <p className="text-xs uppercase tracking-wide text-slate-600 dark:text-slate-400">Endpoint</p>
               <p data-testid="firstrun-endpoint" className="text-sm font-mono text-slate-800 dark:text-slate-200 break-all">
                 {endpoint}
               </p>
@@ -231,7 +231,7 @@ const FirstRunWizard: React.FC<FirstRunWizardProps> = ({ isOpen, onClose, onStep
               {probing ? 'Testing…' : 'Test connection'}
             </Button>
 
-            {probing && <p className="text-sm text-slate-500">Checking the provider…</p>}
+            {probing && <p className="text-sm text-slate-500 dark:text-slate-400">Checking the provider…</p>}
 
             {health && !health.ok && (
               <div

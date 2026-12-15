@@ -31,7 +31,7 @@ const MetricCard: React.FC<MetricCardProps> = ({
     <div className={`bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-5 shadow-sm hover:shadow-md transition-all duration-300 border-t-4 ${borderAccent} flex flex-col justify-between`}>
       <div className="flex items-start justify-between">
         <div>
-          <span className="text-xs font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">{title}</span>
+          <span className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400">{title}</span>
           <div className="text-3xl font-black text-slate-850 dark:text-white mt-1.5 font-sans tracking-tight">{value}</div>
         </div>
         <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 text-slate-500 dark:text-slate-450 border border-slate-100 dark:border-slate-750">
@@ -42,7 +42,7 @@ const MetricCard: React.FC<MetricCardProps> = ({
         <span className={`px-2 py-0.5 rounded-full font-bold ${trendColors[trendType]}`}>
           {trend}
         </span>
-        <span className="text-slate-400 dark:text-slate-500">{subtitle}</span>
+        <span className="text-slate-500 dark:text-slate-400">{subtitle}</span>
       </div>
     </div>
   );

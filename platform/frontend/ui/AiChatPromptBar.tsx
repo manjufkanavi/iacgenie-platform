@@ -82,7 +82,7 @@ const AiChatPromptBar: React.FC<AiChatPromptBarProps> = ({
             onChange={(e) => onChange(e.target.value)}
             disabled={isDisabled || isLoading}
             placeholder={placeholder}
-            className="flex-1 bg-transparent border-none outline-none font-sans text-sm text-slate-800 dark:text-slate-200 placeholder:text-slate-400 dark:placeholder:text-slate-500 py-1.5 focus:ring-0 focus:outline-none"
+            className="flex-1 bg-transparent border-none outline-none font-sans text-sm text-slate-800 dark:text-slate-200 placeholder:text-slate-500 dark:placeholder:text-slate-500 py-1.5 focus:ring-0 focus:outline-none"
           />
 
           {/* Submit Action */}
@@ -93,7 +93,7 @@ const AiChatPromptBar: React.FC<AiChatPromptBarProps> = ({
             data-testid="prompt-bar-submit"
             className={`shrink-0 flex items-center justify-center min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 sm:h-8 sm:w-8 rounded-lg transition-all ${
               !value.trim() || isDisabled || isLoading
-                ? 'bg-slate-100 dark:bg-slate-800 text-slate-400 dark:text-slate-500 cursor-not-allowed'
+                ? 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 cursor-not-allowed'
                 : 'bg-orange-500 hover:bg-orange-600 text-white active:scale-95 shadow-sm shadow-orange-500/10'
             }`}
           >
