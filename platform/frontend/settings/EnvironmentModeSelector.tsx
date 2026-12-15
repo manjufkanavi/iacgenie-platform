@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-import React, { useState } from 'react';
+import React from 'react';
 import { Cloud, Server, MonitorOff, Loader2 } from 'lucide-react';
 import { DeploymentMode } from '../types';
 
@@ -16,16 +16,11 @@ export const EnvironmentModeSelector: React.FC<EnvironmentModeSelectorProps> = (
   disabled = false,
   className = '',
 }) => {
-  const [transitioningMode, setTransitioningMode] = useState<DeploymentMode | null>(null);
-
-  const handleSelect = async (cardMode: DeploymentMode) => {
-    if (disabled || cardMode === mode || transitioningMode) return;
-
-    setTransitioningMode(cardMode);
-    // Simulate brief loading state (<1s) as requested in the interaction specs
-    await new Promise((resolve) => setTimeout(resolve, 800));
+  // The store write behind onModeChange is synchronous — apply immediately,
+  // no artificial "switching" theatre.
+  const handleSelect = (cardMode: DeploymentMode) => {
+    if (disabled || cardMode === mode) return;
     onModeChange(cardMode);
-    setTransitioningMode(null);
   };
 
   const cards = [
@@ -75,8 +70,7 @@ export const EnvironmentModeSelector: React.FC<EnvironmentModeSelectorProps> = (
         {cards.map((card) => {
           const Icon = card.icon;
           const isActive = mode === card.id;
-          const isTransitioning = transitioningMode === card.id;
-          
+
           return (
             <div
               key={card.id}
@@ -104,16 +98,6 @@ export const EnvironmentModeSelector: React.FC<EnvironmentModeSelectorProps> = (
                   : 'hover:shadow-lg hover:-translate-y-0.5 hover:border-slate-300 dark:hover:border-slate-600'
               }`}
             >
-              {/* Spinner Overlay on selection change */}
-              {isTransitioning && (
-                <div className="absolute inset-0 bg-white/70 dark:bg-slate-800/70 backdrop-blur-[1px] flex flex-col items-center justify-center rounded-2xl z-10 animate-in fade-in duration-150">
-                  <Loader2 className="w-8 h-8 text-brand-primary animate-spin" />
-                  <span className="text-xs font-bold text-brand-primary mt-2 uppercase tracking-wide">
-                    Switching...
-                  </span>
-                </div>
-              )}
-
               {/* Top part: Icon + Title + Selected indicator */}
               <div>
                 <div className="flex items-center justify-between mb-3">

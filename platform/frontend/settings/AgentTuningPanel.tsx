@@ -35,8 +35,9 @@ interface AgentTuningPanelProps {
 
 const DEFAULTS = { maxRetries: 3, temperature: 0.2, llmSelection: 'gemini-1.5-pro' };
 
+// P1-10 — shared dark-mode input pattern (house tokens).
 const FIELD_CLASSES =
-  'w-full min-h-[44px] px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-700/50 text-sm text-slate-900 dark:text-slate-50 focus:outline-none focus:ring-2 focus:ring-brand-primary focus:border-brand-primary transition';
+  'w-full min-h-[44px] bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-600 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-brand-primary/40 focus:border-brand-primary transition';
 
 const seedFrom = (config?: TuningConfigShape | null) => ({
   maxRetries: config?.maxRetries ?? DEFAULTS.maxRetries,

@@ -7,7 +7,7 @@ import { gitRepositoryService } from '../services/gitRepositoryService';
 import { gitOpsService, type ListRunsResponse } from '../services/gitOpsService';
 import type { GitRepository as GitRepositoryType } from '../services/db/adapters/IDatabaseAdapter';
 import { useAppStore } from '../store/useAppStore';
-import { Github, Gitlab, Code, AlertCircle, CheckCircle2, AlertTriangle, Terminal, ExternalLink, Loader2 } from 'lucide-react';
+import { Github, Gitlab, Code, AlertCircle, CheckCircle2, Terminal, ExternalLink, Loader2 } from 'lucide-react';
 import Modal from '../ui/Modal';
 import DeleteConfirmModal from '../ui/DeleteConfirmModal';
 import GitRepositoryForm from '../forms/GitRepositoryForm';
@@ -291,44 +291,9 @@ const RepoConfigPanel: React.FC = () => {
         }
     };
 
-    const handleResolveSyncDrift = async (repoId: string) => {
-        // Optimistically set to in-progress
-        setSyncHealthData(prev => {
-            const current = prev[repoId];
-            if (!current) return prev;
-            return {
-                ...prev,
-                [repoId]: { ...current, state: 'in-progress' }
-            };
-        });
-
-        toast.loading('Starting GitOps workflow reconciliation pipeline...', { duration: 1500 });
-        
-        await new Promise(resolve => setTimeout(resolve, 2000));
-        
-        // Finalize completed sync
-        setSyncHealthData(prev => {
-            const current = prev[repoId];
-            if (!current) return prev;
-            return {
-                ...prev,
-                [repoId]: { 
-                    ...current, 
-                    state: 'completed',
-                    lastSyncedAt: new Date()
-                }
-            };
-        });
-        toast.success('GitOps drift successfully resolved! Infrastructure is in sync.');
-    };
-
     if (!projectId) {
         return (
             <div className="space-y-6">
-                <div>
-                    <h2 className="text-3xl font-extrabold text-gray-900 dark:text-slate-50">Git Integration</h2>
-                    <p className="mt-1 text-gray-500 dark:text-slate-400">Configure continuous deployment repositories</p>
-                </div>
                 <div className="p-8 border border-amber-200 bg-amber-50 rounded-2xl text-center shadow-sm">
                     <div className="text-amber-500 mb-3">
                         <AlertCircle className="w-12 h-12 mx-auto" />
@@ -349,24 +314,14 @@ const RepoConfigPanel: React.FC = () => {
 
     return (
         <div className="space-y-8 max-w-5xl mx-auto pb-12">
-            {/* Header */}
-            <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 border-b border-slate-200 dark:border-slate-800 pb-5">
-                <div>
-                    <h2 className="text-3xl font-black text-slate-900 dark:text-slate-50">
-                        Git Repository Configurations
-                    </h2>
-                    <p className="text-slate-500 dark:text-slate-400 mt-1 text-xs">
-                        Connect and configure continuous integration repositories for your generated infrastructure code
-                    </p>
-                </div>
-                <div className="flex gap-3">
-                    <Button
-                        onClick={() => setShowAddRepoModal(true)}
-                        variant="primary"
-                    >
-                        + Add Git Repository
-                    </Button>
-                </div>
+            {/* Action bar — the page title is owned by SettingsPage (single-title rule). */}
+            <div className="flex justify-end border-b border-slate-200 dark:border-slate-800 pb-5">
+                <Button
+                    onClick={() => setShowAddRepoModal(true)}
+                    variant="primary"
+                >
+                    + Add Git Repository
+                </Button>
             </div>
 
             {/* Notifications */}
@@ -418,36 +373,6 @@ const RepoConfigPanel: React.FC = () => {
 
                                 return (
                                     <div key={repo.id} className="space-y-4">
-                                        {/* Drift Alert Panel: Wireframe 4 */}
-                                        {syncHealth?.state === 'out-of-sync' && (
-                                            <div 
-                                                className="bg-amber-500/10 border-l-4 border-amber-500 text-amber-700 dark:text-amber-400 rounded-r-xl p-4 flex items-start gap-3 shadow-sm animate-slideDown"
-                                                style={{ animation: 'git-alert-enter var(--duration-git-alert-enter) ease-out' }}
-                                            >
-                                                <AlertTriangle className="w-5 h-5 text-amber-500 mt-0.5 flex-shrink-0 animate-bounce" />
-                                                <div className="flex-1">
-                                                    <span className="text-xs font-bold block">Infrastructure Drift Warning!</span>
-                                                    <p className="text-xs text-amber-600 dark:text-amber-400/90 mt-0.5 leading-relaxed">
-                                                        Generated configuration files on branch <strong>{repo.branch}</strong> differ from active cloud resources (2 changes).
-                                                    </p>
-                                                    <div className="flex gap-3 mt-2">
-                                                        <button 
-                                                            onClick={() => handleResolveSyncDrift(repo.id)}
-                                                            className="text-xs font-bold uppercase tracking-wider text-amber-700 dark:text-amber-400 hover:underline"
-                                                        >
-                                                            Resolve Sync Drift
-                                                        </button>
-                                                        <button 
-                                                            onClick={() => toggleSyncHistory(repo.id)}
-                                                            className="text-xs font-bold uppercase tracking-wider text-slate-500 hover:underline"
-                                                        >
-                                                            View Drift Details
-                                                        </button>
-                                                    </div>
-                                                </div>
-                                            </div>
-                                        )}
-
                                         {/* Main Repo Card */}
                                         <Card className="p-5 space-y-4 border border-slate-200 dark:border-slate-800 shadow-sm relative overflow-hidden">
                                             <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
@@ -457,13 +382,12 @@ const RepoConfigPanel: React.FC = () => {
                                                     </div>
                                                     <div>
                                                         <div className="flex items-center gap-2">
-                                                            <h4 className="font-extrabold text-slate-900 dark:text-slate-100 text-lg leading-tight">{repo.name}</h4>
+                                                            <h4 className="font-bold text-slate-900 dark:text-slate-100 text-lg leading-tight">{repo.name}</h4>
                                                             {syncHealth && (
                                                                 <RepoSyncStatusBadge
                                                                     syncState={syncHealth.state}
                                                                     lastSyncedAt={syncHealth.lastSyncedAt}
                                                                     expectedSyncAt={syncHealth.expectedSyncAt}
-                                                                    onResolve={() => handleResolveSyncDrift(repo.id)}
                                                                 />
                                                             )}
                                                         </div>
@@ -480,7 +404,7 @@ const RepoConfigPanel: React.FC = () => {
                                                         onClick={() => setActiveWebhookRepo(repo)}
                                                         variant="secondary"
                                                         size="sm"
-                                                        className="text-xs py-1.5 font-extrabold uppercase tracking-wider"
+                                                        className="text-xs font-semibold min-h-[44px] min-w-[44px]"
                                                     >
                                                         Setup Webhook
                                                     </Button>
@@ -488,7 +412,7 @@ const RepoConfigPanel: React.FC = () => {
                                                         onClick={() => toggleSyncHistory(repo.id)}
                                                         variant="secondary"
                                                         size="sm"
-                                                        className={`text-xs py-1.5 font-extrabold uppercase tracking-wider ${
+                                                        className={`text-xs font-semibold min-h-[44px] min-w-[44px] ${
                                                             isHistoryExpanded ? 'bg-slate-100 text-slate-800 border-slate-300' : ''
                                                         }`}
                                                     >
@@ -498,7 +422,7 @@ const RepoConfigPanel: React.FC = () => {
                                                         onClick={() => togglePRSimulator(repo.id)}
                                                         variant="secondary"
                                                         size="sm"
-                                                        className={`text-xs py-1.5 font-extrabold uppercase tracking-wider ${
+                                                        className={`text-xs font-semibold min-h-[44px] min-w-[44px] ${
                                                             isPRSimulatorExpanded ? 'bg-orange-50 text-brand-primary border-brand-primary/20' : ''
                                                         }`}
                                                     >
@@ -509,7 +433,7 @@ const RepoConfigPanel: React.FC = () => {
                                                         disabled={testingId === repo.id}
                                                         variant="secondary"
                                                         size="sm"
-                                                        className="text-xs py-1.5 font-extrabold uppercase tracking-wider"
+                                                        className="text-xs font-semibold min-h-[44px] min-w-[44px]"
                                                     >
                                                         {testingId === repo.id ? 'Testing...' : 'Test'}
                                                     </Button>
@@ -517,7 +441,7 @@ const RepoConfigPanel: React.FC = () => {
                                                         onClick={() => handleDelete(repo.id)}
                                                         variant="danger"
                                                         size="sm"
-                                                        className="text-xs py-1.5 font-extrabold uppercase tracking-wider"
+                                                        className="text-xs font-semibold min-h-[44px] min-w-[44px]"
                                                     >
                                                         Delete
                                                     </Button>

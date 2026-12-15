@@ -584,10 +584,6 @@ const ModelConfigPanel: React.FC = () => {
   if (!projectId) {
     return (
       <div className="space-y-8">
-        <div>
-          <h1 className="text-3xl font-bold text-slate-900 dark:text-white">Model Configurations</h1>
-          <p className="mt-1 text-slate-600 dark:text-slate-400">No project selected.</p>
-        </div>
         <div className="p-6 border border-brand-primary/20 bg-brand-primary/5 rounded-lg text-center">
           <h4 className="font-semibold text-brand-primary mb-2">No Project Selected</h4>
           <p className="text-sm text-brand-primary/80 mb-4">Please create or select a project to manage model configurations.</p>
@@ -601,12 +597,8 @@ const ModelConfigPanel: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div className="flex justify-between items-center">
-        <div>
-          <h2 className="text-2xl font-bold text-slate-900 dark:text-white">Model Configurations</h2>
-          <p className="text-slate-600 dark:text-slate-400">Manage your AI model configurations for IaC generation</p>
-        </div>
+      {/* Action bar — the page title is owned by SettingsPage (single-title rule). */}
+      <div className="flex justify-end">
         <Button
           onClick={() => setShowModal(true)}
           disabled={isConfiguringModel}

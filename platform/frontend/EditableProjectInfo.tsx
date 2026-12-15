@@ -7,7 +7,6 @@ import toast from 'react-hot-toast';
 import { ICONS } from './icons';
 import { useProjectStore } from './store/useProjectStore';
 import EnvironmentModeSelector from './settings/EnvironmentModeSelector';
-import { DollarSign, BarChart3, Tag } from 'lucide-react';
 import { usePipelineStore } from './store/usePipelineStore';
 
 interface EditableProjectInfoProps {
@@ -83,86 +82,6 @@ const EditableProjectInfo: React.FC<EditableProjectInfoProps> = ({ readOnly = fa
     );
   }
 
-  const renderCompactCostCard = () => {
-    if (deploymentMode === 'aws') {
-      return (
-        <div className="border border-orange-200 dark:border-orange-950 bg-orange-50/50 dark:bg-orange-950/20 rounded-xl p-4 space-y-3 animate-[console-log-enter_150ms_ease-out]">
-          <div className="flex items-center gap-2 text-orange-600 dark:text-orange-400">
-            <DollarSign className="w-4.5 h-4.5 flex-shrink-0" />
-            <h4 className="text-xs font-bold uppercase tracking-wider font-sans">Cost Estimate</h4>
-          </div>
-          <div className="text-xs space-y-1 font-sans text-slate-600 dark:text-slate-300">
-            <div>Current Mode: <strong className="text-slate-800 dark:text-slate-100 font-bold">AWS (Production)</strong></div>
-            <div>Estimated Cost (Last 7 Days): <span className="font-mono font-bold text-slate-800 dark:text-slate-100">$142.53</span></div>
-            <div className="text-slate-500 dark:text-slate-400 font-semibold pt-1">
-              Switch to LocalStack to preview costs before real deploy.
-            </div>
-          </div>
-          <div className="flex gap-3 pt-2">
-            <button
-              onClick={() => setDeploymentMode('localstack')}
-              className="px-3 py-1.5 bg-brand-primary text-white text-xs font-sans font-semibold rounded-lg hover:bg-brand-primary-hover transition cursor-pointer"
-            >
-              Switch to LocalStack
-            </button>
-            <button
-              onClick={() => useAppStore.getState().navigate('pipeline-dashboard')}
-              className="px-3 py-1.5 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 text-xs font-sans font-semibold rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 transition cursor-pointer"
-            >
-              View Full Cost Breakdown -&gt;
-            </button>
-          </div>
-        </div>
-      );
-    }
-
-    if (deploymentMode === 'localstack') {
-      return (
-        <div className="border border-teal-200 dark:border-teal-950 bg-teal-50/20 dark:bg-teal-950/10 rounded-xl p-4 space-y-3 animate-[console-log-enter_150ms_ease-out]">
-          <div className="flex items-center gap-2 text-teal-600 dark:text-teal-400">
-            <BarChart3 className="w-4.5 h-4.5 flex-shrink-0" />
-            <h4 className="text-xs font-bold uppercase tracking-wider font-sans">Cost Estimate</h4>
-          </div>
-          <div className="text-xs space-y-1 font-sans text-slate-600 dark:text-slate-300">
-            <div>Current Mode: <strong className="text-slate-800 dark:text-slate-100 font-bold">LocalStack (Simulation)</strong></div>
-            <div>Estimated Cost (Last 7 Days): <span className="font-mono font-bold text-slate-800 dark:text-slate-100">$0.00</span></div>
-            <div>Real AWS Equivalent: <span className="font-mono font-bold text-slate-800 dark:text-slate-100">$22.97</span></div>
-            <div className="flex items-center gap-1.5 mt-1 select-none">
-              Savings:{' '}
-              <span className="px-2 py-0.5 bg-status-success-bg text-status-success-text border border-status-success-border text-xs font-bold rounded-full inline-flex items-center gap-1">
-                <Tag className="w-3.5 h-3.5 animate-pulse-subtle" />
-                $22.95 (97%)
-              </span>
-            </div>
-          </div>
-          <div className="pt-2">
-            <button
-              onClick={() => useAppStore.getState().navigate('pipeline-dashboard')}
-              className="px-3 py-1.5 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 text-xs font-sans font-semibold rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 transition cursor-pointer"
-            >
-              View Full Cost Breakdown -&gt;
-            </button>
-          </div>
-        </div>
-      );
-    }
-
-    // Offline active
-    return (
-      <div className="border border-slate-200 dark:border-slate-600 bg-slate-50/50 dark:bg-slate-900/20 rounded-xl p-4 space-y-2 animate-[console-log-enter_150ms_ease-out]">
-        <div className="flex items-center gap-2 text-slate-500 dark:text-slate-400">
-          <DollarSign className="w-4.5 h-4.5 flex-shrink-0" />
-          <h4 className="text-xs font-bold uppercase tracking-wider font-sans">Cost Estimate</h4>
-        </div>
-        <div className="text-xs space-y-1 font-sans text-slate-600 dark:text-slate-300">
-          <div>Current Mode: <strong className="text-slate-800 dark:text-slate-100 font-bold">Offline (Manual Review)</strong></div>
-          <div className="font-semibold text-slate-500">No automated deployment. No costs incurred.</div>
-          <div className="text-slate-500 dark:text-slate-400 mt-1">Deploy via `tofu apply` to see real AWS costs.</div>
-        </div>
-      </div>
-    );
-  };
-
   const isModified = formData.name !== originalData.name || formData.description !== originalData.description;
 
   const handleEdit = () => setIsEditing(true);
@@ -218,7 +137,7 @@ const EditableProjectInfo: React.FC<EditableProjectInfoProps> = ({ readOnly = fa
               Deployment Target
             </h3>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
-              Select where your Infrastructure-as-Code will be applied. Cost estimation is available for LocalStack mode.
+              Select where your Infrastructure-as-Code will be applied.
             </p>
           </div>
 
@@ -227,8 +146,6 @@ const EditableProjectInfo: React.FC<EditableProjectInfoProps> = ({ readOnly = fa
             onModeChange={setDeploymentMode}
             disabled={activePipeline?.status === 'running'}
           />
-
-          {renderCompactCostCard()}
         </div>
       )}
 

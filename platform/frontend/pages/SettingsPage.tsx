@@ -187,12 +187,12 @@ const SettingsPage: React.FC = () => {
                 return (
                     <div className="space-y-6">
                         {currentProject ? (
-                            hasProjectEditAccess(currentProject.id) ? <EditableProjectInfo /> : (
-                                <div className="text-center py-8">
-                                    <p className="text-red-500 font-semibold">You do not have permission to edit this project. Only owners and admins can modify project info.</p>
-                                    <EditableProjectInfo readOnly={true} onChange={() => {}} />
-                                </div>
-                            )
+                            // P1-14 — the permission notice lives in EditableProjectInfo
+                            // (single source); this page only forwards the readOnly flow.
+                            <EditableProjectInfo
+                                readOnly={!hasProjectEditAccess(currentProject.id)}
+                                onChange={() => {}}
+                            />
                         ) : (
                             <div className="flex flex-col items-center justify-center py-12">
                                 <div className="w-16 h-16 rounded-2xl bg-brand-primary-subtle flex items-center justify-center mb-4">
@@ -522,27 +522,21 @@ const SettingsPage: React.FC = () => {
                     >
                         Cancel
                     </Button>
-                    <button
+                    <Button
                         type="button"
+                        variant="primary"
+                        size="lg"
                         onClick={handleCreateProject}
-                        disabled={isCreatingProject || !newProjectName.trim()}
-                        className="min-h-[44px] px-6 py-2.5 bg-brand-primary hover:bg-brand-primary-active text-white rounded-xl text-sm font-semibold transition disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
+                        isLoading={isCreatingProject}
+                        disabled={!newProjectName.trim()}
                     >
-                        {isCreatingProject ? (
+                        {isCreatingProject ? 'Creating...' : (
                             <>
-                                <svg className="animate-spin w-4 h-4" viewBox="0 0 24 24" fill="none">
-                                    <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                                    <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8z" />
-                                </svg>
-                                Creating...
-                            </>
-                        ) : (
-                            <>
-                                <FolderPlus className="w-4 h-4" />
+                                <FolderPlus className="w-4 h-4 mr-2" />
                                 Create Project
                             </>
                         )}
-                    </button>
+                    </Button>
                 </div>
             </Modal>
         </div>

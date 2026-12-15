@@ -128,7 +128,7 @@ const SyncProgressPanel: React.FC<SyncProgressPanelProps> = ({
                     <div className="flex justify-between items-start">
                         <div>
                             <span className="text-[10px] uppercase font-bold tracking-wider text-slate-500 dark:text-slate-400 block mb-1">Sync Status</span>
-                            <h4 className="text-lg font-black tracking-wide flex items-center gap-2">
+                            <h4 className="text-lg font-bold tracking-wide flex items-center gap-2">
                                 <span className={`w-2.5 h-2.5 rounded-full ${healthConfig.dotColor} ${health.state === 'in-progress' ? 'animate-ping' : ''}`} />
                                 {healthConfig.label}
                             </h4>
@@ -176,15 +176,15 @@ const SyncProgressPanel: React.FC<SyncProgressPanelProps> = ({
                     <div className="grid grid-cols-3 gap-4 text-center mt-2">
                         <div className="bg-slate-50 dark:bg-slate-800/40 p-3 rounded-xl border border-slate-200/50 dark:border-slate-700/50">
                             <span className="text-[10px] text-slate-500 dark:text-slate-400 uppercase font-semibold">Total Runs</span>
-                            <p className="text-xl font-black text-slate-800 dark:text-slate-100 mt-1">{totalRuns}</p>
+                            <p className="text-xl font-bold text-slate-800 dark:text-slate-100 mt-1">{totalRuns}</p>
                         </div>
                         <div className="bg-slate-50 dark:bg-slate-800/40 p-3 rounded-xl border border-slate-200/50 dark:border-slate-700/50">
                             <span className="text-[10px] text-slate-500 dark:text-slate-400 uppercase font-semibold">Success Rate</span>
-                            <p className="text-xl font-black text-green-500 mt-1">{successRate}%</p>
+                            <p className="text-xl font-bold text-green-500 mt-1">{successRate}%</p>
                         </div>
                         <div className="bg-slate-50 dark:bg-slate-800/40 p-3 rounded-xl border border-slate-200/50 dark:border-slate-700/50">
                             <span className="text-[10px] text-slate-500 dark:text-slate-400 uppercase font-semibold">Avg Duration</span>
-                            <p className="text-xl font-black text-indigo-500 mt-1">{avgDuration}s</p>
+                            <p className="text-xl font-bold text-indigo-500 mt-1">{avgDuration}s</p>
                         </div>
                     </div>
                 </Card>
@@ -251,7 +251,7 @@ const SyncProgressPanel: React.FC<SyncProgressPanelProps> = ({
                                     <Card className="p-4 hover:shadow-md transition-shadow duration-300 border border-slate-200 dark:border-slate-700/50">
                                         <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
                                             <div className="flex flex-wrap items-center gap-2">
-                                                <span className="font-extrabold text-slate-800 dark:text-slate-100 text-sm uppercase">
+                                                <span className="font-bold text-slate-800 dark:text-slate-100 text-sm uppercase">
                                                     digger {run.type}
                                                 </span>
                                                 <div className={`px-2 py-0.5 rounded-full border text-[10px] font-bold inline-flex items-center gap-1.5 ${statusConfig.bg}`}>

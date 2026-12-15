@@ -30,7 +30,6 @@ interface SettingsPanelProps {
 const SettingsPanel: React.FC<SettingsPanelProps> = ({
     section,
     title,
-    subtitle,
     icon,
     renderForm,
     renderListItem,
@@ -266,17 +265,8 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({
 
     return (
         <div className="space-y-6">
-            {/* Header */}
-            <div className="flex items-center justify-between">
-                <div className="flex items-center space-x-3">
-                    <div className="flex-shrink-0">
-                        {icon}
-                    </div>
-                    <div>
-                        <h3 className="text-lg font-semibold text-slate-900 dark:text-slate-50">{title}</h3>
-                        <p className="text-sm text-slate-500 dark:text-slate-400">{subtitle}</p>
-                    </div>
-                </div>
+            {/* Action bar — the page title is owned by SettingsPage (single-title rule). */}
+            <div className="flex justify-end">
                 <Button onClick={handleAddNew} disabled={sectionData.isLoading}>
                     Add {section === 'modelConfigs' ? 'Model Config' : 
                           section === 'gitRepositories' ? 'Git Repository' :

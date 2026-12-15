@@ -224,23 +224,14 @@ const CloudCredentialsSettings: React.FC = () => {
 
     return (
         <div className="space-y-6">
-            {/* Header */}
-            <div className="flex items-center justify-between">
-                <div className="flex items-center space-x-3">
-                    <div className="flex-shrink-0">
-                        <Cloud className="w-5 h-5" />
-                    </div>
-                    <div>
-                        <h3 className="text-lg font-semibold text-gray-900">Cloud Credentials</h3>
-                        <p className="text-sm text-gray-500">Manage cloud provider credentials for infrastructure deployments.</p>
-                    </div>
-                </div>
+            {/* Action bar — the page title is owned by SettingsPage (single-title rule). */}
+            <div className="flex items-center justify-end gap-2">
                 <div className="flex items-center gap-2">
                     {/* View toggle */}
                     <div className="flex items-center border border-gray-200 rounded-lg overflow-hidden">
                         <button
                             onClick={() => setViewMode('table')}
-                            className={`px-3 py-1.5 text-xs font-medium transition-colors ${
+                            className={`min-h-[44px] min-w-[44px] px-3 py-2 text-xs font-medium transition-colors ${
                                 viewMode === 'table'
                                     ? 'bg-brand-primary text-white'
                                     : 'bg-white text-gray-600 hover:bg-gray-50'
@@ -251,7 +242,7 @@ const CloudCredentialsSettings: React.FC = () => {
                         </button>
                         <button
                             onClick={() => setViewMode('grid')}
-                            className={`px-3 py-1.5 text-xs font-medium transition-colors border-l border-gray-200 ${
+                            className={`min-h-[44px] min-w-[44px] px-3 py-2 text-xs font-medium transition-colors border-l border-gray-200 ${
                                 viewMode === 'grid'
                                     ? 'bg-brand-primary text-white'
                                     : 'bg-white text-gray-600 hover:bg-gray-50'

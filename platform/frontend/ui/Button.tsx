@@ -17,7 +17,7 @@ const Button: React.FC<ButtonProps> = ({
   className = '',
   ...props
 }) => {
-  const baseStyles = 'inline-flex items-center justify-center font-semibold focus:outline-none focus:ring-2 focus:ring-offset-2 transition-all duration-200 disabled:opacity-disabled disabled:cursor-not-allowed hover:-translate-y-0.5';
+  const baseStyles = 'inline-flex items-center justify-center font-semibold focus:outline-none focus:ring-2 focus:ring-offset-2 transition-all duration-200 disabled:opacity-disabled disabled:cursor-not-allowed';
 
   const radiusBySize = { sm: 'rounded-md', md: 'rounded-lg', lg: 'rounded-xl' };
 
@@ -31,9 +31,10 @@ const Button: React.FC<ButtonProps> = ({
 
   const sizeStyles = {
     // U1.13 — small buttons stay compact on desktop but stay tappable on phones.
+    // P2-19 — sm stays flat on hover (dense lists shouldn't jitter); md/lg keep the lift.
     sm: 'px-3 py-1.5 text-xs min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0',
-    md: 'px-4 py-2 text-sm',
-    lg: 'px-6 py-3 text-base',
+    md: 'px-4 py-2 text-sm hover:-translate-y-0.5',
+    lg: 'px-6 py-3 text-base hover:-translate-y-0.5',
   };
 
   const combinedClassName = `${baseStyles} ${radiusBySize[size]} ${variantStyles[variant]} ${sizeStyles[size]} ${className}`;
