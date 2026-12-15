@@ -11,13 +11,18 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom';
 import {
   AlertTriangle,
-  ArrowUpRight,
+  Box,
   Check,
-  CheckCircle2,
+  Database,
   FolderOpen,
+  Globe,
   Radar,
+  Server,
   ShieldCheck,
+  Zap,
 } from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
+import { motion } from 'framer-motion';
 import Badge from '../ui/Badge';
 import Button from '../ui/Button';
 import { EmptyState } from '../ui/EmptyState';
@@ -234,28 +239,106 @@ function StatChip({ label, value, tone }: StatChipProps): React.ReactElement {
   );
 }
 
-interface LinkCardProps {
-  href: string;
-  title: string;
-  description: string;
+// ─── Per-step ETA + indeterminate progress (backend-polling steps) ───────────
+
+const formatElapsed = (totalSeconds: number): string => {
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return minutes > 0 ? `${minutes}m ${seconds}s` : `${seconds}s`;
+};
+
+interface PollingProgressProps {
+  /** Human estimate of the typical duration, e.g. '~30s' or '~1m'. */
+  etaLabel: string;
+  testId?: string;
 }
 
-function LinkCard({ href, title, description }: LinkCardProps): React.ReactElement {
+/**
+ * Indeterminate progress bar (animated sweep) plus an ETA hint and an elapsed-time
+ * counter that ticks up once per second. Rendered only while the step polls the backend.
+ */
+function PollingProgress({
+  etaLabel,
+  testId = 'import-polling-progress',
+}: PollingProgressProps): React.ReactElement {
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
+
+  useEffect(() => {
+    setElapsedSeconds(0);
+    const timer = setInterval(() => setElapsedSeconds((current) => current + 1), 1000);
+    return () => clearInterval(timer);
+  }, []);
+
   return (
-    <a
-      href={href}
-      data-testid={`import-follow-up-${title.toLowerCase().replace(/\s+/g, '-')}`}
-      className="group flex min-h-[44px] items-start gap-3 rounded-xl border border-slate-200 bg-white p-4 transition-colors hover:border-indigo-400 hover:bg-indigo-50/40"
-    >
-      <span className="min-w-0 flex-1">
-        <span className="block text-sm font-semibold text-slate-900 dark:text-slate-50">{title}</span>
-        <span className="mt-1 block text-xs text-slate-500 dark:text-slate-400">{description}</span>
-      </span>
-      <ArrowUpRight
-        className="h-4 w-4 shrink-0 text-slate-400 transition-colors group-hover:text-indigo-600"
-        aria-hidden="true"
-      />
-    </a>
+    <div className="mt-4" data-testid={testId}>
+      <div className="flex items-center justify-between text-xs font-medium text-slate-500 dark:text-slate-400">
+        <span>{`Estimated time remaining: ${etaLabel}`}</span>
+        <span className="tabular-nums" data-testid={`${testId}-elapsed`}>
+          {`Elapsed: ${formatElapsed(elapsedSeconds)}`}
+        </span>
+      </div>
+      <div
+        className="mt-2 h-1 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-700"
+        role="progressbar"
+        aria-label="Working"
+        aria-valuetext={`In progress — about ${etaLabel} remaining`}
+      >
+        <div className="h-full w-1/3 animate-pulse rounded-full bg-brand-primary" />
+      </div>
+    </div>
+  );
+}
+
+// ─── Discovery result icons: one glyph per resource family ───────────────────
+
+type ResourceTone = 'compute' | 'storage' | 'network';
+
+interface ResourceIconRule {
+  pattern: RegExp;
+  icon: LucideIcon;
+  tone: ResourceTone | null;
+}
+
+/** Order matters: database-ish names are matched before generic 'instance' names. */
+const RESOURCE_ICON_RULES: ReadonlyArray<ResourceIconRule> = [
+  { pattern: /rds|database|dynamo|aurora|elasticache/i, icon: Database, tone: 'storage' },
+  { pattern: /bucket|storage|ebs|volume|snapshot/i, icon: Database, tone: 'storage' },
+  { pattern: /s3/i, icon: FolderOpen, tone: 'storage' },
+  { pattern: /vpc|network|subnet|nat|load.?balanc/i, icon: Globe, tone: 'network' },
+  { pattern: /lambda|function/i, icon: Zap, tone: 'compute' },
+  { pattern: /instance|\bvm\b/i, icon: Server, tone: 'compute' },
+];
+
+const RESOURCE_TONE_CLASSES: Record<ResourceTone, string> = {
+  compute: 'text-blue-600',
+  storage: 'text-emerald-600',
+  network: 'text-purple-600',
+};
+
+const resolveResourceIcon = (
+  item: InventoryItem
+): { icon: LucideIcon; toneClass: string } => {
+  const haystack = `${item.resource_type} ${item.service}`;
+  for (const rule of RESOURCE_ICON_RULES) {
+    if (rule.pattern.test(haystack)) {
+      return {
+        icon: rule.icon,
+        toneClass: rule.tone ? RESOURCE_TONE_CLASSES[rule.tone] : 'text-slate-400',
+      };
+    }
+  }
+  return { icon: Box, toneClass: 'text-slate-400' };
+};
+
+/** Small category-colored glyph rendered before each discovered resource type. */
+function ResourceTypeIcon({ item }: { item: InventoryItem }): React.ReactElement {
+  const { icon: Icon, toneClass } = resolveResourceIcon(item);
+  return (
+    <Icon
+      className={`h-4 w-4 shrink-0 ${toneClass}`}
+      data-testid={`import-resource-icon-${item.id}`}
+      aria-hidden="true"
+    />
   );
 }
 
@@ -793,11 +876,14 @@ const ImportWizardPage: React.FC = () => {
     if (inventoryStatus === 'loading' || inventoryStatus === 'idle') {
       return (
         <div
-          className="flex items-center justify-center py-16"
+          className="flex flex-col items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white py-16"
           data-testid="import-discover-loading"
           role="status"
         >
           <Spinner size="lg" className="text-indigo-600" aria-label="Scanning your account" />
+          <div className="w-full max-w-sm px-6">
+            <PollingProgress etaLabel="~30s" testId="import-discover-progress" />
+          </div>
         </div>
       );
     }
@@ -907,8 +993,11 @@ const ImportWizardPage: React.FC = () => {
                       </label>
                     </td>
                     <td className="px-4 py-3">
-                      <span className="font-medium text-slate-800 dark:text-slate-100">
-                        {item.resource_type}
+                      <span className="inline-flex items-center gap-2">
+                        <ResourceTypeIcon item={item} />
+                        <span className="font-medium text-slate-800 dark:text-slate-100">
+                          {item.resource_type}
+                        </span>
                       </span>
                       {item.service === 'iam' && (
                         <span
@@ -982,6 +1071,10 @@ const ImportWizardPage: React.FC = () => {
           <div className="mt-4">
             <StageRail stages={stages} />
           </div>
+
+          {!finished && !generateError && (
+            <PollingProgress etaLabel="~1m" testId="import-generate-progress" />
+          )}
 
           {residualSummary && (
             <div className="mt-5 flex flex-wrap items-center gap-2">
@@ -1119,12 +1212,62 @@ const ImportWizardPage: React.FC = () => {
     }
 
     if (status === 'adopted') {
+      const importedCount = Math.max(selectedIds.size, inventory.length);
       return (
         <div className="rounded-xl border border-emerald-200 bg-white p-6 text-center" data-testid="import-adopt-success">
-          <CheckCircle2 className="mx-auto h-12 w-12 text-emerald-600" aria-hidden="true" />
-          <h2 className="mt-4 text-xl font-black text-slate-900 dark:text-slate-50">
-            Infrastructure imported
-          </h2>
+          {/* Celebration: spring scale-in checkmark, stroke drawn via pathLength. */}
+          <motion.svg
+            viewBox="0 0 52 52"
+            className="mx-auto h-16 w-16"
+            role="img"
+            aria-label="Adoption succeeded"
+            initial={{ scale: 0.4, opacity: 0 }}
+            animate={{ scale: 1, opacity: 1 }}
+            transition={{ type: 'spring', stiffness: 260, damping: 18 }}
+          >
+            <motion.circle
+              cx="26"
+              cy="26"
+              r="24"
+              fill="none"
+              stroke="#059669"
+              strokeWidth="3"
+              initial={{ pathLength: 0 }}
+              animate={{ pathLength: 1 }}
+              transition={{ duration: 0.6, ease: 'easeOut' }}
+            />
+            <motion.path
+              d="M15 27l7.5 7.5L37 20"
+              fill="none"
+              stroke="#059669"
+              strokeWidth="4"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              initial={{ pathLength: 0 }}
+              animate={{ pathLength: 1 }}
+              transition={{ delay: 0.55, duration: 0.35, ease: 'easeOut' }}
+            />
+          </motion.svg>
+
+          <motion.h2
+            className="mt-4 text-xl font-black text-slate-900 dark:text-slate-50"
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: 0.75, duration: 0.4 }}
+          >
+            Infrastructure adopted successfully!
+          </motion.h2>
+          <motion.p
+            className="mx-auto mt-2 max-w-xl text-sm text-slate-600 dark:text-slate-400"
+            data-testid="import-adopt-success-subtext"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            transition={{ delay: 0.95, duration: 0.4 }}
+          >
+            {`${importedCount} resource${importedCount === 1 ? '' : 's'} imported into ${
+              adoptResult?.branch ?? 'the migration branch'
+            }${adoptResult ? ` — state baselined at v${adoptResult.state_version_after}` : ''}.`}
+          </motion.p>
           <dl className="mx-auto mt-5 max-w-xl space-y-3 text-left">
             <div>
               <dt className="text-xs font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">Migration branch</dt>
@@ -1148,17 +1291,33 @@ const ImportWizardPage: React.FC = () => {
             </div>
           </dl>
 
-          <div className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <LinkCard
-              href="/drift-inbox"
-              title="Drift Inbox"
-              description="Baseline drift scan registered — watch for day-2 changes."
-            />
-            <LinkCard
-              href="/deployments"
-              title="Deployments"
-              description="Watch the next rollout of your newly-managed infrastructure."
-            />
+          <div
+            className="mt-6 flex flex-wrap items-center justify-center gap-3"
+            data-testid="import-adopt-next-actions"
+          >
+            <Button
+              className="min-h-[44px]"
+              data-testid="import-open-workspace"
+              onClick={() => navigate('/workspace-manager')}
+            >
+              Open in Workspace
+            </Button>
+            <Button
+              variant="secondary"
+              className="min-h-[44px]"
+              data-testid="import-deploy-now"
+              onClick={() => navigate('/deployments')}
+            >
+              Deploy Now
+            </Button>
+            <Button
+              variant="secondary"
+              className="min-h-[44px]"
+              data-testid="import-connect-git-repo"
+              onClick={() => navigate('/settings')}
+            >
+              Connect Git Repo
+            </Button>
           </div>
 
           <Button variant="secondary" className="mt-6 min-h-[44px]" onClick={handleRestart}>
@@ -1249,11 +1408,14 @@ const ImportWizardPage: React.FC = () => {
         </p>
       </header>
 
-      <StepRail
-        currentStep={step}
-        furthestIndex={furthestIndex}
-        onSelect={(next) => setStep(next)}
-      />
+      {/* Sticky on lg+ so long forms keep the stepper visible; inline on mobile. */}
+      <div className="-mx-4 px-4 sm:-mx-6 sm:px-6 lg:sticky lg:top-0 lg:z-20 lg:border-b lg:border-slate-200 lg:bg-white/95 lg:py-3 lg:backdrop-blur-sm lg:dark:border-slate-700 lg:dark:bg-slate-900/95">
+        <StepRail
+          currentStep={step}
+          furthestIndex={furthestIndex}
+          onSelect={(next) => setStep(next)}
+        />
+      </div>
 
       <main className="mt-6">
         {step === 'connect' && renderConnect()}
