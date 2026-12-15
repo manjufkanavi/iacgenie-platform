@@ -98,11 +98,11 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
   const getLineClass = (type: string) => {
     switch (type) {
       case 'added':
-        return 'bg-green-100 text-green-800';
+        return 'bg-green-100 dark:bg-green-900/40 text-green-800 dark:text-green-300';
       case 'removed':
-        return 'bg-red-100 text-red-800';
+        return 'bg-red-100 dark:bg-red-900/40 text-red-800 dark:text-red-300';
       default:
-        return 'bg-gray-50 text-gray-800';
+        return 'bg-gray-50 dark:bg-slate-900/50 text-gray-800 dark:text-slate-200';
     }
   };
 

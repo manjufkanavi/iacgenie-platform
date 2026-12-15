@@ -27,19 +27,19 @@ const PaymentMethodsContainer: React.FC = () => {
     switch (brand) {
       case 'visa':
         return (
-          <span className="font-extrabold text-blue-600 text-sm tracking-wider uppercase bg-blue-50 px-2.5 py-1 rounded border border-blue-200">
+          <span className="font-extrabold text-blue-600 dark:text-blue-400 text-sm tracking-wider uppercase bg-blue-50 dark:bg-blue-900/30 px-2.5 py-1 rounded border border-blue-200 dark:border-blue-800">
             Visa
           </span>
         );
       case 'mastercard':
         return (
-          <span className="font-extrabold text-red-500 text-sm tracking-wider uppercase bg-red-50 px-2.5 py-1 rounded border border-red-200">
+          <span className="font-extrabold text-red-500 dark:text-red-400 text-sm tracking-wider uppercase bg-red-50 dark:bg-red-900/30 px-2.5 py-1 rounded border border-red-200 dark:border-red-800">
             MC
           </span>
         );
       default:
         return (
-          <span className="font-extrabold text-gray-500 text-sm tracking-wider uppercase bg-gray-50 px-2.5 py-1 rounded border border-gray-200">
+          <span className="font-extrabold text-gray-500 dark:text-slate-400 text-sm tracking-wider uppercase bg-gray-50 dark:bg-slate-700/50 px-2.5 py-1 rounded border border-gray-200 dark:border-slate-600">
             Card
           </span>
         );
@@ -86,10 +86,10 @@ const PaymentMethodsContainer: React.FC = () => {
 
   return (
     <Card padding="none" data-testid="payment-methods-card">
-      <div className="p-6 border-b border-gray-150 flex justify-between items-center">
+      <div className="p-6 border-b border-gray-150 dark:border-slate-700 flex justify-between items-center">
         <div>
-          <h2 className="text-lg font-bold text-gray-900">Payment Methods</h2>
-          <p className="text-sm text-gray-500 mt-0.5">Manage credit cards used for subscription billing</p>
+          <h2 className="text-lg font-bold text-gray-900 dark:text-slate-100">Payment Methods</h2>
+          <p className="text-sm text-gray-500 dark:text-slate-400 mt-0.5">Manage credit cards used for subscription billing</p>
         </div>
         {!showAddForm && (
           <Button
@@ -109,7 +109,7 @@ const PaymentMethodsContainer: React.FC = () => {
           <form onSubmit={handleAddCard} className="space-y-4" data-testid="add-card-form">
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div className="sm:col-span-2">
-                <label className="block text-xs font-bold text-gray-400 uppercase tracking-wider mb-2">
+                <label className="block text-xs font-bold text-gray-400 dark:text-slate-400 uppercase tracking-wider mb-2">
                   Card Number
                 </label>
                 <input
@@ -118,12 +118,12 @@ const PaymentMethodsContainer: React.FC = () => {
                   placeholder="4242 4242 4242 4242"
                   value={cardNumber}
                   onChange={(e) => setCardNumber(e.target.value)}
-                  className="block w-full px-4 py-3 border border-gray-200 rounded-xl shadow-sm placeholder-gray-400 focus:outline-none focus:ring-4 focus:ring-orange-100 focus:border-orange-500 transition-all duration-200 text-gray-900"
+                  className="block w-full px-4 py-3 border border-gray-200 rounded-xl shadow-sm placeholder-gray-400 focus:outline-none focus:ring-4 focus:ring-orange-100 focus:border-orange-500 transition-all duration-200 text-gray-900 dark:bg-slate-800 dark:border-slate-600 dark:text-slate-100"
                 />
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-bold text-gray-400 uppercase tracking-wider mb-2">
+                  <label className="block text-xs font-bold text-gray-400 dark:text-slate-400 uppercase tracking-wider mb-2">
                     Expiry
                   </label>
                   <input
@@ -132,11 +132,11 @@ const PaymentMethodsContainer: React.FC = () => {
                     placeholder="MM/YY"
                     value={expiry}
                     onChange={(e) => setExpiry(e.target.value)}
-                    className="block w-full px-4 py-3 border border-gray-200 rounded-xl shadow-sm placeholder-gray-400 focus:outline-none focus:ring-4 focus:ring-orange-100 focus:border-orange-500 transition-all duration-200 text-gray-900 text-center"
+                    className="block w-full px-4 py-3 border border-gray-200 rounded-xl shadow-sm placeholder-gray-400 focus:outline-none focus:ring-4 focus:ring-orange-100 focus:border-orange-500 transition-all duration-200 text-gray-900 dark:bg-slate-800 dark:border-slate-600 dark:text-slate-100 dark:placeholder-gray-500 text-center"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-bold text-gray-400 uppercase tracking-wider mb-2">
+                  <label className="block text-xs font-bold text-gray-400 dark:text-slate-400 uppercase tracking-wider mb-2">
                     CVC
                   </label>
                   <input
@@ -145,7 +145,7 @@ const PaymentMethodsContainer: React.FC = () => {
                     placeholder="***"
                     value={cvc}
                     onChange={(e) => setCvc(e.target.value)}
-                    className="block w-full px-4 py-3 border border-gray-200 rounded-xl shadow-sm placeholder-gray-400 focus:outline-none focus:ring-4 focus:ring-orange-100 focus:border-orange-500 transition-all duration-200 text-gray-900 text-center"
+                    className="block w-full px-4 py-3 border border-gray-200 rounded-xl shadow-sm placeholder-gray-400 focus:outline-none focus:ring-4 focus:ring-orange-100 focus:border-orange-500 transition-all duration-200 text-gray-900 dark:bg-slate-800 dark:border-slate-600 dark:text-slate-100 dark:placeholder-gray-500 text-center"
                   />
                 </div>
               </div>
@@ -171,10 +171,10 @@ const PaymentMethodsContainer: React.FC = () => {
           </form>
         ) : methods.length === 0 ? (
           <div className="text-center py-6">
-            <p className="text-sm font-semibold text-gray-500">No payment methods added yet.</p>
+            <p className="text-sm font-semibold text-gray-500 dark:text-slate-400">No payment methods added yet.</p>
           </div>
         ) : (
-          <div className="divide-y divide-gray-100" data-testid="payment-methods-list">
+          <div className="divide-y divide-gray-100 dark:divide-slate-700" data-testid="payment-methods-list">
             {methods.map((method) => (
               <div
                 key={method.id}
@@ -184,15 +184,15 @@ const PaymentMethodsContainer: React.FC = () => {
                 <div className="flex items-center space-x-4">
                   {getBrandIcon(method.brand)}
                   <div>
-                    <p className="text-sm font-bold text-gray-900">
+                    <p className="text-sm font-bold text-gray-900 dark:text-slate-100">
                       •••• •••• •••• {method.last4}
                       {method.isDefault && (
-                        <span className="ml-2.5 inline-flex items-center px-2 py-0.5 rounded-full text-xs font-black uppercase tracking-wider bg-orange-50 text-orange-600 border border-orange-200">
+                        <span className="ml-2.5 inline-flex items-center px-2 py-0.5 rounded-full text-xs font-black uppercase tracking-wider bg-orange-50 dark:bg-orange-900/30 text-orange-600 dark:text-orange-400 border border-orange-200 dark:border-orange-800">
                           Default
                         </span>
                       )}
                     </p>
-                    <p className="text-xs text-gray-400 mt-0.5">
+                    <p className="text-xs text-gray-400 dark:text-slate-400 mt-0.5">
                       Expires {method.expMonth.toString().padStart(2, '0')}/{method.expYear}
                     </p>
                   </div>
@@ -203,7 +203,7 @@ const PaymentMethodsContainer: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => handleSetDefault(method.id)}
-                      className="text-xs font-bold text-gray-500 hover:text-orange-500 transition-colors uppercase tracking-wider"
+                      className="text-xs font-bold text-gray-500 dark:text-slate-400 hover:text-orange-500 dark:hover:text-orange-400 transition-colors uppercase tracking-wider"
                       data-testid={`set-default-${method.id}`}
                     >
                       Make Default

@@ -228,13 +228,13 @@ const CloudCredentialsSettings: React.FC = () => {
             <div className="flex items-center justify-end gap-2">
                 <div className="flex items-center gap-2">
                     {/* View toggle */}
-                    <div className="flex items-center border border-gray-200 rounded-lg overflow-hidden">
+                    <div className="flex items-center border border-gray-200 dark:border-slate-700 rounded-lg overflow-hidden">
                         <button
                             onClick={() => setViewMode('table')}
                             className={`min-h-[44px] min-w-[44px] px-3 py-2 text-xs font-medium transition-colors ${
                                 viewMode === 'table'
                                     ? 'bg-brand-primary text-white'
-                                    : 'bg-white text-gray-600 hover:bg-gray-50'
+                                    : 'bg-white text-gray-600 hover:bg-gray-50 dark:bg-slate-800 dark:text-gray-300 dark:hover:bg-slate-700'
                             }`}
                             aria-label="Table view"
                         >
@@ -242,10 +242,10 @@ const CloudCredentialsSettings: React.FC = () => {
                         </button>
                         <button
                             onClick={() => setViewMode('grid')}
-                            className={`min-h-[44px] min-w-[44px] px-3 py-2 text-xs font-medium transition-colors border-l border-gray-200 ${
+                            className={`min-h-[44px] min-w-[44px] px-3 py-2 text-xs font-medium transition-colors border-l border-gray-200 dark:border-slate-700 ${
                                 viewMode === 'grid'
                                     ? 'bg-brand-primary text-white'
-                                    : 'bg-white text-gray-600 hover:bg-gray-50'
+                                    : 'bg-white text-gray-600 hover:bg-gray-50 dark:bg-slate-800 dark:text-gray-300 dark:hover:bg-slate-700'
                             }`}
                             aria-label="Grid view"
                         >
@@ -260,7 +260,7 @@ const CloudCredentialsSettings: React.FC = () => {
 
             {/* Error */}
             {error && (
-                <div className="bg-red-50 border border-red-200 rounded-xl p-4">
+                <div className="bg-red-50 dark:bg-red-900/30 border border-red-200 dark:border-red-800 rounded-xl p-4">
                     <div className="flex">
                         <div className="flex-shrink-0">
                             <svg className="w-5 h-5 text-red-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -268,8 +268,8 @@ const CloudCredentialsSettings: React.FC = () => {
                             </svg>
                         </div>
                         <div className="ml-3">
-                            <h3 className="text-sm font-medium text-red-800">Error</h3>
-                            <div className="mt-2 text-sm text-red-700">{error}</div>
+                            <h3 className="text-sm font-medium text-red-800 dark:text-red-300">Error</h3>
+                            <div className="mt-2 text-sm text-red-700 dark:text-red-300">{error}</div>
                         </div>
                     </div>
                 </div>
@@ -279,21 +279,21 @@ const CloudCredentialsSettings: React.FC = () => {
             <div>
                 {isLoading ? (
                     <div className="relative">
-                        <div className="absolute inset-0 bg-white/80 backdrop-blur-sm flex items-center justify-center z-10 rounded-xl">
+                        <div className="absolute inset-0 bg-white/80 dark:bg-slate-900/80 backdrop-blur-sm flex items-center justify-center z-10 rounded-xl">
                             <svg className="w-8 h-8 text-brand-primary animate-spin" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
                                 <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
                                 <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
                             </svg>
                         </div>
                         {viewMode === 'table' ? (
-                            <div className="border rounded-xl bg-white p-8">
+                            <div className="border rounded-xl bg-white dark:border-slate-700 dark:bg-slate-800 p-8">
                                 <div className="space-y-3">
                                     {Array.from({ length: 3 }).map((_, i) => (
                                         <div key={i} className="animate-pulse flex items-center gap-4">
-                                            <div className="h-4 w-20 bg-gray-200 rounded" />
-                                            <div className="h-4 w-32 bg-gray-200 rounded" />
-                                            <div className="h-4 w-16 bg-gray-200 rounded" />
-                                            <div className="h-4 w-24 bg-gray-200 rounded" />
+                                            <div className="h-4 w-20 bg-gray-200 dark:bg-slate-700 rounded" />
+                                            <div className="h-4 w-32 bg-gray-200 dark:bg-slate-700 rounded" />
+                                            <div className="h-4 w-16 bg-gray-200 dark:bg-slate-700 rounded" />
+                                            <div className="h-4 w-24 bg-gray-200 dark:bg-slate-700 rounded" />
                                         </div>
                                     ))}
                                 </div>
@@ -301,24 +301,24 @@ const CloudCredentialsSettings: React.FC = () => {
                         ) : (
                             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                                 {Array.from({ length: 3 }).map((_, i) => (
-                                    <div key={i} className="animate-pulse border rounded-xl bg-white p-4">
-                                        <div className="h-4 w-24 bg-gray-200 rounded mb-2" />
-                                        <div className="h-3 w-16 bg-gray-200 rounded mb-3" />
-                                        <div className="h-3 w-32 bg-gray-200 rounded" />
+                                    <div key={i} className="animate-pulse border rounded-xl bg-white dark:border-slate-700 dark:bg-slate-800 p-4">
+                                        <div className="h-4 w-24 bg-gray-200 dark:bg-slate-700 rounded mb-2" />
+                                        <div className="h-3 w-16 bg-gray-200 dark:bg-slate-700 rounded mb-3" />
+                                        <div className="h-3 w-32 bg-gray-200 dark:bg-slate-700 rounded" />
                                     </div>
                                 ))}
                             </div>
                         )}
                     </div>
                 ) : credentials.length === 0 ? (
-                    <div className="text-center py-10 border-2 border-dashed border-gray-200 rounded-xl">
+                    <div className="text-center py-10 border-2 border-dashed border-gray-200 dark:border-slate-700 rounded-xl">
                         <div className="text-gray-400 mb-3">
                             <svg className="w-10 h-10 mx-auto" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
                                 <path strokeLinecap="round" strokeLinejoin="round" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" />
                             </svg>
                         </div>
-                        <h3 className="text-sm font-medium text-gray-900 mb-1">No credentials configured</h3>
-                        <p className="text-sm text-gray-500 mb-4 max-w-xs mx-auto">
+                        <h3 className="text-sm font-medium text-gray-900 dark:text-slate-100 mb-1">No credentials configured</h3>
+                        <p className="text-sm text-gray-500 dark:text-slate-400 mb-4 max-w-xs mx-auto">
                             Get started by adding your first cloud credential.
                         </p>
                         <Button onClick={handleAdd} size="sm">
@@ -387,7 +387,7 @@ const CloudCredentialsSettings: React.FC = () => {
                     </Button>
                     <button
                         onClick={() => setSelectedIds(new Set())}
-                        className="p-1 text-gray-400 hover:text-gray-600 transition-colors"
+                        className="p-1 text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 transition-colors"
                         aria-label="Clear selection"
                     >
                         <X className="w-4 h-4" />
@@ -431,9 +431,9 @@ const CloudCredentialsSettings: React.FC = () => {
                     icon={<Trash2 className="w-5 h-5 text-amber-500" />}
                 >
                     <div className="space-y-4">
-                        <div className="bg-amber-50 border border-amber-200 rounded-md p-4">
-                            <p className="text-sm text-amber-800 font-medium">Confirm Bulk Revocation</p>
-                            <p className="text-sm text-amber-700 mt-1">
+                        <div className="bg-amber-50 dark:bg-amber-900/30 border border-amber-200 dark:border-amber-800 rounded-md p-4">
+                            <p className="text-sm text-amber-800 dark:text-amber-300 font-medium">Confirm Bulk Revocation</p>
+                            <p className="text-sm text-amber-700 dark:text-amber-300 mt-1">
                                 Are you sure you want to revoke {selectedIds.size} credential{selectedIds.size > 1 ? 's' : ''}?
                                 This will mark them as revoked but will not delete them from the secret store.
                             </p>
@@ -467,18 +467,18 @@ const CloudCredentialsSettings: React.FC = () => {
             >
                 {testResult && (
                     <div className="space-y-4">
-                        <div className={`p-4 rounded-md ${testResult.success ? 'bg-green-50 border border-green-200' : 'bg-red-50 border border-red-200'}`}>
-                            <p className={`text-sm font-medium ${testResult.success ? 'text-green-800' : 'text-red-800'}`}>
+                        <div className={`p-4 rounded-md ${testResult.success ? 'bg-green-50 dark:bg-green-900/30 border border-green-200 dark:border-green-800' : 'bg-red-50 dark:bg-red-900/30 border border-red-200 dark:border-red-800'}`}>
+                            <p className={`text-sm font-medium ${testResult.success ? 'text-green-800 dark:text-green-300' : 'text-red-800 dark:text-red-300'}`}>
                                 {testResult.success ? 'Test Successful' : 'Test Failed'}
                             </p>
-                            <p className={`text-sm mt-1 ${testResult.success ? 'text-green-700' : 'text-red-700'}`}>
+                            <p className={`text-sm mt-1 ${testResult.success ? 'text-green-700 dark:text-green-300' : 'text-red-700 dark:text-red-300'}`}>
                                 {testResult.message}
                             </p>
                         </div>
                         {testResult.details && (
-                            <div className="bg-gray-50 rounded-md p-4">
-                                <h4 className="text-sm font-medium text-gray-900 mb-2">Details</h4>
-                                <pre className="text-xs text-gray-600 whitespace-pre-wrap">
+                            <div className="bg-gray-50 dark:bg-slate-700/50 rounded-md p-4">
+                                <h4 className="text-sm font-medium text-gray-900 dark:text-slate-100 mb-2">Details</h4>
+                                <pre className="text-xs text-gray-600 dark:text-slate-300 whitespace-pre-wrap">
                                     {JSON.stringify(testResult.details, null, 2)}
                                 </pre>
                             </div>

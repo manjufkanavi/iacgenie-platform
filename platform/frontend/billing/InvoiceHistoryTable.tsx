@@ -35,10 +35,10 @@ const InvoiceHistoryTable: React.FC<InvoiceHistoryTableProps> = ({ invoices, onD
 
   return (
     <Card padding="none" data-testid="invoice-history-card">
-      <div className="p-6 border-b border-gray-150 flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+      <div className="p-6 border-b border-gray-150 dark:border-slate-700 flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
         <div>
-          <h2 className="text-lg font-bold text-gray-900">Invoice History</h2>
-          <p className="text-sm text-gray-500 mt-0.5 font-medium">Download billing receipts and statements</p>
+          <h2 className="text-lg font-bold text-gray-900 dark:text-slate-100">Invoice History</h2>
+          <p className="text-sm text-gray-500 dark:text-slate-400 mt-0.5 font-medium">Download billing receipts and statements</p>
         </div>
 
         {/* Search & Filter Controls */}
@@ -55,7 +55,7 @@ const InvoiceHistoryTable: React.FC<InvoiceHistoryTableProps> = ({ invoices, onD
               placeholder="Search invoices..."
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
-              className="block w-full pl-9 pr-4 py-2 border border-gray-200 rounded-xl text-sm focus:outline-none focus:ring-4 focus:ring-orange-100 focus:border-orange-500 transition-all duration-200 text-gray-900"
+              className="block w-full pl-9 pr-4 py-2 border border-gray-200 rounded-xl text-sm focus:outline-none focus:ring-4 focus:ring-orange-100 focus:border-orange-500 transition-all duration-200 text-gray-900 dark:bg-slate-800 dark:border-slate-700 dark:text-slate-100"
               data-testid="invoice-search-input"
             />
           </div>
@@ -64,7 +64,7 @@ const InvoiceHistoryTable: React.FC<InvoiceHistoryTableProps> = ({ invoices, onD
           <select
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
-            className="block px-3 py-2 border border-gray-200 rounded-xl text-sm focus:outline-none focus:ring-4 focus:ring-orange-100 focus:border-orange-500 transition-all duration-200 bg-white text-gray-700 font-semibold"
+            className="block px-3 py-2 border border-gray-200 rounded-xl text-sm focus:outline-none focus:ring-4 focus:ring-orange-100 focus:border-orange-500 transition-all duration-200 bg-white dark:bg-slate-800 text-gray-700 dark:text-slate-300 font-semibold dark:border-slate-700"
             data-testid="invoice-status-filter"
           >
             <option value="all">All Statuses</option>
@@ -83,27 +83,27 @@ const InvoiceHistoryTable: React.FC<InvoiceHistoryTableProps> = ({ invoices, onD
               <line x1="2" x2="22" y1="10" y2="10" />
             </svg>
           </div>
-          <h3 className="mt-4 text-sm font-bold text-gray-900">No invoices found</h3>
-          <p className="mt-2 text-sm text-gray-500 font-medium">Try adjusting your search filters or check back later.</p>
+          <h3 className="mt-4 text-sm font-bold text-gray-900 dark:text-slate-100">No invoices found</h3>
+          <p className="mt-2 text-sm text-gray-500 dark:text-slate-400 font-medium">Try adjusting your search filters or check back later.</p>
         </div>
       ) : (
         <div className="overflow-x-auto">
           <table className="min-w-full divide-y divide-gray-150" data-testid="invoice-table">
-            <thead className="bg-gray-50">
+            <thead className="bg-gray-50 dark:bg-slate-900/50">
               <tr>
-                <th scope="col" className="px-6 py-3.5 text-left text-xs font-bold text-gray-400 uppercase tracking-wider">Date</th>
-                <th scope="col" className="px-6 py-3.5 text-left text-xs font-bold text-gray-400 uppercase tracking-wider">Description</th>
-                <th scope="col" className="px-6 py-3.5 text-left text-xs font-bold text-gray-400 uppercase tracking-wider">Amount</th>
-                <th scope="col" className="px-6 py-3.5 text-left text-xs font-bold text-gray-400 uppercase tracking-wider">Status</th>
+                <th scope="col" className="px-6 py-3.5 text-left text-xs font-bold text-gray-400 dark:text-slate-400 uppercase tracking-wider">Date</th>
+                <th scope="col" className="px-6 py-3.5 text-left text-xs font-bold text-gray-400 dark:text-slate-400 uppercase tracking-wider">Description</th>
+                <th scope="col" className="px-6 py-3.5 text-left text-xs font-bold text-gray-400 dark:text-slate-400 uppercase tracking-wider">Amount</th>
+                <th scope="col" className="px-6 py-3.5 text-left text-xs font-bold text-gray-400 dark:text-slate-400 uppercase tracking-wider">Status</th>
                 <th scope="col" className="relative px-6 py-3.5"><span className="sr-only">Actions</span></th>
               </tr>
             </thead>
-            <tbody className="bg-white divide-y divide-gray-100">
+            <tbody className="bg-white dark:bg-slate-800 divide-y divide-gray-100 dark:divide-slate-700">
               {filteredInvoices.map((invoice) => (
                 <tr key={invoice.id} data-testid={`invoice-row-${invoice.id}`}>
-                  <td className="px-6 py-4 whitespace-nowrap text-sm font-bold text-gray-900">{invoice.date}</td>
-                  <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-600 font-medium">{invoice.description}</td>
-                  <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-600 font-semibold">{'$' + invoice.amount.toFixed(2)}</td>
+                  <td className="px-6 py-4 whitespace-nowrap text-sm font-bold text-gray-900 dark:text-slate-100">{invoice.date}</td>
+                  <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-600 dark:text-slate-300 font-medium">{invoice.description}</td>
+                  <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-600 dark:text-slate-300 font-semibold">{'$' + invoice.amount.toFixed(2)}</td>
                   <td className="px-6 py-4 whitespace-nowrap">
                     <Badge variant={invoice.status.toLowerCase() === 'paid' ? 'success' : 'danger'}>
                       {invoice.status}
