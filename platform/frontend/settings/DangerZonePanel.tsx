@@ -4,6 +4,7 @@ import { Archive, ShieldAlert, Trash2 } from 'lucide-react';
 import Card from '../ui/Card';
 import Button from '../ui/Button';
 import DeleteConfirmModal from '../ui/DeleteConfirmModal';
+import { errorMessage } from './utils/errorMessage';
 import PermissionDenied from '../components/ui/PermissionDenied';
 import { useAbilities } from '../hooks/useAbilities';
 import { projectService } from '../services/projectService';
@@ -114,7 +115,7 @@ const DangerZonePanel: React.FC<DangerZonePanelProps> = ({ projectId, projectNam
       setOpenAction(null);
       setConfirmation('');
     } catch (error: any) {
-      toast.error(error?.message || `Failed to ${openAction === 'archive' ? 'archive' : 'delete'} project`);
+      toast.error(errorMessage(error, `Failed to ${openAction === 'archive' ? 'archive' : 'delete'} project`));
     } finally {
       setIsWorking(false);
     }

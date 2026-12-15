@@ -159,7 +159,7 @@ const RepoSyncStatusBadge: React.FC<RepoSyncStatusBadgeProps> = ({
                         )}
                         <div className="flex justify-between items-center mt-1 pt-1 border-t border-slate-800">
                             <span className="text-slate-500 font-medium flex items-center gap-1">
-                                <GitBranch className="w-3 h-3 text-slate-400" /> Target branch:
+                                <GitBranch className="w-3 h-3 text-slate-500 dark:text-slate-400" /> Target branch:
                             </span>
                             <span className="font-mono text-[10px] bg-slate-800 px-1.5 py-0.5 rounded text-slate-300">main</span>
                         </div>

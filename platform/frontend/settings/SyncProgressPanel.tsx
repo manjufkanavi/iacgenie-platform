@@ -175,15 +175,15 @@ const SyncProgressPanel: React.FC<SyncProgressPanelProps> = ({
 
                     <div className="grid grid-cols-3 gap-4 text-center mt-2">
                         <div className="bg-slate-50 dark:bg-slate-800/40 p-3 rounded-xl border border-slate-200/50 dark:border-slate-700/50">
-                            <span className="text-[10px] text-slate-400 uppercase font-semibold">Total Runs</span>
+                            <span className="text-[10px] text-slate-500 dark:text-slate-400 uppercase font-semibold">Total Runs</span>
                             <p className="text-xl font-black text-slate-800 dark:text-slate-100 mt-1">{totalRuns}</p>
                         </div>
                         <div className="bg-slate-50 dark:bg-slate-800/40 p-3 rounded-xl border border-slate-200/50 dark:border-slate-700/50">
-                            <span className="text-[10px] text-slate-400 uppercase font-semibold">Success Rate</span>
+                            <span className="text-[10px] text-slate-500 dark:text-slate-400 uppercase font-semibold">Success Rate</span>
                             <p className="text-xl font-black text-green-500 mt-1">{successRate}%</p>
                         </div>
                         <div className="bg-slate-50 dark:bg-slate-800/40 p-3 rounded-xl border border-slate-200/50 dark:border-slate-700/50">
-                            <span className="text-[10px] text-slate-400 uppercase font-semibold">Avg Duration</span>
+                            <span className="text-[10px] text-slate-500 dark:text-slate-400 uppercase font-semibold">Avg Duration</span>
                             <p className="text-xl font-black text-indigo-500 mt-1">{avgDuration}s</p>
                         </div>
                     </div>
@@ -213,9 +213,9 @@ const SyncProgressPanel: React.FC<SyncProgressPanelProps> = ({
 
                 {filteredRuns.length === 0 ? (
                     <Card className="p-8 text-center border-dashed">
-                        <Terminal className="w-10 h-10 text-slate-400 mx-auto mb-2" />
+                        <Terminal className="w-10 h-10 text-slate-500 dark:text-slate-400 mx-auto mb-2" />
                         <h4 className="font-bold text-slate-600">No Execution History</h4>
-                        <p className="text-xs text-slate-400">There are no matching Digger plan/apply execution runs for this repository.</p>
+                        <p className="text-xs text-slate-500 dark:text-slate-400">There are no matching Digger plan/apply execution runs for this repository.</p>
                     </Card>
                 ) : (
                     <div className="relative border-l border-slate-200 dark:border-slate-700/50 pl-5 ml-3.5 space-y-6">
@@ -227,7 +227,7 @@ const SyncProgressPanel: React.FC<SyncProgressPanelProps> = ({
                                 success: { label: 'Succeeded', icon: <CheckCircle2 className="w-4 h-4 text-green-500" />, bg: 'bg-green-50 text-green-600 dark:bg-green-500/10 dark:text-green-400 border-green-200' },
                                 failed: { label: 'Failed', icon: <XCircle className="w-4 h-4 text-red-500" />, bg: 'bg-red-50 text-red-600 dark:bg-red-500/10 dark:text-red-400 border-red-200' },
                                 'in-progress': { label: 'Syncing', icon: <Loader2 className="w-4 h-4 text-blue-500 animate-spin" />, bg: 'bg-blue-50 text-blue-600 dark:bg-blue-500/10 dark:text-blue-400 border-blue-200' },
-                                cancelled: { label: 'Cancelled', icon: <XCircle className="w-4 h-4 text-slate-400" />, bg: 'bg-slate-50 text-slate-600 dark:bg-slate-800 dark:text-slate-400 border-slate-200' }
+                                cancelled: { label: 'Cancelled', icon: <XCircle className="w-4 h-4 text-slate-500 dark:text-slate-400" />, bg: 'bg-slate-50 text-slate-600 dark:bg-slate-800 dark:text-slate-400 border-slate-200' }
                             }[run.status];
 
                             return (
@@ -264,7 +264,7 @@ const SyncProgressPanel: React.FC<SyncProgressPanelProps> = ({
                                                 </span>
                                             </div>
 
-                                            <div className="flex items-center gap-3 text-slate-400 text-xs font-medium ml-auto">
+                                            <div className="flex items-center gap-3 text-slate-500 dark:text-slate-400 text-xs font-medium ml-auto">
                                                 <span className="flex items-center gap-1"><Clock className="w-3.5 h-3.5" /> {run.duration}s</span>
                                                 <span className="flex items-center gap-1"><Calendar className="w-3.5 h-3.5" /> {new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }).format(run.startedAt)}</span>
                                                 <button
@@ -288,7 +288,7 @@ const SyncProgressPanel: React.FC<SyncProgressPanelProps> = ({
                                                 style={{ animation: 'git-comment-expand var(--duration-git-comment-expand) var(--ease-default)' }}
                                             >
                                                 {/* Header console tab */}
-                                                <div className="bg-slate-900 border-b border-slate-800 px-4 py-2 flex items-center justify-between text-slate-400 font-mono text-[10px]">
+                                                <div className="bg-slate-900 border-b border-slate-800 px-4 py-2 flex items-center justify-between text-slate-500 dark:text-slate-400 font-mono text-[10px]">
                                                     <span className="flex items-center gap-1.5"><Terminal className="w-3.5 h-3.5 text-brand-primary" /> execution_run_logs.sh</span>
                                                     <span className="text-slate-500">PAGER=cat</span>
                                                 </div>

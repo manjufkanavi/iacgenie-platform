@@ -11,6 +11,7 @@ import CloudCredentialsForm from '@/forms/CloudCredentialsForm';
 import CredentialStatusTable, { type CredentialItem } from '@/ui/CredentialStatusTable';
 import CredentialStatusCard from '@/ui/CredentialStatusCard';
 import DeleteConfirmModal from '@/ui/DeleteConfirmModal';
+import { errorMessage } from './utils/errorMessage';
 
 const CloudCredentialsSettings: React.FC = () => {
     const { currentProjectId } = useProjectStore();
@@ -121,7 +122,7 @@ const CloudCredentialsSettings: React.FC = () => {
             await projectSettingsStore.deleteCloudCredentials(currentProjectId, deleteCred.id);
             toast.success('Credential deleted successfully');
         } catch (err) {
-            toast.error(`Failed to delete credential: ${err}`);
+            toast.error(errorMessage(err, 'Failed to delete credential'));
         }
         setDeleteCred(null);
     };
@@ -140,7 +141,7 @@ const CloudCredentialsSettings: React.FC = () => {
             setIsFormModalOpen(false);
             setEditingCred(null);
         } catch (err) {
-            toast.error(`Failed to ${editingCred ? 'update' : 'create'} credential: ${err}`);
+            toast.error(errorMessage(err, `Failed to ${editingCred ? 'update' : 'create'} credential`));
             throw err;
         } finally {
             setIsFormSubmitting(false);
@@ -153,7 +154,7 @@ const CloudCredentialsSettings: React.FC = () => {
             await projectSettingsStore.testCloudCredentials(currentProjectId, itemId);
             // Result is updated in store by testCloudCredentials action
         } catch (err) {
-            toast.error(`Verification failed: ${err}`);
+            toast.error(errorMessage(err, 'Verification failed'));
         }
     };
 
@@ -181,7 +182,7 @@ const CloudCredentialsSettings: React.FC = () => {
             toast.success(`Verified ${selectedIds.size} credential(s)`);
             setSelectedIds(new Set());
         } catch (err) {
-            toast.error(`Bulk verify failed: ${err}`);
+            toast.error(errorMessage(err, 'Bulk verify failed'));
         } finally {
             setIsBulkActionLoading(false);
         }
@@ -199,7 +200,7 @@ const CloudCredentialsSettings: React.FC = () => {
             toast.success(`Revoked ${selectedIds.size} credential(s)`);
             setSelectedIds(new Set());
         } catch (err) {
-            toast.error(`Bulk revoke failed: ${err}`);
+            toast.error(errorMessage(err, 'Bulk revoke failed'));
         } finally {
             setIsBulkActionLoading(false);
         }

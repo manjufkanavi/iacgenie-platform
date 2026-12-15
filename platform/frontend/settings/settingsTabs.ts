@@ -48,3 +48,24 @@ export function isKnownSettingsTab(value: unknown): value is SettingsTabId {
 export function settingsTabPath(tab: SettingsTabId | string): string {
   return `/settings/${isKnownSettingsTab(tab) ? tab : DEFAULT_SETTINGS_TAB}`;
 }
+
+/**
+ * UX overhaul — grouped navigation IA. The flat SETTINGS_TAB_IDS contract is
+ * untouched (order, membership, 'advanced' stays LAST); this is an ADDITIVE
+ * presentation grouping used by the desktop sidebar only. Every tab id appears
+ * exactly once and the union of all groups equals SETTINGS_TAB_IDS.
+ */
+export interface SettingsTabGroup {
+  id: string;
+  label: string;
+  tabs: readonly SettingsTabId[];
+}
+
+export const SETTINGS_GROUPS: readonly SettingsTabGroup[] = [
+  { id: 'project', label: 'Project', tabs: ['project', 'git', 'team'] },
+  { id: 'ai', label: 'AI & Agents', tabs: ['model-config', 'tuning'] },
+  { id: 'integrations', label: 'Integrations & Federation', tabs: ['cloud-credentials', 'integrations', 'sso'] },
+  { id: 'ops', label: 'State & Ops', tabs: ['state', 'cm'] },
+  { id: 'account', label: 'Account', tabs: ['billing', 'developer', 'audit-log', 'license'] },
+  { id: 'advanced', label: 'Advanced', tabs: ['advanced'] },
+];

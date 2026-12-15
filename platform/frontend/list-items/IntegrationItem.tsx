@@ -113,6 +113,7 @@ const IntegrationItem: React.FC<IntegrationItemProps> = ({
                         size="sm"
                         onClick={onTest}
                         title="Test integration"
+                        aria-label="Test integration"
                     >
                         <CheckCircle className="w-4 h-4" />
                     </Button>
@@ -122,6 +123,7 @@ const IntegrationItem: React.FC<IntegrationItemProps> = ({
                     size="sm"
                     onClick={onEdit}
                     title="Edit integration"
+                        aria-label="Edit integration"
                 >
                     <Settings className="w-4 h-4" />
                 </Button>
@@ -130,6 +132,7 @@ const IntegrationItem: React.FC<IntegrationItemProps> = ({
                     size="sm"
                     onClick={onDelete}
                     title="Delete integration"
+                        aria-label="Remove integration"
                 >
                     <Trash2 className="w-4 h-4" />
                 </Button>

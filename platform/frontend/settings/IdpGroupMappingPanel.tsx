@@ -221,7 +221,7 @@ const IdpGroupMappingPanel: React.FC = () => {
             </Select>
             <div>
               <label htmlFor="idp-mapping-note" className="mb-1.5 block text-sm font-medium text-slate-700 dark:text-slate-300">
-                Note <span className="font-normal text-slate-400">(optional)</span>
+                Note <span className="font-normal text-slate-500 dark:text-slate-400">(optional)</span>
               </label>
               <input
                 id="idp-mapping-note"

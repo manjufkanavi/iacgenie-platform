@@ -12,6 +12,7 @@ import {
   type StateLockStatus,
   type StateVersion,
 } from '../services/stateService';
+import { errorMessage } from './utils/errorMessage';
 
 /**
  * Settings ▸ State ▸ Backups — EVOLUTION-PLAN F2.3.
@@ -130,7 +131,7 @@ const StateVersionsPanel: React.FC<StateVersionsPanelProps> = ({ projectId, proj
       toast.success('State snapshot captured.');
       await load();
     } catch (error) {
-      toast.error((error as Error)?.message || 'Could not snapshot the state.');
+      toast.error(errorMessage(error, 'Could not snapshot the state.'));
     } finally {
       setBusy(null);
     }
@@ -155,7 +156,7 @@ const StateVersionsPanel: React.FC<StateVersionsPanelProps> = ({ projectId, proj
       setConfirmation('');
       await load();
     } catch (error) {
-      toast.error((error as Error)?.message || 'Could not restore that version.');
+      toast.error(errorMessage(error, 'Could not restore that version.'));
     } finally {
       setBusy(null);
     }
@@ -175,7 +176,7 @@ const StateVersionsPanel: React.FC<StateVersionsPanelProps> = ({ projectId, proj
       setReason('');
       await load();
     } catch (error) {
-      toast.error((error as Error)?.message || 'Could not release the lock.');
+      toast.error(errorMessage(error, 'Could not release the lock.'));
     } finally {
       setBusy(null);
     }
@@ -188,7 +189,7 @@ const StateVersionsPanel: React.FC<StateVersionsPanelProps> = ({ projectId, proj
       await stateService.downloadBundle(projectId, version.id);
       toast.success(`Downloaded v${version.version_seq} bundle.`);
     } catch (error) {
-      toast.error((error as Error)?.message || 'Could not download the bundle.');
+      toast.error(errorMessage(error, 'Could not download the bundle.'));
     } finally {
       setBusy(null);
     }
@@ -366,7 +367,7 @@ const StateVersionsPanel: React.FC<StateVersionsPanelProps> = ({ projectId, proj
         size="md"
       >
         <div className="space-y-4" data-testid="settings-state-restore-dialog">
-          <dl className="grid grid-cols-2 gap-2 text-sm">
+          <dl className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-sm">
             <dt className="text-slate-500 dark:text-slate-400">Captured</dt>
             <dd>{formatStamp(restoreTarget?.created_at)}</dd>
             <dt className="text-slate-500 dark:text-slate-400">Trigger</dt>

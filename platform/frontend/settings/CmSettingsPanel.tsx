@@ -26,6 +26,7 @@ import {
   type CmTool,
   type InventoryMode,
 } from '../services/cmService';
+import { errorMessage } from './utils/errorMessage';
 
 /**
  * Settings ▸ Configuration Management — EVOLUTION-PLAN F1.5.
@@ -183,7 +184,7 @@ const CmSettingsPanel: React.FC<CmSettingsPanelProps> = ({ projectId }) => {
     } catch (error) {
       // A missing/again-unauthorized read is not a catastrophe: the tool picker
       // still works, and the binding section explains itself.
-      toast.error((error as Error)?.message || 'Could not load configuration-management bindings.');
+      toast.error(errorMessage(error, 'Could not load configuration-management bindings.'));
     }
   }, [applyBinding, projectId]);
 
@@ -193,7 +194,7 @@ const CmSettingsPanel: React.FC<CmSettingsPanelProps> = ({ projectId }) => {
     try {
       setRuns(await cmService.listRuns(projectId, 5));
     } catch (error) {
-      toast.error((error as Error)?.message || 'Could not load configuration-management runs.');
+      toast.error(errorMessage(error, 'Could not load configuration-management runs.'));
     } finally {
       setLoadingRuns(false);
     }
@@ -224,7 +225,7 @@ const CmSettingsPanel: React.FC<CmSettingsPanelProps> = ({ projectId }) => {
       await projectService.updateProject(projectId, { cm_tool: tool } as never);
       toast.success(tool === 'none' ? 'Configuration management disabled.' : `Saved: ${tool}.`);
     } catch (error) {
-      toast.error((error as Error)?.message || 'Could not save the configuration tool.');
+      toast.error(errorMessage(error, 'Could not save the configuration tool.'));
     } finally {
       setSavingTool(false);
     }
@@ -247,7 +248,7 @@ const CmSettingsPanel: React.FC<CmSettingsPanelProps> = ({ projectId }) => {
         }),
       );
     } catch (error) {
-      toast.error((error as Error)?.message || 'Repository check failed.');
+      toast.error(errorMessage(error, 'Repository check failed.'));
     } finally {
       setProbing(false);
     }
@@ -278,7 +279,7 @@ const CmSettingsPanel: React.FC<CmSettingsPanelProps> = ({ projectId }) => {
       applyBinding(saved);
       toast.success('Binding saved.');
     } catch (error) {
-      toast.error((error as Error)?.message || 'Could not save the binding.');
+      toast.error(errorMessage(error, 'Could not save the binding.'));
     } finally {
       setSavingBinding(false);
     }
@@ -286,7 +287,7 @@ const CmSettingsPanel: React.FC<CmSettingsPanelProps> = ({ projectId }) => {
 
   const comparisonStrip = useMemo(
     () => (
-      <dl className="mt-3 grid grid-cols-3 gap-2 text-[11px]">
+      <dl className="mt-3 grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
         {[
           { term: 'Syntax', value: TOOL_OPTIONS.find((option) => option.id === tool)?.syntax ?? '—' },
           { term: 'Agent required', value: TOOL_OPTIONS.find((option) => option.id === tool)?.agent ?? '—' },
@@ -375,7 +376,7 @@ const CmSettingsPanel: React.FC<CmSettingsPanelProps> = ({ projectId }) => {
             <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-50">Repository binding</h2>
           </div>
           {gitea === null ? (
-            <span className="text-xs text-slate-400">Checking Gitea…</span>
+            <span className="text-xs text-slate-500 dark:text-slate-400">Checking Gitea…</span>
           ) : gitea.configured ? (
             <span
               className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300"
@@ -402,7 +403,7 @@ const CmSettingsPanel: React.FC<CmSettingsPanelProps> = ({ projectId }) => {
           <label className="block">
             <span className="text-xs font-semibold uppercase text-slate-500 dark:text-slate-400">Repository URL</span>
             <div className="mt-1 flex items-center gap-2">
-              <Link2 className="w-4 h-4 text-slate-400" />
+              <Link2 className="w-4 h-4 text-slate-500 dark:text-slate-400" />
               <input
                 type="text"
                 value={repoUrl}
@@ -419,7 +420,7 @@ const CmSettingsPanel: React.FC<CmSettingsPanelProps> = ({ projectId }) => {
             <label className="block">
               <span className="text-xs font-semibold uppercase text-slate-500 dark:text-slate-400">Branch</span>
               <div className="mt-1 flex items-center gap-2">
-                <GitBranch className="w-4 h-4 text-slate-400" />
+                <GitBranch className="w-4 h-4 text-slate-500 dark:text-slate-400" />
                 <input
                   type="text"
                   value={repoBranch}
@@ -527,14 +528,14 @@ const CmSettingsPanel: React.FC<CmSettingsPanelProps> = ({ projectId }) => {
                 placeholder={'web1\nweb2, db1'}
                 className="mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900 px-3 py-2 font-mono text-xs"
               />
-              <span className="mt-1 block text-xs text-slate-400">Comma or newline separated.</span>
+              <span className="mt-1 block text-xs text-slate-500 dark:text-slate-400">Comma or newline separated.</span>
             </label>
           )}
 
           <label className="block">
             <span className="text-xs font-semibold uppercase text-slate-500 dark:text-slate-400">Secrets path</span>
             <div className="mt-1 flex items-center gap-2">
-              <KeyRound className="w-4 h-4 text-slate-400" />
+              <KeyRound className="w-4 h-4 text-slate-500 dark:text-slate-400" />
               <input
                 type="text"
                 value={secretRef}
@@ -545,14 +546,14 @@ const CmSettingsPanel: React.FC<CmSettingsPanelProps> = ({ projectId }) => {
                 className="w-full rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900 px-3 py-2 text-sm"
               />
             </div>
-            <span className="mt-1 block text-xs text-slate-400">
+            <span className="mt-1 block text-xs text-slate-500 dark:text-slate-400">
               Vault/OpenBao KV <em>path</em>, e.g. `kv/iacgenie/prod` — never the value itself.
             </span>
           </label>
         </div>
 
         <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 dark:border-slate-700 pt-4">
-          <span className="text-xs text-slate-400" data-testid="settings-cm-last-saved">
+          <span className="text-xs text-slate-500 dark:text-slate-400" data-testid="settings-cm-last-saved">
             Last saved {formatDate(binding?.updated_at)}
           </span>
           <Button
@@ -590,8 +591,9 @@ const CmSettingsPanel: React.FC<CmSettingsPanelProps> = ({ projectId }) => {
             No runs yet — Configure/Verify run automatically during deploys once a tool is chosen.
           </p>
         ) : (
+          <div className="overflow-x-auto">
           <table className="mt-3 w-full text-left text-sm">
-            <thead className="text-xs uppercase text-slate-400">
+            <thead className="text-xs uppercase text-slate-500 dark:text-slate-400">
               <tr>
                 <th className="py-1 pr-3">Kind</th>
                 <th className="py-1 pr-3">Status</th>
@@ -619,6 +621,7 @@ const CmSettingsPanel: React.FC<CmSettingsPanelProps> = ({ projectId }) => {
               ))}
             </tbody>
           </table>
+        </div>
         )}
       </Card>
     </div>

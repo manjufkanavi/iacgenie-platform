@@ -231,7 +231,7 @@ const PRCommentSimulator: React.FC<PRCommentSimulatorProps> = ({
                 {/* Simulation controls column */}
                 <div className="lg:col-span-5 space-y-4">
                     <Card className="p-5 space-y-4 border border-slate-200 dark:border-slate-800">
-                        <span className="text-[10px] uppercase font-bold tracking-wider text-slate-400 dark:text-slate-500 block">Simulation Controls</span>
+                        <span className="text-xs uppercase font-bold tracking-wider text-slate-400 dark:text-slate-500 block">Simulation Controls</span>
                         
                         <div className="grid grid-cols-2 gap-4">
                             <div>
@@ -279,7 +279,7 @@ const PRCommentSimulator: React.FC<PRCommentSimulatorProps> = ({
                                         />
                                         <div>
                                             <span className="font-bold text-xs">{t.label}</span>
-                                            <p className="text-[10px] text-slate-400 mt-0.5">{t.desc}</p>
+                                            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">{t.desc}</p>
                                         </div>
                                     </label>
                                 ))}
@@ -307,11 +307,11 @@ const PRCommentSimulator: React.FC<PRCommentSimulatorProps> = ({
 
                     {/* Raw payload JSON view block */}
                     <Card className="p-0 overflow-hidden border border-slate-200 dark:border-slate-800">
-                        <div className="bg-slate-900 border-b border-slate-800 px-4 py-2 flex items-center justify-between text-slate-400 font-mono text-[10px]">
+                        <div className="bg-slate-900 border-b border-slate-800 px-4 py-2 flex items-center justify-between text-slate-500 dark:text-slate-400 font-mono text-xs">
                             <span className="flex items-center gap-1.5"><FileJson className="w-3.5 h-3.5 text-brand-primary" /> webhook_payload.json</span>
                             <span className="text-slate-500">POST /api/webhooks/receive</span>
                         </div>
-                        <pre className="bg-[var(--color-console-bg)] p-3 text-[10px] text-slate-400 font-mono max-h-[160px] overflow-y-auto select-all scrollbar-thin">
+                        <pre className="bg-[var(--color-console-bg)] p-3 text-xs text-slate-500 dark:text-slate-400 font-mono max-h-[160px] overflow-y-auto select-all scrollbar-thin">
                             <code>{JSON.stringify(rawPayload, null, 2)}</code>
                         </pre>
                     </Card>
@@ -321,7 +321,7 @@ const PRCommentSimulator: React.FC<PRCommentSimulatorProps> = ({
                 <div className="lg:col-span-7 space-y-4">
                     <Card className="p-5 border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/40 min-h-[400px] flex flex-col justify-between">
                         <div>
-                            <span className="text-[10px] uppercase font-bold tracking-wider text-slate-400 dark:text-slate-500 block mb-4">Pull Request Conversation Feed</span>
+                            <span className="text-xs uppercase font-bold tracking-wider text-slate-400 dark:text-slate-500 block mb-4">Pull Request Conversation Feed</span>
                             
                             {prComment ? (
                                 <div className="animate-fadeIn">
@@ -350,7 +350,7 @@ const PRCommentSimulator: React.FC<PRCommentSimulatorProps> = ({
                                 <CheckCircle2 className="w-4 h-4 flex-shrink-0" />
                                 <div>
                                     <span className="font-bold">Active PR Simulation Session:</span>
-                                    <p className="text-[10px] text-green-600 dark:text-green-500/90 mt-0.5">Digger bot comment is running on head branch <strong>{prBranch}</strong>. You can interact with actions directly.</p>
+                                    <p className="text-xs text-green-600 dark:text-green-500/90 mt-0.5">Digger bot comment is running on head branch <strong>{prBranch}</strong>. You can interact with actions directly.</p>
                                 </div>
                             </div>
                         )}

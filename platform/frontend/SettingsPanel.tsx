@@ -4,9 +4,11 @@ import toast from 'react-hot-toast';
 import { AlertCircle, CheckCircle2, Loader2, Plus } from 'lucide-react';
 import Button from './ui/Button';
 import Modal from './ui/Modal';
+import DeleteConfirmModal from './ui/DeleteConfirmModal';
 import { useProjectSettingsStore } from './store/useProjectSettingsStore';
 import { useAppStore } from './store/useAppStore';
 import { useProjectStore } from './store/useProjectStore';
+import { errorMessage } from './settings/utils/errorMessage';
 
 interface SettingsPanelProps {
     section: 'modelConfigs' | 'gitRepositories' | 'cloudCredentials' | 'teamMembers' | 'integrations';
@@ -17,7 +19,7 @@ interface SettingsPanelProps {
     /** Returns the list item element. Receives (item, onEdit, onDelete, onTest). */
     renderListItem: (item: any, onEdit: () => void, onDelete: () => void, onTest?: () => void, disableActions?: boolean) => React.ReactNode;
     hasTestFunction?: boolean;
-    /** Custom delete handler. Returns true if item was deleted. Falls back to window.confirm if not provided. */
+    /** Custom delete handler. Returns true if item was deleted. When not provided the house DeleteConfirmModal takes over. */
     onDeleteItem?: (item: any) => Promise<boolean>;
     /** Called when a verify/test action is triggered from the list (e.g., table Verify button). */
     onVerifyItem?: (item: any) => Promise<any>;
@@ -106,6 +108,9 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [isTestModalOpen, setIsTestModalOpen] = useState(false);
     const [currentTestResult, setCurrentTestResult] = useState<any>(null);
+    // UX overhaul — item awaiting DeleteConfirmModal confirmation.
+    const [pendingDeleteItem, setPendingDeleteItem] = useState<any>(null);
+    const [isDeleting, setIsDeleting] = useState(false);
 
     // Load data on mount and when project changes
     useEffect(() => {
@@ -131,25 +136,27 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({
         setIsModalOpen(true);
     };
 
-    const handleDelete = async (item: any) => {
-        let confirmed = true;
-        if (onDeleteItem) {
-            confirmed = await onDeleteItem(item);
-        } else if (!window.confirm(`Are you sure you want to delete "${item.name}"? This action cannot be undone.`)) {
-            confirmed = false;
-        }
-        if (!confirmed) return;
+    // UX overhaul — window.confirm is replaced by the house DeleteConfirmModal
+    // for the default path; a caller-provided onDeleteItem keeps its precedence
+    // (it owns confirmation AND may own the delete API call).
+    const performDelete = async (item: any) => {
         try {
-            if (onDeleteItem) {
-                // onDeleteItem is responsible for calling the delete API
-                await sectionData.deleteItem(item.id);
-            } else {
-                await sectionData.deleteItem(item.id);
-            }
+            await sectionData.deleteItem(item.id);
             toast.success('Item deleted successfully');
         } catch (error) {
-            toast.error(`Failed to delete item: ${error}`);
+            toast.error(errorMessage(error, 'Failed to delete item'));
         }
+    };
+
+    const handleDelete = async (item: any) => {
+        if (onDeleteItem) {
+            const confirmed = await onDeleteItem(item);
+            if (!confirmed) return;
+            await sectionData.deleteItem(item.id);
+            toast.success('Item deleted successfully');
+            return;
+        }
+        setPendingDeleteItem(item);
     };
 
     const handleTest = async (item: any) => {
@@ -160,7 +167,7 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({
                     toast.success('Verification completed');
                 }
             } catch (error) {
-                toast.error(`Verification failed: ${error}`);
+                toast.error(errorMessage(error, 'Verification failed'));
             }
             return;
         }
@@ -177,7 +184,7 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({
                     toast('Test completed');
                 }
             } catch (error) {
-                toast.error(`Test failed: ${error}`);
+                toast.error(errorMessage(error, 'Test failed'));
             }
         }
     };
@@ -229,7 +236,7 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({
             setEditingItem(null);
             toast.success(editingItem ? 'Item updated successfully' : 'Item created successfully');
         } catch (error) {
-            toast.error(`Failed to ${editingItem ? 'update' : 'create'} item: ${error}`);
+            toast.error(errorMessage(error, `Failed to ${editingItem ? 'update' : 'create'} item`));
             throw error; // Re-throw to let the form handle the error
         } finally {
             setIsSubmitting(false);
@@ -266,8 +273,8 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({
                         {icon}
                     </div>
                     <div>
-                        <h3 className="text-lg font-semibold text-gray-900">{title}</h3>
-                        <p className="text-sm text-gray-500">{subtitle}</p>
+                        <h3 className="text-lg font-semibold text-slate-900 dark:text-slate-50">{title}</h3>
+                        <p className="text-sm text-slate-500 dark:text-slate-400">{subtitle}</p>
                     </div>
                 </div>
                 <Button onClick={handleAddNew} disabled={sectionData.isLoading}>
@@ -280,14 +287,14 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({
 
             {/* Error Display */}
             {sectionData.error && (
-                <div className="bg-red-50 border border-red-200 rounded-xl p-4">
+                <div className="bg-red-50 border border-red-200 dark:bg-red-900/20 dark:border-red-800 rounded-xl p-4">
                     <div className="flex">
                         <div className="flex-shrink-0">
                             <AlertCircle className="w-5 h-5 text-red-500" />
                         </div>
                         <div className="ml-3">
-                            <h3 className="text-sm font-medium text-red-800">Error</h3>
-                            <div className="mt-2 text-sm text-red-700">
+                            <h3 className="text-sm font-medium text-red-800 dark:text-red-200">Error</h3>
+                            <div className="mt-2 text-sm text-red-700 dark:text-red-300">
                                 {sectionData.error}
                             </div>
                         </div>
@@ -298,19 +305,19 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({
             {/* Items List with Loading Overlay */}
             <div className="relative">
                 {sectionData.isLoading && (
-                    <div className="absolute inset-0 bg-white/80 backdrop-blur-sm flex items-center justify-center z-10 rounded-xl">
+                    <div className="absolute inset-0 bg-white/80 dark:bg-slate-900/80 backdrop-blur-sm flex items-center justify-center z-10 rounded-xl">
                         <Loader2 className="w-8 h-8 text-brand-primary animate-spin" />
                     </div>
                 )}
                 {sectionData.items.length === 0 && (
-                    <div className="text-center py-10 border-2 border-dashed border-gray-200 rounded-xl">
-                        <div className="text-gray-400 mb-3">
+                    <div className="text-center py-10 border-2 border-dashed border-slate-200 dark:border-slate-600 rounded-xl">
+                        <div className="text-slate-400 dark:text-slate-500 mb-3">
                             <svg className="w-10 h-10 mx-auto" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
                                 <path strokeLinecap="round" strokeLinejoin="round" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" />
                             </svg>
                         </div>
-                        <h3 className="text-sm font-medium text-gray-900 mb-1">No items found</h3>
-                        <p className="text-sm text-gray-500 mb-4 max-w-xs mx-auto">
+                        <h3 className="text-sm font-medium text-slate-900 dark:text-slate-50 mb-1">No items found</h3>
+                        <p className="text-sm text-slate-500 dark:text-slate-400 mb-4 max-w-xs mx-auto">
                             Get started by adding your first {section === 'modelConfigs' ? 'model configuration' :
                                                        section === 'gitRepositories' ? 'git repository' :
                                                        section === 'cloudCredentials' ? 'cloud credentials' :
@@ -328,7 +335,7 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 {sectionData.items.length > 0 && (
                     <div className="space-y-3">
                         {sectionData.items.map((item: any) => (
-                            <div key={item.id} className="bg-white border border-gray-200 rounded-xl p-4">
+                            <div key={item.id} className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-600 rounded-xl p-4">
                                 {renderListItem(
                                     item,
                                     () => handleEdit(item),
@@ -341,6 +348,31 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({
                     </div>
                 )}
             </div>
+
+            {/* Delete Confirm Modal — house primitive replaces window.confirm. */}
+            <DeleteConfirmModal
+                open={Boolean(pendingDeleteItem)}
+                onClose={() => !isDeleting && setPendingDeleteItem(null)}
+                title={`Delete \u201C${pendingDeleteItem?.name ?? 'this item'}\u201D?`}
+                description={
+                    <p className="text-sm text-slate-600 dark:text-slate-400">
+                        This removes the item from the project permanently. This action cannot be undone.
+                    </p>
+                }
+                confirmWord={typeof pendingDeleteItem?.name === 'string' && pendingDeleteItem.name.trim() ? pendingDeleteItem.name : undefined}
+                confirmLabel="Delete"
+                loading={isDeleting}
+                onConfirm={async () => {
+                    if (!pendingDeleteItem) return;
+                    setIsDeleting(true);
+                    try {
+                        await performDelete(pendingDeleteItem);
+                        setPendingDeleteItem(null);
+                    } finally {
+                        setIsDeleting(false);
+                    }
+                }}
+            />
 
             {/* Form Modal */}
             <Modal
@@ -360,16 +392,16 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 icon={currentTestResult?.success ? <CheckCircle2 className="w-5 h-5 text-green-500" /> : <AlertCircle className="w-5 h-5 text-red-500" />}
             >
                 <div className="space-y-4">
-                    <div className={`p-4 rounded-md ${currentTestResult?.success ? 'bg-green-50 border border-green-200' : 'bg-red-50 border border-red-200'}`}>
+                    <div className={`p-4 rounded-md ${currentTestResult?.success ? 'bg-green-50 border border-green-200 dark:bg-green-900/20 dark:border-green-800' : 'bg-red-50 border border-red-200 dark:bg-red-900/20 dark:border-red-800'}`}>
                         <div className="flex">
                             <div className="flex-shrink-0">
                                 {currentTestResult?.success ? <CheckCircle2 className="w-5 h-5 text-green-500" /> : <AlertCircle className="w-5 h-5 text-red-500" />}
                             </div>
                             <div className="ml-3">
-                                <h3 className={`text-sm font-medium ${currentTestResult?.success ? 'text-green-800' : 'text-red-800'}`}>
+                                <h3 className={`text-sm font-medium ${currentTestResult?.success ? 'text-green-800 dark:text-green-200' : 'text-red-800 dark:text-red-200'}`}>
                                     {currentTestResult?.success ? 'Test Successful' : 'Test Failed'}
                                 </h3>
-                                <div className={`mt-2 text-sm ${currentTestResult?.success ? 'text-green-700' : 'text-red-700'}`}>
+                                <div className={`mt-2 text-sm ${currentTestResult?.success ? 'text-green-700 dark:text-green-300' : 'text-red-700 dark:text-red-300'}`}>
                                     {currentTestResult?.message}
                                 </div>
                             </div>
@@ -377,9 +409,9 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({
                     </div>
                     
                     {currentTestResult?.details && (
-                        <div className="bg-gray-50 rounded-md p-4">
-                            <h4 className="text-sm font-medium text-gray-900 mb-2">Details</h4>
-                            <pre className="text-xs text-gray-600 whitespace-pre-wrap">
+                        <div className="bg-slate-50 dark:bg-slate-700/50 rounded-md p-4">
+                            <h4 className="text-sm font-medium text-slate-900 dark:text-slate-50 mb-2">Details</h4>
+                            <pre className="text-xs text-slate-600 dark:text-slate-300 whitespace-pre-wrap">
                                 {JSON.stringify(currentTestResult.details, null, 2)}
                             </pre>
                         </div>

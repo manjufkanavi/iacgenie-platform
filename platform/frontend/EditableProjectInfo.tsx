@@ -58,8 +58,8 @@ const EditableProjectInfo: React.FC<EditableProjectInfoProps> = ({ readOnly = fa
   if (!projectId) {
     return (
       <div className="text-center py-8">
-        <p className="text-gray-500 mb-4">No project selected</p>
-        <p className="text-sm text-gray-400">Please create a project first</p>
+        <p className="text-slate-500 dark:text-slate-400 mb-4">No project selected</p>
+        <p className="text-sm text-slate-500 dark:text-slate-400">Please create a project first</p>
       </div>
     );
   }
@@ -101,13 +101,13 @@ const EditableProjectInfo: React.FC<EditableProjectInfoProps> = ({ readOnly = fa
           <div className="flex gap-3 pt-2">
             <button
               onClick={() => setDeploymentMode('localstack')}
-              className="px-3 py-1.5 bg-brand-primary text-white text-[10px] font-sans font-extrabold uppercase tracking-wider rounded-lg hover:bg-brand-primary-hover transition cursor-pointer"
+              className="px-3 py-1.5 bg-brand-primary text-white text-xs font-sans font-semibold rounded-lg hover:bg-brand-primary-hover transition cursor-pointer"
             >
               Switch to LocalStack
             </button>
             <button
               onClick={() => useAppStore.getState().navigate('pipeline-dashboard')}
-              className="px-3 py-1.5 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 text-[10px] font-sans font-extrabold uppercase tracking-wider rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 transition cursor-pointer"
+              className="px-3 py-1.5 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 text-xs font-sans font-semibold rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 transition cursor-pointer"
             >
               View Full Cost Breakdown -&gt;
             </button>
@@ -123,13 +123,13 @@ const EditableProjectInfo: React.FC<EditableProjectInfoProps> = ({ readOnly = fa
             <BarChart3 className="w-4.5 h-4.5 flex-shrink-0" />
             <h4 className="text-xs font-bold uppercase tracking-wider font-sans">Cost Estimate</h4>
           </div>
-          <div className="text-xs space-y-1 font-sans text-slate-650 dark:text-slate-300">
+          <div className="text-xs space-y-1 font-sans text-slate-600 dark:text-slate-300">
             <div>Current Mode: <strong className="text-slate-800 dark:text-slate-100 font-bold">LocalStack (Simulation)</strong></div>
             <div>Estimated Cost (Last 7 Days): <span className="font-mono font-bold text-slate-800 dark:text-slate-100">$0.00</span></div>
             <div>Real AWS Equivalent: <span className="font-mono font-bold text-slate-800 dark:text-slate-100">$22.97</span></div>
             <div className="flex items-center gap-1.5 mt-1 select-none">
               Savings:{' '}
-              <span className="px-2 py-0.5 bg-status-success-bg text-status-success-text border border-status-success-border text-[10px] font-bold rounded-full inline-flex items-center gap-1">
+              <span className="px-2 py-0.5 bg-status-success-bg text-status-success-text border border-status-success-border text-xs font-bold rounded-full inline-flex items-center gap-1">
                 <Tag className="w-3.5 h-3.5 animate-pulse-subtle" />
                 $22.95 (97%)
               </span>
@@ -138,7 +138,7 @@ const EditableProjectInfo: React.FC<EditableProjectInfoProps> = ({ readOnly = fa
           <div className="pt-2">
             <button
               onClick={() => useAppStore.getState().navigate('pipeline-dashboard')}
-              className="px-3 py-1.5 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 text-[10px] font-sans font-extrabold uppercase tracking-wider rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 transition cursor-pointer"
+              className="px-3 py-1.5 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 text-xs font-sans font-semibold rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 transition cursor-pointer"
             >
               View Full Cost Breakdown -&gt;
             </button>
@@ -149,15 +149,15 @@ const EditableProjectInfo: React.FC<EditableProjectInfoProps> = ({ readOnly = fa
 
     // Offline active
     return (
-      <div className="border border-slate-200 dark:border-slate-750 bg-slate-50/50 dark:bg-slate-900/20 rounded-xl p-4 space-y-2 animate-[console-log-enter_150ms_ease-out]">
+      <div className="border border-slate-200 dark:border-slate-600 bg-slate-50/50 dark:bg-slate-900/20 rounded-xl p-4 space-y-2 animate-[console-log-enter_150ms_ease-out]">
         <div className="flex items-center gap-2 text-slate-500 dark:text-slate-400">
           <DollarSign className="w-4.5 h-4.5 flex-shrink-0" />
           <h4 className="text-xs font-bold uppercase tracking-wider font-sans">Cost Estimate</h4>
         </div>
-        <div className="text-xs space-y-1 font-sans text-slate-650 dark:text-slate-300">
+        <div className="text-xs space-y-1 font-sans text-slate-600 dark:text-slate-300">
           <div>Current Mode: <strong className="text-slate-800 dark:text-slate-100 font-bold">Offline (Manual Review)</strong></div>
           <div className="font-semibold text-slate-500">No automated deployment. No costs incurred.</div>
-          <div className="text-slate-450 dark:text-slate-450 mt-1">Deploy via `tofu apply` to see real AWS costs.</div>
+          <div className="text-slate-500 dark:text-slate-400 mt-1">Deploy via `tofu apply` to see real AWS costs.</div>
         </div>
       </div>
     );
@@ -184,7 +184,7 @@ const EditableProjectInfo: React.FC<EditableProjectInfoProps> = ({ readOnly = fa
     return (
       <div className="flex items-center justify-center py-8">
         <span className="animate-spin mr-2"><ICONS.SPINNER size={16} className="animate-spin" /></span>
-        <span className="text-gray-500">Loading project info...</span>
+        <span className="text-slate-500 dark:text-slate-400">Loading project info...</span>
       </div>
     );
   }
@@ -212,7 +212,7 @@ const EditableProjectInfo: React.FC<EditableProjectInfoProps> = ({ readOnly = fa
         id="project-description"
       />
       {!isEditing && (
-        <div className="border-t border-gray-200 dark:border-slate-750 pt-6 space-y-6">
+        <div className="border-t border-slate-200 dark:border-slate-600 pt-6 space-y-6">
           <div>
             <h3 className="text-sm font-bold text-slate-800 dark:text-slate-100 uppercase tracking-wider">
               Deployment Target
@@ -232,12 +232,12 @@ const EditableProjectInfo: React.FC<EditableProjectInfoProps> = ({ readOnly = fa
         </div>
       )}
 
-      <div className="flex justify-end pt-4 border-t border-gray-200 space-x-3">
+      <div className="flex justify-end pt-4 border-t border-slate-200 dark:border-slate-600 space-x-3">
         {!isEditing ? (
           <Button
             onClick={handleEdit}
             variant="secondary"
-            className="flex items-center space-x-2 hover:bg-gray-100 transition-colors duration-200"
+            className="flex items-center space-x-2 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors duration-200"
           >
             <span className="w-4 h-4"><ICONS.SETTINGS size={16} /></span>
             <span>Modify Project Info</span>
@@ -248,7 +248,7 @@ const EditableProjectInfo: React.FC<EditableProjectInfoProps> = ({ readOnly = fa
               onClick={handleCancel}
               variant="secondary"
               disabled={isSaving}
-              className="transition-all duration-200 hover:bg-gray-100"
+              className="transition-all duration-200 hover:bg-slate-100 dark:hover:bg-slate-700"
             >
               Cancel
             </Button>

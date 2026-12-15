@@ -76,6 +76,9 @@ export interface Project {
     // here so the store can sort via utils/projectDisplay.sortByUpdatedDesc.
     created_at?: string;
     updated_at?: string;
+    // UX overhaul: agent tuning settings persisted with the project so the
+    // tuning panel can hydrate instead of reseeding hardcoded defaults.
+    tuningConfig?: { maxRetries?: number; temperature?: number; llmSelection?: string };
 }
 
 export interface GenerationMetadata {

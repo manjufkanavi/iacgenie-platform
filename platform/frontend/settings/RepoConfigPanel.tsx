@@ -9,11 +9,13 @@ import type { GitRepository as GitRepositoryType } from '../services/db/adapters
 import { useAppStore } from '../store/useAppStore';
 import { Github, Gitlab, Code, AlertCircle, CheckCircle2, AlertTriangle, Terminal, ExternalLink, Loader2 } from 'lucide-react';
 import Modal from '../ui/Modal';
+import DeleteConfirmModal from '../ui/DeleteConfirmModal';
 import GitRepositoryForm from '../forms/GitRepositoryForm';
 import RepoSyncStatusBadge from './RepoSyncStatusBadge';
 import WebhookSetupForm from '../forms/WebhookSetupForm';
 import SyncProgressPanel, { SyncHealthData, ExecutionRun } from './SyncProgressPanel';
 import PRCommentSimulator from './PRCommentSimulator';
+import { errorMessage } from './utils/errorMessage';
 
 /**
  * Convert backend GitOpsRunResponse (snake_case) to frontend ExecutionRun (camelCase).
@@ -113,8 +115,9 @@ const RepoConfigPanel: React.FC = () => {
             setRepositories(repos.map(toRepoEntry));
         } catch (err: any) {
             console.error(err);
-            setError(err.message || 'Failed to fetch repositories');
-            toast.error(err.message || 'Failed to fetch repositories');
+            const message = errorMessage(err, 'Failed to fetch repositories');
+            setError(message);
+            toast.error(message);
         } finally {
             setIsLoading(false);
         }
@@ -198,7 +201,7 @@ const RepoConfigPanel: React.FC = () => {
             setShowAddRepoModal(false);
             fetchRepositories();
         } catch (err: any) {
-            const message = err.message || 'An error occurred while saving the configuration.';
+            const message = errorMessage(err, 'An error occurred while saving the configuration.');
             setError(message);
             toast.error(message);
         } finally {
@@ -206,22 +209,32 @@ const RepoConfigPanel: React.FC = () => {
         }
     };
 
-    const handleDelete = async (repoId: string) => {
-        if (!projectId) return;
-        if (!window.confirm('Are you sure you want to delete this repository configuration? This action is permanent.')) {
-            return;
-        }
+    // UX overhaul — window.confirm replaced by the house DeleteConfirmModal.
+    const [repoToDelete, setRepoToDelete] = useState<{ id: string; name: string } | null>(null);
+    const [isDeletingRepo, setIsDeletingRepo] = useState(false);
 
+    const confirmDeleteRepo = async () => {
+        if (!projectId || !repoToDelete) return;
+        setIsDeletingRepo(true);
         setError(null);
         try {
-            await gitRepositoryService.deleteGitRepository(projectId, repoId);
+            await gitRepositoryService.deleteGitRepository(projectId, repoToDelete.id);
             toast.success('Repository configuration deleted.');
+            setRepoToDelete(null);
             fetchRepositories();
-        } catch (err: any) {
-            const message = err.message || 'Failed to delete configuration';
+        } catch (err) {
+            const message = errorMessage(err, 'Failed to delete configuration');
             setError(message);
             toast.error(message);
+        } finally {
+            setIsDeletingRepo(false);
         }
+    };
+
+    const handleDelete = (repoId: string) => {
+        if (!projectId) return;
+        const repo = repositories.find((r) => r.id === repoId);
+        setRepoToDelete({ id: repoId, name: repo?.name || repo?.url || 'this repository' });
     };
 
     const handleTestConnection = async (repoId: string) => {
@@ -414,19 +427,19 @@ const RepoConfigPanel: React.FC = () => {
                                                 <AlertTriangle className="w-5 h-5 text-amber-500 mt-0.5 flex-shrink-0 animate-bounce" />
                                                 <div className="flex-1">
                                                     <span className="text-xs font-bold block">Infrastructure Drift Warning!</span>
-                                                    <p className="text-[10px] text-amber-600 dark:text-amber-400/90 mt-0.5 leading-relaxed">
+                                                    <p className="text-xs text-amber-600 dark:text-amber-400/90 mt-0.5 leading-relaxed">
                                                         Generated configuration files on branch <strong>{repo.branch}</strong> differ from active cloud resources (2 changes).
                                                     </p>
                                                     <div className="flex gap-3 mt-2">
                                                         <button 
                                                             onClick={() => handleResolveSyncDrift(repo.id)}
-                                                            className="text-[10px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-400 hover:underline"
+                                                            className="text-xs font-bold uppercase tracking-wider text-amber-700 dark:text-amber-400 hover:underline"
                                                         >
                                                             Resolve Sync Drift
                                                         </button>
                                                         <button 
                                                             onClick={() => toggleSyncHistory(repo.id)}
-                                                            className="text-[10px] font-bold uppercase tracking-wider text-slate-500 hover:underline"
+                                                            className="text-xs font-bold uppercase tracking-wider text-slate-500 hover:underline"
                                                         >
                                                             View Drift Details
                                                         </button>
@@ -454,7 +467,7 @@ const RepoConfigPanel: React.FC = () => {
                                                                 />
                                                             )}
                                                         </div>
-                                                        <div className="flex items-center space-x-2 text-[10px] text-slate-400 font-semibold mt-0.5">
+                                                        <div className="flex items-center space-x-2 text-xs text-slate-500 dark:text-slate-400 font-semibold mt-0.5">
                                                             <span className="uppercase text-slate-500">{repo.provider}</span>
                                                             <span>•</span>
                                                             <span className="font-mono text-slate-500">{repo.branch}</span>
@@ -467,7 +480,7 @@ const RepoConfigPanel: React.FC = () => {
                                                         onClick={() => setActiveWebhookRepo(repo)}
                                                         variant="secondary"
                                                         size="sm"
-                                                        className="text-[10px] py-1.5 font-extrabold uppercase tracking-wider"
+                                                        className="text-xs py-1.5 font-extrabold uppercase tracking-wider"
                                                     >
                                                         Setup Webhook
                                                     </Button>
@@ -475,7 +488,7 @@ const RepoConfigPanel: React.FC = () => {
                                                         onClick={() => toggleSyncHistory(repo.id)}
                                                         variant="secondary"
                                                         size="sm"
-                                                        className={`text-[10px] py-1.5 font-extrabold uppercase tracking-wider ${
+                                                        className={`text-xs py-1.5 font-extrabold uppercase tracking-wider ${
                                                             isHistoryExpanded ? 'bg-slate-100 text-slate-800 border-slate-300' : ''
                                                         }`}
                                                     >
@@ -485,7 +498,7 @@ const RepoConfigPanel: React.FC = () => {
                                                         onClick={() => togglePRSimulator(repo.id)}
                                                         variant="secondary"
                                                         size="sm"
-                                                        className={`text-[10px] py-1.5 font-extrabold uppercase tracking-wider ${
+                                                        className={`text-xs py-1.5 font-extrabold uppercase tracking-wider ${
                                                             isPRSimulatorExpanded ? 'bg-orange-50 text-brand-primary border-brand-primary/20' : ''
                                                         }`}
                                                     >
@@ -496,7 +509,7 @@ const RepoConfigPanel: React.FC = () => {
                                                         disabled={testingId === repo.id}
                                                         variant="secondary"
                                                         size="sm"
-                                                        className="text-[10px] py-1.5 font-extrabold uppercase tracking-wider"
+                                                        className="text-xs py-1.5 font-extrabold uppercase tracking-wider"
                                                     >
                                                         {testingId === repo.id ? 'Testing...' : 'Test'}
                                                     </Button>
@@ -504,7 +517,7 @@ const RepoConfigPanel: React.FC = () => {
                                                         onClick={() => handleDelete(repo.id)}
                                                         variant="danger"
                                                         size="sm"
-                                                        className="text-[10px] py-1.5 font-extrabold uppercase tracking-wider"
+                                                        className="text-xs py-1.5 font-extrabold uppercase tracking-wider"
                                                     >
                                                         Delete
                                                     </Button>
@@ -513,7 +526,7 @@ const RepoConfigPanel: React.FC = () => {
 
                                             <div className="text-xs bg-slate-50 dark:bg-slate-800/40 p-3 rounded-xl border border-slate-200/50 dark:border-slate-700/50 flex justify-between items-center gap-4">
                                                 <div className="font-mono text-slate-800 dark:text-slate-300 truncate select-all">{repo.url}</div>
-                                                <a href={repo.url} target="_blank" rel="noreferrer" className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200">
+                                                <a href={repo.url} target="_blank" rel="noreferrer" className="text-slate-500 dark:text-slate-400 hover:text-slate-600 dark:hover:text-slate-200">
                                                     <ExternalLink className="w-3.5 h-3.5" />
                                                 </a>
                                             </div>
@@ -531,7 +544,7 @@ const RepoConfigPanel: React.FC = () => {
                                                     )}
                                                     <div>
                                                         <span className="font-bold">{tr.success ? 'Connected' : 'Connection Failed'}</span>
-                                                        <p className="text-[10px] text-slate-500 mt-0.5">{tr.message}</p>
+                                                        <p className="text-xs text-slate-500 mt-0.5">{tr.message}</p>
                                                     </div>
                                                 </div>
                                             )}
@@ -562,7 +575,7 @@ const RepoConfigPanel: React.FC = () => {
                                                                 [repo.id]: convertedRuns,
                                                             }));
                                                         } catch (err: any) {
-                                                            toast.error(err.message || 'Failed to refresh run history');
+                                                            toast.error(errorMessage(err, 'Failed to refresh run history'));
                                                         } finally {
                                                             setRunsLoading(prev => ({ ...prev, [repo.id]: false }));
                                                         }
@@ -639,6 +652,22 @@ const RepoConfigPanel: React.FC = () => {
                     />
                 </div>
             </Modal>
+
+            {/* Delete confirm — house primitive replaces window.confirm. */}
+            <DeleteConfirmModal
+                open={Boolean(repoToDelete)}
+                onClose={() => !isDeletingRepo && setRepoToDelete(null)}
+                title={repoToDelete ? `Delete \u201C${repoToDelete.name}\u201D?` : 'Delete repository configuration'}
+                description={
+                    <p className="text-sm text-slate-600 dark:text-slate-400">
+                        This permanently removes the repository configuration from this project.
+                    </p>
+                }
+                confirmWord={repoToDelete?.name}
+                confirmLabel="Delete"
+                loading={isDeletingRepo}
+                onConfirm={() => void confirmDeleteRepo()}
+            />
         </div>
     );
 };

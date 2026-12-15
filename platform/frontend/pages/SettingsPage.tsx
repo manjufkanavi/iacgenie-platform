@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import Button from '../ui/Button';
 import Modal from '../ui/Modal';
@@ -11,7 +11,7 @@ import EditableProjectInfo from './EditableProjectInfo'
 import TeamMemberForm from '../forms/TeamMemberForm';
 import { projectService } from '../services/projectService';
 import { toast } from 'react-hot-toast';
-import { ShieldAlert, Sliders, Cloud, Puzzle, Settings, Brain, GitCommit, Users, FolderPlus, ServerCog, DatabaseBackup, Fingerprint, CreditCard, Code2, FileText, ShieldCheck } from 'lucide-react';
+import { Puzzle, Users, FolderPlus } from 'lucide-react';
 import RepoConfigPanel from '../settings/RepoConfigPanel';
 import PageHeader from '../layout/PageHeader';
 import ModelConfigPanel from './ModelConfigPanel';
@@ -30,6 +30,38 @@ import DeveloperSettingsPage from './DeveloperSettingsPage';
 import AuditLogPage from './AuditLogPage';
 import LicensePage from './LicensePage';
 import { DEFAULT_SETTINGS_TAB, isKnownSettingsTab, settingsTabPath } from '../settings/settingsTabs';
+import type { SettingsTabId } from '../settings/settingsTabs';
+import SettingsSidebar from '../layout/SettingsSidebar';
+import { SETTINGS_NAV_ITEMS } from '../layout/settingsNavItems';
+import AgentTuningPanel from '../settings/AgentTuningPanel';
+import { errorMessage } from '../settings/utils/errorMessage';
+
+/**
+ * UX overhaul — responsive nav strategy. >=768px renders the grouped sidebar,
+ * below that the horizontal pill strip. Rendered CONDITIONALLY (not via
+ * md:hidden CSS) so every `settings-nav-<id>` testid exists exactly once per
+ * page — duplicated nodes would break both a11y semantics and the suites that
+ * query those testids directly.
+ */
+function useIsDesktopLayout(): boolean {
+    const [isDesktop, setIsDesktop] = useState(() => {
+        if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return true;
+        return window.matchMedia('(min-width: 768px)').matches;
+    });
+    useEffect(() => {
+        if (typeof window.matchMedia !== 'function') return;
+        const mql = window.matchMedia('(min-width: 768px)');
+        const onChange = () => setIsDesktop(mql.matches);
+        if (typeof mql.addEventListener === 'function') {
+            mql.addEventListener('change', onChange);
+            return () => mql.removeEventListener('change', onChange);
+        }
+        // Older Safari fallbacks.
+        (mql as any).addListener?.(onChange);
+        return () => (mql as any).removeListener?.(onChange);
+    }, []);
+    return isDesktop;
+}
 
 // P2.1 — these tabs render existing page bodies that bring their OWN header
 // (PageHeader/Breadcrumb or raw <h1>); SettingsPage suppresses its own
@@ -64,6 +96,15 @@ const SettingsPage: React.FC = () => {
         return DEFAULT_SETTINGS_TAB;
     }, [urlTab, legacyHashTab, pathnameTail]);
 
+    // UX overhaul — the tuning FORM lives in settings/AgentTuningPanel now.
+    // SettingsPage only tracks whether it holds unsaved edits (navigation
+    // guard) plus the tab the user tried to open while it was dirty.
+    const [tuningDirty, setTuningDirty] = useState(false);
+    const [pendingTab, setPendingTab] = useState<SettingsTabId | null>(null);
+
+    const isDesktop = useIsDesktopLayout();
+    const mobileNavButtonRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+
     useEffect(() => {
         // P1.2: when SPA navigation leaves /settings, the router location can
         // change while this component is still rendered (renderDashboardLayout
@@ -77,13 +118,15 @@ const SettingsPage: React.FC = () => {
     }, [urlTab, navigate, location.pathname]);
 
     const goToSection = useCallback((tab: string) => {
+        // Unsaved-guard: leaving the tuning tab with unsaved edits asks first
+        // instead of silently dropping the draft.
+        if (tuningDirty && activeSection === 'tuning' && tab !== 'tuning') {
+            setPendingTab(tab as SettingsTabId);
+            return;
+        }
         navigate(settingsTabPath(tab), { replace: true });
-    }, [navigate]);
+    }, [navigate, tuningDirty, activeSection]);
 
-    // Fine-Tuning State
-    const [maxRetries, setMaxRetries] = useState(3);
-    const [temperature, setTemperature] = useState(0.2);
-    const [llmSelection, setLlmSelection] = useState('gemini-1.5-pro');
 
     // Create Project Modal State
     const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
@@ -129,36 +172,14 @@ const SettingsPage: React.FC = () => {
             setIsCreateModalOpen(false);
             toast.success(`Project "${newProject.name}" created successfully!`);
         } catch (error: any) {
-            toast.error(error.message || 'Failed to create project');
+            toast.error(errorMessage(error, 'Failed to create project'));
         } finally {
             setIsCreatingProject(false);
         }
     };
 
-    // Inline nav items for sub-sections (no internal sidebar)
-
-    const settingsNavItems = [
-        { id: 'project', label: 'Project Info', icon: <Settings className="w-5 h-5" /> },
-        { id: 'model-config', label: 'AI Models', icon: <Brain className="w-5 h-5" /> },
-        { id: 'git', label: 'Git Repositories', icon: <GitCommit className="w-5 h-5" /> },
-        { id: 'team', label: 'Team Members', icon: <Users className="w-5 h-5" /> },
-        { id: 'tuning', label: 'Agent Tuning', icon: <Sliders className="w-5 h-5" /> },
-        { id: 'cloud-credentials', label: 'Cloud Credentials', icon: <Cloud className="w-5 h-5" /> },
-        { id: 'integrations', label: 'Integrations', icon: <Puzzle className="w-5 h-5" /> },
-        // F8.7 — IdP group → role mapping (federation configuration).
-        { id: 'sso', label: 'SSO', icon: <Fingerprint className="w-5 h-5" /> },
-        // F2.2 — remote state + OpenBao KEKs (where state lives, how it is sealed).
-        { id: 'state', label: 'State & Encryption', icon: <DatabaseBackup className="w-5 h-5" /> },
-        // P2.1 — account-level surfaces folded in from the retired sidebar.
-        { id: 'billing', label: 'Billing', icon: <CreditCard className="w-5 h-5" /> },
-        { id: 'developer', label: 'Developer API', icon: <Code2 className="w-5 h-5" /> },
-        { id: 'audit-log', label: 'Audit Log', icon: <FileText className="w-5 h-5" /> },
-        { id: 'license', label: 'Licensing', icon: <ShieldCheck className="w-5 h-5" /> },
-        // F1.5 — configuration management (tool choice + repository binding).
-        { id: 'cm', label: 'Configuration Management', icon: <ServerCog className="w-5 h-5" /> },
-        // U1.5/U1.6 — destructive project actions live HERE and nowhere else.
-        { id: 'advanced', label: 'Advanced', icon: <ShieldAlert className="w-5 h-5" /> },
-    ];
+    // Nav metadata (labels + icons) lives in layout/settingsNavItems.tsx so the
+    // sidebar and the mobile strip share ONE source of truth.
 
     const renderSection = () => {
         switch (activeSection) {
@@ -174,7 +195,7 @@ const SettingsPage: React.FC = () => {
                             )
                         ) : (
                             <div className="flex flex-col items-center justify-center py-12">
-                                <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-brand-primary/10 to-red-500/10 flex items-center justify-center mb-4">
+                                <div className="w-16 h-16 rounded-2xl bg-brand-primary-subtle flex items-center justify-center mb-4">
                                     <FolderPlus className="w-8 h-8 text-brand-primary" />
                                 </div>
                                 <h3 className="text-lg font-bold text-slate-800 dark:text-slate-100 mb-2">No Project Yet</h3>
@@ -224,85 +245,11 @@ const SettingsPage: React.FC = () => {
 
             case 'tuning':
                 return (
-                    <div className="space-y-6" data-testid="settings-tuning-panel">
-                        <div className="flex items-center gap-2 mb-4">
-                            <Sliders className="w-5 h-5 text-brand-primary" />
-                            <h2 className="text-lg font-bold text-slate-900 dark:text-slate-50">Generator Agent Tuning</h2>
-                        </div>
-                        <p className="text-sm text-slate-500 dark:text-slate-400 leading-relaxed">
-                            Fine-tune the generative parameters and threshold policies of the Iacgenie Orchestrator Agent.
-                        </p>
-
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mt-4">
-                            {/* LLM Selection */}
-                            <div className="flex flex-col gap-2">
-                                <label className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase">Primary Generator LLM</label>
-                                <select
-                                    value={llmSelection}
-                                    onChange={(e) => setLlmSelection(e.target.value)}
-                                    className="p-3 border border-slate-200 dark:border-slate-600 rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-brand-primary font-semibold"
-                                >
-                                    <option value="gemini-1.5-pro">Gemini 1.5 Pro (Recommended)</option>
-                                    <option value="gemini-1.5-flash">Gemini 1.5 Flash (Ultra Fast)</option>
-                                    <option value="claude-3.5-sonnet">Claude 3.5 Sonnet</option>
-                                    <option value="gpt-4o">GPT-4o</option>
-                                </select>
-                            </div>
-
-                            {/* Max Retries */}
-                            <div className="flex flex-col gap-2">
-                                <label className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase">Retry Policy Threshold</label>
-                                <input
-                                    type="number"
-                                    min={1}
-                                    max={10}
-                                    value={maxRetries}
-                                    onChange={(e) => setMaxRetries(Number(e.target.value))}
-                                    className="p-3 border border-slate-200 dark:border-slate-600 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-primary font-semibold"
-                                />
-                            </div>
-                        </div>
-
-                        {/* Sliders for Temperature */}
-                        <div className="flex flex-col gap-2 mt-4">
-                            <div className="flex justify-between items-center">
-                                <label className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase">Agent Core Temperature</label>
-                                <span className="text-sm font-extrabold text-brand-primary">{temperature}</span>
-                            </div>
-                            <input
-                                type="range"
-                                min={0.0}
-                                max={1.0}
-                                step={0.05}
-                                value={temperature}
-                                onChange={(e) => setTemperature(Number(e.target.value))}
-                                className="w-full h-2 bg-slate-100 dark:bg-slate-700/50 rounded-lg appearance-none cursor-pointer accent-brand-primary"
-                            />
-                            <div className="flex justify-between text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase mt-1">
-                                <span>Precise & Strict</span>
-                                <span>Creative & Broad</span>
-                            </div>
-                        </div>
-
-                        <div className="pt-4 border-t border-slate-100 dark:border-slate-600 flex justify-end">
-                            <button
-                                onClick={async () => {
-                                    if (!projectId) { toast.error('No project selected'); return; }
-                                    try {
-                                        await projectService.updateProject(projectId, {
-                                            tuningConfig: { maxRetries, temperature, llmSelection }
-                                        } as any);
-                                        toast.success('Agent fine-tuning preferences saved successfully!');
-                                    } catch (error: any) {
-                                        toast.error(error.message || 'Failed to save tuning configuration');
-                                    }
-                                }}
-                                className="px-5 py-2.5 bg-gradient-to-r from-brand-primary to-red-500 text-white rounded-xl text-xs font-extrabold uppercase tracking-wider hover:from-brand-primary/90 hover:to-red-600 transition shadow-md"
-                            >
-                                Save Tuning Configurations
-                            </button>
-                        </div>
-                    </div>
+                    <AgentTuningPanel
+                        projectId={projectId}
+                        tuningConfig={currentProject?.tuningConfig}
+                        onDirtyChange={setTuningDirty}
+                    />
                 );
 
             case 'cloud-credentials':
@@ -407,58 +354,113 @@ const SettingsPage: React.FC = () => {
     };
 
     return (
-        <div className="space-y-6" data-testid="settings-page">
-            {/* Harmonized Page Header with Breadcrumbs — suppressed for the
-                embedded account tabs, which carry their own headers. */}
-            {!EMBEDDED_ACCOUNT_TABS.has(activeSection) && (
-                <PageHeader 
-                    title={sectionTitleMap[activeSection] || 'Project Settings'} 
-                    subtitle={sectionSubtitleMap[activeSection] || 'Manage your project configuration.'} 
-                />
-            )}
+        <div data-testid="settings-page">
+            {/* Two-column shell: grouped sidebar (desktop) + content column. */}
+            <div className="md:grid md:grid-cols-[224px_1fr] md:gap-6 md:items-start">
+                {isDesktop && (
+                    <SettingsSidebar activeTab={activeSection} onSelect={goToSection} />
+                )}
 
-            {/* Premium Glassmorphic Navigation Tabs */}
-            <div className="bg-white/60 backdrop-blur-md border border-slate-200/50 dark:border-slate-600/50 rounded-2xl p-1.5 shadow-sm">
-                <nav className="flex gap-1.5 overflow-x-auto scrollbar-none" data-testid="settings-nav-tabs" role="tablist" aria-label="Settings sections">
-                    {settingsNavItems.map((item) => {
-                        const isActive = activeSection === item.id;
-                        return (
-                            <button
-                                key={item.id}
-                                role="tab"
-                                aria-selected={isActive}
-                                aria-controls="settings-tab-panel"
-                                onClick={() => goToSection(item.id)}
-                                onKeyDown={(e) => {
-                                    const indices = settingsNavItems.map(i => i.id);
-                                    const currentIndex = indices.indexOf(item.id);
-                                    if (e.key === 'ArrowRight') {
-                                        e.preventDefault();
-                                        goToSection(settingsNavItems[(currentIndex + 1) % indices.length].id);
-                                    } else if (e.key === 'ArrowLeft') {
-                                        e.preventDefault();
-                                        goToSection(settingsNavItems[(currentIndex - 1 + indices.length) % indices.length].id);
-                                    }
+                <div className="min-w-0 space-y-6">
+                    {/* Harmonized Page Header with Breadcrumbs — suppressed for the
+                        embedded account tabs, which carry their own headers. */}
+                    {!EMBEDDED_ACCOUNT_TABS.has(activeSection) && (
+                        <PageHeader 
+                            title={sectionTitleMap[activeSection] || 'Project Settings'} 
+                            subtitle={sectionSubtitleMap[activeSection] || 'Manage your project configuration.'} 
+                        />
+                    )}
+
+                    {/* Mobile pill strip (<768px): edge-fade mask signals horizontal
+                        scrolling (no more scrollbar-none), and the active item is
+                        scrolled into view on selection. Flat tokens only. */}
+                    {!isDesktop && (
+                        <div className="relative bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-600 rounded-2xl p-1.5 shadow-sm">
+                            <nav
+                                className="flex gap-1.5 overflow-x-auto px-0.5"
+                                style={{
+                                    maskImage: 'linear-gradient(to right, transparent 0, black 16px, black calc(100% - 16px), transparent 100%)',
+                                    WebkitMaskImage: 'linear-gradient(to right, transparent 0, black 16px, black calc(100% - 16px), transparent 100%)',
                                 }}
-                                className={`flex items-center gap-2 px-4 py-2.5 text-sm font-semibold rounded-xl transition-all duration-300 whitespace-nowrap ${
-                                    isActive
-                                        ? 'bg-gradient-to-r from-brand-primary/10 to-red-500/10 text-brand-primary border border-brand-primary/20 shadow-sm'
-                                        : 'border border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-50/50 dark:hover:bg-slate-700/50'
-                                }`}
-                                data-testid={`settings-nav-${item.id}`}
+                                data-testid="settings-nav-tabs"
+                                role="tablist"
+                                aria-label="Settings sections"
                             >
-                                <span className={`w-5 h-5 flex items-center justify-center transition-transform duration-300 ${isActive ? 'scale-110' : ''}`}>{item.icon}</span>
-                                {item.label}
-                            </button>
-                        );
-                    })}
-                </nav>
+                                {SETTINGS_NAV_ITEMS.map((item) => {
+                                    const isActive = activeSection === item.id;
+                                    return (
+                                        <button
+                                            key={item.id}
+                                            ref={(el) => { mobileNavButtonRefs.current[item.id] = el; }}
+                                            role="tab"
+                                            aria-selected={isActive}
+                                            aria-controls="settings-tab-panel"
+                                            onClick={() => goToSection(item.id)}
+                                            onKeyDown={(e) => {
+                                                const indices = SETTINGS_NAV_ITEMS.map((i) => i.id);
+                                                const currentIndex = indices.indexOf(item.id);
+                                                if (e.key === 'ArrowRight') {
+                                                    e.preventDefault();
+                                                    goToSection(SETTINGS_NAV_ITEMS[(currentIndex + 1) % indices.length].id);
+                                                } else if (e.key === 'ArrowLeft') {
+                                                    e.preventDefault();
+                                                    goToSection(SETTINGS_NAV_ITEMS[(currentIndex - 1 + indices.length) % indices.length].id);
+                                                }
+                                            }}
+                                            className={`flex items-center gap-2 px-4 py-2.5 text-sm font-medium rounded-xl transition-colors whitespace-nowrap ${
+                                                isActive
+                                                    ? 'bg-brand-primary-subtle text-brand-primary border border-brand-primary-border'
+                                                    : 'border border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700/50'
+                                            }`}
+                                            data-testid={`settings-nav-${item.id}`}
+                                        >
+                                            <span className="w-5 h-5 flex items-center justify-center shrink-0" aria-hidden="true">{item.icon}</span>
+                                            {item.label}
+                                        </button>
+                                    );
+                                })}
+                            </nav>
+                        </div>
+                    )}
+
+                    {/* Section Content */}
+                    <div id="settings-tab-panel" role="tabpanel" aria-label={`${sectionTitleMap[activeSection]} settings`} data-testid="settings-tab-panel">
+                        {renderSection()}
+                    </div>
+                </div>
             </div>
 
-            {/* Section Content */}
-            <div id="settings-tab-panel" role="tabpanel" aria-label={`${sectionTitleMap[activeSection]} settings`} data-testid="settings-tab-panel">
-            {renderSection()}
-            </div>
+            {/* UX overhaul — unsaved-tuning navigation guard. Clicking any OTHER
+                nav item while Agent Tuning holds unsaved edits lands here first. */}
+            <Modal
+                isOpen={pendingTab !== null}
+                onClose={() => setPendingTab(null)}
+                title="Discard unsaved tuning changes?"
+                subtitle="You edited the agent tuning settings but did not save them."
+                size="sm"
+            >
+                <p className="text-sm text-slate-600 dark:text-slate-300">
+                    Leaving this tab now drops your unsaved tuning edits. Save them first from the
+                    tuning panel, or discard and continue.
+                </p>
+                <div className="mt-6 flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
+                    <Button variant="secondary" onClick={() => setPendingTab(null)}>
+                        Keep editing
+                    </Button>
+                    <button
+                        type="button"
+                        onClick={() => {
+                            const target = pendingTab;
+                            setTuningDirty(false);
+                            setPendingTab(null);
+                            if (target) navigate(settingsTabPath(target), { replace: true });
+                        }}
+                        className="min-h-[44px] px-6 py-2.5 bg-brand-primary hover:bg-brand-primary-active text-white rounded-xl text-sm font-semibold transition disabled:opacity-50 disabled:cursor-not-allowed"
+                    >
+                        Discard
+                    </button>
+                </div>
+            </Modal>
 
             {/* Create Project Modal — house ui/Modal primitive (U1.10): focus trap,
                 ESC, backdrop dismissal and focus return come from the primitive. */}
@@ -468,8 +470,8 @@ const SettingsPage: React.FC = () => {
                 title="Create New Project"
                 subtitle="Set up your infrastructure project"
                 icon={
-                    <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-brand-primary to-red-500 flex items-center justify-center shadow-md">
-                        <FolderPlus className="w-5 h-5 text-white" />
+                    <div className="w-10 h-10 rounded-xl bg-brand-primary-subtle flex items-center justify-center">
+                        <FolderPlus className="w-5 h-5 text-brand-primary" />
                     </div>
                 }
                 size="lg"
@@ -524,7 +526,7 @@ const SettingsPage: React.FC = () => {
                         type="button"
                         onClick={handleCreateProject}
                         disabled={isCreatingProject || !newProjectName.trim()}
-                        className="min-h-[44px] px-6 py-2.5 bg-gradient-to-r from-brand-primary to-red-500 text-white rounded-xl text-sm font-bold hover:from-brand-primary/90 hover:to-red-600 transition shadow-md disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
+                        className="min-h-[44px] px-6 py-2.5 bg-brand-primary hover:bg-brand-primary-active text-white rounded-xl text-sm font-semibold transition disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
                     >
                         {isCreatingProject ? (
                             <>

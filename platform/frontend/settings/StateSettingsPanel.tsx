@@ -18,6 +18,7 @@ import {
 // as the fourth layer of the same story: where state lives, whether it is
 // sealed, what can be acted on - and what history exists to roll back to.
 import StateVersionsPanel from './StateVersionsPanel';
+import { errorMessage } from './utils/errorMessage';
 
 /**
  * Settings ▸ State & Encryption — EVOLUTION-PLAN F2.2.
@@ -170,7 +171,7 @@ const StateSettingsPanel: React.FC<StateSettingsPanelProps> = ({ projectId }) =>
       toast.success(isAdmin ? 'Encryption provisioned.' : 'Encryption provisioned for this project.');
       await load();
     } catch (error) {
-      toast.error((error as Error)?.message || 'Could not provision encryption.');
+      toast.error(errorMessage(error, 'Could not provision encryption.'));
     } finally {
       setBusyAction(null);
     }
@@ -184,7 +185,7 @@ const StateSettingsPanel: React.FC<StateSettingsPanelProps> = ({ projectId }) =>
       setEncryption(refreshed);
       toast.success(enabled ? 'State encryption enabled.' : 'State encryption disabled.');
     } catch (error) {
-      toast.error((error as Error)?.message || 'Could not update the encryption setting.');
+      toast.error(errorMessage(error, 'Could not update the encryption setting.'));
     } finally {
       setBusyAction(null);
     }
@@ -199,7 +200,7 @@ const StateSettingsPanel: React.FC<StateSettingsPanelProps> = ({ projectId }) =>
       setConfirmRotate(false);
       toast.success(`Key rotated to v${refreshed.latest_key_version}.`);
     } catch (error) {
-      toast.error((error as Error)?.message || 'Could not rotate the key.');
+      toast.error(errorMessage(error, 'Could not rotate the key.'));
     } finally {
       setBusyAction(null);
     }
@@ -248,7 +249,7 @@ const StateSettingsPanel: React.FC<StateSettingsPanelProps> = ({ projectId }) =>
                 <Database className="w-3.5 h-3.5 mr-1.5" aria-hidden="true" />
                 {backend.versioning ? 'Remote · versioned' : 'Remote · unversioned'}
               </Badge>
-              <span className="text-xs text-slate-500 dark:text-slate-400" data-testid="settings-state-location">
+              <span className="text-xs text-slate-500 dark:text-slate-400 break-all min-w-0" data-testid="settings-state-location">
                 s3://{backend.bucket}/{backend.key_prefix}
               </span>
             </>
