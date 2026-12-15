@@ -161,7 +161,7 @@ const AuditLogPage: React.FC = () => {
         return (
             <div className="space-y-8">
                 <div>
-                    <h1 className="text-3xl font-bold text-slate-900 dark:text-slate-50">Audit Log</h1>
+                    <h2 className="text-xl font-semibold text-slate-900 dark:text-slate-50">Audit Log</h2>
                     <p className="mt-1 text-slate-600 dark:text-slate-300">Loading audit logs...</p>
                 </div>
                 <div className="flex items-center justify-center py-12">
@@ -175,7 +175,7 @@ const AuditLogPage: React.FC = () => {
         return (
             <div className="space-y-8">
                 <div>
-                    <h1 className="text-3xl font-bold text-slate-900 dark:text-slate-50">Audit Log</h1>
+                    <h2 className="text-2xl font-bold text-slate-900 dark:text-slate-50">Audit Log</h2>
                     <p className="mt-1 text-slate-600 dark:text-slate-300">Error loading audit logs</p>
                 </div>
                 <Card className="p-6 border-red-200 bg-red-50">
@@ -217,7 +217,7 @@ const AuditLogPage: React.FC = () => {
             {/* Page Header */}
             <div className="flex justify-between items-start">
                 <div>
-                    <h1 className="text-3xl font-bold text-slate-900 dark:text-slate-50">Audit Log</h1>
+                    <h2 className="text-2xl font-bold text-slate-900 dark:text-slate-50">Audit Log</h2>
                     <p className="mt-1 text-slate-600 dark:text-slate-300">A record of all actions taken within your project.</p>
                 </div>
                 <div className="flex space-x-3">

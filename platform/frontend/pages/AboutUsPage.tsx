@@ -12,7 +12,7 @@ const AboutUsPage: React.FC = () => {
   return (
     <div className="max-w-4xl mx-auto py-12 px-4 space-y-8 text-slate-900 dark:text-slate-50 dark:text-slate-100 transition-colors duration-200">
       <div>
-        <h1 className="text-4xl font-extrabold text-slate-900 dark:text-slate-50 dark:text-white sm:text-5xl">About Iacgenie</h1>
+        <h1 className="text-4xl font-extrabold text-slate-900 dark:text-slate-50 sm:text-5xl">About Iacgenie</h1>
         <p className="mt-4 text-xl text-slate-600 dark:text-slate-300 dark:text-slate-400">
           Empowering developers to build and deploy cloud infrastructure with the speed of thought.
         </p>
@@ -62,7 +62,7 @@ const AboutUsPage: React.FC = () => {
       </Card>
 
       <div className="text-center pt-4">
-        <h2 className="text-2xl font-bold text-slate-900 dark:text-slate-50 dark:text-white">Ready to build the future?</h2>
+        <h2 className="text-2xl font-bold text-slate-900 dark:text-slate-50">Ready to build the future?</h2>
         <p className="mt-2 text-slate-600 dark:text-slate-300 dark:text-slate-400">
           Start generating your infrastructure in seconds.
         </p>

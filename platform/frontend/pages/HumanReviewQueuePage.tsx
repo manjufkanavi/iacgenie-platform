@@ -437,7 +437,7 @@ const HumanReviewDetailPanel: React.FC<HumanReviewDetailPanelProps> = ({
         {/* Header */}
         <div className="flex items-center justify-between p-4 border-b border-slate-700 flex-shrink-0">
           <div>
-            <h2 className="text-xl font-bold text-white">Review: {review.generationId}</h2>
+            <h2 className="text-xl font-bold text-slate-900 dark:text-slate-50">Review: {review.generationId}</h2>
             <div className="flex items-center gap-2 mt-1">
               <ReviewStatusBadge status={review.status} priority={review.priority} />
             </div>
