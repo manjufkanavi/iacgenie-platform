@@ -127,6 +127,7 @@
           $$;
           EOSQL
       changed_when: false
+      no_log: true
 
     - name: "Stage 4 | Create iacgenie database (idempotent)"
       ansible.builtin.shell:
@@ -152,6 +153,7 @@
           $$;
           EOSQL
       changed_when: false
+      no_log: true
 
     - name: "Stage 4 | Create gitea database (idempotent)"
       ansible.builtin.shell:
@@ -208,6 +210,7 @@
           loop: "{{ openbao_unseal_keys | default([]) }}"
           register: unseal_results
           changed_when: unseal_results.status == 200
+          no_log: true
 
         - name: "Wait for unseal to complete"
           ansible.builtin.wait_for:
