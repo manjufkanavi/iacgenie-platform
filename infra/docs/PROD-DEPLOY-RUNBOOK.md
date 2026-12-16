@@ -510,6 +510,52 @@ Then redeploy. The existing DNS record for `gitea.iacgenie.com` will immediately
 
 ---
 
+## Gitea Actions Runner (standalone bootstrap)
+
+The self-hosted runner (`gitea-runner.service`, `act_runner` v0.6.x at
+`/home/mkanavi/bin/gitea-runner`, registration state at `/home/mkanavi/.runner`)
+is **standalone, deploy-once infrastructure** managed by the dedicated role
+`infra/ansible/roles/gitea_runner` and playbook `infra/ansible/playbooks/gitea-runner.yml`.
+
+> **NEVER touched by normal platform deploys.** `prod-platform.yml` (and
+> `site.yml` / `services.yml`) deliberately do NOT include or reference the
+> runner — do not add it there. The runner is only ever (re)provisioned via the
+> one-time command below.
+
+### One-time setup / repair (from Mac)
+
+The registration token must be passed at runtime via a vars file; it is never
+committed to the repo and never appears in logs (the register task is
+`no_log: true`).
+
+```bash
+# 1. Build the vars file locally under a tight umask, 0600:
+(umask 077; printf 'gitea_runner_registration_token: "<token from Gitea UI (Site Admin -> Actions -> Runners) or KV>"\n' > /tmp/runner-vars.yml)
+
+# 2. Ship it, run the standalone playbook on the VM, shred after:
+scp /tmp/runner-vars.yml newvm:/tmp/runner-vars.yml
+ssh newvm 'cd ~/iacgenie-platform/infra/ansible && ~/ansible-venv/bin/ansible-playbook \
+  -i inventory/prod-local.ini playbooks/gitea-runner.yml -e @/tmp/runner-vars.yml && shred -u /tmp/runner-vars.yml'
+```
+
+### Deploy-once semantics
+
+The role computes health facts first (registration config exists, service
+`active`, journal free of `unregistered runner`/`Unauthenticated` errors). When
+all healthy — the normal steady state after the initial registration — every
+mutation task is skipped and the play reports `base infra already deployed —
+nothing to do` with 0 changed. The bootstrap/repair path (stop → move stale
+config aside → re-register → merge container options → enable+start) only runs
+when the guard fails.
+
+### Historical record
+
+The runner was first brought up manually during mission card **G1** (see the
+mission execution plan history); this role codifies that manual state. If the
+registration token is rotated/expired while the runner is healthy, re-running
+this playbook with a fresh token repairs it; a healthy runner is otherwise left
+untouched.
+
 ## Related Documentation
 
 - Master plan: `~/.claude/plans/mission-master-plan-quirky-kay.md`

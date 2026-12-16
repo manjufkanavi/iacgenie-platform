@@ -1,0 +1,13 @@
+---
+- name: "daemon-reload after unit change"
+  ansible.builtin.systemd:
+    daemon_reload: true
+  become: true
+  listen: "reload+restart runner"
+
+- name: "restart gitea-runner after unit change"
+  ansible.builtin.systemd:
+    name: gitea-runner
+    state: restarted
+  become: true
+  listen: "reload+restart runner"

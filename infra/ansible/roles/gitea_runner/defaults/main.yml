@@ -1,0 +1,16 @@
+---
+# Gitea Actions runner — standalone, deploy-once infra (NOT part of platform deploys)
+gitea_runner_version: "0.6.1"
+gitea_runner_bin: /home/mkanavi/bin/gitea-runner
+gitea_runner_config: /home/mkanavi/.runner
+gitea_runner_name: prod-vm-runner
+gitea_runner_labels: "ubuntu-latest,prod-vm"
+gitea_instance_url: http://127.0.0.1:3000
+gitea_runner_download_base: "https://dl.gitea.com/act_runner"
+# REQUIRED at runtime via -e @vars.yml (never committed):
+gitea_runner_registration_token: ""
+# Job-container capabilities (see G1/G2 design):
+gitea_runner_docker_gid: 125            # verified: getent group docker on VM
+gitea_runner_container_mounts:
+  - /var/run/docker.sock:/var/run/docker.sock
+  - /home/mkanavi:/home/mkanavi

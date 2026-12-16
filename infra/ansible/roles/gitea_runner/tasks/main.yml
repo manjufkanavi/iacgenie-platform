@@ -1,0 +1,218 @@
+---
+# gitea_runner — standalone, deploy-once bootstrap/repair for the Gitea Actions runner.
+# HARD CONSTRAINTS honored here:
+#   * The registration token is NEVER stored in this repo; pass it at runtime via
+#     -e @vars.yml. The register task is no_log: true.
+#   * Ansible is NOT installed by this role (decision D4/R3): we manage ONLY the
+#     act_runner binary + systemd unit + registration.
+#   * Deploy-once semantics: when a healthy registration already exists (G1 state),
+#     every mutation task is skipped and the play reports "already deployed".
+
+# ---------------------------------------------------------------------------
+# 1) Binary presence / version check (skip download when present + working)
+# ---------------------------------------------------------------------------
+- name: "gitea_runner | Stat runner binary"
+  ansible.builtin.stat:
+    path: "{{ gitea_runner_bin }}"
+  register: gr_bin_stat
+
+- name: "gitea_runner | Check runner binary version"
+  ansible.builtin.command:
+    cmd: "{{ gitea_runner_bin }} --version"
+  register: gr_bin_version
+  changed_when: false
+  failed_when: false
+  when: gr_bin_stat.stat.exists
+
+- name: "gitea_runner | Report detected binary version"
+  ansible.builtin.debug:
+    msg: >-
+      {{ (gr_bin_version.stdout | default('') | trim)
+         if (gr_bin_stat.stat.exists and (gr_bin_version.rc | default(1)) == 0)
+         else 'Runner binary missing or not executable' }}
+
+- name: "gitea_runner | Download fallback (only when binary missing or wrong version)"
+  when: >-
+    not gr_bin_stat.stat.exists
+    or (gr_bin_version.rc | default(1)) != 0
+    or gitea_runner_version not in (gr_bin_version.stdout | default(''))
+  block:
+    - name: "gitea_runner | HTTP-check download URL before fetching"
+      ansible.builtin.uri:
+        url: "{{ gitea_runner_download_base }}/{{ gitea_runner_version }}/act_runner-{{ gitea_runner_version }}-linux-amd64"
+        method: HEAD
+        status_code: [200]
+      register: gr_url_check
+      failed_when: false
+
+    - name: "gitea_runner | Fetch act_runner binary"
+      ansible.builtin.get_url:
+        url: "{{ gitea_runner_download_base }}/{{ gitea_runner_version }}/act_runner-{{ gitea_runner_version }}-linux-amd64"
+        dest: "{{ gitea_runner_bin }}"
+        mode: "0755"
+      when: gr_url_check.status | default(0) == 200
+
+    - name: "gitea_runner | Warn and keep existing binary when URL unavailable (404 etc.)"
+      ansible.builtin.debug:
+        msg: >-
+          WARNING: download URL returned HTTP {{ gr_url_check.status | default('?') }} —
+          keeping existing behavior (no download). Record this correction if the
+          dl.gitea.com layout differs.
+      when: gr_url_check.status | default(0) != 200
+
+# ---------------------------------------------------------------------------
+# 2) DEPLOY-ONCE GUARD — compute facts FIRST; skip all mutation when healthy
+# ---------------------------------------------------------------------------
+- name: "gitea_runner | Guard — stat registration config"
+  ansible.builtin.stat:
+    path: "{{ gitea_runner_config }}"
+  register: gr_config_stat
+
+- name: "gitea_runner | Guard — service active state"
+  ansible.builtin.command:
+    cmd: systemctl is-active gitea-runner
+  register: gr_service_active
+  changed_when: false
+  failed_when: false
+
+- name: "gitea_runner | Guard — recent journal lines"
+  ansible.builtin.command:
+    cmd: journalctl -u gitea-runner -n 30 --no-pager
+  register: gr_journal
+  changed_when: false
+  failed_when: false
+  become: true
+
+# NOTE: `command`-based probes are SKIPPED under --check, so in check mode the
+# guard trusts registration-config presence alone (dry-run approximation);
+# the REAL run always evaluates the full health expression below.
+- name: "gitea_runner | Guard — compute already-deployed fact"
+  ansible.builtin.set_fact:
+    gitea_runner_already_deployed: >-
+      {{ gr_config_stat.stat.exists
+         and (ansible_check_mode | bool
+              or ((gr_service_active.stdout | default('')) | trim == 'active'
+                  and (gr_journal.rc | default(1)) == 0
+                  and 'unregistered runner' not in (gr_journal.stdout | default('') | lower)
+                  and 'unauthenticated' not in (gr_journal.stdout | default('') | lower))) }}
+
+- name: "gitea_runner | Deploy-once fast path message"
+  ansible.builtin.debug:
+    msg: "base infra already deployed — nothing to do"
+  when: gitea_runner_already_deployed | bool
+
+# ---------------------------------------------------------------------------
+# 3) Bootstrap / repair path — ONLY when the guard fails
+# ---------------------------------------------------------------------------
+- name: "gitea_runner | Bootstrap/repair path"
+  when: not (gitea_runner_already_deployed | bool)
+  block:
+    - name: "gitea_runner | Assert registration token supplied at runtime"
+      ansible.builtin.assert:
+        that:
+          - gitea_runner_registration_token | length > 0
+        fail_msg: >-
+          gitea_runner_registration_token is empty. Pass it at runtime via
+          -e @/path/to/vars.yml (never commit it). The runner needs repair and
+          cannot re-register without a fresh token from the Gitea UI.
+        quiet: true
+
+    - name: "gitea_runner | Render systemd unit"
+      ansible.builtin.template:
+        src: gitea-runner.service.j2
+        dest: /etc/systemd/system/gitea-runner.service
+        mode: "0644"
+      become: true
+      register: gr_unit_template
+      notify: "reload+restart runner"
+
+    - name: "gitea_runner | Stop runner service"
+      ansible.builtin.command:
+        cmd: systemctl stop gitea-runner
+      become: true
+      changed_when: true
+      failed_when: false
+
+    - name: "gitea_runner | Move stale registration config aside"
+      ansible.builtin.command:
+        cmd: >-
+          mv {{ gitea_runner_config }}
+          {{ gitea_runner_config }}.stale-{{ lookup('pipe', 'date +%Y%m%d%H%M%S') }}
+      # removes-style guard: only when a stale config actually exists
+      when: gr_config_stat.stat.exists
+      changed_when: true
+
+    - name: "gitea_runner | Register runner with Gitea instance"
+      ansible.builtin.command:
+        cmd: >-
+          {{ gitea_runner_bin }} register --no-interactive
+          --instance {{ gitea_instance_url }}
+          --token {{ gitea_runner_registration_token }}
+          --name {{ gitea_runner_name }}
+          --labels {{ gitea_runner_labels }}
+          -c {{ gitea_runner_config }}
+      no_log: true
+      register: gr_register
+      changed_when: gr_register.rc == 0
+      failed_when: gr_register.rc != 0
+
+    - name: "gitea_runner | Merge container options into registered config"
+      ansible.builtin.script:
+        cmd: >-
+          merge_runner_config.py {{ gitea_runner_config }}
+          {{ gitea_runner_container_mounts | join(' ') }}
+      when: gitea_runner_container_mounts | length > 0
+      changed_when: true
+
+    - name: "gitea_runner | daemon-reload after unit change"
+      ansible.builtin.systemd:
+        daemon_reload: true
+      become: true
+      when: gr_unit_template is changed
+
+    - name: "gitea_runner | Enable and start runner service"
+      ansible.builtin.systemd:
+        name: gitea-runner
+        enabled: true
+        state: started
+      become: true
+
+    - name: "gitea_runner | Flush handlers before final asserts"
+      ansible.builtin.meta: flush_handlers
+
+# ---------------------------------------------------------------------------
+# 4) Final assert gates (ALWAYS run — read-only verification)
+# ---------------------------------------------------------------------------
+- name: "gitea_runner | Verify service is active"
+  ansible.builtin.command:
+    cmd: systemctl is-active gitea-runner
+  register: gr_final_active
+  changed_when: false
+  failed_when: false
+  when: not (ansible_check_mode | bool)
+
+- name: "gitea_runner | Capture recent journal for auth-error gate"
+  ansible.builtin.command:
+    cmd: journalctl -u gitea-runner -n 20 --no-pager
+  register: gr_final_journal
+  changed_when: false
+  failed_when: false
+  become: true
+  when: not (ansible_check_mode | bool)
+
+- name: "gitea_runner | Assert runner service active"
+  ansible.builtin.assert:
+    that:
+      - (gr_final_active.stdout | default('')) | trim == 'active'
+    fail_msg: "gitea-runner service is not active after deployment"
+    quiet: true
+  when: not (ansible_check_mode | bool)
+
+- name: "gitea_runner | Assert no Unauthenticated errors in recent journal"
+  ansible.builtin.assert:
+    that:
+      - >-
+        'unauthenticated' not in (gr_final_journal.stdout | default('') | lower)
+    fail_msg: "recent journal shows Unauthenticated errors — registration likely broken"
+    quiet: true
+  when: not (ansible_check_mode | bool)

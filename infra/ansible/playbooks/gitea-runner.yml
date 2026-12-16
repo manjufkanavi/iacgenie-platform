@@ -1,0 +1,10 @@
+---
+# Gitea Actions runner — STANDALONE bootstrap/repair. Deploy-once semantics:
+# safe to re-run; skips when a healthy registration already exists.
+# DELIBERATELY EXCLUDED from site.yml and playbooks/prod-platform.yml
+# (hard constraint: normal platform deploys must never touch the runner).
+- name: "Gitea Actions runner (standalone)"
+  hosts: prod
+  gather_facts: false
+  roles:
+    - role: gitea_runner

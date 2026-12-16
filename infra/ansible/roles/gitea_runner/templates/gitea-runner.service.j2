@@ -1,0 +1,16 @@
+[Unit]
+Description=Gitea Runner
+After=network.target docker.service
+Wants=docker.service
+
+[Service]
+Type=simple
+User=mkanavi
+WorkingDirectory=/home/mkanavi
+ExecStart={{ gitea_runner_bin }} daemon -c {{ gitea_runner_config }}
+Restart=on-failure
+RestartSec=10
+Environment=HOME=/home/mkanavi
+
+[Install]
+WantedBy=multi-user.target
