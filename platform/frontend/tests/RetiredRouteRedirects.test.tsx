@@ -50,7 +50,7 @@ describe('RetiredRouteRedirects — 301-style redirects for retired routes', () 
     });
   });
 
-  it('covers the five historical deletions, GT-3 and the P2.1 consolidations', () => {
+  it('covers the five historical deletions, GT-3, the P2.1 consolidations and the T4 API Reference retirement', () => {
     const fromPaths = RETIRED_ROUTE_REDIRECTS.map((entry) => entry.from);
     expect(fromPaths).toEqual([
       '/generation-history',
@@ -66,9 +66,10 @@ describe('RetiredRouteRedirects — 301-style redirects for retired routes', () 
       '/audit-log',
       '/team-members',
       '/license',
-      // The redundant Clarify Agent wizard (/pipelines/new) was deleted in favour
-      // of /generator; its retirement row keeps append order last.
       '/pipelines/new',
+      // T4 — the public API Reference surface was removed entirely; /api-docs
+      // redirects to the customer docs. Its retirement row keeps append order last.
+      '/api-docs',
     ]);
     // No duplicate sources — a repeated `from` would make matching order-dependent.
     expect(new Set(fromPaths).size).toBe(fromPaths.length);

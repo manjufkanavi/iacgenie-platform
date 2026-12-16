@@ -4,7 +4,7 @@
  * SIX destinations (Dashboard, Generate, Runs, Deployments, Drift, Settings)
  * plus the Sign Out footer. Sections are gone; retired surfaces (Session
  * Manager, Human Review, Billing, Developer, Audit Log, Licensing, Team
- * Members, Usage Analytics, Docs, API Reference, Architect, Import, Recipes)
+ * Members, Usage Analytics, Docs, Architect, Import, Recipes)
  * no longer occupy top-level nav slots — they survive as redirects and
  * Settings tabs instead.
  */
@@ -39,7 +39,6 @@ const RETIRED_SLOTS = [
   'license',
   'usage-analytics',
   'docs',
-  'api-docs',
   'architect',
   'import',
   'recipe-gallery',

@@ -57,6 +57,9 @@ export const RETIRED_ROUTE_REDIRECTS: ReadonlyArray<{ from: string; to: string }
   // The clarify-agent wizard page was redundant with the Generator; new runs
   // start at /generator like every other entry point.
   { from: '/pipelines/new', to: '/generator' },
+  // T4 — the public API Reference (SwaggerPage) is removed entirely; the
+  // customer docs at /docs are the closest living destination.
+  { from: '/api-docs', to: '/docs' },
 ];
 
 /** Maps the table to one keyed `<Route>`/`<Navigate replace />` pair per retired path. */

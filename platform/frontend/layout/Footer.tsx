@@ -33,7 +33,6 @@ const Footer: React.FC<FooterProps> = ({ onNavigate, showToast }) => {
       title: 'Resources',
       links: [
         { label: 'Documentation', view: 'docs' },
-        { label: 'API Reference', view: 'api-docs' },
         { label: 'Status Page', toast: 'Status Page coming soon' },
       ],
     },

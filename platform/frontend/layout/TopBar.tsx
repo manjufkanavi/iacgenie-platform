@@ -8,7 +8,7 @@ import ModelHealthPill from '../components/ModelHealthPill';
 import { motion } from 'framer-motion';
 import { openCommandPalette } from '../components/CommandPalette';
 import { EASE_OUT } from '../lib/motion';
-import { Sun, Moon, LogOut, User, Menu, Book, FileCode, Search } from 'lucide-react';
+import { Sun, Moon, LogOut, User, Menu, Book, Search } from 'lucide-react';
 
 interface TopBarProps {
   onToggleMobileSidebar: () => void;
@@ -160,17 +160,6 @@ const TopBar: React.FC<TopBarProps> = ({ onToggleMobileSidebar }) => {
                   >
                     <Book className="h-4 w-4 text-slate-500 dark:text-slate-400" />
                     <span>Documentation</span>
-                  </button>
-                  <button
-                    onClick={() => {
-                      setIsProfileOpen(false);
-                      navigate('api-docs');
-                    }}
-                    role="menuitem"
-                    className="w-full flex items-center gap-2 px-4 py-2 text-sm text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 transition"
-                  >
-                    <FileCode className="h-4 w-4 text-slate-500 dark:text-slate-400" />
-                    <span>API Reference</span>
                   </button>
                   <button
                     onClick={toggleDark}

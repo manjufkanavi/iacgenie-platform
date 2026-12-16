@@ -464,7 +464,6 @@ export const useAppStore = create<AppState>((set, get) => ({
             'billing': '/billing',
             'audit-log': '/audit-log',
             'docs': '/docs',
-            'api-docs': '/api-docs',
             'about': '/about',
             'privacy': '/privacy',
             'terms': '/terms',

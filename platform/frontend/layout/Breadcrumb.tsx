@@ -39,8 +39,6 @@ const Breadcrumb: React.FC = () => {
         return [...base, { label: 'Human Review Queue' }];
       case 'docs':
         return [...base, { label: 'Documentation' }];
-      case 'api-docs':
-        return [...base, { label: 'API reference' }];
       default:
         return [...base, { label: 'Overview' }];
     }

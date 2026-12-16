@@ -38,7 +38,6 @@ const Header: React.FC<HeaderProps> = ({ onNavigate, isAuthenticated = false }) 
     { label: 'Features', href: '#features' },
     { label: 'Pricing', href: '#pricing' },
     { label: 'Documentation', view: 'docs' as View },
-    { label: 'API Reference', view: 'api-docs' as View },
   ];
 
   const handleNavLinkClick = (link: typeof navLinks[number]) => {

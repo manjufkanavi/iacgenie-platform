@@ -24,9 +24,8 @@ import DriftInboxPage from './pages/DriftInboxPage';
 import LandingPage from './pages/LandingPage';
 import SignInPage from './pages/SignInPage';
 import SignUpPage from './pages/SignUpPage';
-// Lazy-loaded: monaco-editor (4.7MB) + swagger-ui are heavy; keep them out of
+// Lazy-loaded: monaco-editor (4.7MB) is heavy; keep it out of
 // the entry chunk so the landing page / dashboard paint immediately.
-const SwaggerPage = React.lazy(() => import('./pages/SwaggerPage'));
 const MonacoWorkspacePanel = React.lazy(() => import('./ui/MonacoWorkspacePanel'));
 import TermsOfServicePage from './pages/TermsOfServicePage';
 import UsageAnalyticsPage from './pages/UsageAnalyticsPage';
@@ -39,7 +38,7 @@ import ArchitectPage from './pages/ArchitectPage';
 import RecipeGalleryPage from './pages/RecipeGalleryPage';
 import ImportWizardPage from './pages/ImportWizardPage';
 import AppErrorBoundary from './common/AppErrorBoundary';
-// MonacoWorkspacePanel is lazy-loaded above (with SwaggerPage) to keep monaco out of the entry chunk.
+// MonacoWorkspacePanel is lazy-loaded above to keep monaco out of the entry chunk.
 import { localAuthService } from './services/localAuthService';
 import { useAppStore } from './store/useAppStore';
 import { ProtectedRoute, PublicOnlyRoute } from './auth/ProtectedRoute';
@@ -65,7 +64,6 @@ const LocationSyncer: React.FC = () => {
       '/deployments': 'deployments',
       '/settings': 'settings',
       '/docs': 'docs',
-      '/api-docs': 'api-docs',
       '/about': 'about',
       '/privacy': 'privacy',
       '/terms': 'terms',
@@ -226,7 +224,6 @@ const App: React.FC = () => {
       'billing': 'Billing',
       'audit-log': 'Audit Log',
       'docs': 'Documentation',
-      'api-docs': 'API Reference',
       'about': 'About Us',
       'privacy': 'Privacy Policy',
       'terms': 'Terms of Service',
@@ -286,7 +283,6 @@ const App: React.FC = () => {
       case 'contact': return <ContactUsPage />;
       case 'aup': return <AcceptableUsePolicyPage />;
       case 'docs': return <DocsPage />;
-      case 'api-docs': return <SwaggerPage />;
       // Authenticated pages - Pages that don't require onNavigate prop
       case 'dashboard': return <DashboardPage />;
       case 'generator': return <GeneratorUI />;
@@ -351,7 +347,6 @@ const App: React.FC = () => {
         <Route path="/contact" element={<PublicLayout><ContactUsPage /></PublicLayout>} />
         <Route path="/aup" element={<PublicLayout><AcceptableUsePolicyPage /></PublicLayout>} />
         <Route path="/docs" element={<DocsSurfaceLayout><DocsPage /></DocsSurfaceLayout>} />
-        <Route path="/api-docs" element={<DocsSurfaceLayout><SwaggerPage /></DocsSurfaceLayout>} />
 
         {/* Protected routes — require authentication */}
         <Route path="/dashboard" element={<ProtectedRoute>{renderDashboardLayout()}</ProtectedRoute>} />

@@ -180,16 +180,6 @@ export default defineConfig(({ mode }) => {
             secure: false,
             ws: true,
           },
-          '/openapi.json': {
-            target: env.VITE_API_BASE_URL || 'http://localhost:8000',
-            changeOrigin: true,
-            secure: false,
-          },
-          '/redoc': {
-            target: env.VITE_API_BASE_URL || 'http://localhost:8000',
-            changeOrigin: true,
-            secure: false,
-          },
         }
       }
     };
