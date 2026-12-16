@@ -371,6 +371,8 @@ services:
       GITEA__admin__INIT_ROOT_USER_NAME: ${GITEA_ADMIN_USERNAME:-admin}
       GITEA__admin__INIT_ROOT_USER_PASSWORD: ${GITEA_ADMIN_PASSWORD:?set GITEA_ADMIN_PASSWORD in environments/<env>/.env}
       GITEA__security__INSTALL_LOCK: 'true'
+      GITEA__actions__ENABLED: 'true'
+      GITEA__server__ROOT_URL: ${GITEA_ROOT_URL:-https://gitea.iacgenie.com}
       GITEA__service__DISABLE_REGISTRATION: 'true'
       GITEA__service__REQUIRE_SIGNIN_VIEW: 'true'
       GITEA__service__REGISTER_EMAIL_CONFIRM: 'true'

@@ -20,5 +20,8 @@ ingress:
   - hostname: app.iacgenie.com
     service: http://localhost:{{ frontend_port | default(3002) }}
 
+  - hostname: gitea.iacgenie.com
+    service: http://localhost:{{ gitea_http_port | default(3000) }}
+
   # Default deny (unauthorized subdomain access)
   - service: http_status:404
