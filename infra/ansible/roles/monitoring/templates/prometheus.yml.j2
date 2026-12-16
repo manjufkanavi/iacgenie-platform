@@ -13,13 +13,24 @@ alerting:
             - "localhost:9093"
 
 rule_files:
-  - /etc/prometheus/prometheus-alerts.yml
+  # t_481ba1eb: the old path (/etc/prometheus/prometheus-alerts.yml) has never
+  # existed in the container — only ./prometheus.yml is mounted under
+  # /etc/prometheus, while the host ./prometheus dir mounts at /prometheus.
+  # Prometheus errors on unmatched rule_files globs, so this also repairs config loading.
+  - /prometheus/alert_rules.yml
 
 scrape_configs:
   # Prometheus self-monitoring
   - job_name: "prometheus"
     static_configs:
       - targets: ["localhost:9090"]
+
+  # ── IacGenie backend API (FastAPI; prometheus_client REGISTRY at /api/metrics) ──
+  # Same iacgenie-backend Docker network as Prometheus; container port 8000.
+  - job_name: "iacgenie-backend"
+    metrics_path: /api/metrics
+    static_configs:
+      - targets: ["iacgenie-backend:8000"]
 
   # Loki
   - job_name: "loki"

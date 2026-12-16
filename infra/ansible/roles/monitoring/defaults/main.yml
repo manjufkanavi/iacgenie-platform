@@ -1,3 +1,7 @@
 netdata_enabled: true
 prometheus_enabled: false
 grafana_enabled: false
+
+# Controller-side repo path for monitoring assets deployed by this role.
+# Role is invoked via playbooks/services.yml -> playbook_dir = <repo>/infra/ansible/playbooks.
+monitoring_repo_infra_dir: "{{ playbook_dir }}/../.."

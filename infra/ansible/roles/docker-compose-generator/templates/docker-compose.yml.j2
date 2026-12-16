@@ -777,6 +777,12 @@ services:
       - "127.0.0.1:3004:3000"
     networks:
       - iacgenie-frontend
+      # t_481ba1eb (supervisor-approved, strictly required): Prometheus lives on
+      # iacgenie-backend, so WITHOUT this second network the provisioned
+      # datasource URL http://prometheus:9090 does not resolve from Grafana and
+      # every dashboard panel (incl. drift-overview) fails to query. One line;
+      # no port exposure changes — Grafana stays bound to 127.0.0.1:3004.
+      - iacgenie-backend
     volumes:
       - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
       - ./grafana-datasources.yml:/etc/grafana/provisioning/datasources/datasources.yml:ro

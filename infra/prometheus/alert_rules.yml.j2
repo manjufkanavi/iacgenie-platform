@@ -221,3 +221,67 @@ groups:
         annotations:
           summary: "Prometheus scrape target down: {{ $labels.job }}"
           description: "{{ $labels.job }} has not responded to scrapes for 3 minutes"
+
+
+  # =========================================================================
+  # Drift Lane Alerts (audit D-3 / kanban t_481ba1eb)
+  #
+  # DEPLOYMENT PREREQUISITE (read before trusting these alerts):
+  # the drift lane needs BOTH halves alive - a celery-beat publisher for
+  # `drift-scan-all` AND a worker subscribing to the `drift` queue. The
+  # unified Ansible-generated compose (roles/docker-compose-generator/
+  # templates/docker-compose.yml.j2:1014) currently has NO beat service and
+  # its worker consumes only `generations,pipeline_phases`, so on that stack
+  # DriftBeatStale fires within ~15 min of deploy - correctly reporting the
+  # dead lane. The compose repair (beat service + `-Q ...,cm,drift`) is a
+  # separate ops concern (kanban T7); see
+  # ~/.hermes/cache/scratch/drift_campaign/T6_beat_prereq_notes.md.
+  # =========================================================================
+  - name: drift_lane
+    interval: 30s
+    rules:
+      # Beat staleness — no persisted sweep verdict in 2x the sweep interval.
+      # Cadence is */5 min (celery_worker.DRIFT_SWEEP_MINUTES); 2x = 600s.
+      # EVERY due workspace persists a drift_scans row (in_sync, drift_detected
+      # and failed all persist), so absent rows mean the beat or its consumer died.
+      - alert: DriftBeatStale
+        expr: time() - drift_scan_last_completed_timestamp_seconds > 600
+        for: 5m
+        labels:
+          severity: critical
+          category: drift
+        annotations:
+          summary: "Drift beat has not completed a sweep in over 10 minutes"
+          description: "Newest persisted drift scan is {{ $value | humanize }}s old (cadence: every 5m). Check iacgenie_celery_worker, the beat publisher, and the drift-queue consumer."
+
+      # Remediation lane backlog — approved proposals piling up unapplied.
+      # Approval enqueues remediation_apply immediately (routers/approvals.py);
+      # fail-closed refusals deliberately leave rows 'approved', so a sustained
+      # backlog means the apply executor is stalled or refusing.
+      - alert: DriftRemediationBacklog
+        expr: drift_remediation_proposals{status="approved"} > 5
+        for: 30m
+        labels:
+          severity: warning
+          category: drift
+        annotations:
+          summary: "More than 5 approved remediation proposals awaiting apply for 30m"
+          description: "{{ $value }} proposals stuck in 'approved' — the apply executor may be down or refusing (fail-closed keeps rows approved)."
+
+      # Alert-channel failure rate — deliveries failing on one channel.
+      # Denominator excludes 'skipped' (operator-disabled channels are not failures).
+      # clamp_min guards division; idle channels yield NaN/0 and never fire.
+      - alert: DriftAlertChannelFailureRateHigh
+        expr: |
+          (
+            sum by (channel) (rate(drift_alert_deliveries_total{status="failed"}[15m]))
+            /
+            clamp_min(sum by (channel) (rate(drift_alert_deliveries_total{status=~"sent|failed"}[15m])), 0.001)
+          ) > 0.5
+        for: 15m
+        labels:
+          severity: warning
+          category: drift
+        annotations:
+          summary: "Drift alert channel {{ $labels.channel }} failing >50% of deliveries"
+          description: "Channel {{ $labels.channel }} failure rate: {{ $value | humanize 100 }}% over 15m. Check webhook URL/secret, SMTP credentials, Slack/Teams endpoints."

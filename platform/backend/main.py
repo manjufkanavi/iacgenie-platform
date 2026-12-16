@@ -68,6 +68,24 @@ async def app_lifespan(fastapi_app: FastAPI) -> Any:
     except Exception as e:
         logger.warning(f"sim auto-destroy scheduler failed to start: {e}")
 
+    # t_481ba1eb (audit D-3): drift-lane metric refresher. The drift lane runs in
+    # Celery workers, so /api/metrics can only show it via DB-derived families;
+    # this task folds the ledgers into the default REGISTRY every
+    # DRIFT_METRICS_POLL_SECONDS. Lazy import + log-and-continue wrapper keeps the
+    # file's containment style: a metrics failure must never block API startup.
+    async def run_drift_metrics() -> None:
+        from services.drift.metrics import run_drift_metrics_refresher
+
+        try:
+            await run_drift_metrics_refresher()
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            logger.error(f"Drift metrics refresher stopped: {str(e)}")
+
+    global drift_metrics_task
+    drift_metrics_task = asyncio.create_task(run_drift_metrics())
+
     async def run_garbage_collector() -> None:
         from src.sandbox_manager.garbage_collector import GarbageCollector
 
@@ -85,6 +103,14 @@ async def app_lifespan(fastapi_app: FastAPI) -> Any:
     yield
 
     # --- SHUTDOWN ---
+    # t_481ba1eb: cancel the drift-metrics refresher BEFORE closing the DB -
+    # unlike the gc_task idiom (which leaks its task), cancelling here is safe
+    # and stops mid-flight ledger queries from touching a closed adapter.
+    try:
+        if drift_metrics_task is not None:
+            drift_metrics_task.cancel()
+    except Exception as e:
+        logger.warning(f"Error cancelling drift metrics refresher: {str(e)}")
     try:
         await db_provider.close()
         logger.info("Database closed successfully")
@@ -208,6 +234,8 @@ logger = get_logger("main")
 # ── gc_task reference ────────────────────────────────────────────────
 
 gc_task: Optional["asyncio.Task[None]"] = None
+
+drift_metrics_task: Optional["asyncio.Task[None]"] = None
 
 # ── Pydantic models (used by main.py endpoints) ─────────────────────
 

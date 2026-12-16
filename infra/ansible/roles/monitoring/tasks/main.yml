@@ -15,6 +15,24 @@
     - /home/mkanavi/docker/iacgenie/prometheus/data
     - /home/mkanavi/docker/iacgenie/grafana/dashboards
 
+- name: "10.18 | Monitoring | Deploy Prometheus drift alert rules"
+  ansible.builtin.copy:                      # COPY, not template: the file contains
+    src: "{{ monitoring_repo_infra_dir }}/prometheus/alert_rules.yml.j2"   # Prometheus {{ $labels.* }}
+    dest: /home/mkanavi/docker/iacgenie/prometheus/alert_rules.yml         # syntax that Jinja cannot parse
+    owner: mkanavi
+    group: mkanavi
+    mode: "0644"
+  notify: Restart main compose
+
+- name: "10.18 | Monitoring | Deploy Grafana drift dashboard"
+  ansible.builtin.template:                  # template-safe: file contains zero Jinja vars
+    src: "{{ monitoring_repo_infra_dir }}/grafana/provisioning/dashboards/drift-overview.json.j2"
+    dest: /home/mkanavi/docker/iacgenie/grafana/dashboards/drift-overview.json
+    owner: mkanavi
+    group: mkanavi
+    mode: "0644"
+  notify: Restart main compose
+
 - name: "10.18 | Monitoring | Generate Prometheus config"
   ansible.builtin.template:
     src: prometheus.yml.j2
