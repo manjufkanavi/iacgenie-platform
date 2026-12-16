@@ -16,7 +16,8 @@ for AI-assisted development on the IaCGenie platform.
 │   ├── devops-engineer.md
 │   ├── security-engineer.md
 │   ├── qa-test-engineer.md
-│   └── product-manager.md
+│   ├── product-manager.md
+│   └── technical-documentation-engineer.md
 ├── mcps/              # MCP server configurations per role group
 │   ├── shared-tools.json      # Everyone inherits these
 │   ├── backend.mcps.json
@@ -25,7 +26,8 @@ for AI-assisted development on the IaCGenie platform.
 │   ├── devops.mcps.json
 │   ├── security.mcps.json
 │   ├── testing.mcps.json
-│   └── product.mcps.json
+│   ├── product.mcps.json
+│   └── documentation.mcps.json
 ├── skills-map.md      # Which Hermes skills belong to which role
 └── README.md          # This file
 ```
@@ -50,6 +52,7 @@ hermes --profile iacgenie-backend "implement user registration endpoint"
 #   iacgenie-security
 #   iacgenie-qa
 #   iacgenie-product
+#   iacgenie-docs       (Technical Documentation Engineer)
 ```
 
 ### Adding a New Role

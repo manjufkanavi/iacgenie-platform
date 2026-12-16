@@ -58,6 +58,22 @@ Each Hermes profile gets a curated subset based on assignments below.
 
 \* Skills referenced from available_skills list; verify existence before assignment.
 
+## Tech Docs Role Assignments (technical-documentation-engineer / iacgenie-docs)
+
+Added 2026-12-16 with the Technical Documentation Engineer role. Kept as a dedicated
+section (matrix columns unchanged) — promote into the master matrix at the next quarterly audit.
+
+| Skill | Tech Docs | Rationale |
+|-------|-----------|-----------|
+| deep-research | PRIMARY | Grounding doc structure in current best practice (Diátaxis, Write the Docs) |
+| wiki-compiler | PRIMARY | Multi-source research → structured documentation synthesis |
+| microsoft-office | SECONDARY | Exportable docs artifacts (Word/PPT) for external audiences |
+| html-to-pdf | SECONDARY | PDF deliverables from authored HTML docs |
+| vite | SECONDARY | In-app docs pages live in the Vite frontend (platform/frontend) |
+| computer-use/browser | SECONDARY | Accuracy verification loop: walk documented workflows against the shipped UI |
+| github | SECONDARY | Docs-as-code: PRs, review flow, conventional commits |
+| kanban | SECONDARY | Doc work tracked as board cards like all other roles |
+
 ## Assignment Rules
 
 1. **Primary skills** are loaded into the role's Hermes profile skills directory

@@ -1,0 +1,16 @@
+{
+  "description": "Technical Documentation Engineer MCP bundle",
+  "inherits": "shared-tools.json",
+  "servers": [
+    {
+      "name": "github-repo-read",
+      "purpose": "Read shipped UI/code to verify documentation accuracy against real behavior",
+      "repo": "manjufkanavi/iacgenie-platform"
+    },
+    {
+      "name": "browser-preview",
+      "purpose": "Walk documented workflows against the live/shipped UI for the accuracy verification loop",
+      "note": "Playwright MCP - read-only browsing of the app under test"
+    }
+  ]
+}
