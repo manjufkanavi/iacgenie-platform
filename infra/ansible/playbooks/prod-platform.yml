@@ -474,6 +474,23 @@
         that: seeded_user_check.stdout | trim | length > 0
         fail_msg: "Seeded admin user {{ seed_user_email }} not found in users table"
 
+    - name: "Stage 8 | Wait until all platform containers are healthy"
+      ansible.builtin.shell:
+        cmd: |
+          bad=""
+          for c in iacgenie_postgres iacgenie_redis iacgenie_pgbouncer iacgenie_minio iacgenie_openbao iacgenie_keycloak iacgenie_gitea iacgenie_backend iacgenie_celery_worker iacgenie_celery_beat iacgenie_tofu_runner iacgenie_frontend; do
+            h=$(docker inspect --format='{{ "{{" }}.State.Health.Status{{ "}}" }}' "$c" 2>/dev/null)
+            [ "$h" = "healthy" ] || bad="$bad $c"
+          done
+          if [ -n "$bad" ]; then echo "UNHEALTHY:$bad"; exit 1; fi
+          echo ALL_HEALTHY
+        executable: /bin/bash
+      register: health_wait
+      until: health_wait.rc == 0
+      retries: 36
+      delay: 5
+      changed_when: false
+
     - name: "Stage 8 | Collect platform container health"
       ansible.builtin.command:
         cmd: docker inspect --format='{{ "{{" }}.State.Health.Status{{ "}}" }}' {{ item }}
