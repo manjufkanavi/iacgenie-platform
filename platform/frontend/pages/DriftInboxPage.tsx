@@ -29,7 +29,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
-import { BellRing, RefreshCw, Radar, X } from 'lucide-react';
+import { BellRing, CalendarClock, RefreshCw, Radar, X } from 'lucide-react';
 import { motion } from 'framer-motion'; // P2-1 — shared-element row → detail morph
 
 import Card from '../ui/Card';
@@ -40,6 +40,9 @@ import { Skeleton } from '../ui/Skeleton';
 // Lazy-loaded: monaco diff editor is heavy; only needed when a drift row is opened.
 const MonacoDiffPreview = React.lazy(() => import('../pipeline/MonacoDiffPreview'));
 import DriftAlertChannelsPanel from '../components/DriftAlertChannelsPanel';
+import MonitoringSchedulesPanel from '../components/MonitoringSchedulesPanel';
+import ShadowInfraSection from '../components/ShadowInfraSection';
+import DriftTrendsSection from '../components/DriftTrendsSection';
 import { useProjectStore } from '../store/useProjectStore';
 import { useAppStore } from '../store/useAppStore';
 import { driftService, proposeRemediationForDrift } from '../services/driftService';
@@ -185,6 +188,7 @@ const DriftInboxPage: React.FC = () => {
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [channelsOpen, setChannelsOpen] = useState(false);
+  const [scheduleOpen, setScheduleOpen] = useState(false);
   const [scanning, setScanning] = useState(false);
 
   // --- master-detail / keyboard navigation -----------------------------------
@@ -524,6 +528,15 @@ const DriftInboxPage: React.FC = () => {
           >
             <BellRing className="mr-2 h-4 w-4" />
             Alert channels
+          </Button>
+          <Button
+            variant="secondary"
+            size="sm"
+            data-testid="drift-monitoring-schedule"
+            onClick={() => setScheduleOpen(true)}
+          >
+            <CalendarClock className="mr-2 h-4 w-4" />
+            Monitoring schedule
           </Button>
         </div>
       </div>
@@ -876,6 +889,12 @@ const DriftInboxPage: React.FC = () => {
         </div>
       </div>
 
+      {/* TRENDS + SHADOW-INFRA sections — additive below the master–detail grid.
+          Sections, not tabs: no wrapping of the grid above; each section owns
+          its own fetch states (kanban t_9c9d8175). */}
+      <DriftTrendsSection projectId={currentProjectId ?? undefined} />
+      <ShadowInfraSection />
+
       {/* Below xl the detail remains a slide-over — one screen, one job. */}
       {selected && !isWideScreen && (
         <DriftEventDetailPanel
@@ -892,6 +911,13 @@ const DriftInboxPage: React.FC = () => {
         <DriftAlertChannelsPanel
           workspaceId={workspaceId.trim()}
           onClose={() => setChannelsOpen(false)}
+        />
+      )}
+
+      {scheduleOpen && (
+        <MonitoringSchedulesPanel
+          projectId={currentProjectId ?? ''}
+          onClose={() => setScheduleOpen(false)}
         />
       )}
 

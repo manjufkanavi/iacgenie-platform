@@ -209,3 +209,112 @@ describe('driftService triage verbs', () => {
     expect(calls[1].url).toContain('/api/drift/events/evt-1/diff');
   });
 });
+
+describe('driftService.listScans (B-3)', () => {
+  it('encodes filters, comma-joins status, and sends limit/offset verbatim', async () => {
+    installResponder(() => respond(200, { items: [], total: 0 }));
+
+    await driftService.listScans({
+      workspace_id: 'ws-alpha',
+      project_id: 'proj-alpha',
+      status: ['completed', 'failed'],
+      limit: 200,
+      offset: 50,
+    });
+
+    const query = lastQuery();
+    expect(calls[0].url).toContain('/api/drift/scans');
+    expect(query.get('workspace_id')).toBe('ws-alpha');
+    expect(query.get('project_id')).toBe('proj-alpha');
+    expect(query.get('status')).toBe('completed,failed');
+    // Clamping is the server's job — the client must not rewrite these.
+    expect(query.get('limit')).toBe('200');
+    expect(query.get('offset')).toBe('50');
+  });
+
+  it('passes nulls through (a running scan has no finished_at)', async () => {
+    const running = {
+      id: 'scan-run-1',
+      workspace_id: 'ws-alpha',
+      project_id: null,
+      layer: 'layer_a',
+      tool: 'opentofu',
+      status: 'running',
+      classification: null,
+      exit_code: null,
+      started_at: '2026-03-02T08:00:00+00:00',
+      finished_at: null,
+    };
+    installResponder(() => respond(200, { items: [running], total: 1 }));
+
+    const page = await driftService.listScans({});
+
+    expect(page.total).toBe(1);
+    expect(page.items[0].finished_at).toBeNull();
+    expect(page.items[0].classification).toBeNull();
+  });
+
+  it('throws with the server message when the query fails', async () => {
+    installResponder(() =>
+      respond(500, {
+        detail: { error: 'query', message: 'SCAN_HISTORY_QUERY_FAILED', code: 'SCAN_HISTORY_QUERY_FAILED' },
+      }),
+    );
+
+    await expect(driftService.listScans({})).rejects.toThrowError(/SCAN_HISTORY_QUERY_FAILED/);
+  });
+});
+
+describe('driftService.listShadowHistory', () => {
+  it('hits the history URL and passes the snapshots envelope UNTOUCHED', async () => {
+    const snapshots = [
+      {
+        id: 'snap-1',
+        workspace_id: 'ws-alpha',
+        project_id: null,
+        scan_started_at: '2026-03-02T09:00:00+00:00',
+        scan_finished_at: null,
+        total_resources: null,
+        matched_resources: null,
+        shadow_resources: null,
+        status: 'running',
+        error_detail: null,
+        created_at: '2026-03-02T09:00:00+00:00',
+        updated_at: '2026-03-02T09:00:00+00:00',
+      },
+    ];
+    installResponder(() => respond(200, { snapshots, total: 1 }));
+
+    const page = await driftService.listShadowHistory({ workspace_id: 'ws-alpha', limit: 50 });
+
+    expect(calls[0].url).toContain('/api/drift/shadow-infra/history');
+    expect(lastQuery().get('workspace_id')).toBe('ws-alpha');
+    expect(lastQuery().get('limit')).toBe('50');
+    // THE trap this mission must not fall into: the key is `snapshots`, not `items`.
+    expect(page.snapshots).toEqual(snapshots);
+    expect((page as unknown as { items?: unknown }).items).toBeUndefined();
+  });
+});
+
+describe('driftService.triggerShadowScan', () => {
+  it('POSTs the request and returns the minted 202 result', async () => {
+    installResponder(() => respond(200, { queued: true, snapshot_id: 'snap-minted', queue: 'shadow' }));
+
+    const result = await driftService.triggerShadowScan({ workspace_id: 'ws-alpha' });
+
+    expect(result).toEqual({ queued: true, snapshot_id: 'snap-minted', queue: 'shadow' });
+    expect(calls[0].url).toContain('/api/drift/shadow-infra/scan');
+    expect(calls[0].init?.method).toBe('POST');
+    expect(JSON.parse(String(calls[0].init?.body))).toEqual({ workspace_id: 'ws-alpha' });
+  });
+
+  it('throws with the server message on refusal (e.g. ability 403)', async () => {
+    installResponder(() =>
+      respond(403, { detail: { error: 'forbidden', message: 'ability drift:scan required', code: 'ABILITY_REQUIRED' } }),
+    );
+
+    await expect(driftService.triggerShadowScan({ workspace_id: 'ws-alpha' })).rejects.toThrowError(
+      /ability drift:scan required/,
+    );
+  });
+});

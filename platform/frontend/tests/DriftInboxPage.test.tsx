@@ -63,6 +63,30 @@ vi.mock('../components/DriftAlertChannelsPanel', () => ({
   ),
 }));
 
+// T5 (kanban t_9c9d8175) — the three new embedded sections self-fetch via
+// driftService; stubbing them here keeps THIS suite about the page's own
+// behaviour (and avoids unmocked service calls leaking into assertions).
+vi.mock('../components/MonitoringSchedulesPanel', () => ({
+  __esModule: true,
+  default: ({ onClose }: { onClose: () => void }) => (
+    <div data-testid="monitoring-panel-stub">
+      <button type="button" onClick={onClose}>
+        close monitoring
+      </button>
+    </div>
+  ),
+}));
+
+vi.mock('../components/ShadowInfraSection', () => ({
+  __esModule: true,
+  default: () => <div data-testid="shadow-infra-stub" />,
+}));
+
+vi.mock('../components/DriftTrendsSection', () => ({
+  __esModule: true,
+  default: () => <div data-testid="drift-trends-stub" />,
+}));
+
 vi.mock('react-hot-toast', () => ({
   __esModule: true,
   default: { success: vi.fn(), error: vi.fn() },
@@ -269,5 +293,23 @@ describe('DriftInboxPage', () => {
     fireEvent.click(screen.getByTestId('drift-alert-channels'));
 
     expect(screen.getByTestId('channels-panel-stub')).toBeInTheDocument();
+  });
+
+  it('"Monitoring schedule" opens the schedules panel and closes again', async () => {
+    renderPage();
+
+    await waitFor(() =>
+      expect(screen.getByTestId('drift-monitoring-schedule')).toBeInTheDocument(),
+    );
+    // The trends + shadow sections are mounted below the grid from the start.
+    expect(screen.getByTestId('drift-trends-stub')).toBeInTheDocument();
+    expect(screen.getByTestId('shadow-infra-stub')).toBeInTheDocument();
+    expect(screen.queryByTestId('monitoring-panel-stub')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('drift-monitoring-schedule'));
+    expect(screen.getByTestId('monitoring-panel-stub')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText('close monitoring'));
+    expect(screen.queryByTestId('monitoring-panel-stub')).not.toBeInTheDocument();
   });
 });

@@ -10,6 +10,9 @@
  *   POST /api/drift/events/<id>/snooze { hours }  -> the triaged event
  *   POST /api/drift/events/<id>/resolve { note }  -> the triaged event
  *   POST /api/drift/scans { workspace_id|all }    -> 202 { enqueued, queue }
+ *   GET  /api/drift/scans?...                     -> { items, total }
+ *   POST /api/drift/shadow-infra/scan             -> 202 { queued, snapshot_id, queue }
+ *   GET  /api/drift/shadow-infra/history          -> { snapshots, total }  (NOTE: `snapshots`, not `items`)
  *
  * FETCH IDIOM: identical to `services/cmService.ts` — `API_BASE` from `../apiBase`,
  * bearer headers from `./authHeaders`, and a thrown `Error` carrying the server's
@@ -112,6 +115,78 @@ export interface TriggerScanRequest {
 
 export interface TriggerScanResult {
   enqueued: number;
+  queue: string;
+}
+
+export interface DriftScanRecord {
+  id: string;
+  workspace_id: string;
+  project_id: string | null;
+  layer: string;
+  tool: string;
+  /** `completed` | `failed` — the scan's own outcome vocabulary. */
+  status: string;
+  /** `in_sync` | `drift_detected` | `failed`; NULL while a scan is still running. */
+  classification: string | null;
+  exit_code: number | null;
+  started_at: string;
+  /** NULL for a running scan — render as "—", never as zero duration. */
+  finished_at: string | null;
+}
+
+export interface DriftScanPage {
+  items: DriftScanRecord[];
+  /** Reflects the FILTERS, newest `started_at` first. */
+  total: number;
+}
+
+export interface DriftScanFilters {
+  workspace_id?: string;
+  project_id?: string;
+  /** Multi-select; serialized as a comma list (`completed`, `failed`). */
+  status?: string[];
+  limit?: number;
+  offset?: number;
+}
+
+export interface ShadowInfraSnapshot {
+  id: string;
+  workspace_id: string;
+  project_id: string | null;
+  scan_started_at: string | null;
+  scan_finished_at: string | null;
+  /** COUNTERS ARE NULLABLE until the worker reports — never coerce to 0. */
+  total_resources: number | null;
+  matched_resources: number | null;
+  shadow_resources: number | null;
+  status: string;
+  error_detail: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+/**
+ * NOTE the envelope key: this endpoint answers `{ snapshots, total }` — NOT
+ * `{ items, total }` like every other page in this file. Consumers must read
+ * `.snapshots`; reaching for `.items` here yields undefined silently.
+ */
+export interface ShadowInfraHistoryPage {
+  snapshots: ShadowInfraSnapshot[];
+  total: number;
+}
+
+export interface TriggerShadowScanRequest {
+  /** REQUIRED sandbox name (SAFE_NAME_RE grammar). */
+  workspace_id: string;
+  project_id?: string;
+  regions?: string[];
+  resource_types?: string[];
+}
+
+export interface TriggerShadowScanResult {
+  queued: boolean;
+  /** Minted server-side; the history row appears when the worker reports. */
+  snapshot_id: string;
   queue: string;
 }
 
@@ -255,6 +330,58 @@ export const driftService = {
       `${API_BASE}/api/drift/scans`,
       payload,
       'queue the drift scan',
+    );
+  },
+  /**
+   * Scan HISTORY (B-3): the ledger of past probes, newest `started_at` first.
+   * A running scan carries NULL `finished_at`/`classification` — pass them
+   * through so the UI can render "\u2014" instead of inventing a finish time.
+   */
+  async listScans(filters: DriftScanFilters = {}): Promise<DriftScanPage> {
+    const query = prune({
+      workspace_id: filters.workspace_id,
+      project_id: filters.project_id,
+      status: (filters.status ?? []).join(','),
+      // limit/offset verbatim — CLAMPING IS LEFT TO THE SERVER (<=200 bounds).
+      limit: filters.limit === undefined ? undefined : String(filters.limit),
+      offset: filters.offset === undefined ? undefined : String(filters.offset),
+    });
+    return getJson<DriftScanPage>(`${API_BASE}/api/drift/scans${query}`, 'load drift scans');
+  },
+
+  /**
+   * Queue a shadow-infrastructure probe (layer B). 202: the snapshot row is
+   * minted NOW but its counters fill in only when the worker reports.
+   * Ability-gated server-side (`drift:scan`); a 403 arrives as a thrown Error.
+   */
+  async triggerShadowScan(
+    payload: TriggerShadowScanRequest,
+  ): Promise<TriggerShadowScanResult> {
+    return postJson<TriggerShadowScanResult>(
+      `${API_BASE}/api/drift/shadow-infra/scan`,
+      payload,
+      'queue the shadow-infrastructure scan',
+    );
+  },
+
+  /**
+   * Shadow-scan history. RETURNS THE `snapshots` ENVELOPE UNTOUCHED — this is
+   * the one page in the lane whose list key is `snapshots`, not `items`; do
+   * not destructure it as if it were a `DriftEventPage`.
+   */
+  async listShadowHistory(filters: {
+    workspace_id?: string;
+    limit?: number;
+    offset?: number;
+  } = {}): Promise<ShadowInfraHistoryPage> {
+    const query = prune({
+      workspace_id: filters.workspace_id,
+      limit: filters.limit === undefined ? undefined : String(filters.limit),
+      offset: filters.offset === undefined ? undefined : String(filters.offset),
+    });
+    return getJson<ShadowInfraHistoryPage>(
+      `${API_BASE}/api/drift/shadow-infra/history${query}`,
+      'load the shadow-infra history',
     );
   },
 };
