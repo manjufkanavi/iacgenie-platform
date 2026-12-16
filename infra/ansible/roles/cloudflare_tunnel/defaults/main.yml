@@ -8,16 +8,19 @@ cloudflared_origin_host: "{{ ansible_default_ipv4.address | default('192.168.0.1
 cloudflared_origin_port: 80
 
 # Which services to enable in the tunnel ingress rules
+# DEC-4: Expose ONLY app + auth publicly; ssh for CI; everything else internal only
 cloudflared_enabled_services:
-  auth: true          # auth.iacgenie.com → Keycloak
-  search: true        # search.iacgenie.com → SearXNG
-  api: true           # api.iacgenie.com → LightSerp API
-  app: true           # app.iacgenie.com → LightSerp WebUI
-  gitea: true        # gitea.iacgenie.com → Gitea
-  platform: true      # platform.iacgenie.com → IacGenie Platform
-  lightserp: true     # lightserp.iacgenie.com → LightSerp
-  vault: true         # vault.iacgenie.com → OpenBao
-  grafana: true       # grafana.iacgenie.com → Grafana
-  clamav: true        # clamav.iacgenie.com → ClamAV
-  crowdsec: true      # crowdsec.iacgenie.com → CrowdSec
-  catch_all: true     # *.iacgenie.com → 404
+  auth: true          # auth.iacgenie.com → Keycloak (idp)
+  app: true           # app.iacgenie.com → IaCGenie frontend (same-origin /api proxy)
+  ssh: true           # ssh.iacgenie.com → VM SSH (for GitHub Actions runner via Access)
+  # All other services disabled per D4 (internal only, no public exposure)
+  search: false
+  api: false
+  gitea: false
+  platform: false
+  lightserp: false
+  vault: false
+  grafana: false
+  clamav: false
+  crowdsec: false
+  catch_all: false    # No wildcard — explicit hostnames only

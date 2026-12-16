@@ -28,6 +28,9 @@ ingress:
 {% elif svc_name == 'app' %}
   - hostname: app.iacgenie.com
     service: https://{{ cloudflared_origin_host }}:443
+{% elif svc_name == 'ssh' %}
+  - hostname: ssh.iacgenie.com
+    service: ssh://localhost:22
 {% elif svc_name == 'gitea' %}
   - hostname: gitea.iacgenie.com
     service: https://{{ cloudflared_origin_host }}:443
