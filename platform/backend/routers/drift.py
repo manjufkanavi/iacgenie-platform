@@ -51,10 +51,23 @@ members with a structured 422 instead of returning an empty list that reads as
 AUTHORIZATION AND ERRORS
 ------------------------
 Mirrors :mod:`routers.remediation` oath for oath: no adapter => 503
-``DATABASE_UNAVAILABLE``; reads open to any authenticated caller (a drift inbox
-is not a secret); mutations stamp WHO acted, taken from the token payload the
-same way approvals stamps ``resolved_by``. Illegal transitions are 409s with the
-current status attached, never prose to be regex-ed.
+``DATABASE_UNAVAILABLE``; mutations stamp WHO acted, taken from the token
+payload the same way approvals stamps ``resolved_by``. Illegal transitions are
+409s with the current status attached, never prose to be regex-ed.
+
+TENANCY (T1 mission D-1)
+------------------------
+READS AND MUTATIONS ARE ORG-SCOPED. Every read carries the COALESCE tenancy
+predicate ``COALESCE(t.org_id, projects.org_id-of-t.project_id) =
+%(caller_org)s`` and every triage UPDATE guards with the SAME expression, so a
+caller only ever sees (or triages) rows belonging to the organisation the
+org-context middleware resolved from VERIFIED claims. A caller with no resolved
+org binds NULL into that predicate, which compares false against everything:
+zero rows, 404s on ids - fail-closed, with NO platform-admin bypass (an
+untrusted role claim must not reopen the lane). Cross-tenant ids surface as
+the existing structured 404 rather than an existence leak. Enforcement lives
+in the predicate itself because RLS is inert on a superuser/BYPASSRLS role
+(migrations 042/043 alone did not close this hole).
 """
 
 from __future__ import annotations
@@ -65,10 +78,12 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
+from db.tenant_scope import lookup_org_for_project
 from middleware.auth_middleware import verify_access_token
+from middleware.org_context import current_org_id
 # F8.4: ability floors (policy in services/permissions.py; endpoint map and
 # exemptions in routers/abilities.py).
 from routers.abilities import require_ability
@@ -238,7 +253,19 @@ _EVENT_COLUMNS: Tuple[str, ...] = (
 
 _SELECT_EVENT_COLUMNS_SQL = "SELECT " + ", ".join(_EVENT_COLUMNS) + " FROM drift_events"
 
-_FIND_EVENT_SQL = _SELECT_EVENT_COLUMNS_SQL + " WHERE id = %(event_id)s"
+#: T1 mission D-1: the tenancy predicate for ``drift_events`` reads and triage
+#: guards. COALESCE covers rows written between the 042 deploy and this fix
+#: (stamped nothing, but carrying ``project_id``) and rows whose ``org_id`` is
+#: NULL by design; the caller's org binds as ``%(caller_org)s`` and a NULL
+#: caller org compares false against everything (fail-closed, zero rows). The
+#: outer table is QUALIFIED inside the subquery because ``projects`` also owns
+#: an ``org_id`` column and the innermost scope would otherwise win.
+_EVENT_ORG_SCOPE = (
+    "COALESCE(drift_events.org_id, (SELECT pj.org_id FROM projects pj "
+    "WHERE pj.id = drift_events.project_id)) = %(caller_org)s"
+)
+
+_FIND_EVENT_SQL = _SELECT_EVENT_COLUMNS_SQL + " WHERE id = %(event_id)s AND " + _EVENT_ORG_SCOPE
 
 _COUNT_EVENTS_SQL = "SELECT COUNT(*) FROM drift_events"
 
@@ -248,13 +275,13 @@ _COUNT_EVENTS_SQL = "SELECT COUNT(*) FROM drift_events"
 _ACK_EVENT_SQL = (
     "UPDATE drift_events SET status = 'acknowledged', acknowledged_by = %(who)s, "
     "acknowledged_at = %(now)s, updated_at = %(now)s "
-    "WHERE id = %(event_id)s AND status IN ('open', 'snoozed')"
+    "WHERE id = %(event_id)s AND status IN ('open', 'snoozed') AND " + _EVENT_ORG_SCOPE
 )
 
 _SNOOZE_EVENT_SQL = (
     "UPDATE drift_events SET status = 'snoozed', snoozed_until = %(until)s, "
     "updated_at = %(now)s WHERE id = %(event_id)s "
-    "AND status IN ('open', 'acknowledged', 'snoozed')"
+    "AND status IN ('open', 'acknowledged', 'snoozed') AND " + _EVENT_ORG_SCOPE
 )
 
 #: CM bindings, for the F2.7 on-demand probe. Read-only here: this router never
@@ -271,7 +298,7 @@ _LIST_ENABLED_CM_BINDINGS_SQL = (
 _RESOLVE_EVENT_SQL = (
     "UPDATE drift_events SET status = 'resolved', resolved_by = %(who)s, "
     "resolved_at = %(now)s, resolution_note = %(note)s, updated_at = %(now)s "
-    "WHERE id = %(event_id)s AND status <> 'resolved'"
+    "WHERE id = %(event_id)s AND status <> 'resolved' AND " + _EVENT_ORG_SCOPE
 )
 
 #: Every column of ``shadow_infra_snapshots`` (migration 040), in DDL order.
@@ -295,6 +322,12 @@ _SNAPSHOT_COLUMNS: Tuple[str, ...] = (
 _SELECT_SNAPSHOTS_SQL = "SELECT " + ", ".join(_SNAPSHOT_COLUMNS) + " FROM shadow_infra_snapshots"
 
 _COUNT_SNAPSHOTS_SQL = "SELECT COUNT(*) FROM shadow_infra_snapshots"
+
+#: Same tenancy shape as :data:`_EVENT_ORG_SCOPE`, against the snapshot table.
+_SNAPSHOT_ORG_SCOPE = (
+    "COALESCE(shadow_infra_snapshots.org_id, (SELECT pj.org_id FROM projects pj "
+    "WHERE pj.id = shadow_infra_snapshots.project_id)) = %(caller_org)s"
+)
 
 
 # ---------------------------------------------------------------------------
@@ -624,15 +657,23 @@ def _validate_enum(token: str, vocabulary: Tuple[str, ...], code: str) -> str:
     )
 
 
-def _build_where(filters: Dict[str, Any]) -> Tuple[str, Dict[str, Any]]:
+def _build_where(
+    filters: Dict[str, Any], caller_org: Optional[str] = None
+) -> Tuple[str, Dict[str, Any]]:
     """Translate validated filters into ``(WHERE-clause, bound-params)``.
 
     Clause FRAGMENTS come from :data:`_EQUALITY_FILTERS` or from literals this
     module owns; every USER VALUE is bound by name. Nothing the caller typed is
     concatenated into SQL, which is what makes the dynamic assembly safe.
+
+    ``caller_org`` is PREPENDED as the tenancy clause (T1 mission D-1) and is
+    ALWAYS bound - a ``None`` caller org binds NULL, and ``COALESCE(...) =
+    NULL`` compares false against every row: a tenant-less caller reads ZERO
+    rows rather than everybody's, which is the fail-closed posture the lane
+    adopted instead of a role-claim bypass.
     """
-    clauses: List[str] = []
-    params: Dict[str, Any] = {}
+    clauses: List[str] = [_EVENT_ORG_SCOPE]
+    params: Dict[str, Any] = {"caller_org": caller_org}
 
     for name, column in _EQUALITY_FILTERS.items():
         value = str(filters.get(name) or "").strip()
@@ -682,8 +723,8 @@ def _build_where(filters: Dict[str, Any]) -> Tuple[str, Dict[str, Any]]:
         clauses.append(f"detected_at {comparator} %({name})s")
         params[name] = moment
 
-    where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
-    return where, params
+    # The tenancy clause is always present, so the WHERE header is unconditional.
+    return f" WHERE {' AND '.join(clauses)}", params
 
 
 # ---------------------------------------------------------------------------
@@ -817,9 +858,18 @@ def _refuse_if_resolved(event_id: str, record: Dict[str, Any]) -> None:
 # ---------------------------------------------------------------------------
 
 
-async def _load_event(adapter: Any, event_id: str) -> Dict[str, Any]:
-    """Fetch one row or raise a structured 404."""
-    rows = _rows(await _query(adapter, _FIND_EVENT_SQL, {"event_id": event_id}))
+async def _load_event(
+    adapter: Any, event_id: str, caller_org: Optional[str] = None
+) -> Dict[str, Any]:
+    """Fetch one row WITHIN THE CALLER'S ORG, or raise a structured 404.
+
+    A cross-tenant id surfaces as the same 404 as a nonexistent one: an event
+    that exists belongs to somebody else, and confirming otherwise would leak
+    existence across the tenant boundary.
+    """
+    rows = _rows(
+        await _query(adapter, _FIND_EVENT_SQL, {"event_id": event_id, "caller_org": caller_org})
+    )
     if not rows:
         raise _http(404, "DRIFT_EVENT_NOT_FOUND", f"No drift event with id '{event_id}'.")
     return _row_as_dict(rows[0])
@@ -833,6 +883,7 @@ async def _transition(
     params: Dict[str, Any],
     action: str,
     who: str,
+    caller_org: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Run a guarded UPDATE, then re-SELECT and serialize what actually landed.
 
@@ -840,16 +891,71 @@ async def _transition(
     race, and answering with the REQUESTED state would let the API describe a
     transition that never happened.
     """
+    # The tenancy binding rides ALONGSIDE every guard: a caller_org the row does
+    # not belong to makes the UPDATE match zero rows (defense in depth behind
+    # the _load_event 404 above).
+    guarded = {**params, "caller_org": caller_org}
     try:
-        await _query(adapter, sql, params, write=True)
+        await _query(adapter, sql, guarded, write=True)
     except Exception as exc:  # noqa: BLE001 - a dead store is a 500, not a traceback
         logger.error("failed to %s drift event %s: %s", action, event_id, exc)
         raise _http(500, "DRIFT_UPDATE_FAILED", f"Could not {action} the drift event.") from exc
 
-    stored = _rows(await _query(adapter, _FIND_EVENT_SQL, {"event_id": event_id}))
+    stored = _rows(
+        await _query(
+            adapter, _FIND_EVENT_SQL, {"event_id": event_id, "caller_org": caller_org}
+        )
+    )
     view = _event_view(stored[0] if stored else None)
     logger.info("drift event %s -> %s by %s", event_id, view.get("status") or "?", who or "anonymous")
     return view
+
+
+# ---------------------------------------------------------------------------
+# Tenant guards for the SCAN triggers (T1 mission D-1)
+# ---------------------------------------------------------------------------
+
+
+async def _refuse_cross_org_project(
+    adapter: Optional[Any],
+    project_id: str,
+    caller_org: Optional[str],
+    *,
+    route: str,
+) -> None:
+    """403 ``PROJECT_ORG_MISMATCH`` when a labelled project belongs to ANOTHER org.
+
+    The trigger verbs stay DB-optional by design (publishing needs no store), so
+    with no adapter the probe is SKIPPED with a warning rather than demanded: a
+    mislabelled row is an attribution problem the worker's own stamping and the
+    read-side COALESCE already contain, not a reason to refuse the probe. A
+    project whose org cannot be resolved (unknown id, unclaimed sandbox) also
+    passes here - the worker will stamp NULL and org readers will not see it.
+    """
+    if not project_id:
+        return
+    if adapter is None:
+        logger.warning(
+            "%s cannot verify project '%s' against the caller org: no database adapter",
+            route,
+            project_id,
+        )
+        return
+    project_org = await lookup_org_for_project(adapter, project_id)
+    if project_org is None:
+        logger.warning(
+            "%s: project '%s' has no resolvable org; scan will be written unattributed",
+            route,
+            project_id,
+        )
+        return
+    if project_org != caller_org:
+        raise _http(
+            403,
+            "PROJECT_ORG_MISMATCH",
+            f"Project '{project_id}' does not belong to your organisation.",
+            {"project_id": project_id},
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -859,8 +965,10 @@ async def _transition(
 
 @router.post("/scans", status_code=202, dependencies=SCAN_GATE)
 async def trigger_scan(
+    request: Request,
     body: TriggerScanRequest,
     user: Dict[str, Any] = Depends(verify_access_token),
+    adapter: Optional[Any] = Depends(get_drift_adapter),
 ) -> Dict[str, Any]:
     """Publish a drift probe and answer 202 with where it went.
 
@@ -879,6 +987,13 @@ async def trigger_scan(
     workspace_id = str(body.workspace_id or "").strip()
     project_id = str(body.project_id or "").strip()
     sweep_all = bool(body.all)
+
+    # T1 mission D-1: a caller may not LABEL work with another org's project.
+    # Compute consumption stays ability-gated (Risks #6); this only stops
+    # mislabelled rows. DB-less control planes skip the probe (warn-logged).
+    await _refuse_cross_org_project(
+        adapter, project_id, current_org_id(request), route="POST /scans"
+    )
 
     if workspace_id and not SAFE_NAME_RE.fullmatch(workspace_id):
         # The scheduler refuses unsafe names too; refusing HERE means the caller
@@ -926,6 +1041,7 @@ async def trigger_scan(
 
 @router.post("/scans/cm", status_code=202, dependencies=SCAN_GATE)
 async def trigger_cm_scan(
+    request: Request,
     body: TriggerCmScanRequest,
     user: Dict[str, Any] = Depends(verify_access_token),
     adapter: Optional[Any] = Depends(get_drift_adapter),
@@ -949,6 +1065,10 @@ async def trigger_cm_scan(
     binding_id = str(body.binding_id or "").strip()
     project_id = str(body.project_id or "").strip()
     sweep_all = bool(body.all)
+    # T1 mission D-1: tenancy for the CM lane is proven through
+    # ``projects.org_id`` of the binding's project - NOT ``cm_bindings.org_id``,
+    # whose INSERTs omit the column today (routers/cm.py), so it is unreliable.
+    caller_org = current_org_id(request)
 
     if binding_id and not SAFE_NAME_RE.fullmatch(binding_id):
         raise _rejected(
@@ -984,10 +1104,38 @@ async def trigger_cm_scan(
                     "CM_BINDING_DISABLED",
                     {"binding_id": binding_id},
                 )
+            # Cross-tenant bindings surface as the SAME 404 as unknown ones:
+            # confirming existence would leak another org's inventory. A
+            # tenant-less caller (org None) fails closed here too - no bypass.
+            binding_project = str(record.get("project_id") or "").strip()
+            binding_org = (
+                await lookup_org_for_project(adapter, binding_project)
+                if binding_project
+                else None
+            )
+            if not caller_org or binding_org != caller_org:
+                raise _http(
+                    404,
+                    "CM_BINDING_NOT_FOUND",
+                    f"No CM binding with id '{binding_id}'.",
+                    {"binding_id": binding_id},
+                )
             cm_drift_probe_binding.delay(binding_id)
             enqueued += 1
 
         if project_id:
+            project_org = await lookup_org_for_project(adapter, project_id)
+            if project_org is not None and project_org != caller_org:
+                # A resolvable, foreign project: same structured 404 as a
+                # missing binding (no existence leak). Unresolvable projects
+                # fall through to the binding listing below, which finds
+                # nothing for them anyway.
+                raise _http(
+                    404,
+                    "CM_BINDING_NOT_FOUND",
+                    f"No CM binding visible for project '{project_id}'.",
+                    {"project_id": project_id},
+                )
             rows = _rows(
                 await _query(adapter, _LIST_ENABLED_CM_BINDINGS_SQL, {"project_id": project_id})
             )
@@ -1032,6 +1180,7 @@ async def trigger_cm_scan(
 
 @router.post("/shadow-infra/scan", status_code=202, dependencies=SCAN_GATE)
 async def trigger_shadow_scan(
+    request: Request,
     body: ShadowInfraScanRequest,
     user: Dict[str, Any] = Depends(verify_access_token),
     adapter: Optional[Any] = Depends(get_drift_adapter),
@@ -1055,7 +1204,15 @@ async def trigger_shadow_scan(
     Tasks are imported LAZILY (same habit as :func:`trigger_scan`): mounting this
     router must not require a broker at import time.
     """
-    del adapter  # published work needs no store; see the docstring
+    # T1 mission D-1: same project-labelling guard as POST /scans. The adapter
+    # stays OPTIONAL (published work needs no store); without one the probe is
+    # skipped with a warning rather than refused.
+    await _refuse_cross_org_project(
+        adapter,
+        str(body.project_id or "").strip(),
+        current_org_id(request),
+        route="POST /shadow-infra/scan",
+    )
 
     workspace_id = str(body.workspace_id or "").strip()
     if not workspace_id:
@@ -1125,6 +1282,7 @@ async def trigger_shadow_scan(
 
 @router.get("/shadow-infra/history")
 async def list_shadow_scan_history(
+    request: Request,
     workspace_id: Optional[str] = Query(default=None, description="Restrict to one sandbox."),
     limit: int = Query(default=DEFAULT_LIMIT, description=f"Page size (clamped 1..{MAX_LIMIT})."),
     offset: int = Query(default=0, description="Rows to skip before paging."),
@@ -1141,8 +1299,9 @@ async def list_shadow_scan_history(
     if adapter is None:
         raise _requires_database()
 
-    clauses: List[str] = []
-    params: Dict[str, Any] = {}
+    # Tenancy first (T1 mission D-1): always bound, NULL caller org => zero rows.
+    clauses: List[str] = [_SNAPSHOT_ORG_SCOPE]
+    params: Dict[str, Any] = {"caller_org": current_org_id(request)}
     scoped = str(workspace_id or "").strip()
     if scoped:
         if not SAFE_NAME_RE.fullmatch(scoped):
@@ -1183,6 +1342,7 @@ async def list_shadow_scan_history(
 
 @router.get("/events")
 async def list_events(
+    request: Request,
     workspace_id: Optional[str] = Query(default=None, description="Restrict to one sandbox."),
     project_id: Optional[str] = Query(default=None, description="Restrict to one project."),
     source: Optional[str] = Query(default=None, description="Producer, e.g. 'tofu'."),
@@ -1216,7 +1376,8 @@ async def list_events(
             "resource_address": resource_address,
             "since": since,
             "until": until,
-        }
+        },
+        caller_org=current_org_id(request),
     )
     params["limit"] = _clamp_limit(limit)
     params["offset"] = _coerce_offset(offset)
@@ -1243,6 +1404,7 @@ async def list_events(
 
 @router.get("/events/{event_id}")
 async def get_event(
+    request: Request,
     event_id: str,
     user: Dict[str, Any] = Depends(verify_access_token),
     adapter: Optional[Any] = Depends(get_drift_adapter),
@@ -1252,12 +1414,13 @@ async def get_event(
         raise _requires_database()
     ident = _require_ident(event_id)
 
-    record = await _load_event(adapter, ident)
+    record = await _load_event(adapter, ident, current_org_id(request))
     return _event_view(record, now=_utc_now())
 
 
 @router.get("/events/{event_id}/diff")
 async def get_event_diff(
+    request: Request,
     event_id: str,
     user: Dict[str, Any] = Depends(verify_access_token),
     adapter: Optional[Any] = Depends(get_drift_adapter),
@@ -1272,7 +1435,7 @@ async def get_event_diff(
         raise _requires_database()
     ident = _require_ident(event_id)
 
-    record = await _load_event(adapter, ident)
+    record = await _load_event(adapter, ident, current_org_id(request))
     diff = _decoded_diff(record.get("attribute_diff"))
     return {
         "event_id": str(record.get("id") or ident),
@@ -1289,6 +1452,7 @@ async def get_event_diff(
     dependencies=[Depends(require_ability("drift:acknowledge"))],
 )
 async def acknowledge_event(
+    request: Request,
     event_id: str,
     user: Dict[str, Any] = Depends(verify_access_token),
     adapter: Optional[Any] = Depends(get_drift_adapter),
@@ -1303,7 +1467,8 @@ async def acknowledge_event(
     if adapter is None:
         raise _requires_database()
     ident = _require_ident(event_id)
-    record = await _load_event(adapter, ident)
+    caller_org = current_org_id(request)
+    record = await _load_event(adapter, ident, caller_org)
     _refuse_if_resolved(ident, record)
 
     who = _user_id(user)
@@ -1314,6 +1479,7 @@ async def acknowledge_event(
         params={"event_id": ident, "who": who, "now": _utc_now()},
         action="acknowledge",
         who=who,
+        caller_org=caller_org,
     )
 
 
@@ -1322,6 +1488,7 @@ async def acknowledge_event(
     dependencies=[Depends(require_ability("drift:snooze"))],
 )
 async def snooze_event(
+    request: Request,
     event_id: str,
     body: SnoozeEventRequest,
     user: Dict[str, Any] = Depends(verify_access_token),
@@ -1348,7 +1515,8 @@ async def snooze_event(
             {"hours": hours, "min_hours": MIN_SNOOZE_HOURS, "max_hours": MAX_SNOOZE_HOURS},
         )
 
-    record = await _load_event(adapter, ident)
+    caller_org = current_org_id(request)
+    record = await _load_event(adapter, ident, caller_org)
     _refuse_if_resolved(ident, record)
 
     now = _utc_now()
@@ -1360,6 +1528,7 @@ async def snooze_event(
         params={"event_id": ident, "until": now + timedelta(hours=hours), "now": now},
         action="snooze",
         who=who,
+        caller_org=caller_org,
     )
 
 
@@ -1368,6 +1537,7 @@ async def snooze_event(
     dependencies=[Depends(require_ability("drift:resolve"))],
 )
 async def resolve_event(
+    request: Request,
     event_id: str,
     body: ResolveEventRequest,
     user: Dict[str, Any] = Depends(verify_access_token),
@@ -1394,7 +1564,8 @@ async def resolve_event(
                 {"length": len(note), "max_length": MAX_NOTE_LENGTH},
             )
 
-    record = await _load_event(adapter, ident)
+    caller_org = current_org_id(request)
+    record = await _load_event(adapter, ident, caller_org)
     _refuse_if_resolved(ident, record)
 
     who = _user_id(user)
@@ -1405,5 +1576,6 @@ async def resolve_event(
         params={"event_id": ident, "who": who, "note": note, "now": _utc_now()},
         action="resolve",
         who=who,
+        caller_org=caller_org,
     )
 

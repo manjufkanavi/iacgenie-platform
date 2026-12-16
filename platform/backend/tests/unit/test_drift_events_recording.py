@@ -129,6 +129,9 @@ class ScanAwareAdapter(FakeEventAdapter):
         if statement.startswith("INSERT INTO drift_scans"):
             self.scans.append(dict(params))
             return []
+        if statement.startswith("SELECT org_id FROM projects"):
+            # T1 mission D-1: the scheduler's tenant-anchor probe (migration 041).
+            return [("org-alpha",)]
         return super()._handle(sql, params)
 
 
@@ -156,14 +159,26 @@ class FakeRunner:
 
 
 class FakeScanDb:
-    """Captures the ledger INSERT (same double as ``test_drift_scheduler``)."""
+    """Captures the ledger INSERT (same double as ``test_drift_scheduler``).
 
-    def __init__(self) -> None:
+    T1 mission D-1: also answers the scheduler's tenant-anchor lookup
+    (``projects.org_id``) via ``execute_query``, kept out of ``inserts``.
+    """
+
+    def __init__(self, *, org_for_project: Optional[str] = "org-alpha") -> None:
         self.inserts: List[Dict[str, Any]] = []
+        self.org_for_project = org_for_project
 
     async def execute_command(self, sql: str, params: Optional[Dict[str, Any]] = None):
         self.inserts.append({"sql": " ".join(sql.split()), "params": dict(params or {})})
         return []
+
+    async def execute_query(self, sql: str, params: Optional[Dict[str, Any]] = None):
+        statement = " ".join(sql.split())
+        if statement.startswith("SELECT org_id FROM projects"):
+            org = self.org_for_project
+            return [] if org is None else [(org,)]
+        raise AssertionError(f"unexpected SQL: {statement}")
 
 
 def _scan(**overrides: Any) -> Dict[str, Any]:
@@ -215,6 +230,31 @@ def test_every_row_carries_the_lineage_and_vocabulary_the_reader_needs():
         assert params["created_at"] == params["updated_at"]
         assert len(str(params["id"])) == 32  # uuid4().hex, matching 023's VARCHAR ids
         assert int(params["id"], 16) >= 0
+
+
+def test_event_rows_inherit_the_scan_summary_org_stamp():
+    """T1 mission D-1: the recorder reads ``org_id`` OFF THE SCAN SUMMARY (the
+    scheduler resolved it once) - one resolution per scan, no extra queries."""
+    adapter = FakeEventAdapter()
+
+    record(adapter, plan=PLAN_TWO_RESOURCES, org_id="org-alpha")
+
+    assert adapter.inserted, "sanity"
+    for params in adapter.inserted:
+        assert params["org_id"] == "org-alpha"
+    assert not any(
+        statement.startswith("SELECT org_id FROM projects") for statement in adapter.statements
+    ), "the recorder must NOT re-resolve the anchor per event"
+
+
+def test_unattributed_scan_writes_unattributed_events():
+    """No org on the summary => NULL on the rows (fail-open write, hidden read)."""
+    adapter = FakeEventAdapter()
+
+    record(adapter, plan=PLAN_TWO_RESOURCES, org_id=None)
+
+    assert adapter.inserted
+    assert all(params["org_id"] is None for params in adapter.inserted)
 
 
 def test_attribute_diff_round_trips_through_json():

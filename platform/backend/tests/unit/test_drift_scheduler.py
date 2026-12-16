@@ -98,11 +98,30 @@ class FakeRunner:
 
 
 class FakeScanDb:
-    """Captures the ledger INSERT; optionally explodes while doing so."""
+    """Captures the ledger INSERT; optionally explodes while doing so.
 
-    def __init__(self, fail: Optional[Exception] = None) -> None:
+    T1 mission D-1: also answers the tenant-anchor lookup (``projects.org_id``)
+    via ``execute_query`` - kept OUT of ``inserts`` so the ledger assertions
+    stay about the ledger row, and pinned here so a scheduler that sprouted
+    another write fails loudly instead of passing vacuously.
+    """
+
+    def __init__(
+        self, fail: Optional[Exception] = None, *, org_for_project: Optional[str] = "org-alpha"
+    ) -> None:
         self.fail = fail
         self.inserts: List[Dict[str, Any]] = []
+        #: project_id -> org_id emulation of ``projects.org_id`` (migration 041).
+        self.org_for_project = org_for_project
+        self.org_lookups: List[Dict[str, Any]] = []
+
+    async def execute_query(self, sql: str, params: Optional[Dict[str, Any]] = None):
+        statement = " ".join(sql.split())
+        self.org_lookups.append({"sql": statement, "params": dict(params or {})})
+        if statement.startswith("SELECT org_id FROM projects"):
+            org = self.org_for_project
+            return [] if org is None else [(org,)]
+        raise AssertionError(f"unexpected SQL: {statement}")
 
     async def execute_command(self, sql: str, params: Optional[Dict[str, Any]] = None):
         statement = " ".join(sql.split())
@@ -446,6 +465,40 @@ def test_exit_zero_is_in_sync(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     assert insert["status"] == "completed"
     assert insert["classification"] == "in_sync"
     assert len(insert["id"]) == 32
+
+
+def test_the_scan_row_is_stamped_with_the_projects_org(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+    """T1 mission D-1: the worker resolves the tenant anchor from ``projects``
+    (never from the caller) and stamps it onto the ledger row + summary."""
+    monkeypatch.setenv("WORKSPACE_ROOT", str(tmp_path))
+    _touch_workspace(tmp_path, "alpha-1")
+    db = FakeScanDb(org_for_project="org-alpha")
+
+    summary = _probe("alpha-1", exit_code=2, db=db)
+
+    assert summary["org_id"] == "org-alpha"
+    assert db.inserts[0]["sql"].startswith("INSERT INTO drift_scans")
+    assert db.inserts[0]["params"]["org_id"] == "org-alpha"
+    assert any(
+        lookup["sql"].startswith("SELECT org_id FROM projects") for lookup in db.org_lookups
+    ), "the anchor came from the projects table, not the payload"
+
+
+def test_unresolvable_project_still_persists_an_unattributed_row(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    """Fail-open on the WRITE side is deliberate: losing a ledger row is worse
+    than an unattributed one (reads hide it)."""
+    monkeypatch.setenv("WORKSPACE_ROOT", str(tmp_path))
+    _touch_workspace(tmp_path, "alpha-1")
+    db = FakeScanDb(org_for_project=None)
+
+    summary = _probe("alpha-1", exit_code=2, db=db)
+
+    assert summary["status"] == "completed"
+    assert summary["persisted"] is True
+    assert summary["org_id"] is None
+    assert db.inserts[0]["params"]["org_id"] is None
 
 
 def test_exit_two_is_drift_not_failure(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):

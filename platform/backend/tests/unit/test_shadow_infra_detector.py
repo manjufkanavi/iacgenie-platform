@@ -128,10 +128,14 @@ class FakeShadowAdapter:
         fail_state: Optional[BaseException] = None,
         fail_writes: Optional[BaseException] = None,
         existing_events: Optional[List[Dict[str, Any]]] = None,
+        org_for_project: Optional[str] = "org-alpha",
     ) -> None:
         self.identities = list(identities or [])
         self.fail_state = fail_state
         self.fail_writes = fail_writes
+        #: T1 mission D-1: ``projects.org_id`` emulation for the tenant-anchor
+        #: lookup the service performs once per scan (migration 041).
+        self.org_for_project = org_for_project
         #: Rows already in ``drift_events`` (id, workspace, source, scan_id,
         #: status, attribute_diff) - the dedupe probes read these.
         self.existing_events = list(existing_events or [])
@@ -149,6 +153,10 @@ class FakeShadowAdapter:
     def _handle(self, sql: str, params: Dict[str, Any]) -> List[Any]:
         statement = " ".join(sql.split())
         self.calls.append({"sql": statement, "params": dict(params)})
+
+        if statement.startswith("SELECT org_id FROM projects WHERE id"):
+            org = self.org_for_project
+            return [] if org is None else [(org,)]
 
         if statement.startswith("SELECT cloud_id, arn FROM state_addresses"):
             if self.fail_state is not None:
@@ -587,6 +595,49 @@ async def test_discovery_buffer_evicts_oldest_first(scripted_inventory, use_adap
     assert sid._peek_discovery("snap-0") is None
     assert sid._peek_discovery(f"snap-{sid.DISCOVERY_BUFFER_SIZE + 4}") is not None
     assert len(sid._DISCOVERY_BUFFER) == sid.DISCOVERY_BUFFER_SIZE
+
+
+async def test_discover_stamps_the_projects_org_onto_the_snapshot(use_adapter, scripted_inventory):
+    """T1 mission D-1: the tenant anchor is resolved ONCE per scan from the
+    attribution project (``projects.org_id``) and stamped on every write."""
+    result = await sid.discover_shadow_resources(workspace_id="ws-alpha", project_id="proj-1")
+
+    snapshot = use_adapter.snapshot(result["snapshot_id"])
+    assert snapshot["org_id"] == "org-alpha"
+    lookups = [
+        call for call in use_adapter.calls if call["sql"].startswith("SELECT org_id FROM projects")
+    ]
+    assert len(lookups) == 1, "one resolution per scan, never per write"
+
+
+async def test_unresolvable_project_leaves_the_snapshot_unattributed(
+    monkeypatch: pytest.MonkeyPatch, scripted_inventory
+):
+    """Fail-open write, hidden read: NULL org still lands the audit row."""
+    fake = FakeShadowAdapter(org_for_project=None)
+    monkeypatch.setattr(sid, "_adapter", lambda: fake)
+
+    result = await sid.discover_shadow_resources(workspace_id="ws-alpha", project_id="proj-1")
+
+    # The fake's upsert keeps only non-NULL cells, so absence IS the NULL here.
+    assert fake.snapshots[result["snapshot_id"]].get("org_id") is None
+
+
+async def test_reconciled_events_carry_the_resolved_org_stamp(
+    monkeypatch: pytest.MonkeyPatch, scripted_inventory
+):
+    """Promoted shadow findings are stamped too - same anchor, same resolver."""
+    fake = FakeShadowAdapter(identities=[("i-0aaa", None)])
+    monkeypatch.setattr(sid, "_adapter", lambda: fake)
+
+    discovery = await sid.discover_shadow_resources(workspace_id="ws-alpha", project_id="proj-1")
+    await sid.reconcile_shadow_findings(
+        snapshot_id=discovery["snapshot_id"], workspace_id="ws-alpha"
+    )
+
+    assert fake.events, "sanity"
+    for params in fake.events:
+        assert params["org_id"] == "org-alpha"
 
 
 # ---------------------------------------------------------------------------

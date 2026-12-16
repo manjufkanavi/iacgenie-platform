@@ -222,22 +222,44 @@ _LAST_DELIVERY_SQL = (
     "WHERE workspace_id = %(workspace_id)s AND status = 'sent'"
 )
 
+#: ``org_id`` (T1 mission B-5, migration 042 classifies ``notifications`` as a
+#: HYBRID table: COALESCE(project-org, user-org)) is resolved once per dispatch
+#: from the event's project and stamped here. A row that cannot name its org is
+#: still written (visibility equals today's behaviour) rather than silently
+#: omitted - the dispatcher logs the unattributed case instead.
 _INSERT_NOTIFICATION_SQL = (
     "INSERT INTO notifications (id, user_id, kind, severity, title, body, "
-    "workspace_id, project_id, drift_event_id, read_at, created_at, updated_at) "
+    "workspace_id, project_id, drift_event_id, read_at, created_at, updated_at, org_id) "
     "VALUES (%(id)s, %(user_id)s, %(kind)s, %(severity)s, %(title)s, %(body)s, "
-    "%(workspace_id)s, %(project_id)s, %(drift_event_id)s, NULL, %(created_at)s, %(created_at)s)"
+    "%(workspace_id)s, %(project_id)s, %(drift_event_id)s, NULL, %(created_at)s, "
+    "%(created_at)s, %(org_id)s)"
 )
 
+#: Adjacent write hygiene (T1 mission Risks #7): ``drift_alert_deliveries`` is a
+#: 042-scoped table like the notifications insert above, so the same stamping
+#: applies. Deliberately NOT extended to cm_bindings/cm_runs (out of scope).
 _INSERT_DELIVERY_SQL = (
     "INSERT INTO drift_alert_deliveries (id, workspace_id, project_id, channel, "
-    "target, event_ids, status, detail, created_at) VALUES (%(id)s, %(workspace_id)s, "
-    "%(project_id)s, %(channel)s, %(target)s, %(event_ids)s, %(status)s, %(detail)s, "
-    "%(created_at)s)"
+    "target, event_ids, status, detail, created_at, org_id) VALUES (%(id)s, "
+    "%(workspace_id)s, %(project_id)s, %(channel)s, %(target)s, %(event_ids)s, "
+    "%(status)s, %(detail)s, %(created_at)s, %(org_id)s)"
 )
 
+#: T1 mission B-4: bell recipients are MEMBERS OF THE EVENT'S PROJECT holding
+#: owner/admin, plus the project creator (counted as owner). The previous shape
+#: notified EVERY active owner/admin on the platform - a cross-tenant leak that
+#: rang other orgs' bells for this org's drift. Columns chosen to exist in BOTH
+#: the migration-0001 schema and the adapter's table definition (Correction #5:
+#: ``team_members.status`` vs ``is_active`` is disputed, so neither is used).
 _NOTIFY_USERS_SQL = (
-    "SELECT id FROM users WHERE role IN ('owner', 'admin') AND is_active"
+    "SELECT DISTINCT m.user_id AS id "
+    "FROM team_members m JOIN users u ON u.id = m.user_id "
+    "WHERE m.project_id = %(project_id)s "
+    "AND LOWER(m.role) IN ('owner', 'admin') AND u.is_active "
+    "UNION "
+    "SELECT p.user_id AS id "
+    "FROM projects p JOIN users u ON u.id = p.user_id "
+    "WHERE p.id = %(project_id)s AND u.is_active"
 )
 
 #: Columns fetched for one scan's events - the SUBSET an alert needs. Deliberately
@@ -494,6 +516,7 @@ async def _log_delivery(
     status: str,
     detail: str,
     created_at: datetime,
+    org_id: Optional[str] = None,
 ) -> None:
     """Append one delivery row. Best effort: a broken ledger is logged, not fatal."""
     try:
@@ -510,6 +533,7 @@ async def _log_delivery(
                 "status": status,
                 "detail": detail or None,
                 "created_at": created_at,
+                "org_id": org_id or None,
             },
         )
     except Exception as exc:  # noqa: BLE001 - the receipt book must not kill the alert
@@ -545,12 +569,27 @@ async def _deliver_bell(
     events: Sequence[Mapping[str, Any]],
     settings: Mapping[str, Any],
     created_at: datetime,
+    org_id: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Insert one ``notifications`` row per owner/admin. Never raises."""
+    """Insert one ``notifications`` row per PROJECT owner/admin (T1 mission B-4).
+
+    The audience is the event's project managers - members with owner/admin role
+    plus the project creator - NEVER every active owner/admin on the platform:
+    a platform-wide fan-out rings other tenants' bells for this org's drift.
+    An event with no project has no provable audience, so it is an HONEST SKIP
+    (``detail="no_project"``), never a fallback to the platform roster. Never
+    raises.
+    """
     if not bool(settings.get("notify_bell")):
         # Opted out: nothing to record. Writing a skip row per scan for a
         # workspace that never enabled the bell would drown the ledger.
         return _channel_result(CHANNEL_BELL, DELIVERY_SKIPPED, detail="bell_disabled")
+
+    scoped_project = _text(project_id)
+    if not scoped_project:
+        # No project => no membership to consult => nobody may be notified.
+        # Recorded as a skip so the ledger says WHY the bell stayed quiet.
+        return _channel_result(CHANNEL_BELL, DELIVERY_SKIPPED, detail="no_project")
 
     title = _alert_title(workspace_id)
     body = _alert_body(events, workspace_id)
@@ -560,7 +599,7 @@ async def _deliver_bell(
     delivered = 0
     failures = 0
     try:
-        rows = await _read(db, _NOTIFY_USERS_SQL, {})
+        rows = await _read(db, _NOTIFY_USERS_SQL, {"project_id": scoped_project})
         mapper = _row_mapper(("id",))
         for row in rows:
             user_id = _text(mapper(row).get("id"))
@@ -581,6 +620,7 @@ async def _deliver_bell(
                         "project_id": project_id or None,
                         "drift_event_id": first_event or None,
                         "created_at": created_at,
+                        "org_id": org_id or None,
                     },
                 )
                 delivered += 1
@@ -599,6 +639,7 @@ async def _deliver_bell(
             status=DELIVERY_FAILED,
             detail=str(exc)[:500],
             created_at=created_at,
+            org_id=org_id,
         )
         return _channel_result(
             CHANNEL_BELL, DELIVERY_FAILED, detail=str(exc)[:200] or "bell_lookup_failed"
@@ -620,6 +661,7 @@ async def _deliver_bell(
         status=status,
         detail=detail,
         created_at=created_at,
+        org_id=org_id,
     )
     return _channel_result(CHANNEL_BELL, status, target=str(delivered), detail=detail)
 
@@ -642,6 +684,7 @@ async def _deliver_email(
     events: Sequence[Mapping[str, Any]],
     settings: Mapping[str, Any],
     created_at: datetime,
+    org_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Mail every configured recipient. Never raises."""
     if not bool(settings.get("email_enabled")):
@@ -674,6 +717,7 @@ async def _deliver_email(
                 status=DELIVERY_SKIPPED,
                 detail="smtp2go_not_configured",
                 created_at=created_at,
+                org_id=org_id,
             )
             return _channel_result(
                 CHANNEL_EMAIL,
@@ -698,6 +742,7 @@ async def _deliver_email(
             status=DELIVERY_FAILED,
             detail=str(exc)[:500],
             created_at=created_at,
+            org_id=org_id,
         )
         return _channel_result(
             CHANNEL_EMAIL, DELIVERY_FAILED, target=",".join(recipients), detail=str(exc)[:200]
@@ -719,6 +764,7 @@ async def _deliver_email(
         status=status,
         detail=detail,
         created_at=created_at,
+        org_id=org_id,
     )
     return _channel_result(
         CHANNEL_EMAIL, status, target=",".join(recipients), detail=detail
@@ -836,6 +882,7 @@ async def _deliver_webhook(
     events: Sequence[Mapping[str, Any]],
     settings: Mapping[str, Any],
     created_at: datetime,
+    org_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """POST the signed payload, retrying ONCE. Scheme validation lives upstream."""
     if not bool(settings.get("webhook_enabled")):
@@ -870,6 +917,7 @@ async def _deliver_webhook(
             status=DELIVERY_SENT,
             detail=detail,
             created_at=created_at,
+            org_id=org_id,
         )
         return _channel_result(CHANNEL_WEBHOOK, DELIVERY_SENT, target=url, detail=detail)
 
@@ -884,6 +932,7 @@ async def _deliver_webhook(
         status=DELIVERY_FAILED,
         detail=detail[:500],
         created_at=created_at,
+        org_id=org_id,
     )
     return _channel_result(CHANNEL_WEBHOOK, DELIVERY_FAILED, target=url, detail=detail[:200])
 
@@ -1063,6 +1112,7 @@ async def _deliver_chat(
     project_id: Optional[str],
     events: Sequence[Mapping[str, Any]],
     created_at: datetime,
+    org_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Deliver ONE chat-provider alert; the gate and the receipt match the webhook's.
 
@@ -1097,6 +1147,7 @@ async def _deliver_chat(
             status=DELIVERY_SENT,
             detail=detail,
             created_at=created_at,
+            org_id=org_id,
         )
         return _channel_result(channel, DELIVERY_SENT, target=target, detail=detail)
 
@@ -1111,6 +1162,7 @@ async def _deliver_chat(
         status=DELIVERY_FAILED,
         detail=detail[:500],
         created_at=created_at,
+        org_id=org_id,
     )
     return _channel_result(channel, DELIVERY_FAILED, target=target, detail=detail[:200])
 
@@ -1123,6 +1175,7 @@ async def _deliver_slack(
     events: Sequence[Mapping[str, Any]],
     settings: Mapping[str, Any],
     created_at: datetime,
+    org_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Post a Block Kit alert to a Slack incoming webhook. Never raises."""
     return await _deliver_chat(
@@ -1142,6 +1195,7 @@ async def _deliver_slack(
         project_id=project_id,
         events=events,
         created_at=created_at,
+        org_id=org_id,
     )
 
 
@@ -1153,6 +1207,7 @@ async def _deliver_teams(
     events: Sequence[Mapping[str, Any]],
     settings: Mapping[str, Any],
     created_at: datetime,
+    org_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Post a MessageCard alert to a Microsoft Teams incoming webhook. Never raises."""
     return await _deliver_chat(
@@ -1172,6 +1227,7 @@ async def _deliver_teams(
         project_id=project_id,
         events=events,
         created_at=created_at,
+        org_id=org_id,
     )
 
 
@@ -1235,12 +1291,26 @@ async def dispatch_drift_alerts(
             return _outcome(False, {}, "cooldown")
 
     created_at = datetime.now(timezone.utc)
+    # T1 mission B-5: ONE tenant resolution per dispatch (``projects.org_id`` of
+    # the event's project) stamped onto every notification and delivery row.
+    # Unresolvable => NULL + one warning: the row is still written, visibility
+    # equals today's behaviour, strictly better than a silent omission.
+    from db.tenant_scope import lookup_org_for_project
+
+    org_id = await lookup_org_for_project(db, scoped_project) if scoped_project else None
+    if scoped_project and not org_id:
+        logger.warning(
+            "drift alert for %s could not resolve an org for project '%s'; rows will be unattributed",
+            widened,
+            scoped_project,
+        )
     kwargs = {
         "workspace_id": widened,
         "project_id": scoped_project,
         "events": qualifying,
         "settings": settings,
         "created_at": created_at,
+        "org_id": org_id,
     }
 
     channels: Dict[str, Any] = {}

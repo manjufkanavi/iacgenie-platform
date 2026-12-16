@@ -364,3 +364,70 @@ def resolve_org_for_project(project_id: Any, *, engine: Any = None) -> str | Non
         logger.debug("tenant_scope: project lookup unavailable", exc_info=True)
         return None
     return str(row[0]) if row and row[0] is not None else None
+
+
+# ---------------------------------------------------------------------------
+# Adapter-based project->org resolution (drift lane, T1 mission)
+# ---------------------------------------------------------------------------
+
+#: Same question as :func:`resolve_org_for_project`, asked through the DUCK-TYPED
+#: adapter (``execute_query``) instead of an engine: the drift router, scheduler,
+#: recorder and notifier all speak raw SQL over that seam and none of them owns
+#: an engine. Named-parameter binding only, per house rules.
+_ADAPTER_PROJECT_ORG_SQL = "SELECT org_id FROM projects WHERE id = %(project_id)s"
+
+
+async def lookup_org_for_project(db: Any, project_id: Any) -> str | None:
+    """Organisation a PROJECT belongs to, resolved through the duck-typed adapter.
+
+    Adapter-based twin of :func:`resolve_org_for_project` for the drift lane,
+    which queries via ``execute_query``/``execute_command`` and never holds an
+    engine of its own. NEVER RAISES: an unreadable store, a missing table or a
+    blank project id all answer ``None`` - "unattributed", which readers treat
+    as no tenant (fail-closed) rather than crashing a worker that already did
+    the expensive part of its job.
+    """
+    identifier = str(project_id or "").strip()
+    if not identifier or db is None:
+        return None
+    runner = getattr(db, "execute_query", None) or getattr(db, "execute_command", None)
+    if runner is None:
+        return None
+    try:
+        result = runner(_ADAPTER_PROJECT_ORG_SQL, {"project_id": identifier})
+        if hasattr(result, "__await__"):
+            result = await result
+        row = None
+        fetch_all = getattr(result, "fetchall", None)
+        if callable(fetch_all):
+            rows = list(fetch_all())
+            row = rows[0] if rows else None
+        elif isinstance(result, (list, tuple)):
+            rows = list(result)
+            row = rows[0] if rows else None
+        else:
+            row = result
+        if row is None:
+            return None
+        if isinstance(row, dict):
+            value = row.get("org_id")
+        else:
+            mapping = getattr(row, "_mapping", None)
+            if isinstance(mapping, dict):
+                value = mapping.get("org_id")
+            else:
+                keys = getattr(row, "keys", None)
+                if callable(keys):
+                    try:
+                        as_dict = {str(key): row[key] for key in keys()}
+                        value = as_dict.get("org_id")
+                    except Exception:  # noqa: BLE001 - fall through to positional
+                        value = row[0] if not isinstance(row, (str, bytes)) else None
+                elif isinstance(row, (list, tuple)):
+                    value = row[0] if row else None
+                else:
+                    value = row
+        return str(value) if value is not None else None
+    except Exception:
+        logger.debug("tenant_scope: adapter project lookup unavailable", exc_info=True)
+        return None

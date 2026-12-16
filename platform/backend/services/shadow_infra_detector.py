@@ -237,14 +237,17 @@ _STATE_IDENTITIES_SQL = (
 #: Append-only snapshot row. ``ON CONFLICT (id)`` keeps the INSERT-before-the-API
 #: / UPDATE-after-it dance to ONE statement shape: the counters stay COALESCEd so
 #: a completing scan can never blank a figure an earlier write already knew.
+#: ``org_id`` (T1 mission D-1, migration 042) is resolved once per scan from the
+#: attribution project's ``projects.org_id`` and INSERTED only - it is immutable
+#: per snapshot, so the ON CONFLICT guard deliberately does NOT touch it.
 _UPSERT_SNAPSHOT_SQL = (
     "INSERT INTO shadow_infra_snapshots (id, workspace_id, project_id, "
     "scan_started_at, scan_finished_at, total_resources, matched_resources, "
-    "shadow_resources, status, error_detail, created_at, updated_at) "
+    "shadow_resources, status, error_detail, created_at, updated_at, org_id) "
     "VALUES (%(id)s, %(workspace_id)s, %(project_id)s, %(scan_started_at)s, "
     "%(scan_finished_at)s, %(total_resources)s, %(matched_resources)s, "
     "%(shadow_resources)s, %(status)s, %(error_detail)s, %(created_at)s, "
-    "%(updated_at)s) "
+    "%(updated_at)s, %(org_id)s) "
     "ON CONFLICT (id) DO UPDATE SET "
     "scan_finished_at = EXCLUDED.scan_finished_at, "
     "total_resources = COALESCE(EXCLUDED.total_resources, shadow_infra_snapshots.total_resources), "
@@ -896,6 +899,7 @@ async def _save_snapshot_record(
     error: Optional[str] = None,
     started_at: Optional[datetime] = None,
     finished_at: Optional[datetime] = None,
+    org_id: Optional[str] = None,
 ) -> None:
     """Upsert the audit row for one scan. Swallows every database fault.
 
@@ -921,6 +925,7 @@ async def _save_snapshot_record(
         "error_detail": str(error)[:2000] if error else None,
         "created_at": now,
         "updated_at": now,
+        "org_id": org_id or None,
     }
     try:
         await _execute_write(adapter, _UPSERT_SNAPSHOT_SQL, params)
@@ -1002,6 +1007,7 @@ async def _persist_shadow_event(
     detected_at: datetime,
     scan_id: Optional[str] = None,
     aws_region: str = "",
+    org_id: Optional[str] = None,
 ) -> Optional[str]:
     """Promote ONE shadow resource into ``drift_events``; id or ``None``.
 
@@ -1029,6 +1035,7 @@ async def _persist_shadow_event(
         ),
         severity=SHADOW_SEVERITY,
         source=SOURCE_AWS_CONFIG,
+        org_id=org_id,
     )
     try:
         await _execute_write(adapter, _INSERT_EVENT_SQL, params)
@@ -1121,6 +1128,12 @@ async def discover_shadow_resources(
         )
 
     adapter = _adapter()
+    # T1 mission D-1: the tenant anchor is resolved ONCE per scan from the
+    # attribution project (``projects.org_id``); every snapshot write for this
+    # scan carries the same value. Unresolvable => NULL (unattributed).
+    from db.tenant_scope import lookup_org_for_project
+
+    org_id = await lookup_org_for_project(adapter, attribution) if attribution else None
     started_at = datetime.now(timezone.utc)
     await _save_snapshot_record(
         adapter,
@@ -1129,6 +1142,7 @@ async def discover_shadow_resources(
         project_id=attribution,
         status=SNAPSHOT_RUNNING,
         started_at=started_at,
+        org_id=org_id,
     )
 
     try:
@@ -1148,6 +1162,7 @@ async def discover_shadow_resources(
             error=f"inventory_pull_failed: {type(exc).__name__}",
             started_at=started_at,
             finished_at=datetime.now(timezone.utc),
+            org_id=org_id,
         )
         return _empty_result(
             workspace_id=workspace,
@@ -1193,6 +1208,7 @@ async def discover_shadow_resources(
             error=error,
             started_at=started_at,
             finished_at=datetime.now(timezone.utc),
+            org_id=org_id,
         )
         return _empty_result(
             workspace_id=workspace,
@@ -1248,6 +1264,7 @@ async def discover_shadow_resources(
         status=SNAPSHOT_COMPLETED,
         started_at=started_at,
         finished_at=datetime.now(timezone.utc),
+        org_id=org_id,
     )
 
     logger.info(
@@ -1349,6 +1366,11 @@ async def reconcile_shadow_findings(
     detected_at = _as_utc(discovery.get("detected_at")) or datetime.now(timezone.utc)
     attribution = _clean_text(discovery.get("project_id")) or None
     region = _clean_text(discovery.get("region"))
+    # T1 mission D-1: stamp the tenant anchor onto the promoted events too -
+    # ONE resolution per reconcile, same resolver as the snapshot writes.
+    from db.tenant_scope import lookup_org_for_project
+
+    org_id = await lookup_org_for_project(adapter, attribution) if attribution else None
 
     written = 0
     duplicates = 0
@@ -1368,6 +1390,7 @@ async def reconcile_shadow_findings(
             detected_at=detected_at,
             scan_id=ident,
             aws_region=region,
+            org_id=org_id,
         )
         if event_id:
             written += 1

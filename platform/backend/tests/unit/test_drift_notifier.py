@@ -83,23 +83,39 @@ class FakeNotifierAdapter:
         self,
         *,
         settings: Optional[List[Dict[str, Any]]] = None,
-        users: Optional[List[tuple]] = None,
+        members: Optional[List[tuple]] = None,
+        creators: Optional[Dict[str, str]] = None,
+        project_orgs: Optional[Dict[str, str]] = None,
+        inactive: Optional[List[str]] = None,
         last_sent: Optional[datetime] = None,
         events: Optional[Dict[str, List[Dict[str, Any]]]] = None,
     ) -> None:
         self.settings: List[Dict[str, Any]] = list(settings or [])
-        # (id, role, is_active) triples: the ROLE FILTER IS EMULATED, because the
-        # audience ("owners and admins only") is the thing under test and a fake
-        # that ignored it would prove nothing.
-        self.users: List[tuple] = list(
-            users
-            if users is not None
+        # T1 mission B-4: the audience emulation moved from a flat user triple to
+        # real MEMBERSHIP shapes - team_members(user_id, project_id, role) plus
+        # the projects creator - because "who is an owner/admin OF THIS PROJECT"
+        # is the thing under test. A fake that answered every caller with the
+        # whole platform roster would prove nothing (and leak).
+        # (user_id, project_id, role) tuples; columns chosen to exist in BOTH
+        # the migration-0001 schema and the adapter's table definition.
+        self.members: List[tuple] = list(
+            members
+            if members is not None
             else [
-                ("usr-owner", "owner", True),
-                ("usr-admin", "admin", True),
-                ("usr-dev", "viewer", True),
+                ("usr-owner", "proj-alpha", "owner"),
+                ("usr-admin", "proj-alpha", "admin"),
+                ("usr-dev", "proj-alpha", "viewer"),
             ]
         )
+        # projects.user_id per project: the creator counts as owner (B-4 SQL).
+        self.creators: Dict[str, str] = dict(creators or {})
+        # projects.org_id per project (migration 041): the tenant anchor the
+        # dispatcher resolves once per dispatch (B-5).
+        self.project_orgs: Dict[str, str] = dict(
+            project_orgs if project_orgs is not None else {"proj-alpha": "org-alpha"}
+        )
+        # users.is_active = FALSE for these ids (B-4 SQL filters them out).
+        self.inactive: set = set(inactive or [])
         self.last_sent = last_sent
         self.events: Dict[str, List[Dict[str, Any]]] = dict(events or {})
         self.notifications: List[Dict[str, Any]] = []
@@ -132,12 +148,29 @@ class FakeNotifierAdapter:
         if statement.startswith("SELECT MAX(created_at)"):
             return [(self.last_sent,)]
 
-        if statement.startswith("SELECT id FROM users"):
-            return [
-                (user_id,)
-                for user_id, role, active in self.users
-                if str(role).lower() in {"owner", "admin"} and bool(active)
-            ]
+        if statement.startswith("SELECT DISTINCT m.user_id AS id FROM team_members"):
+            # B-4 membership query emulated: owners/admins OF THE BOUND PROJECT
+            # plus its creator, minus deactivated accounts. The PROJECT BINDING
+            # IS EMULATED - answering platform-wide here would recreate the leak.
+            wanted = str(params.get("project_id"))
+            found: List[str] = []
+            for user_id, project_id, role in self.members:
+                if str(project_id) != wanted:
+                    continue
+                if str(role).lower() not in {"owner", "admin"}:
+                    continue
+                if str(user_id) in self.inactive:
+                    continue
+                if str(user_id) not in found:
+                    found.append(str(user_id))
+            creator = self.creators.get(wanted)
+            if creator and str(creator) not in self.inactive and str(creator) not in found:
+                found.append(str(creator))
+            return [(user_id,) for user_id in found]
+
+        if statement.startswith("SELECT org_id FROM projects WHERE id"):
+            org = self.project_orgs.get(str(params.get("project_id")))
+            return [] if org is None else [(org,)]
 
         if statement.startswith("INSERT INTO notifications"):
             self.notifications.append(dict(params))
@@ -561,7 +594,7 @@ async def test_bell_writes_nothing_when_switched_off():
 
 
 async def test_bell_without_managers_records_an_honest_skip():
-    adapter = FakeNotifierAdapter(users=[("usr-dev", "viewer", True)])
+    adapter = FakeNotifierAdapter(members=[("usr-dev", "proj-alpha", "viewer")])
 
     outcome = await dispatch_drift_alerts(
         adapter,
@@ -574,6 +607,104 @@ async def test_bell_without_managers_records_an_honest_skip():
     assert bell["status"] == DELIVERY_SKIPPED
     assert bell["detail"] == "no_active_managers"
     assert adapter.deliveries_for(CHANNEL_BELL)[0]["detail"] == "no_active_managers"
+
+
+async def test_bell_never_reaches_a_manager_outside_the_project():
+    """T1 mission B-4: an owner/admin of ANOTHER project gets no bell.
+
+    The pre-fix fan-out notified every active owner/admin on the platform; this
+    is the regression fence for that cross-tenant leak.
+    """
+    adapter = FakeNotifierAdapter(
+        members=[
+            ("usr-owner", "proj-alpha", "owner"),
+            ("usr-outsider", "proj-beta", "admin"),
+        ],
+        creators={"proj-beta": "usr-founder"},
+    )
+
+    outcome = await dispatch_drift_alerts(
+        adapter,
+        workspace_id=WORKSPACE,
+        project_id="proj-alpha",
+        events=[make_event()],
+    )
+
+    assert outcome["channels"][CHANNEL_BELL]["status"] == DELIVERY_SENT
+    recipients = sorted(note["user_id"] for note in adapter.notifications)
+    assert recipients == ["usr-owner"], "only THIS project's managers hear"
+
+
+async def test_bell_includes_the_project_creator_and_skips_inactive_accounts():
+    """The creator counts as owner; deactivated accounts are never rung."""
+    adapter = FakeNotifierAdapter(
+        members=[("usr-admin", "proj-alpha", "admin")],
+        creators={"proj-alpha": "usr-creator"},
+        inactive=["usr-admin"],
+    )
+
+    outcome = await dispatch_drift_alerts(
+        adapter,
+        workspace_id=WORKSPACE,
+        project_id="proj-alpha",
+        events=[make_event()],
+    )
+
+    recipients = sorted(note["user_id"] for note in adapter.notifications)
+    assert recipients == ["usr-creator"]
+
+
+async def test_bell_rows_carry_the_resolved_org_id():
+    """T1 mission B-5: notification AND delivery rows are stamped with the
+    project's org (``projects.org_id``, resolved once per dispatch)."""
+    adapter = FakeNotifierAdapter(project_orgs={"proj-alpha": "org-alpha"})
+
+    await dispatch_drift_alerts(
+        adapter,
+        workspace_id=WORKSPACE,
+        project_id="proj-alpha",
+        events=[make_event()],
+    )
+
+    assert adapter.notifications, "sanity: at least one bell row"
+    for note in adapter.notifications:
+        assert note["org_id"] == "org-alpha"
+    for row in adapter.deliveries:
+        assert row["org_id"] == "org-alpha"
+
+
+async def test_unresolvable_project_org_still_writes_but_warns(caplog):
+    """B-5: NULL org is written (visibility equals today's) - not silently omitted."""
+    adapter = FakeNotifierAdapter(project_orgs={})
+
+    outcome = await dispatch_drift_alerts(
+        adapter,
+        workspace_id=WORKSPACE,
+        project_id="proj-alpha",
+        events=[make_event()],
+    )
+
+    assert outcome["channels"][CHANNEL_BELL]["status"] == DELIVERY_SENT
+    assert all(note["org_id"] is None for note in adapter.notifications)
+    assert "unattributed" in caplog.text
+
+
+async def test_bell_without_a_project_is_an_honest_skip_never_a_platform_fallback():
+    """T1 mission B-4: project_id None => zero rows, ``no_project`` receipt detail."""
+    adapter = FakeNotifierAdapter()
+
+    outcome = await dispatch_drift_alerts(
+        adapter,
+        workspace_id=WORKSPACE,
+        project_id=None,
+        events=[make_event(project_id=None)],
+    )
+
+    bell = outcome["channels"][CHANNEL_BELL]
+    assert bell["status"] == DELIVERY_SKIPPED
+    assert bell["detail"] == "no_project"
+    assert adapter.notifications == [], "no recipients without a provable audience"
+    assert adapter.deliveries_for(CHANNEL_BELL) == [], "opt-out class writes no receipt"
 
 
 # ---------------------------------------------------------------------------

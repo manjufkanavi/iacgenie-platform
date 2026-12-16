@@ -169,13 +169,18 @@ _COUNT_EVENTS_FOR_SCAN_SQL = (
     "SELECT COUNT(*) FROM drift_events WHERE scan_id = %(scan_id)s"
 )
 
+#: ``org_id`` (T1 mission D-1, migration 042) rides the SAME tenant anchor as
+#: ``project_id`` and is resolved ONCE upstream by the scheduler/CM recorder via
+#: :func:`db.tenant_scope.lookup_org_for_project` - this module never queries
+#: for it, so normalization adds no round trip. NULL stays NULL: an unattributed
+#: row is invisible to org readers by design (fail-closed on reads).
 _INSERT_EVENT_SQL = (
     "INSERT INTO drift_events (id, workspace_id, project_id, source, scan_id, "
     "resource_address, action, attribute_diff, severity, status, detected_at, "
-    "created_at, updated_at, advisory_only) VALUES (%(id)s, %(workspace_id)s, "
+    "created_at, updated_at, advisory_only, org_id) VALUES (%(id)s, %(workspace_id)s, "
     "%(project_id)s, %(source)s, %(scan_id)s, %(resource_address)s, %(action)s, "
     "%(attribute_diff)s, %(severity)s, %(status)s, %(detected_at)s, "
-    "%(created_at)s, %(updated_at)s, %(advisory_only)s)"
+    "%(created_at)s, %(updated_at)s, %(advisory_only)s, %(org_id)s)"
 )
 
 
@@ -343,6 +348,7 @@ def _event_params(
     severity: Optional[str] = None,
     source: str = SOURCE_TOFU,
     advisory_only: bool = False,
+    org_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Assemble ONE ``drift_events`` insert payload.
 
@@ -372,6 +378,7 @@ def _event_params(
         "created_at": created_at,
         "updated_at": created_at,
         "advisory_only": bool(advisory_only),
+        "org_id": org_id or None,
     }
 
 
@@ -424,6 +431,9 @@ async def record_events_for_scan(
     detected_at = _as_utc(record.get("finished_at")) or datetime.now(timezone.utc)
     created_at = datetime.now(timezone.utc)
     project_id = str(record.get("project_id") or "").strip() or None
+    # T1 mission D-1: the scan summary already resolved the tenant anchor
+    # (``projects.org_id``); reuse it rather than querying again per event.
+    org_id = str(record.get("org_id") or "").strip() or None
 
     written = 0
     try:
@@ -443,6 +453,7 @@ async def record_events_for_scan(
                     resource_address=entry.get("resource_address"),
                     action=entry.get("action"),
                     changes=entry.get("changes") or (),
+                    org_id=org_id,
                 )
                 for entry in entries
             ]
@@ -461,6 +472,7 @@ async def record_events_for_scan(
                     action=None,
                     changes=(),
                     severity=DEFAULT_SEVERITY,
+                    org_id=org_id,
                 )
             ]
 

@@ -102,12 +102,16 @@ class FakeCmAdapter:
         fail_on: Optional[str] = None,
         fail_after: Optional[int] = None,
         snapshots: Optional[List[Dict[str, Any]]] = None,
+        org_for_project: Optional[str] = "org-alpha",
     ) -> None:
         self.existing = existing
         self.fail = fail
         self.fail_on = fail_on
         self.fail_after = fail_after
         self.snapshots = list(snapshots or [])
+        #: T1 mission D-1: ``projects.org_id`` emulation for the recorder's
+        #: tenant-anchor lookup (migration 041).
+        self.org_for_project = org_for_project
         self.writes: List[Dict[str, Any]] = []
         self.statements: List[str] = []
 
@@ -126,6 +130,11 @@ class FakeCmAdapter:
         if self.fail_on is not None and statement.startswith(self.fail_on):
             if self.fail_after is None or len(self._matching(self.fail_on)) > self.fail_after:
                 raise RuntimeError(f"database is on fire during: {statement}")
+        if statement.startswith("SELECT org_id FROM projects WHERE id"):
+            # The CM lane's tenant anchor: resolved from the run's project_id.
+            org = self.org_for_project
+            return [] if org is None else [(org,)]
+
         if statement.startswith("SELECT COUNT(*) FROM drift_events"):
             return [(self.existing,)]
         if statement.startswith("INSERT INTO drift_events"):
@@ -215,6 +224,30 @@ def test_one_row_per_attributed_entry_with_the_cm_lineage():
         assert params["status"] == "open"
         assert params["created_at"] == params["updated_at"]
         assert len(str(params["id"])) == 32  # uuid4().hex, matching 023's VARCHAR ids
+
+
+def test_cm_events_are_stamped_with_the_projects_org():
+    """T1 mission D-1: the CM recorder resolves the tenant anchor from the run's
+    project (``projects.org_id``) - ONE lookup per run, stamped on every row."""
+    adapter = FakeCmAdapter(org_for_project="org-alpha")
+
+    record(adapter)
+
+    assert adapter.events, "sanity"
+    for params in adapter.events:
+        assert params["org_id"] == "org-alpha"
+    lookups = [s for s in adapter.statements if s.startswith("SELECT org_id FROM projects")]
+    assert len(lookups) == 1, "one resolution per run, never per event"
+
+
+def test_unresolvable_cm_project_writes_an_unattributed_row():
+    """Fail-open write, hidden read: NULL org still lands the ledger row."""
+    adapter = FakeCmAdapter(org_for_project=None)
+
+    record(adapter)
+
+    assert adapter.events
+    assert all(params["org_id"] is None for params in adapter.events)
 
 
 def test_detected_at_is_the_runs_finish_time_not_the_normlalizers_clock():

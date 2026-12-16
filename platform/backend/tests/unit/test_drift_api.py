@@ -43,6 +43,10 @@ from services.drift.scheduler import _as_utc  # noqa: E402
 
 OPERATOR = {"uid": "uid-operator", "email": "operator@example.com", "role": "admin"}
 
+#: T1 mission D-1: the org this suite's callers belong to. The fake maps
+#: ``proj-alpha`` onto it, mirroring production's ``projects.org_id`` anchor.
+ORG_ALPHA = "org-alpha"
+
 BASE_TIME = datetime(2026, 3, 1, 12, 0, 0, tzinfo=timezone.utc)
 
 DIFF_JSON = json.dumps(
@@ -72,6 +76,9 @@ class FakeDriftAdapter:
         self.events: Dict[str, Dict[str, Any]] = {}
         #: CM bindings (F2.7): only the four columns the trigger SELECTs.
         self.bindings: Dict[str, Dict[str, Any]] = {}
+        #: T1 mission D-1: project -> org attribution (``projects.org_id``,
+        #: migration 041). Seeded so the router's tenancy probes resolve.
+        self.projects: Dict[str, str] = {"proj-alpha": ORG_ALPHA, "proj-beta": ORG_ALPHA}
         self.calls: List[Dict[str, Any]] = []
 
     # -- driver surface -----------------------------------------------------
@@ -106,6 +113,10 @@ class FakeDriftAdapter:
                 )
             ]
 
+        if statement.startswith("SELECT org_id FROM projects WHERE id"):
+            org = self.projects.get(str(params.get("project_id")))
+            return [] if org is None else [(org,)]
+
         if statement.startswith("SELECT id FROM cm_bindings WHERE project_id"):
             wanted = str(params.get("project_id"))
             return [
@@ -118,7 +129,11 @@ class FakeDriftAdapter:
             columns = self._columns_of(statement)
             if "WHERE id = %(event_id)s" in statement:
                 row = self.events.get(str(params.get("event_id")))
-                return [] if row is None else [self._tuple(row, columns)]
+                # The COALESCE tenancy predicate applies here too: a cross-tenant
+                # id must surface as a 404, exactly like SQL would answer it.
+                if row is None or not self._row_in_caller_org(row, params):
+                    return []
+                return [self._tuple(row, columns)]
             return [self._tuple(row, columns) for row in self._paged(params)]
 
         raise AssertionError(f"unexpected SQL: {statement}")
@@ -152,7 +167,7 @@ class FakeDriftAdapter:
         return tuple(row.get(column) for column in columns)
 
     def _filtered(self, params: Dict[str, Any]) -> List[Dict[str, Any]]:
-        rows = list(self.events.values())
+        rows = [row for row in self.events.values() if self._row_in_caller_org(row, params)]
         for key in ("workspace_id", "project_id", "source"):
             wanted = params.get(key)
             if wanted:
@@ -211,6 +226,10 @@ class FakeDriftAdapter:
         row = self.events.get(str(params.get("event_id")))
         if row is None:
             return []
+        if not self._row_in_caller_org(row, params):
+            # The UPDATE's own COALESCE guard matched zero rows: a caller may
+            # not triage another org's event even by racing past _load_event.
+            return []
         status = str(row.get("status") or "")
 
         if "SET status = 'acknowledged'" in statement:
@@ -236,6 +255,22 @@ class FakeDriftAdapter:
 
         row["updated_at"] = params.get("now")
         return []
+
+    # -- tenancy emulation (T1 mission D-1) -----------------------------------
+    def _row_org(self, row: Dict[str, Any]) -> Optional[str]:
+        """COALESCE emulation: stamped org_id first, then the project anchor."""
+        stamped = row.get("org_id")
+        if stamped:
+            return str(stamped)
+        pid = row.get("project_id")
+        return self.projects.get(str(pid)) if pid else None
+
+    def _row_in_caller_org(self, row: Dict[str, Any], params: Dict[str, Any]) -> bool:
+        """SQL equality semantics: NULL on EITHER side makes the predicate false."""
+        caller_org = params.get("caller_org")
+        if not caller_org:
+            return False
+        return self._row_org(row) == str(caller_org)
 
     # -- inspection ---------------------------------------------------------
     def statements(self) -> List[str]:
@@ -291,11 +326,24 @@ class FakeDriftAdapter:
 # ---------------------------------------------------------------------------
 
 
-def _build_app(adapter: Any, user: Optional[Dict[str, Any]] = None) -> FastAPI:
+def _build_app(
+    adapter: Any,
+    user: Optional[Dict[str, Any]] = None,
+    *,
+    org: Optional[str] = ORG_ALPHA,
+) -> FastAPI:
     app = FastAPI()
     app.include_router(drift.router)
     app.dependency_overrides[verify_access_token] = lambda: dict(user or OPERATOR)
     app.dependency_overrides[drift.get_drift_adapter] = lambda: adapter
+
+    @app.middleware("http")
+    async def org_context(request, call_next):  # noqa: ANN001, ANN202
+        """Stand-in for production's org_context_middleware (verified claims ->
+        request.state.org_id). ``org=None`` emulates a tenant-less caller."""
+        request.state.org_id = org
+        return await call_next(request)
+
     return app
 
 

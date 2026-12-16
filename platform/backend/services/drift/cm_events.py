@@ -920,6 +920,13 @@ async def record_events_for_cm_run(
     created_at = datetime.now(timezone.utc)
     project_id = str(record.get("project_id") or "").strip() or None
     producer = str(source or "").strip() or UNKNOWN_SOURCE_FALLBACK
+    # T1 mission D-1: the CM lane has no request and no scan summary, so the
+    # tenant anchor (``projects.org_id``, migration 041) is resolved HERE, once
+    # per run, through the shared adapter-based resolver. Unresolvable project
+    # => NULL org: unattributed row, invisible to org readers (fail-closed).
+    from db.tenant_scope import lookup_org_for_project
+
+    org_id = await lookup_org_for_project(db, project_id) if project_id else None
 
     written = 0
     try:
@@ -939,6 +946,7 @@ async def record_events_for_cm_run(
                 changes=entry.get("changes") or (),
                 source=producer,
                 advisory_only=bool(entry.get("advisory_only")),
+                org_id=org_id,
             )
             for entry in entries
         ]
@@ -958,6 +966,7 @@ async def record_events_for_cm_run(
                     changes=(),
                     severity=DEFAULT_SEVERITY,
                     source=producer,
+                    org_id=org_id,
                 )
             ]
 

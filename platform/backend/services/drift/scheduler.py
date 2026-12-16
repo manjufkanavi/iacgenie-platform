@@ -132,11 +132,15 @@ _LAST_SCANS_SQL = (
     "GROUP BY workspace_id"
 )
 
+#: ``org_id`` rides the same tenant anchor as ``project_id`` (T1 mission D-1,
+#: migration 042): the WORKER resolves it from ``projects.org_id``, never from a
+#: caller. An unresolvable project yields NULL - an unattributed row that org
+#: readers cannot see, which is strictly better than losing the ledger row.
 _INSERT_SCAN_SQL = (
     "INSERT INTO drift_scans (id, workspace_id, project_id, layer, tool, status, "
-    "classification, exit_code, started_at, finished_at) VALUES (%(id)s, "
+    "classification, exit_code, started_at, finished_at, org_id) VALUES (%(id)s, "
     "%(workspace_id)s, %(project_id)s, %(layer)s, %(tool)s, %(status)s, "
-    "%(classification)s, %(exit_code)s, %(started_at)s, %(finished_at)s)"
+    "%(classification)s, %(exit_code)s, %(started_at)s, %(finished_at)s, %(org_id)s)"
 )
 
 
@@ -657,6 +661,7 @@ async def _persist_scan(
     scan_id: Optional[str] = None,
     layer: str = SCAN_LAYER_A,
     tool: str = SCAN_TOOL_TOFU,
+    org_id: Optional[str] = None,
 ) -> bool:
     """Append the verdict to the ledger. False whenever it could not be written.
 
@@ -692,6 +697,7 @@ async def _persist_scan(
                 "exit_code": exit_code,
                 "started_at": started_at,
                 "finished_at": finished_at,
+                "org_id": org_id or None,
             },
         )
         return True
@@ -805,6 +811,15 @@ async def scan_one_workspace(
         classification = CLASSIFICATION_FAILED
 
     finished_at = datetime.now(timezone.utc)
+    # T1 mission D-1: the tenant anchor is the PROJECT (``projects.org_id``,
+    # migration 041) - an authoritative DB value, never caller-chosen. Resolved
+    # AFTER every cheap refusal so a hostile id costs no I/O; ONE resolution per
+    # scan, carried on the summary so the event recorder does not re-query.
+    # Unresolvable project => NULL org (unattributed; reads hide it) and the
+    # ledger row still lands - losing it would be worse than misfiling nothing.
+    from db.tenant_scope import lookup_org_for_project
+
+    org_id = await lookup_org_for_project(db, pid) if pid else None
     persisted = await _persist_scan(
         db=db,
         workspace_id=wid,
@@ -814,11 +829,13 @@ async def scan_one_workspace(
         started_at=started_at,
         finished_at=finished_at,
         scan_id=scan_id,
+        org_id=org_id,
     )
 
     summary: Dict[str, Any] = {
         "workspace_id": wid,
         "project_id": pid,
+        "org_id": org_id,
         "status": STATUS_COMPLETED,
         "classification": classification,
         "exit_code": exit_code,

@@ -37,13 +37,19 @@ for. There is no "list everyone's notifications" verb on purpose: an operator in
 is personal, and an endpoint that could read it wholesale would be a surveillance
 tool wearing a badge.
 
-WRITING POLICY IS ADMIN-ONLY
-----------------------------
+WRITING POLICY IS MEMBERSHIP-GATED, NOT ROLE-CLAIM-GATED
+--------------------------------------------------------
 Reading settings is open to any authenticated caller (a UI needs to know whether
-the bell is even enabled before deciding to render controls); CHANGING them is
-restricted to ``owner``/``admin``. Silently rerouting a team's alerts to an
-attacker-controlled webhook is privilege escalation with extra steps, so the gate
-comes first and answers 403 ``ADMIN_REQUIRED``.
+the bell is even enabled before deciding to render controls). CHANGING them is
+restricted to ``owner``/``admin`` TWICE OVER (T1 mission B-6): the token role
+floor (403 ``ADMIN_REQUIRED``) AND real standing on the project - ownership or
+the team roster, mirroring :func:`routers.monitoring._require_monitoring_manager`
+(403 ``ALERT_SETTINGS_MANAGER_REQUIRED``). A role CLAIM is not membership;
+silently rerouting a team's alerts to an attacker-controlled webhook is
+privilege escalation with extra steps. Workspace-scope writes (the frontend
+panel sends only ``workspace_id``) resolve the project from the drift ledger;
+an unresolvable workspace fails closed (403 ``WORKSPACE_PROJECT_UNRESOLVED``)
+rather than probing nobody.
 
 THE TEST SEND BYPASSES THE COOLDOWN - DELIBERATELY
 --------------------------------------------------
@@ -69,6 +75,7 @@ from urllib.parse import urlparse
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
+from db.tenant_scope import lookup_org_for_project
 from middleware.auth_middleware import verify_access_token
 from middleware.org_context import current_org_id
 from services.drift.notifier import (
@@ -208,6 +215,88 @@ def _require_admin(user: Optional[Dict[str, Any]]) -> str:
     return uid
 
 
+#: Roster roles that count as alert-settings managers (mirrors
+#: routers.monitoring.MANAGER_ROLES / routers.cm.MANAGER_ROLES).
+MANAGER_ROLES = ("owner", "admin")
+
+
+async def _resolve_ledger_project(adapter: Any, workspace_id: str) -> Optional[str]:
+    """Newest project the drift lane ever attributed to this workspace, or ``None``.
+
+    The frontend settings panel sends only ``workspace_id``; standing for such a
+    write must be proven on SOME project, and the drift ledger is the only place
+    that maps workspace -> project without a new registry (D-2 owns that). Scans
+    first, events as fallback: both carry the same attribution the worker stamped.
+    """
+    for sql in (_LATEST_LEDGER_PROJECT_FROM_SCANS_SQL, _LATEST_LEDGER_PROJECT_FROM_EVENTS_SQL):
+        try:
+            rows = _rows(await _query(adapter, sql, {"workspace_id": workspace_id}))
+        except Exception as exc:  # noqa: BLE001 - an unreadable ledger means unresolvable
+            logger.debug("ledger project probe failed for %s: %s", workspace_id, exc)
+            continue
+        for row in rows:
+            record = _row_as_dict(row, ("project_id",))
+            candidate = str(record.get("project_id") or "").strip()
+            if candidate:
+                return candidate
+    return None
+
+
+async def _require_settings_manager(
+    user: Optional[Dict[str, Any]],
+    adapter: Any,
+    workspace_id: str,
+    project_id: str,
+) -> None:
+    """403 unless the caller owns the project or holds owner/admin on it (B-6).
+
+    Same two probes as :func:`routers.monitoring._require_monitoring_manager`
+    rebuilt against the INJECTED adapter: ownership first, then the team roster
+    matched on uid/email. The role claim checked by ``_require_admin`` is a
+    FLOOR, not standing: a token that merely CLAIMS admin proves nothing about
+    membership in THIS project, which is what silently rerouting its alerts
+    would need. Failures are structured 403s, never prose.
+    """
+    uid = _user_id(user)
+    if project_id:
+        try:
+            getter = getattr(adapter, "get_project", None)
+            if getter is not None:
+                project = await getter(uid, project_id)
+                if project:
+                    return
+        except Exception as exc:  # noqa: BLE001 - fall through to the roster check
+            logger.debug("alert-settings ownership probe failed for %s: %s", project_id, exc)
+        try:
+            lister = getattr(adapter, "list_team_members", None)
+            if lister is not None:
+                members: List[Dict[str, Any]] = list(await lister(uid, project_id)) or []
+                email = str((user or {}).get("email") or "").lower()
+                for member in members:
+                    if not isinstance(member, dict):
+                        continue
+                    if str(member.get("role") or "").lower() not in MANAGER_ROLES:
+                        continue
+                    if str(member.get("user_id") or member.get("userId") or "") == uid:
+                        return
+                    if email and str(member.get("email") or "").lower() == email:
+                        return
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("alert-settings roster probe failed for %s: %s", project_id, exc)
+
+    logger.warning(
+        "alert-settings write refused for %s: no standing on project '%s' (workspace=%s)",
+        uid,
+        project_id or "-",
+        workspace_id,
+    )
+    raise _http(
+        403,
+        "ALERT_SETTINGS_MANAGER_REQUIRED",
+        "Only project owners and admins can change drift alert channels.",
+    )
+
+
 def _utc_now() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -273,15 +362,32 @@ _SELECT_SETTINGS_SQL = (
     "WHERE workspace_id = %(workspace_id)s AND project_id = %(project_id)s"
 )
 
+#: B-6 project resolution for workspace-scope writes: the newest project the
+#: drift ledger ever attributed to this sandbox (scans first, events fallback).
+_LATEST_LEDGER_PROJECT_FROM_SCANS_SQL = (
+    "SELECT project_id FROM drift_scans "
+    "WHERE workspace_id = %(workspace_id)s AND project_id IS NOT NULL "
+    "ORDER BY started_at DESC LIMIT 1"
+)
+
+_LATEST_LEDGER_PROJECT_FROM_EVENTS_SQL = (
+    "SELECT project_id FROM drift_events "
+    "WHERE workspace_id = %(workspace_id)s AND project_id IS NOT NULL "
+    "ORDER BY detected_at DESC LIMIT 1"
+)
+
+#: ``org_id`` stamped on INSERT (T1 mission B-6 / Risks #7): the resolved
+#: project's org when known, else the caller's verified org from the request.
+#: UPDATEs deliberately do not re-stamp it - attribution is set once, at birth.
 _INSERT_SETTINGS_SQL = (
     "INSERT INTO drift_alert_settings (id, workspace_id, project_id, notify_bell, "
     "email_enabled, email_recipients, webhook_enabled, webhook_url, webhook_secret, "
     "slack_enabled, slack_webhook_url, teams_enabled, teams_webhook_url, "
-    "min_severity, cooldown_minutes, created_at, updated_at) VALUES (%(id)s, "
+    "min_severity, cooldown_minutes, created_at, updated_at, org_id) VALUES (%(id)s, "
     "%(workspace_id)s, %(project_id)s, %(notify_bell)s, %(email_enabled)s, "
     "%(email_recipients)s, %(webhook_enabled)s, %(webhook_url)s, %(webhook_secret)s, "
     "%(slack_enabled)s, %(slack_webhook_url)s, %(teams_enabled)s, %(teams_webhook_url)s, "
-    "%(min_severity)s, %(cooldown_minutes)s, %(created_at)s, %(updated_at)s)"
+    "%(min_severity)s, %(cooldown_minutes)s, %(created_at)s, %(updated_at)s, %(org_id)s)"
 )
 
 _UPDATE_SETTINGS_SQL = (
@@ -818,6 +924,7 @@ async def get_alert_settings(
 
 @router.put("/alert-settings")
 async def save_alert_settings(
+    request: Request,
     body: AlertSettingsRequest,
     user: Dict[str, Any] = Depends(verify_access_token),
     adapter: Optional[Any] = Depends(get_notification_adapter),
@@ -838,6 +945,29 @@ async def save_alert_settings(
     if not scope:
         raise _rejected("'workspace_id' is required.", "WORKSPACE_REQUIRED")
     project_scope = str(body.project_id or "").strip()
+
+    # T1 mission B-6: the role floor above is necessary but NOT sufficient -
+    # standing on the PROJECT is what authorizes rerouting its alerts. A
+    # workspace-scope write resolves the project from the drift ledger first;
+    # an unresolvable workspace fails closed rather than probing nobody.
+    gate_project = project_scope
+    if not gate_project:
+        gate_project = await _resolve_ledger_project(adapter, scope)
+        if not gate_project:
+            raise _http(
+                403,
+                "WORKSPACE_PROJECT_UNRESOLVED",
+                "Cannot determine which project owns this workspace; "
+                "pass 'project_id' explicitly.",
+                {"workspace_id": scope},
+            )
+    await _require_settings_manager(user, adapter, scope, gate_project)
+
+    # Org stamping (Risks #7): the resolved project's org when known, else the
+    # caller's verified request org. NULL stays possible only when neither is
+    # knowable, which the read side treats as unattributed (fail-closed).
+    settings_org = await lookup_org_for_project(adapter, gate_project) or current_org_id(request)
+
     _validate_webhook_url(body.webhook_url)
     _validate_chat_webhook_url(body.slack_webhook_url, "slack_webhook_url")
     _validate_chat_webhook_url(body.teams_webhook_url, "teams_webhook_url")
@@ -890,6 +1020,7 @@ async def save_alert_settings(
                     "id": uuid.uuid4().hex,
                     "created_at": now,
                     "updated_at": now,
+                    "org_id": settings_org,
                 },
                 write=True,
             )
@@ -909,6 +1040,7 @@ async def save_alert_settings(
 
 @router.post("/alert-settings/test")
 async def test_alert_settings(
+    request: Request,
     body: Optional[AlertSettingsRequest] = None,
     user: Dict[str, Any] = Depends(verify_access_token),
     adapter: Optional[Any] = Depends(get_notification_adapter),
@@ -934,6 +1066,21 @@ async def test_alert_settings(
         # A channel policy is scoped to a sandbox; without one there is nothing to
         # test and nothing to prove. Say so rather than dispatching a phantom alert.
         raise _rejected("'workspace_id' is required.", "WORKSPACE_REQUIRED")
+
+    # T1 mission B-6: a test send RINGS REAL BELLS and exercises real channels,
+    # so it carries the same membership gate as the write it demonstrates.
+    gate_project = project_scope
+    if not gate_project:
+        gate_project = await _resolve_ledger_project(adapter, scope)
+        if not gate_project:
+            raise _http(
+                403,
+                "WORKSPACE_PROJECT_UNRESOLVED",
+                "Cannot determine which project owns this workspace; "
+                "pass 'project_id' explicitly.",
+                {"workspace_id": scope},
+            )
+    await _require_settings_manager(user, adapter, scope, gate_project)
 
     try:
         record = await _load_setting_record(adapter, scope, project_scope) if scope else None

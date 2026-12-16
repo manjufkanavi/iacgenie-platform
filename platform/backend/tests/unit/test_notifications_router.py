@@ -78,6 +78,30 @@ class FakeNotificationAdapter:
         self.notifications: Dict[str, Dict[str, Any]] = {}
         self.settings: Dict[tuple, Dict[str, Any]] = {}
         self.calls: List[Dict[str, Any]] = []
+        # T1 mission B-6 doubles: standing is MEMBERSHIP, not a role claim. The
+        # defaults keep the pre-existing admin fixtures green by seeding real
+        # membership on proj-alpha (the project the ledger maps WORKSPACE onto).
+        # project_id -> creator uid (ownership probe via get_project).
+        self.project_owners: Dict[str, str] = {}
+        # Team roster rows as list_team_members would hand them back.
+        self.roster: List[Dict[str, Any]] = [
+            {"user_id": "usr-owner", "project_id": "proj-alpha", "role": "owner"},
+            {"user_id": "usr-admin", "project_id": "proj-alpha", "role": "admin"},
+        ]
+        # drift ledger: workspace -> newest attributed project (B-6 resolution).
+        self.ledger_projects: Dict[str, str] = {WORKSPACE: "proj-alpha"}
+        # projects.org_id (migration 041): the tenant anchor stamped on INSERT.
+        self.project_orgs: Dict[str, str] = {"proj-alpha": "org-alpha"}
+
+    # -- B-6 membership doubles (routers.monitoring-shaped probes) -----------
+    async def get_project(self, uid: Any, project_id: Any) -> Optional[Dict[str, Any]]:
+        """Ownership probe: truthy only for the project's CREATOR."""
+        if self.project_owners.get(str(project_id)) == str(uid):
+            return {"id": str(project_id), "user_id": str(uid)}
+        return None
+
+    async def list_team_members(self, uid: Any, project_id: Any) -> List[Dict[str, Any]]:
+        return [m for m in self.roster if str(m.get("project_id")) == str(project_id)]
 
     # -- driver surface -----------------------------------------------------
     async def execute_query(self, sql: str, params: Optional[Dict[str, Any]] = None):
@@ -110,6 +134,16 @@ class FakeNotificationAdapter:
             return FakeResult(
                 [tuple(row.get(column) for column in columns) for row in rows[offset : offset + limit]]
             )
+
+        if statement.startswith("SELECT org_id FROM projects WHERE id"):
+            org = self.project_orgs.get(str(params.get("project_id")))
+            return FakeResult([] if org is None else [(org,)])
+
+        if statement.startswith(
+            "SELECT project_id FROM drift_scans WHERE workspace_id"
+        ) or statement.startswith("SELECT project_id FROM drift_events WHERE workspace_id"):
+            project = self.ledger_projects.get(str(params.get("workspace_id")))
+            return FakeResult([] if project is None else [(project,)])
 
         if "FROM drift_alert_settings" in statement:
             key = (str(params.get("workspace_id")), str(params.get("project_id") or ""))
@@ -575,6 +609,119 @@ def test_any_authenticated_user_may_READ_policy(adapter: FakeNotificationAdapter
 
 
 # ---------------------------------------------------------------------------
+# B-6: the write gate is MEMBERSHIP, not a role claim
+# ---------------------------------------------------------------------------
+
+
+def test_a_role_claiming_admin_with_no_membership_is_refused(
+    adapter: FakeNotificationAdapter, dispatched: List[Dict[str, Any]]
+):
+    """T1 mission B-6: a token that CLAIMS admin proves nothing about standing.
+
+    The caller is on no roster and owns nothing: both writes must answer the
+    structured 403 without touching the settings table.
+    """
+    adapter.roster = []
+    adapter.project_owners = {}
+    outsider = {"uid": "usr-claimer", "email": "claimer@example.com", "role": "admin"}
+    client = TestClient(_build_app(adapter, outsider))
+
+    refused = client.put(
+        "/api/notifications/alert-settings",
+        json={"workspace_id": WORKSPACE, "notify_bell": False},
+    )
+    tested = client.post(
+        "/api/notifications/alert-settings/test",
+        json={"workspace_id": WORKSPACE},
+    )
+
+    assert refused.status_code == 403
+    assert refused.json()["detail"]["error"] == "ALERT_SETTINGS_MANAGER_REQUIRED"
+    assert tested.status_code == 403
+    assert tested.json()["detail"]["error"] == "ALERT_SETTINGS_MANAGER_REQUIRED"
+    assert adapter.settings == {}, "a caller without standing learned nothing or changed nothing"
+    assert dispatched == [], "no channels may fire for an unproved caller"
+
+
+def test_workspace_scope_write_probes_the_ledger_resolved_project(
+    admin_client: TestClient, adapter: FakeNotificationAdapter
+):
+    """The frontend panel sends only workspace_id; the ledger names the project
+    whose roster then decides standing (B-6)."""
+    probe_projects: List[Any] = []
+    original = adapter.list_team_members
+
+    async def spy(uid, project_id):
+        probe_projects.append(project_id)
+        return await original(uid, project_id)
+
+    adapter.list_team_members = spy
+
+    response = admin_client.put(
+        "/api/notifications/alert-settings",
+        json={"workspace_id": WORKSPACE, "min_severity": "medium"},
+    )
+
+    assert response.status_code == 200
+    assert "proj-alpha" in probe_projects, "the ledger-resolved project was probed"
+
+
+def test_unresolvable_workspace_fails_closed_on_writes(
+    admin_client: TestClient, adapter: FakeNotificationAdapter
+):
+    """Risk #3 (supervisor-decided): no ledger history => 403, never a fallback."""
+    adapter.ledger_projects.pop(WORKSPACE, None)
+
+    refused = admin_client.put(
+        "/api/notifications/alert-settings",
+        json={"workspace_id": WORKSPACE, "notify_bell": True},
+    )
+    tested = admin_client.post(
+        "/api/notifications/alert-settings/test",
+        json={"workspace_id": WORKSPACE},
+    )
+
+    assert refused.status_code == 403
+    assert refused.json()["detail"]["error"] == "WORKSPACE_PROJECT_UNRESOLVED"
+    assert tested.status_code == 403
+    assert tested.json()["detail"]["error"] == "WORKSPACE_PROJECT_UNRESOLVED"
+
+
+def test_project_creator_may_write_without_a_roster_entry(
+    adapter: FakeNotificationAdapter,
+):
+    """Ownership first: the project creator passes even with an empty roster."""
+    adapter.roster = []
+    adapter.project_owners = {"proj-alpha": "usr-owner"}
+    client = TestClient(_build_app(adapter, OWNER))
+
+    response = client.put(
+        "/api/notifications/alert-settings",
+        json={"workspace_id": WORKSPACE, "project_id": "proj-alpha", "min_severity": "low"},
+    )
+
+    assert response.status_code == 200
+
+
+def test_settings_insert_carries_the_resolved_org_stamp(
+    admin_client: TestClient, adapter: FakeNotificationAdapter
+):
+    """Risks #7 (supervisor-decided): drift_alert_settings INSERTs are stamped
+    with the resolved project's org."""
+    response = admin_client.put(
+        "/api/notifications/alert-settings",
+        json={"workspace_id": WORKSPACE, "project_id": "proj-alpha", "min_severity": "high"},
+    )
+
+    assert response.status_code == 200
+    insert = [
+        call for call in adapter.calls if call["sql"].startswith("INSERT INTO drift_alert_settings")
+    ]
+    assert insert, "a fresh scope must INSERT"
+    assert insert[0]["params"]["org_id"] == "org-alpha"
+
+
+# ---------------------------------------------------------------------------
 # Test send
 # ---------------------------------------------------------------------------
 
@@ -653,13 +800,17 @@ def test_test_send_refuses_a_bad_url_before_dispatching(
 
 def test_user_input_travels_as_a_binding_never_as_sql(admin_client: TestClient):
     """Values ride in ``params``; only column names are ever assembled into SQL."""
+    adapter = admin_client.app.dependency_overrides[notifications.get_notification_adapter]()
     hostile = "'; DROP TABLE notifications; --"
+    # B-6: the write must be able to PROVE standing first; map the hostile
+    # workspace onto the seeded project so the gate resolves and the binding
+    # behaviour under test remains the point of the assertion.
+    adapter.ledger_projects[hostile] = "proj-alpha"
     admin_client.put(
         "/api/notifications/alert-settings",
         json={"workspace_id": hostile, "min_severity": "high"},
     )
 
-    adapter = admin_client.app.dependency_overrides[notifications.get_notification_adapter]()
     assert all(hostile not in call["sql"] for call in adapter.calls), "interpolated!"
     insert = [call for call in adapter.calls if call["sql"].startswith("INSERT INTO drift_alert_settings")]
     assert insert and insert[0]["params"]["workspace_id"] == hostile
