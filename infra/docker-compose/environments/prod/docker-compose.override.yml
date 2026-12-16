@@ -143,6 +143,6 @@ services:
     container_name: iacgenie_cloudflared
     restart: unless-stopped
     network_mode: host
-    command: run --config /etc/cloudflared/config.yml
+    command: tunnel run iacgenie-pi --config /etc/cloudflared/config.yml
     volumes:
       - /etc/cloudflared:/etc/cloudflared:ro
