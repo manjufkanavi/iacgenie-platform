@@ -319,14 +319,14 @@ All secrets required for deployment (names only — values never logged):
 
 | Secret Name | Purpose | Required By |
 |-------------|---------|-------------|
-| `POSTGRES_PASSWORD***` | PostgreSQL superuser password | deploy-env role, DB provisioning |
-| `REDIS_PASSWORD*** | Redis authentication | deploy-env role |
+| `POSTGRES_PASSWORD` | PostgreSQL superuser password | deploy-env role, DB provisioning |
+| `REDIS_PASSWORD` | Redis authentication | deploy-env role |
 | `MINIO_ACCESS_KEY` | MinIO root username | deploy-env role |
 | `MINIO_SECRET_KEY` | MinIO root password | deploy-env role |
-| `KEYCLOAK_ADMIN_PASSWORD*** | Keycloak admin bootstrap password | deploy-env role, seeding |
-| `KEYCLOAK_DB_PASSWORD*** | Keycloak database password | deploy-env role |
-| `GITEA_DB_PASSWORD*** | Gitea database password | deploy-env role |
-| `GITEA_ADMIN_PASSWORD*** | Gitea admin bootstrap password | deploy-env role |
+| `KEYCLOAK_ADMIN_PASSWORD` | Keycloak admin bootstrap password | deploy-env role, seeding |
+| `KEYCLOAK_DB_PASSWORD` | Keycloak database password | deploy-env role |
+| `GITEA_DB_PASSWORD` | Gitea database password | deploy-env role |
+| `GITEA_ADMIN_PASSWORD` | Gitea admin bootstrap password | deploy-env role |
 | `JWT_SECRET` | JWT signing secret (maps to `IACGENIE_JWT_SECRET`) | deploy-env role |
 | `FERNET_KEY` | Fernet encryption key (base64-encoded 32 bytes) | deploy-env role |
 | `TOFU_SIDECAR_TOKEN` | OpenTofu sidecar authentication token | deploy-env role |
@@ -380,7 +380,7 @@ gh secret set SECRET_NAME --repo manjufkanavi/iacgenie-platform
 ssh newvm 'docker logs iacgenie_backend --tail 50'
 
 # Common issues:
-# - Missing JWT_SECRET: Check .env has IACGENIE_JWT_SECRET***
+# - Missing JWT secret: check .env has IACGENIE_JWT_SECRET set
 # - Database connection failed: Check postgres is healthy, verify POSTGRES_PASSWORD
 # - OpenBao sealed: Run unseal procedure (Stage 5 should handle this)
 ```
@@ -411,6 +411,50 @@ ssh newvm 'for i in 1 2; do
     -d "{\"key\":\"$(gh secret get OPENBAO_UNSEAL_KEY_$i --repo manjufkanavi/iacgenie-platform)\"}"
 done'
 ```
+
+---
+
+## Secret Management Procedure (OpenBao-first — MANDATORY)
+
+**Policy:** All secrets are stored in OpenBao FIRST, then exported to GitHub repo secrets. See `docs/SECRET-MANAGEMENT-POLICY.md` for the full policy. Never hardcode secrets in git-tracked files.
+
+### Bootstrap state (2026-12-16, T10)
+
+- OpenBao re-initialized fresh with Shamir t=2/n=3; root token + unseal keys in VM `~/.bash_profile` AND GitHub secrets (`OPENBAO_ROOT_TOKEN`, `OPENBAO_UNSEAL_KEY_1..3`).
+- All service secrets live in OpenBao KV under `secret/<service>/<field>`:
+  postgres/password, redis/password, minio/root_user, minio/root_password,
+  keycloak/admin_password, keycloak/db_password, gitea/admin_password, gitea/db_password,
+  backend/jwt_secret, backend/fernet_key, backend/tofu_sidecar_token,
+  seed_user/email, seed_user/password.
+- Exported to GitHub repo secrets (17 names) for CI consumption.
+
+### Adding a NEW service with secrets
+
+```bash
+# On the VM (OpenBao running, ~/.bash_profile sourced):
+./scripts/bootstrap-new-service-secrets.sh <service> <field> [password|hex|fernet]
+# Generates secret → stores in OpenBao → verifies round-trip → prints gh export command
+
+# Then export to GitHub (machine with gh auth):
+bao kv get -field=value secret/<service>/<field> | gh secret set <SERVICE_FIELD> --repo manjufkanavi/iacgenie-platform
+```
+
+Then reference in deployment: CI workflow maps `${{ secrets.X }}` into vars.yml; deploy-env role renders `.env`; compose consumes via `${VAR:?}` interpolation.
+
+### Retrieval
+
+```bash
+export BAO_ADDR=http://127.0.0.1:8200 BAO_TOKEN=$OPENBAO_ROOT_TOKEN
+bao kv list secret/                      # list paths
+bao kv get -field=value secret/<svc>/<field>
+```
+
+### Rotation
+
+1. Generate new value (`bootstrap-new-service-secrets.sh` or manually)
+2. `bao kv put secret/<svc>/<field> value=<new>`
+3. Re-export to GitHub if CI uses it
+4. Redeploy (Stage 2 re-renders .env; services pick up new values on restart)
 
 ---
 
