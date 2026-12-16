@@ -1,28 +1,142 @@
 // SPDX-License-Identifier: MPL-2.0
+/**
+ * Customer-facing documentation.
+ *
+ * Rewrite per EVOLUTION-PLAN T3: every claim below traces to a verified
+ * capability in the product surface (Generator entry modes, Deployments
+ * filters, Drift Inbox vocabulary, roles.ts, PricingSection copy, ...).
+ * Internal API contracts, compliance certifications and fabricated CLI
+ * content were removed deliberately — do not reintroduce them.
+ *
+ * Test gates (tests/glossary.test.ts): this file must keep the literal
+ * `{ id: 'glossary', title: 'Glossary' }` entry and render
+ * `Object.entries(GLOSSARY)` with data-testid="docs-glossary".
+ */
 import React, { useState, useEffect, useRef } from 'react';
 import CodeBlock from '../ui/CodeBlock';
+import Card from '../ui/Card';
 import { GLOSSARY } from '../constants/glossary';
+import { ROLES } from '../constants/roles';
 
 const DOC_SECTIONS = [
     { id: 'getting-started', title: 'Getting Started' },
-    { id: 'authentication', title: 'Authentication' },
-    { id: 'generating-infra', title: 'Generating Infrastructure' },
-    { id: 'deployments', title: 'Deployments' },
-    { id: 'project-settings', title: 'Project Settings' },
-    { id: 'team-rbac', title: 'Team & RBAC' },
-    { id: 'cli-usage', title: 'CLI Usage' },
-    { id: 'api-reference', title: 'API Reference' },
-    { id: 'webhooks', title: 'Webhooks' },
-    { id: 'rate-limiting', title: 'Rate Limiting' },
-    { id: 'error-handling', title: 'Error Handling' },
-    { id: 'billing-plans', title: 'Billing & Plans' },
-    { id: 'security-compliance', title: 'Security & Compliance' },
+    { id: 'generating-infrastructure', title: 'Generating Infrastructure' },
+    { id: 'runs-and-reviews', title: 'Runs & Human Review' },
+    { id: 'deploying', title: 'Deploying' },
+    { id: 'git-integration', title: 'Git Integration' },
+    { id: 'collaboration', title: 'Team Collaboration' },
+    { id: 'drift-detection', title: 'Drift Detection' },
+    { id: 'recipes-and-architect', title: 'Recipes & Architect' },
+    { id: 'billing-and-usage', title: 'Billing & Usage' },
+    { id: 'security', title: 'Security' },
+    { id: 'faq', title: 'FAQ' },
     { id: 'glossary', title: 'Glossary' },
 ];
 
+/** Plan tiers mirrored verbatim from the public pricing page — never let these drift. */
+const PLANS = [
+    {
+        name: 'Starter',
+        price: 'Free',
+        period: '',
+        description:
+            'Perfect for individual developers getting started with infrastructure automation. Try Iacgenie free and see how fast you can build cloud infrastructure.',
+        features: [
+            'Up to 10 generations per month',
+            'Single cloud provider support',
+            'Basic OpenTofu generation',
+            'Community support',
+        ],
+    },
+    {
+        name: 'Professional',
+        price: '$49',
+        period: 'per user/month',
+        description:
+            'For teams building production infrastructure at scale. Get unlimited generations, multi-cloud support, and team collaboration features.',
+        features: [
+            'Unlimited generations',
+            'Multi-cloud support (AWS/GCP/Azure)',
+            'GitHub integration',
+            'Team collaboration features',
+            'Priority support',
+        ],
+    },
+    {
+        name: 'Enterprise',
+        price: 'Custom',
+        period: '',
+        description:
+            'For organizations requiring advanced security, compliance, and dedicated support. Custom pricing with on-premise deployment options available.',
+        features: [
+            'Everything in Professional',
+            'On-premise deployment option',
+            'SSO/SAML integration',
+            'Dedicated support manager',
+            'Custom SLA options',
+        ],
+    },
+];
+
+const ENTRY_MODES = [
+    {
+        name: 'Prompt',
+        description: 'Describe the infrastructure you want in plain language and let IaCGenie plan, generate and validate it.',
+    },
+    {
+        name: 'Recipes',
+        description: 'Start from a ready-made recipe in the Recipe Gallery and instantiate it into a guided design session.',
+    },
+    {
+        name: 'Architect',
+        description: 'Compare concrete architecture designs, each with a price estimate, before committing to one.',
+    },
+    {
+        name: 'Import',
+        description: 'Bring existing infrastructure under IaCGenie with the guided import wizard.',
+    },
+];
+
+const DEPLOYMENT_STATUSES = ['Success', 'Running', 'Failed', 'Pending'];
+
+const DRIFT_SEVERITIES = ['critical', 'high', 'medium', 'low'];
+
+const DRIFT_STATUSES = ['open', 'acknowledged', 'snoozed', 'resolved'];
+
+const FAQ_ITEMS = [
+    {
+        question: 'Which cloud providers are supported?',
+        answer: 'AWS, GCP and Azure.',
+    },
+    {
+        question: 'What output types can IaCGenie generate?',
+        answer: 'OpenTofu, Docker and Kubernetes.',
+    },
+    {
+        question: 'Which Git hosts can I connect?',
+        answer: 'GitHub and GitLab. Connect them from Settings → Git Repositories.',
+    },
+    {
+        question: 'Can I generate with a local model?',
+        answer:
+            'Yes. Open Settings → AI Models and pick a local Ollama model instead of a cloud provider. Generation is blocked until a model is configured.',
+    },
+    {
+        question: 'Who can manage billing and delete a project?',
+        answer: 'Only users with the Owner role.',
+    },
+    {
+        question: 'How do failed deployments get retried?',
+        answer: 'Open the Deployments page and use Retry on the failed deployment.',
+    },
+];
+
+const SAMPLE_PROMPT =
+    'Create a public S3 bucket for website hosting in us-east-1 with versioning enabled and a default index.html document.';
+
 const DocsPage: React.FC = () => {
-    const [activeSection, setActiveSection] = useState(DOC_SECTIONS[0].id);
-    const sectionRefs = useRef<(HTMLElement | null)[]>([]);
+    const [activeSection, setActiveSection] = useState<string>(DOC_SECTIONS[0].id);
+    const sectionRefs = useRef<Record<string, HTMLElement | null>>({});
 
     useEffect(() => {
         const observer = new IntersectionObserver(
@@ -36,738 +150,359 @@ const DocsPage: React.FC = () => {
             { rootMargin: `-100px 0px -80% 0px`, threshold: 0 }
         );
 
-        const currentRefs = sectionRefs.current;
-        currentRefs.forEach((ref) => {
-            if (ref) observer.observe(ref);
+        DOC_SECTIONS.forEach((section) => {
+            const el = sectionRefs.current[section.id];
+            if (el) observer.observe(el);
         });
 
-        return () => {
-            currentRefs.forEach((ref) => {
-                if (ref) observer.unobserve(ref);
-            });
-        };
+        return () => observer.disconnect();
     }, []);
-    
-    const assignRef = (el: HTMLElement | null, index: number) => {
-        sectionRefs.current[index] = el;
+
+    const assignRef = (id: string) => (el: HTMLElement | null) => {
+        sectionRefs.current[id] = el;
     };
 
+    const h2Class = 'text-2xl font-bold text-slate-900 dark:text-slate-50 pb-2 mb-4 border-b border-slate-200 dark:border-slate-600';
+    const h3Class = 'text-lg font-semibold text-slate-900 dark:text-slate-50 mt-6 mb-2';
+    const bodyClass = 'text-slate-700 dark:text-slate-200 leading-relaxed';
+    const secondaryClass = 'text-slate-600 dark:text-slate-300';
+
     const DocsContent = () => (
-        <article className="prose prose-lg max-w-none 
-                            prose-h2:font-bold prose-h2:text-3xl prose-h2:mb-4 prose-h2:pb-2 prose-h2:border-b prose-h2:border-slate-200 dark:prose-h2:border-slate-600
-                            prose-h3:text-orange-600 prose-h3:font-semibold prose-h3:text-xl
-                            prose-a:text-orange-600 hover:prose-a:text-orange-500
-                            prose-strong:text-slate-900 dark:prose-strong:text-slate-50 prose-ul:list-disc prose-ul:pl-6 prose-li:my-1
-                            prose-code:bg-orange-100 prose-code:text-orange-600 prose-code:rounded prose-code:px-1.5 prose-code:py-0.5 prose-code:font-mono prose-code:text-sm
-                            prose-p:leading-relaxed text-slate-700 dark:text-slate-200">
-            
-            <div className="mb-8">
-                <p className="text-sm font-semibold text-orange-600">Iacgenie Documentation</p>
-                <h1 className="text-5xl font-extrabold text-slate-900 dark:text-slate-50 tracking-tight">Documentation</h1>
+        <article className="space-y-12">
+            {/* Hero */}
+            <div className="mb-2">
+                <p className="text-sm font-semibold text-brand-primary">Iacgenie Documentation</p>
+                <h1 className="mt-1 text-4xl sm:text-5xl font-extrabold tracking-tight text-slate-900 dark:text-slate-50">
+                    Documentation
+                </h1>
+                <p className={`mt-4 text-lg ${bodyClass}`}>
+                    IaCGenie turns plain-language descriptions into validated Infrastructure-as-Code — OpenTofu,
+                    Docker and Kubernetes across AWS, GCP and Azure. These docs cover generating infrastructure,
+                    reviewing and deploying it, and running it with your team.
+                </p>
             </div>
-            
-            <section id="getting-started" ref={el => assignRef(el, 0)}>
-                <h2>Getting Started</h2>
-                <p>Welcome to Iacgenie! This guide will walk you through the core concepts and features of the platform.</p>
-                <h3>What is Iacgenie?</h3>
-                <p>Iacgenie is an AI-powered platform that accelerates cloud infrastructure development. It translates natural language prompts into production-ready Infrastructure-as-Code (IaC), supporting OpenTofu, Docker, and Kubernetes across major cloud providers like AWS, GCP, and Azure.</p>
-                <h3>Key Features</h3>
-                <ul>
-                    <li><strong>Natural Language to IaC:</strong> Describe your needs in English; get high-quality code.</li>
-                    <li><strong>Multi-Cloud & Multi-Tool:</strong> Support for AWS, GCP, Azure, OpenTofu, Docker, and Kubernetes.</li>
-                    <li><strong>Direct Deployment:</strong> Deploy generated code directly to your cloud accounts.</li>
-                    <li><strong>Git Integration:</strong> Push code to your GitHub, GitLab, or Bitbucket repositories.</li>
-                    <li><strong>Team Collaboration:</strong> Invite team members and manage access with RBAC.</li>
-                    <li><strong>CLI & API Access:</strong> Automate your workflows with our powerful CLI and REST API.</li>
-                    <li><strong>Webhook Integration:</strong> Real-time notifications and external service integration.</li>
-                </ul>
-            </section>
 
-            <section id="authentication" ref={el => assignRef(el, 1)}>
-                <h2>Authentication</h2>
-                <p>Iacgenie provides a comprehensive authentication system using Firebase Authentication with dedicated API endpoints for user authentication and token verification.</p>
-                
-                <h3>Authentication Endpoints</h3>
-                <p>Use our dedicated authentication endpoints to authenticate users and verify tokens:</p>
-                
-                <h4>POST /auth/token</h4>
-                <p>Authenticate a user with email and password.</p>
-                <CodeBlock language="bash" code={
-`curl -X POST http://localhost:8000/auth/token \\
-  -H "Content-Type: application/json" \\
-  -d '{"email": "user@example.com", "password": "userpassword123"}'`
-                } />
-                
-                <h4>POST /auth/token/verify</h4>
-                <p>Verify a Firebase ID token and get user information.</p>
-                <CodeBlock language="bash" code={
-`curl -X POST http://localhost:8000/auth/token/verify \\
-  -H "Content-Type: application/json" \\
-  -d '{"token": "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9..."}'`
-                } />
-                
-                <h4>GET /auth/health</h4>
-                <p>Check the health of the authentication service.</p>
-                <CodeBlock language="bash" code="curl -X GET http://localhost:8000/auth/health" />
-                
-                <h3>Authentication Methods</h3>
-                <ul>
-                    <li><strong>Firebase Authentication:</strong> Primary authentication method using Firebase ID tokens.</li>
-                    <li><strong>Email/Password:</strong> Standard login using Firebase Auth via our /auth/token endpoint.</li>
-                    <li><strong>Google Login:</strong> Use your Google account for seamless SSO.</li>
-                    <li><strong>SAML 2.0 SSO:</strong> For enterprise customers, we support integration with providers like Okta and Azure AD.</li>
-                </ul>
-                
-                <h3>API Authentication</h3>
-                <p>For programmatic access via the CLI or REST API, you can generate API keys from your user settings page. Treat these keys like passwords and keep them secure.</p>
-                
-                <h3>Firebase Token Usage</h3>
-                <p>Most API endpoints require Firebase authentication. Include your Firebase ID token in the Authorization header:</p>
-                <CodeBlock language="http" code="Authorization: Bearer <your-firebase-token>" />
-                <p><strong>Note:</strong> Firebase tokens expire after 1 hour. Your application should handle token refresh automatically.</p>
-                
-                <h3>Example Authentication Flow</h3>
-                <CodeBlock language="javascript" code={
-`// 1. Authenticate user
-const authResponse = await fetch('/auth/token', {
-  method: 'POST',
-  headers: {
-    'Content-Type': 'application/json'
-  },
-  body: JSON.stringify({
-    email: 'user@example.com',
-    password: 'userpassword123'
-  })
-});
-
-const authData = await authResponse.json();
-if (authData.success) {
-  const token = authData.data.token;
-  
-  // 2. Use token for API requests
-  const response = await fetch('/api/generate', {
-    headers: {
-      'Authorization': \`Bearer \${token}\`,
-      'Content-Type': 'application/json'
-    },
-    body: JSON.stringify(generationRequest)
-  });
-}`
-                } />
-                
-                <h3>Error Handling</h3>
-                <p>Authentication endpoints return standardized error responses:</p>
-                <CodeBlock language="json" code={
-`{
-  "success": false,
-  "error": {
-    "code": "INVALID_CREDENTIALS",
-    "message": "The email or password provided is incorrect.",
-    "statusCode": 401,
-    "details": {},
-    "timestamp": "2025-01-06T17:00:00.000Z"
-  }
-}`
-                } />
-                
-                <h4>Common Error Codes</h4>
-                <ul>
-                    <li><code>INVALID_CREDENTIALS</code>: Wrong email or password</li>
-                    <li><code>ACCOUNT_DISABLED</code>: User account has been disabled</li>
-                    <li><code>RATE_LIMITED</code>: Too many failed login attempts</li>
-                    <li><code>INVALID_TOKEN</code>: Token is invalid or expired</li>
-                    <li><code>NETWORK_ERROR</code>: Firebase service unavailable</li>
-                    <li><code>INTERNAL_ERROR</code>: Server error</li>
-                </ul>
-            </section>
-            
-            <section id="generating-infra" ref={el => assignRef(el, 2)}>
-                <h2>Generating Infrastructure</h2>
-                <p>The core of Iacgenie is the Generator. Here's how to create infrastructure from a simple prompt.</p>
-                <h3>Writing Effective Prompts</h3>
-                <p>Be specific and clear. Include the cloud provider, services, and key configurations.</p>
-                <blockquote>"Create a public S3 bucket for website hosting in us-east-1 with versioning enabled and a default index.html document."</blockquote>
-                <h3>Configuration Options</h3>
-                <ol>
-                    <li><strong>Select AI Model:</strong> Choose from models like Gemini 2.5 Flash, GPT-4, or Mistral.</li>
-                    <li><strong>Choose Provider:</strong> Select AWS, GCP, or Azure.</li>
-                    <li><strong>Set Output Type:</strong> Choose OpenTofu, Dockerfile, or Kubernetes YAML.</li>
+            {/* 1 — Getting Started */}
+            <section id="getting-started" ref={assignRef('getting-started')} className="scroll-mt-24 space-y-4">
+                <h2 className={h2Class}>Getting Started</h2>
+                <p className={bodyClass}>
+                    This guide walks you from sign-up to your first generated infrastructure in one path.
+                </p>
+                <ol className={`list-decimal list-inside space-y-3 ${bodyClass}`}>
+                    <li>
+                        <span className="font-semibold text-slate-900 dark:text-slate-50">Sign up and create a Project.</span>{' '}
+                        A Project is the container that owns your runs, generations, environments and members.
+                    </li>
+                    <li>
+                        <span className="font-semibold text-slate-900 dark:text-slate-50">Complete the first-run wizard.</span>{' '}
+                        It walks you through four honest steps: create a project, connect a model, run your first
+                        generation, and optionally wire up Git. You can skip any step; the wizard records exactly
+                        what you completed.
+                    </li>
+                    <li>
+                        <span className="font-semibold text-slate-900 dark:text-slate-50">Pick a way to start a build.</span>{' '}
+                        The Generator offers four entry modes — Prompt, Recipes, Architect and Import.
+                    </li>
                 </ol>
-                <p>After generation, you can preview the code in the editor, download it as a ZIP file, or push it directly to a connected Git repository.</p>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">
+                    {ENTRY_MODES.map((mode) => (
+                        <Card key={mode.name} padding="sm" variant="default">
+                            <h3 className="font-semibold text-brand-primary">{mode.name}</h3>
+                            <p className={`mt-1 text-sm ${secondaryClass}`}>{mode.description}</p>
+                        </Card>
+                    ))}
+                </div>
             </section>
-            
-            <section id="deployments" ref={el => assignRef(el, 3)}>
-                <h2>Deployments</h2>
-                <p>Deploy your generated infrastructure directly from the Iacgenie UI or CLI.</p>
-                <h3>Deployment Modes</h3>
-                <ul>
-                    <li><strong>OpenTofu:</strong> We run <code>terraform plan</code> and <code>terraform apply</code> in a secure, sandboxed environment.</li>
-                    <li><strong>Docker:</strong> Deploys a container to a specified host using Docker Compose.</li>
-                    <li><strong>Kubernetes:</strong> Applies YAML manifests or Helm charts to a configured cluster.</li>
-                </ul>
-                <h3>Managing Deployments</h3>
-                <p>On the Deployments page, you can:</p>
-                <ul>
-                    <li>View live logs for `plan` and `apply` stages.</li>
-                    <li>Access outputs, such as public IP addresses or DNS names.</li>
-                    <li>Redeploy a previous configuration with a single click.</li>
-                    <li>View deployment history and statuses (Success, Failed, Running).</li>
+
+            {/* 2 — Generating Infrastructure */}
+            <section id="generating-infrastructure" ref={assignRef('generating-infrastructure')} className="scroll-mt-24 space-y-4">
+                <h2 className={h2Class}>Generating Infrastructure</h2>
+                <p className={bodyClass}>
+                    This guide shows you how to go from a prompt to reviewed, downloadable infrastructure code.
+                </p>
+                <ol className={`list-decimal list-inside space-y-3 ${bodyClass}`}>
+                    <li>
+                        <span className="font-semibold text-slate-900 dark:text-slate-50">Configure a model.</span>{' '}
+                        Open Settings → AI Models and choose a cloud AI provider or a local Ollama model. The
+                        Generator blocks generation until a model is configured.
+                    </li>
+                    <li>
+                        <span className="font-semibold text-slate-900 dark:text-slate-50">Describe what you want.</span>{' '}
+                        Enter a prompt in the Generator. Be specific: name the cloud provider, the services, the
+                        region and the key configurations.
+                    </li>
+                    <li>
+                        <span className="font-semibold text-slate-900 dark:text-slate-50">Choose provider and output type.</span>{' '}
+                        Select AWS, GCP or Azure as the cloud provider, and OpenTofu, Docker or Kubernetes as the
+                        output type.
+                    </li>
+                    <li>
+                        <span className="font-semibold text-slate-900 dark:text-slate-50">Generate.</span>{' '}
+                        IaCGenie plans the infrastructure, generates the code and validates it before showing you
+                        results.
+                    </li>
+                    <li>
+                        <span className="font-semibold text-slate-900 dark:text-slate-50">Review and download.</span>{' '}
+                        Inspect and edit the generated files in the editor panel, then download everything as a ZIP.
+                        If a change goes sideways, state rollback returns your stack to an earlier version.
+                    </li>
+                </ol>
+                <h3 className={h3Class}>A sample prompt</h3>
+                <CodeBlock language="text" code={SAMPLE_PROMPT} />
+                <h3 className={h3Class}>Writing effective prompts</h3>
+                <ul className={`list-disc list-inside space-y-2 ${secondaryClass}`}>
+                    <li>Name the provider, services and region up front.</li>
+                    <li>State the configuration you care about (versioning, encryption, sizing) explicitly.</li>
+                    <li>One goal per prompt — iterate in follow-up generations rather than stacking unrelated requests.</li>
                 </ul>
             </section>
-            
-            <section id="project-settings" ref={el => assignRef(el, 4)}>
-                 <h2>Project Settings</h2>
-                <p>Each project has its own configurable settings.</p>
-                 <ul>
-                    <li><strong>Project Info:</strong> Rename your project or update its description.</li>
-                    <li><strong>Cloud Credentials:</strong> Securely add and manage credentials for AWS, GCP, or Azure. Keys are encrypted at rest.</li>
-                    <li><strong>Git Integration:</strong> Connect to a GitHub, GitLab, or Bitbucket repository to push generated code.</li>
-                    <li><strong>Environment Variables:</strong> Manage secrets and environment variables for your deployments.</li>
-                </ul>
+
+            {/* 3 — Runs & Human Review */}
+            <section id="runs-and-reviews" ref={assignRef('runs-and-reviews')} className="scroll-mt-24 space-y-4">
+                <h2 className={h2Class}>Runs &amp; Human Review</h2>
+                <p className={bodyClass}>
+                    Every piece of infrastructure work happens in a Run — one end-to-end execution, from prompt to
+                    reviewed plan. The Runs board tracks all Runs in your project and groups them by status,
+                    including a dedicated bucket for Runs awaiting human review.
+                </p>
+                <p className={bodyClass}>
+                    A Run moves through generation and planning, then pauses in the awaiting-human-review bucket
+                    until someone on your team reviews the plan. Nothing reaches your cloud accounts without a
+                    person approving it.
+                </p>
             </section>
-            
-             <section id="team-rbac" ref={el => assignRef(el, 5)}>
-                <h2>Team & RBAC</h2>
-                <p>Collaborate with your team by inviting them to your projects and assigning roles.</p>
-                 <h3>Project Permissions Matrix</h3>
+
+            {/* 4 — Deploying */}
+            <section id="deploying" ref={assignRef('deploying')} className="scroll-mt-24 space-y-4">
+                <h2 className={h2Class}>Deploying</h2>
+                <p className={bodyClass}>
+                    This guide shows you how to deploy approved generations and track them to completion. Each
+                    generation is planned and applied against an Environment — such as dev, staging or prod.
+                </p>
+                <p className={bodyClass}>
+                    The Deployments page lists every deployment. Filter by status or provider to find what you
+                    need:
+                </p>
                 <div className="overflow-x-auto">
-                    <table className="min-w-full border border-slate-300 dark:border-slate-500">
+                    <table className="w-full text-left text-sm border-collapse">
                         <thead>
-                            <tr className="bg-slate-50 dark:bg-slate-700/50">
-                                <th className="border border-slate-300 dark:border-slate-500 px-4 py-2 text-left">Permission</th>
-                                <th className="border border-slate-300 dark:border-slate-500 px-4 py-2 text-center">Owner</th>
-                                <th className="border border-slate-300 dark:border-slate-500 px-4 py-2 text-center">Admin</th>
-                                <th className="border border-slate-300 dark:border-slate-500 px-4 py-2 text-center">Editor</th>
-                                <th className="border border-slate-300 dark:border-slate-500 px-4 py-2 text-center">Viewer</th>
+                            <tr className="border-b border-slate-300 dark:border-slate-500">
+                                <th className="py-2 pr-4 font-semibold text-slate-900 dark:text-slate-50">Filter</th>
+                                <th className="py-2 pr-4 font-semibold text-slate-900 dark:text-slate-50">Values</th>
                             </tr>
                         </thead>
-                        <tbody>
-                            <tr>
-                                <td className="border border-slate-300 dark:border-slate-500 px-4 py-2">View project</td>
-                                <td className="border border-slate-300 dark:border-slate-500 px-4 py-2 text-center">✅</td>
-                                <td className="border border-slate-300 dark:border-slate-500 px-4 py-2 text-center">✅</td>
-                                <td className="border border-slate-300 dark:border-slate-500 px-4 py-2 text-center">✅</td>
-                                <td className="border border-slate-300 dark:border-slate-500 px-4 py-2 text-center">✅</td>
+                        <tbody className={secondaryClass}>
+                            <tr className="border-b border-slate-200 dark:border-slate-700">
+                                <td className="py-2 pr-4 font-medium text-slate-900 dark:text-slate-50">Status</td>
+                                <td className="py-2 pr-4">{DEPLOYMENT_STATUSES.join(', ')}</td>
                             </tr>
-                            <tr>
-                                <td className="border border-slate-300 dark:border-slate-500 px-4 py-2">Generate code</td>
-                                <td className="border border-slate-300 dark:border-slate-500 px-4 py-2 text-center">✅</td>
-                                <td className="border border-slate-300 dark:border-slate-500 px-4 py-2 text-center">✅</td>
-                                <td className="border border-slate-300 dark:border-slate-500 px-4 py-2 text-center">✅</td>
-                                <td className="border border-slate-300 dark:border-slate-500 px-4 py-2 text-center">❌</td>
-                            </tr>
-                            <tr>
-                                <td className="border border-slate-300 dark:border-slate-500 px-4 py-2">Deploy infrastructure</td>
-                                <td className="border border-slate-300 dark:border-slate-500 px-4 py-2 text-center">✅</td>
-                                <td className="border border-slate-300 dark:border-slate-500 px-4 py-2 text-center">✅</td>
-                                <td className="border border-slate-300 dark:border-slate-500 px-4 py-2 text-center">✅</td>
-                                <td className="border border-slate-300 dark:border-slate-500 px-4 py-2 text-center">❌</td>
-                            </tr>
-                            <tr>
-                                <td className="border border-slate-300 dark:border-slate-500 px-4 py-2">Manage team members</td>
-                                <td className="border border-slate-300 dark:border-slate-500 px-4 py-2 text-center">✅</td>
-                                <td className="border border-slate-300 dark:border-slate-500 px-4 py-2 text-center">✅</td>
-                                <td className="border border-slate-300 dark:border-slate-500 px-4 py-2 text-center">❌</td>
-                                <td className="border border-slate-300 dark:border-slate-500 px-4 py-2 text-center">❌</td>
-                            </tr>
-                            <tr>
-                                <td className="border border-slate-300 dark:border-slate-500 px-4 py-2">Update project settings</td>
-                                <td className="border border-slate-300 dark:border-slate-500 px-4 py-2 text-center">✅</td>
-                                <td className="border border-slate-300 dark:border-slate-500 px-4 py-2 text-center">✅</td>
-                                <td className="border border-slate-300 dark:border-slate-500 px-4 py-2 text-center">❌</td>
-                                <td className="border border-slate-300 dark:border-slate-500 px-4 py-2 text-center">❌</td>
-                            </tr>
-                            <tr>
-                                <td className="border border-slate-300 dark:border-slate-500 px-4 py-2">Delete project</td>
-                                <td className="border border-slate-300 dark:border-slate-500 px-4 py-2 text-center">✅</td>
-                                <td className="border border-slate-300 dark:border-slate-500 px-4 py-2 text-center">❌</td>
-                                <td className="border border-slate-300 dark:border-slate-500 px-4 py-2 text-center">❌</td>
-                                <td className="border border-slate-300 dark:border-slate-500 px-4 py-2 text-center">❌</td>
-                            </tr>
-                            <tr>
-                                <td className="border border-slate-300 dark:border-slate-500 px-4 py-2">Manage billing</td>
-                                <td className="border border-slate-300 dark:border-slate-500 px-4 py-2 text-center">✅</td>
-                                <td className="border border-slate-300 dark:border-slate-500 px-4 py-2 text-center">❌</td>
-                                <td className="border border-slate-300 dark:border-slate-500 px-4 py-2 text-center">❌</td>
-                                <td className="border border-slate-300 dark:border-slate-500 px-4 py-2 text-center">❌</td>
+                            <tr className="border-b border-slate-200 dark:border-slate-700">
+                                <td className="py-2 pr-4 font-medium text-slate-900 dark:text-slate-50">Provider</td>
+                                <td className="py-2 pr-4">AWS, GCP, Azure</td>
                             </tr>
                         </tbody>
                     </table>
                 </div>
-                <p>You can invite new members via email from the Project Settings page.</p>
-            </section>
-
-            <section id="cli-usage" ref={el => assignRef(el, 6)}>
-                <h2>CLI Usage</h2>
-                <p>Automate everything with the <code>iac-cli</code> tool.</p>
-                <h3>Installation</h3>
-                <CodeBlock language="shell" code="npm install -g @iacgenie/cli" />
-                <h3>Authentication</h3>
-                <p>Log in with your Firebase token or API key.</p>
-                <CodeBlock language="shell" code="iac login --firebase-token <your-token>" />
-                <h3>Common Commands</h3>
-                <CodeBlock language="shell" code={
-`# Generate code from a prompt
-iac generate "Create a serverless function in AWS"
-
-# Deploy the last generated code
-iac deploy
-
-# List all your projects
-iac projects:list
-
-# Get project details
-iac projects:get <project-id>
-
-# List deployments
-iac deployments:list <project-id>`
-                } />
-                <h3>Configuration File</h3>
-                <p>Your authentication details are stored in <code>~/.iac-cli/config.yaml</code>.</p>
-                <CodeBlock language="yaml" code={
-`firebase_token: <your-firebase-token>
-base_url: https://api.iacgenie.ai
-default_project: <project-id>`
-                } />
-            </section>
-            
-             <section id="api-reference" ref={el => assignRef(el, 7)}>
-                <h2>API Reference</h2>
-                <p>Integrate Iacgenie into your own applications using our REST API.</p>
-                <h3>Base URL</h3>
-                <p>Production: <code>https://api.iacgenie.ai</code><br/>
-                Development: <code>http://localhost:8000</code></p>
-                
-                <h3>Authentication</h3>
-                <p>Include your Firebase ID token in the Authorization header as a Bearer token.</p>
-                <CodeBlock language="http" code="Authorization: Bearer <your-firebase-token>" />
-                
-                <h3>Response Format</h3>
-                <p>All API responses follow a standardized format:</p>
-                <CodeBlock language="json" code={
-`{
-  "success": true,
-  "message": "Operation completed successfully",
-  "data": { ... },
-  "timestamp": "2025-01-06T17:00:00.000Z"
-}`
-                } />
-                
-                <h3>Error Response Format</h3>
-                <CodeBlock language="json" code={
-`{
-  "success": false,
-  "error": {
-    "message": "Error description",
-    "code": "ERROR_CODE",
-    "statusCode": 400,
-    "details": { ... },
-    "timestamp": "2025-01-06T17:00:00.000Z"
-  }
-}`
-                } />
-                
-                <h3>Generate Code</h3>
-                <p><strong>POST</strong> <code>/api/generate</code></p>
-                <CodeBlock language="json" code={
-`{
-  "prompt": "An S3 bucket with read-only public access.",
-  "model": "gpt-4",
-  "provider": "openai",
-  "project_id": "optional-project-id"
-}`
-                } />
-                
-                <h3>Get Generation Status</h3>
-                <p><strong>GET</strong> <code>/api/generate/status/{'{job_id}'}</code></p>
-                <CodeBlock language="json" code={
-`{
-  "job_id": "uuid",
-  "status": "completed",
-  "logs": [...],
-  "code": [...]
-}`
-                } />
-                
-                <h3>Deploy Infrastructure</h3>
-                <p><strong>POST</strong> <code>/api/deploy</code></p>
-                <CodeBlock language="json" code={
-`{
-  "job_id": "generation-job-id",
-  "project_name": "my-project"
-}`
-                } />
-                
-                <h3>List Projects</h3>
-                <p><strong>GET</strong> <code>/api/projects/</code></p>
-                
-                <h3>Get Project</h3>
-                <p><strong>GET</strong> <code>/api/projects/{'{project_id}'}/</code></p>
-                
-                <h3>Create Project</h3>
-                <p><strong>POST</strong> <code>/api/projects/</code></p>
-                <CodeBlock language="json" code={
-`{
-  "name": "My Infrastructure Project",
-  "description": "Production infrastructure for web application"
-}`
-                } />
-                
-                <h3>Model Configurations</h3>
-                <p><strong>GET</strong> <code>/api/model-configs/{'{project_id}'}/</code> - List model configs<br/>
-                <strong>POST</strong> <code>/api/model-configs/{'{project_id}'}/</code> - Create model config<br/>
-                <strong>PUT</strong> <code>/api/model-configs/{'{project_id}'}/{'{config_id}'}/</code> - Update model config<br/>
-                <strong>DELETE</strong> <code>/api/model-configs/{'{project_id}'}/{'{config_id}'}/</code> - Delete model config</p>
-                
-                <h3>Team Members</h3>
-                <p><strong>GET</strong> <code>/api/team-members/{'{project_id}'}/</code> - List team members<br/>
-                <strong>POST</strong> <code>/api/team-members/{'{project_id}'}/</code> - Add team member<br/>
-                <strong>PUT</strong> <code>/api/team-members/{'{project_id}'}/{'{member_id}'}/</code> - Update team member<br/>
-                <strong>DELETE</strong> <code>/api/team-members/{'{project_id}'}/{'{member_id}'}/</code> - Remove team member</p>
-                
-                <h3>Webhooks</h3>
-                <p><strong>GET</strong> <code>/api/webhooks/</code> - List webhooks<br/>
-                <strong>POST</strong> <code>/api/webhooks/</code> - Create webhook<br/>
-                <strong>POST</strong> <code>/api/webhooks/receive</code> - Receive webhook (public endpoint)</p>
-                
-                <h3>Health Checks</h3>
-                <p><strong>GET</strong> <code>/api/health</code> - Overall health<br/>
-                <strong>GET</strong> <code>/api/database/health</code> - Database health<br/>
-                <strong>GET</strong> <code>/api/models/health</code> - AI models health</p>
-            </section>
-            
-            <section id="webhooks" ref={el => assignRef(el, 8)}>
-                <h2>Webhooks</h2>
-                <p>Iacgenie AI supports comprehensive webhook functionality for real-time notifications and external integrations.</p>
-                
-                <h3>Webhook Types</h3>
-                <ul>
-                    <li><strong>Outgoing Webhooks:</strong> Send notifications to external services when events occur</li>
-                    <li><strong>Incoming Webhooks:</strong> Receive webhooks from external services (GitHub, Slack, etc.)</li>
+                <ul className={`list-disc list-inside space-y-2 ${bodyClass}`}>
+                    <li>Open any deployment to read its plan and apply logs and inspect its outputs.</li>
+                    <li>If a deployment fails, use Retry to run it again from the same page.</li>
                 </ul>
-                
-                <h3>Supported Event Types</h3>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    <div>
-                        <h4>Generation Events</h4>
-                        <ul>
-                            <li><code>generation.started</code> - Code generation initiated</li>
-                            <li><code>generation.completed</code> - Code generation finished successfully</li>
-                            <li><code>generation.failed</code> - Code generation failed</li>
-                        </ul>
-                    </div>
-                    <div>
-                        <h4>Deployment Events</h4>
-                        <ul>
-                            <li><code>deployment.started</code> - Deployment initiated</li>
-                            <li><code>deployment.completed</code> - Deployment finished successfully</li>
-                            <li><code>deployment.failed</code> - Deployment failed</li>
-                        </ul>
-                    </div>
-                    <div>
-                        <h4>Project Events</h4>
-                        <ul>
-                            <li><code>project.created</code> - New project created</li>
-                            <li><code>project.updated</code> - Project updated</li>
-                            <li><code>project.deleted</code> - Project deleted</li>
-                        </ul>
-                    </div>
-                    <div>
-                        <h4>Team Events</h4>
-                        <ul>
-                            <li><code>team.member.added</code> - Team member added</li>
-                            <li><code>team.member.removed</code> - Team member removed</li>
-                            <li><code>team.member.updated</code> - Team member role updated</li>
-                        </ul>
-                    </div>
-                </div>
-                
-                <h3>Webhook Security</h3>
-                <p>All outgoing webhooks include HMAC signature verification for security:</p>
-                <CodeBlock language="http" code={
-`X-Iacgenie-Signature: sha256=abc123...
-X-Iacgenie-Timestamp: 1640995200`
-                } />
-                
-                <h3>Retry Logic</h3>
-                <p>Webhook delivery includes automatic retry with exponential backoff:</p>
-                <ul>
-                    <li><strong>Initial Retry:</strong> 1 minute after failure</li>
-                    <li><strong>Exponential Backoff:</strong> 2x, 4x, 8x, 16x intervals</li>
-                    <li><strong>Maximum Retries:</strong> 5 attempts</li>
-                    <li><strong>Dead Letter Queue:</strong> Failed webhooks stored for manual review</li>
-                </ul>
-                
-                <h3>Incoming Webhook Support</h3>
-                <p>Iacgenie can receive webhooks from external services:</p>
-                <ul>
-                    <li><strong>GitHub:</strong> Repository events, pull requests, deployments</li>
-                    <li><strong>Slack:</strong> Command responses, interactive messages</li>
-                    <li><strong>Generic:</strong> Any HTTP POST webhook</li>
-                </ul>
-                
-                <h3>Webhook Payload Example</h3>
-                <CodeBlock language="json" code={
-`{
-  "event": "generation.completed",
-  "timestamp": "2025-01-06T17:00:00.000Z",
-  "data": {
-    "generation_id": "gen_123",
-    "project_id": "proj_456",
-    "prompt": "Create an S3 bucket",
-    "model": "gpt-4",
-    "provider": "openai",
-    "files_count": 3,
-    "status": "completed"
-  },
-  "metadata": {
-    "user_id": "user_789",
-    "webhook_id": "webhook_abc"
-  }
-}`
-                } />
             </section>
-            
-            <section id="rate-limiting" ref={el => assignRef(el, 9)}>
-                <h2>Rate Limiting</h2>
-                <p>API endpoints are protected by rate limiting to ensure fair usage and prevent abuse.</p>
-                
-                <h3>Rate Limit Tiers</h3>
+
+            {/* 5 — Git Integration */}
+            <section id="git-integration" ref={assignRef('git-integration')} className="scroll-mt-24 space-y-4">
+                <h2 className={h2Class}>Git Integration</h2>
+                <p className={bodyClass}>
+                    This guide shows you how to connect a repository so generated code can flow into your existing
+                    Git-based process. GitHub and GitLab are supported.
+                </p>
+                <ol className={`list-decimal list-inside space-y-3 ${bodyClass}`}>
+                    <li>Open Settings → Git Repositories and connect a GitHub or GitLab repository.</li>
+                    <li>Provide an access token. Tokens are stored encrypted.</li>
+                    <li>Trigger a sync to push generated code to the connected repository.</li>
+                    <li>
+                        Watch progress in the sync panel, which reports sync health and recent runs. Runs in
+                        progress can be cancelled.
+                    </li>
+                </ol>
+                <p className={bodyClass}>
+                    Planned changes are presented as pull-request-style comments with a per-resource diff, so
+                    reviewers see exactly what will change before anything is applied.
+                </p>
+            </section>
+
+            {/* 6 — Team Collaboration */}
+            <section id="collaboration" ref={assignRef('collaboration')} className="scroll-mt-24 space-y-4">
+                <h2 className={h2Class}>Team Collaboration</h2>
+                <p className={bodyClass}>
+                    Invite teammates from the team management surface (Settings → Team Members). Every member gets
+                    exactly one of four roles:
+                </p>
                 <div className="overflow-x-auto">
-                    <table className="min-w-full border border-slate-300 dark:border-slate-500">
+                    <table className="w-full text-left text-sm border-collapse">
                         <thead>
-                            <tr className="bg-slate-50 dark:bg-slate-700/50">
-                                <th className="border border-slate-300 dark:border-slate-500 px-4 py-2 text-left">Endpoint Category</th>
-                                <th className="border border-slate-300 dark:border-slate-500 px-4 py-2 text-center">Requests/Hour</th>
-                                <th className="border border-slate-300 dark:border-slate-500 px-4 py-2 text-center">Window</th>
-                                <th className="border border-slate-300 dark:border-slate-500 px-4 py-2 text-left">Description</th>
+                            <tr className="border-b border-slate-300 dark:border-slate-500">
+                                <th className="py-2 pr-4 font-semibold text-slate-900 dark:text-slate-50">Role</th>
+                                <th className="py-2 pr-4 font-semibold text-slate-900 dark:text-slate-50">What it can do</th>
                             </tr>
                         </thead>
-                        <tbody>
-                            <tr>
-                                <td className="border border-slate-300 dark:border-slate-500 px-4 py-2">Health Checks</td>
-                                <td className="border border-slate-300 dark:border-slate-500 px-4 py-2 text-center">1,000</td>
-                                <td className="border border-slate-300 dark:border-slate-500 px-4 py-2 text-center">1 hour</td>
-                                <td className="border border-slate-300 dark:border-slate-500 px-4 py-2">System health monitoring</td>
-                            </tr>
-                            <tr>
-                                <td className="border border-slate-300 dark:border-slate-500 px-4 py-2">CRUD Operations</td>
-                                <td className="border border-slate-300 dark:border-slate-500 px-4 py-2 text-center">100</td>
-                                <td className="border border-slate-300 dark:border-slate-500 px-4 py-2 text-center">1 hour</td>
-                                <td className="border border-slate-300 dark:border-slate-500 px-4 py-2">Standard API operations</td>
-                            </tr>
-                            <tr>
-                                <td className="border border-slate-300 dark:border-slate-500 px-4 py-2">Code Generation</td>
-                                <td className="border border-slate-300 dark:border-slate-500 px-4 py-2 text-center">30</td>
-                                <td className="border border-slate-300 dark:border-slate-500 px-4 py-2 text-center">1 hour</td>
-                                <td className="border border-slate-300 dark:border-slate-500 px-4 py-2">AI-powered code generation</td>
-                            </tr>
-                            <tr>
-                                <td className="border border-slate-300 dark:border-slate-500 px-4 py-2">Deployments</td>
-                                <td className="border border-slate-300 dark:border-slate-500 px-4 py-2 text-center">20</td>
-                                <td className="border border-slate-300 dark:border-slate-500 px-4 py-2 text-center">1 hour</td>
-                                <td className="border border-slate-300 dark:border-slate-500 px-4 py-2">Infrastructure deployments</td>
-                            </tr>
-                            <tr>
-                                <td className="border border-slate-300 dark:border-slate-500 px-4 py-2">Webhook Operations</td>
-                                <td className="border border-slate-300 dark:border-slate-500 px-4 py-2 text-center">50</td>
-                                <td className="border border-slate-300 dark:border-slate-500 px-4 py-2 text-center">1 hour</td>
-                                <td className="border border-slate-300 dark:border-slate-500 px-4 py-2">Webhook management</td>
-                            </tr>
-                            <tr>
-                                <td className="border border-slate-300 dark:border-slate-500 px-4 py-2">Admin Operations</td>
-                                <td className="border border-slate-300 dark:border-slate-500 px-4 py-2 text-center">10</td>
-                                <td className="border border-slate-300 dark:border-slate-500 px-4 py-2 text-center">1 hour</td>
-                                <td className="border border-slate-300 dark:border-slate-500 px-4 py-2">Administrative functions</td>
-                            </tr>
+                        <tbody className={secondaryClass}>
+                            {ROLES.map((role) => (
+                                <tr key={role.value} className="border-b border-slate-200 dark:border-slate-700">
+                                    <td className="py-2 pr-4 font-medium text-slate-900 dark:text-slate-50">{role.label}</td>
+                                    <td className="py-2 pr-4">{role.blurb}</td>
+                                </tr>
+                            ))}
                         </tbody>
                     </table>
                 </div>
-                
-                <h3>Rate Limit Headers</h3>
-                <p>All API responses include rate limit information in headers:</p>
-                <CodeBlock language="http" code={
-`X-RateLimit-Limit: 100
-X-RateLimit-Remaining: 95
-X-RateLimit-Reset: 1640998800
-Retry-After: 3600`
-                } />
-                
-                <h3>Rate Limit Exceeded Response</h3>
-                <CodeBlock language="json" code={
-`{
-  "success": false,
-  "error": {
-    "message": "Rate limit exceeded",
-    "code": "RATE_LIMIT_EXCEEDED",
-    "statusCode": 429,
-    "details": {
-      "limit": 100,
-      "remaining": 0,
-      "reset_time": 1640998800,
-      "retry_after": 3600
-    },
-    "timestamp": "2025-01-06T17:00:00.000Z"
-  }
-}`
-                } />
-            </section>
-            
-            <section id="error-handling" ref={el => assignRef(el, 10)}>
-                <h2>Error Handling</h2>
-                <p>Iacgenie API provides comprehensive error handling with detailed error codes and messages.</p>
-                
-                <h3>HTTP Status Codes</h3>
-                <ul>
-                    <li><strong>200 OK:</strong> Request successful</li>
-                    <li><strong>201 Created:</strong> Resource created successfully</li>
-                    <li><strong>400 Bad Request:</strong> Invalid request parameters</li>
-                    <li><strong>401 Unauthorized:</strong> Authentication required or invalid</li>
-                    <li><strong>403 Forbidden:</strong> Insufficient permissions</li>
-                    <li><strong>404 Not Found:</strong> Resource not found</li>
-                    <li><strong>409 Conflict:</strong> Resource conflict (e.g., duplicate name)</li>
-                    <li><strong>422 Unprocessable Entity:</strong> Validation errors</li>
-                    <li><strong>429 Too Many Requests:</strong> Rate limit exceeded</li>
-                    <li><strong>500 Internal Server Error:</strong> Server error</li>
-                    <li><strong>503 Service Unavailable:</strong> Service temporarily unavailable</li>
-                </ul>
-                
-                <h3>Error Codes</h3>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    <div>
-                        <h4>Authentication Errors</h4>
-                        <ul>
-                            <li><code>AUTH_REQUIRED</code> - Authentication required</li>
-                            <li><code>AUTH_INVALID</code> - Invalid credentials</li>
-                            <li><code>AUTH_EXPIRED</code> - Token expired</li>
-                            <li><code>AUTH_INSUFFICIENT_PERMISSIONS</code> - Insufficient permissions</li>
-                        </ul>
-                    </div>
-                    <div>
-                        <h4>Validation Errors</h4>
-                        <ul>
-                            <li><code>VALIDATION_ERROR</code> - Request validation failed</li>
-                            <li><code>MISSING_REQUIRED_FIELD</code> - Required field missing</li>
-                            <li><code>INVALID_FORMAT</code> - Invalid data format</li>
-                            <li><code>DUPLICATE_RESOURCE</code> - Resource already exists</li>
-                        </ul>
-                    </div>
-                    <div>
-                        <h4>Resource Errors</h4>
-                        <ul>
-                            <li><code>RECORD_NOT_FOUND</code> - Resource not found</li>
-                            <li><code>RESOURCE_CONFLICT</code> - Resource conflict</li>
-                            <li><code>RESOURCE_LOCKED</code> - Resource is locked</li>
-                            <li><code>RESOURCE_DELETED</code> - Resource was deleted</li>
-                        </ul>
-                    </div>
-                    <div>
-                        <h4>System Errors</h4>
-                        <ul>
-                            <li><code>INTERNAL_ERROR</code> - Internal server error</li>
-                            <li><code>DB_CONNECTION_ERROR</code> - Database connection error</li>
-                            <li><code>EXTERNAL_SERVICE_ERROR</code> - External service error</li>
-                            <li><code>SERVICE_UNAVAILABLE</code> - Service unavailable</li>
-                        </ul>
-                    </div>
-                </div>
-                
-                <h3>Handling Empty States</h3>
-                <p>When no resources are found, the API returns an empty array or appropriate empty state:</p>
-                <CodeBlock language="json" code={
-`{
-  "success": true,
-  "message": "No resources found",
-  "data": [],
-  "timestamp": "2025-01-06T17:00:00.000Z"
-}`
-                } />
-                
-                <h3>Race Condition Handling</h3>
-                <p>The API handles race conditions through:</p>
-                <ul>
-                    <li><strong>Optimistic Locking:</strong> Version-based conflict detection</li>
-                    <li><strong>Idempotency Keys:</strong> Prevent duplicate operations</li>
-                    <li><strong>Atomic Operations:</strong> Database-level transaction safety</li>
-                    <li><strong>Retry Logic:</strong> Automatic retry for transient failures</li>
-                </ul>
-            </section>
-            
-            <section id="billing-plans" ref={el => assignRef(el, 11)}>
-                <h2>Billing & Plans</h2>
-                <p>Iacgenie offers flexible pricing plans to fit your infrastructure needs.</p>
-                <h3>Free Tier</h3>
-                <ul>
-                    <li><strong>Generations:</strong> 10 per month</li>
-                    <li><strong>Deployments:</strong> 5 per month</li>
-                    <li><strong>Team Members:</strong> 2 users</li>
-                    <li><strong>Projects:</strong> 3 projects</li>
-                    <li><strong>Storage:</strong> 1GB</li>
-                </ul>
-                <h3>Pro Plan ($29/month)</h3>
-                <ul>
-                    <li><strong>Generations:</strong> 100 per month</li>
-                    <li><strong>Deployments:</strong> 50 per month</li>
-                    <li><strong>Team Members:</strong> 10 users</li>
-                    <li><strong>Projects:</strong> Unlimited</li>
-                    <li><strong>Storage:</strong> 10GB</li>
-                    <li><strong>Priority Support:</strong> Email support</li>
-                </ul>
-                <h3>Enterprise Plan (Custom)</h3>
-                <ul>
-                    <li><strong>Generations:</strong> Unlimited</li>
-                    <li><strong>Deployments:</strong> Unlimited</li>
-                    <li><strong>Team Members:</strong> Unlimited</li>
-                    <li><strong>Projects:</strong> Unlimited</li>
-                    <li><strong>Storage:</strong> Unlimited</li>
-                    <li><strong>Priority Support:</strong> 24/7 phone and email support</li>
-                    <li><strong>SAML SSO:</strong> Enterprise authentication</li>
-                    <li><strong>Custom Integrations:</strong> Dedicated support for custom workflows</li>
-                </ul>
-            </section>
-            
-            <section id="security-compliance" ref={el => assignRef(el, 12)}>
-                <h2>Security & Compliance</h2>
-                <p>Iacgenie is built with enterprise-grade security and compliance in mind.</p>
-                <h3>Data Security</h3>
-                <ul>
-                    <li><strong>Encryption at Rest:</strong> All data is encrypted using AES-256</li>
-                    <li><strong>Encryption in Transit:</strong> TLS 1.3 for all communications</li>
-                    <li><strong>API Keys:</strong> Securely hashed and stored</li>
-                    <li><strong>Cloud Credentials:</strong> Encrypted before storage</li>
-                </ul>
-                <h3>Authentication & Authorization</h3>
-                <ul>
-                    <li><strong>Firebase Auth:</strong> Industry-standard authentication</li>
-                    <li><strong>Role-Based Access Control:</strong> Granular permissions</li>
-                    <li><strong>Multi-Factor Authentication:</strong> Optional MFA support</li>
-                    <li><strong>Session Management:</strong> Secure session handling</li>
-                </ul>
-                <h3>Compliance</h3>
-                <ul>
-                    <li><strong>SOC 2 Type II:</strong> Security and availability controls</li>
-                    <li><strong>GDPR:</strong> Data protection and privacy compliance</li>
-                    <li><strong>HIPAA:</strong> Healthcare data protection (Enterprise only)</li>
-                    <li><strong>ISO 27001:</strong> Information security management</li>
-                </ul>
-                <h3>Infrastructure Security</h3>
-                <ul>
-                    <li><strong>Cloud Security:</strong> Deployed on secure cloud infrastructure</li>
-                    <li><strong>Network Security:</strong> VPC isolation and security groups</li>
-                    <li><strong>Monitoring:</strong> 24/7 security monitoring and alerting</li>
-                    <li><strong>Incident Response:</strong> Rapid response to security incidents</li>
+                <ul className={`list-disc list-inside space-y-2 ${bodyClass}`}>
+                    <li>Managing the team requires the Admin role or above.</li>
+                    <li>Deploying requires the Member role or above.</li>
+                    <li>Billing and deleting a project are reserved for the Owner role.</li>
                 </ul>
             </section>
 
-            {/* U1.3 — one glossary, rendered from the same source the tooltips use */}
-            <section id="glossary" ref={el => assignRef(el, DOC_SECTIONS.length - 1)}>
-                <h2>Glossary</h2>
-                <p>Iacgenie uses five nouns consistently. Older screens sometimes said “workflow”, “pipeline” or “workspace”; the meaning never changed, only the wording.</p>
-                <dl data-testid="docs-glossary" className="not-prose space-y-3 mt-4">
+            {/* 7 — Drift Detection */}
+            <section id="drift-detection" ref={assignRef('drift-detection')} className="scroll-mt-24 space-y-4">
+                <h2 className={h2Class}>Drift Detection</h2>
+                <p className={bodyClass}>
+                    Drift happens when real infrastructure diverges from the declared configuration you deployed.
+                    The Drift Inbox collects every finding so your team can triage it.
+                </p>
+                <ul className={`list-disc list-inside space-y-2 ${bodyClass}`}>
+                    <li>
+                        <span className="font-semibold text-slate-900 dark:text-slate-50">Severity:</span>{' '}
+                        findings are ranked {DRIFT_SEVERITIES.join(', ')}.
+                    </li>
+                    <li>
+                        <span className="font-semibold text-slate-900 dark:text-slate-50">Triage status:</span>{' '}
+                        each finding moves through {DRIFT_STATUSES.join(', ')} as your team works it.
+                    </li>
+                    <li>
+                        <span className="font-semibold text-slate-900 dark:text-slate-50">Diff preview:</span>{' '}
+                        open a finding to see the attribute-level difference between declared and actual state.
+                    </li>
+                    <li>
+                        <span className="font-semibold text-slate-900 dark:text-slate-50">Propose AI fix:</span>{' '}
+                        commission a remediation draft for the finding in one click.
+                    </li>
+                    <li>
+                        <span className="font-semibold text-slate-900 dark:text-slate-50">Run scan:</span>{' '}
+                        queue a fresh probe of your infrastructure from the inbox header.
+                    </li>
+                    <li>
+                        <span className="font-semibold text-slate-900 dark:text-slate-50">Alert channels:</span>{' '}
+                        configure where drift notifications are delivered.
+                    </li>
+                </ul>
+            </section>
+
+            {/* 8 — Recipes & Architect */}
+            <section id="recipes-and-architect" ref={assignRef('recipes-and-architect')} className="scroll-mt-24 space-y-4">
+                <h2 className={h2Class}>Recipes &amp; Architect</h2>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <Card padding="md" variant="default">
+                        <h3 className="font-semibold text-brand-primary mb-2">Recipe Gallery</h3>
+                        <ul className={`list-disc list-inside space-y-2 text-sm ${secondaryClass}`}>
+                            <li>Browse and search community recipes, filtered server-side.</li>
+                            <li>My Recipes shows everything you submitted, including pending and rejected items.</li>
+                            <li>Rate recipes to help others find good ones.</li>
+                            <li>Submissions go through a moderation queue.</li>
+                            <li>Instantiate any recipe with one click into a guided design session.</li>
+                        </ul>
+                    </Card>
+                    <Card padding="md" variant="default">
+                        <h3 className="font-semibold text-brand-primary mb-2">Architect</h3>
+                        <ul className={`list-disc list-inside space-y-2 text-sm ${secondaryClass}`}>
+                            <li>Describe a goal and receive multiple concrete architecture proposals.</li>
+                            <li>Each proposal renders as an architecture sketch with a monthly price estimate.</li>
+                            <li>Best Value and Recommended badges highlight standouts; deltas show cost against the cheapest and most expensive options.</li>
+                            <li>Commit a design and it hands off to the Generator, pre-filled.</li>
+                        </ul>
+                    </Card>
+                </div>
+            </section>
+
+            {/* 9 — Billing & Usage */}
+            <section id="billing-and-usage" ref={assignRef('billing-and-usage')} className="scroll-mt-24 space-y-4">
+                <h2 className={h2Class}>Billing &amp; Usage</h2>
+                <p className={bodyClass}>
+                    These plans match the pricing published on the IaCGenie home page:
+                </p>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                    {PLANS.map((plan) => (
+                        <Card key={plan.name} padding="md" variant="default">
+                            <h3 className="font-semibold text-slate-900 dark:text-slate-50">{plan.name}</h3>
+                            <p className="mt-1">
+                                <span className="text-2xl font-bold text-brand-primary">{plan.price}</span>
+                                {plan.period && (
+                                    <span className={`ml-1 text-sm ${secondaryClass}`}>{plan.period}</span>
+                                )}
+                            </p>
+                            <p className={`mt-2 text-sm ${secondaryClass}`}>{plan.description}</p>
+                            <ul className={`mt-3 list-disc list-inside space-y-1 text-sm ${secondaryClass}`}>
+                                {plan.features.map((feature) => (
+                                    <li key={feature}>{feature}</li>
+                                ))}
+                            </ul>
+                        </Card>
+                    ))}
+                </div>
+                <h3 className={h3Class}>Usage, invoices and payment methods</h3>
+                <ul className={`list-disc list-inside space-y-2 ${bodyClass}`}>
+                    <li>Usage meters show current versus limit for generations, deployments and API calls.</li>
+                    <li>The invoice history lists past invoices with downloadable copies.</li>
+                    <li>Payment methods are managed from the billing surface.</li>
+                </ul>
+            </section>
+
+            {/* 10 — Security */}
+            <section id="security" ref={assignRef('security')} className="scroll-mt-24 space-y-4">
+                <h2 className={h2Class}>Security</h2>
+                <p className={bodyClass}>Practices you can verify yourself in the product:</p>
+                <ul className={`list-disc list-inside space-y-2 ${bodyClass}`}>
+                    <li>
+                        <span className="font-semibold text-slate-900 dark:text-slate-50">Encrypted credentials.</span>{' '}
+                        Cloud credentials (Settings → Cloud Credentials) and Git access tokens (Settings → Git
+                        Repositories) are stored encrypted.
+                    </li>
+                    <li>
+                        <span className="font-semibold text-slate-900 dark:text-slate-50">Auditability.</span>{' '}
+                        The Audit Log tab in Settings records activity on your project.
+                    </li>
+                    <li>
+                        <span className="font-semibold text-slate-900 dark:text-slate-50">Offline licensing.</span>{' '}
+                        Signed grants are verified locally against your installation — nothing phones home.
+                    </li>
+                </ul>
+            </section>
+
+            {/* 11 — FAQ */}
+            <section id="faq" ref={assignRef('faq')} className="scroll-mt-24 space-y-4">
+                <h2 className={h2Class}>FAQ</h2>
+                <dl className="space-y-4">
+                    {FAQ_ITEMS.map((item) => (
+                        <div key={item.question}>
+                            <dt className="font-semibold text-slate-900 dark:text-slate-50">{item.question}</dt>
+                            <dd className={`mt-1 ${secondaryClass}`}>{item.answer}</dd>
+                        </div>
+                    ))}
+                </dl>
+            </section>
+
+            {/* 12 — Glossary */}
+            <section id="glossary" ref={assignRef('glossary')} className="scroll-mt-24 space-y-4">
+                <h2 className={h2Class}>Glossary</h2>
+                <p className={bodyClass}>
+                    IaCGenie uses five nouns consistently. Older screens sometimes said “workflow”, “pipeline” or
+                    “workspace”; the meaning never changed, only the wording.
+                </p>
+                <dl data-testid="docs-glossary" className="space-y-3">
                     {Object.entries(GLOSSARY).map(([term, definition]) => (
                         <div key={term}>
                             <dt className="font-semibold text-slate-900 dark:text-slate-50">{term}</dt>
-                            <dd className="text-slate-600 dark:text-slate-300">{definition}</dd>
+                            <dd className={secondaryClass}>{definition}</dd>
                         </div>
                     ))}
                 </dl>
@@ -781,15 +516,15 @@ Retry-After: 3600`
                 <div className="lg:grid lg:grid-cols-12 lg:gap-8">
                     {/* Sidebar */}
                     <aside className="lg:col-span-3">
-                        <nav className="sticky top-24 space-y-1">
+                        <nav aria-label="Documentation sections" className="sticky top-24 space-y-1">
                             {DOC_SECTIONS.map((section) => (
                                 <a
                                     key={section.id}
                                     href={`#${section.id}`}
                                     className={`block px-3 py-2 rounded-md text-sm font-medium transition-colors ${
                                         activeSection === section.id
-                                            ? 'bg-orange-100 text-orange-700 border-r-2 border-orange-500 dark:bg-orange-950/40 dark:text-orange-400'
-                                            : 'text-slate-600 dark:text-slate-300 dark:text-slate-400 hover:text-orange-600 dark:hover:text-orange-400 hover:bg-orange-50 dark:hover:bg-orange-950/10'
+                                            ? 'bg-brand-primary-subtle text-brand-primary border-r-2 border-brand-primary'
+                                            : 'text-slate-600 dark:text-slate-400 hover:text-brand-primary hover:bg-brand-primary-subtle'
                                     }`}
                                     onClick={(e) => {
                                         e.preventDefault();
@@ -803,8 +538,8 @@ Retry-After: 3600`
                     </aside>
 
                     {/* Main content */}
-                    <div className="lg:col-span-9">
-                        <div className="bg-white dark:bg-slate-900 rounded-lg shadow-sm border border-slate-200 dark:border-slate-600 dark:border-slate-800 p-8">
+                    <div className="lg:col-span-9 mt-8 lg:mt-0">
+                        <div className="bg-white dark:bg-slate-900 rounded-lg shadow-sm border border-slate-200 dark:border-slate-800 p-6 sm:p-8">
                             <DocsContent />
                         </div>
                     </div>
