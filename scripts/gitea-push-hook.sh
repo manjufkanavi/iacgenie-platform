@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 #
 # Pre-push hook for iacgenie-platform: dual-remote sync
-#   - GitHub (origin) is PRIMARY: a push failure to origin fails the whole push (exit 1).
-#   - Gitea (gitea.iacgenie.com) is the CI MIRROR: failures are warn-only (never fail the push).
+#   - GitHub (origin) is PRIMARY: git's native push handles it (its failure fails the push).
+#   - Gitea (gitea.iacgenie.com) is the CI MIRROR: the hook mirrors the SAME refspecs to it,
+#     warn-only (never fails the push).
 #
 # Install:
 #   bash scripts/install-hooks.sh
@@ -10,18 +11,22 @@
 #
 # Behavior:
 #   - Checks if gitea.iacgenie.com is reachable (HTTP 2xx-4xx counts as UP; timeout via GITEA_TIMEOUT).
-#   - If UP: pushes current branch to the trigger remote (blocking) and to Gitea (warn-only).
-#   - If DOWN: pushes only to the trigger remote/origin and prints a warning.
+#   - If UP: mirrors the pushed refspecs to the NON-trigger remote (warn-only).
+#     The hook NEVER pushes to the trigger remote — git's own push does that; doing it here
+#     would race the native push's ref lock ("cannot lock ref ... is at X but expected Y").
+#   - If DOWN: skips mirroring and prints a warning (the native push proceeds normally).
 #     There is NO auto-backfill for this repo: re-sync manually when Gitea recovers
 #     (git push gitea <branch>).
+#   - Refspecs come from git's pre-push stdin (<local_ref> <remote_ref> lines); falls back
+#     to the current branch if stdin is empty/unreadable (tag/detached pushes exit 0 earlier).
 #
-# CAVEAT: This hook does NOT propagate force-pushes (it pushes non-force).
+# CAVEAT: This hook does NOT propagate force-push semantics beyond the forwarded refspecs.
 #         Avoid force-push on main. If a force-push is unavoidable, re-sync gitea manually.
 #
 # Auth: remote URLs are plain https:// (NO token in URLs or files). Credentials come
 #       from the git credential helper (osxkeychain on macOS).
 #
-# Recursion guard: GIT_DUAL_SYNC=1 is set for all internal pushes so this hook exits 0 immediately.
+# Recursion guard: GIT_DUAL_SYNC=1 is set for the internal mirror push so this hook exits 0 immediately.
 #
 # Env knobs:
 #   GITEA_REMOTE   (default: gitea)
@@ -46,7 +51,7 @@ YELLOW='\033[1;33m'
 RED='\033[0;31m'
 NC='\033[0m'
 
-# The trigger_remote is the first argument passed by git
+# The trigger remote is the first argument passed by git
 TRIGGER_REMOTE="${1:-}"
 CURRENT_BRANCH="$(git symbolic-ref --short HEAD 2>/dev/null || echo "")"
 
@@ -76,62 +81,41 @@ push_internal() {
     GIT_DUAL_SYNC=1 git push "$@"
 }
 
-# If Gitea is reachable, push to both remotes
+# Collect refspecs from git's pre-push stdin (lines: "<local_ref> <remote_ref>").
+# bash 3.2-safe (macOS): avoid bare empty-array expansion under set -u.
+REFSPECS=""
+while read -r LOCAL_REF REMOTE_REF; do
+    if [ -n "${REMOTE_REF:-}" ]; then
+        if [ -z "$REFSPECS" ]; then
+            REFSPECS="$LOCAL_REF:$REMOTE_REF"
+        else
+            REFSPECS="$REFSPECS $LOCAL_REF:$REMOTE_REF"
+        fi
+    fi
+done
+if [ -z "$REFSPECS" ]; then
+    REFSPECS="$CURRENT_BRANCH"
+fi
+
+# Mirror target: the remote that is NOT the trigger remote.
+if [ -z "$TRIGGER_REMOTE" ] || [ "$TRIGGER_REMOTE" = "$GITEA_REMOTE" ]; then
+    MIRROR="origin"
+else
+    MIRROR="$GITEA_REMOTE"
+fi
+
 if check_gitea; then
     echo -e "${GREEN}✓${NC} Gitea ($GITEA_BASE_URL) is UP"
-
-    # Determine trigger remote
-    if [ -z "$TRIGGER_REMOTE" ]; then
-        TRIGGER_REMOTE="origin"
-    fi
-
-    # Push to the trigger remote first (blocking: failure fails the whole push)
-    echo "Pushing to $TRIGGER_REMOTE..."
-    if push_internal "$TRIGGER_REMOTE" "$CURRENT_BRANCH" 2>&1; then
-        echo -e "${GREEN}✓${NC} Pushed to $TRIGGER_REMOTE"
+    echo "Mirroring [$REFSPECS] -> $MIRROR..."
+    # shellcheck disable=SC2086
+    if push_internal "$MIRROR" $REFSPECS --no-verify 2>&1; then
+        echo -e "${GREEN}✓${NC} Mirrored to $MIRROR"
     else
-        echo -e "${RED}✗${NC} Failed to push to $TRIGGER_REMOTE"
-        exit 1
-    fi
-
-    # Push to the OTHER remote using --no-verify + env var to prevent recursion (warn-only)
-    if [ "$TRIGGER_REMOTE" != "$GITEA_REMOTE" ]; then
-        echo "Pushing to $GITEA_REMOTE..."
-        if push_internal "$GITEA_REMOTE" "$CURRENT_BRANCH" --no-verify 2>&1; then
-            echo -e "${GREEN}✓${NC} Pushed to $GITEA_REMOTE"
-        else
-            echo -e "${RED}✗${NC} Failed to push to $GITEA_REMOTE (non-blocking)"
-        fi
-    else
-        # Trigger was gitea, push to origin
-        echo "Pushing to origin..."
-        if push_internal "origin" "$CURRENT_BRANCH" --no-verify 2>&1; then
-            echo -e "${GREEN}✓${NC} Pushed to origin"
-        else
-            echo -e "${RED}✗${NC} Failed to push to origin (non-blocking)"
-        fi
+        echo -e "${RED}✗${NC} Failed to mirror to $MIRROR (non-blocking)"
     fi
 else
-    echo -e "${YELLOW}⚠${NC} Gitea ($GITEA_BASE_URL) is DOWN — pushing to GitHub only"
-    echo -e "${YELLOW}⚠${NC} No auto-backfill for this repo - re-sync manually when Gitea recovers (git push gitea $CURRENT_BRANCH)"
-    echo ""
-
-    # When Gitea is down, always push to origin (never fail because Gitea is down)
-    TARGET="$TRIGGER_REMOTE"
-    if [ "$TARGET" = "$GITEA_REMOTE" ]; then
-        TARGET="origin"
-    fi
-    if [ -z "$TARGET" ]; then
-        TARGET="origin"
-    fi
-
-    echo "Pushing to $TARGET..."
-    if push_internal "$TARGET" "$CURRENT_BRANCH" 2>&1; then
-        echo -e "${GREEN}✓${NC} Pushed to $TARGET ($CURRENT_BRANCH)"
-    else
-        echo -e "${RED}✗${NC} Failed to push to $TARGET"
-        exit 1
-    fi
+    echo -e "${YELLOW}⚠${NC} Gitea ($GITEA_BASE_URL) is DOWN — skipping mirror sync"
+    echo -e "${YELLOW}⚠${NC} No auto-backfill for this repo - re-sync manually when Gitea recovers (git push $MIRROR $CURRENT_BRANCH)"
 fi
 
 echo "--- Sync Complete ---"

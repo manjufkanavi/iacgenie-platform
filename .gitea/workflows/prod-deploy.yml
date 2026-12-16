@@ -46,7 +46,7 @@ jobs:
           if [ -f /home/mkanavi/iacgenie-platform/infra/ansible/requirements.yml ]; then
             /tmp/ansible-venv/bin/ansible-galaxy collection install \
               -r /home/mkanavi/iacgenie-platform/infra/ansible/requirements.yml \
-              -p /tmp/ansible-collections -q --force
+              -p /tmp/ansible-collections --force
           fi
           cd /home/mkanavi/iacgenie-platform/infra/ansible
           ANSIBLE_COLLECTIONS_PATH=/tmp/ansible-collections \
