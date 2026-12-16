@@ -93,10 +93,13 @@ class WorkerAdapter:
         self,
         *,
         row: Optional[Dict[str, Any]] = None,
+        event_row: Optional[Dict[str, Any]] = None,
         explode_on: str = "",
         positional: bool = False,
     ) -> None:
         self.row = dict(row) if row is not None else None
+        #: The drift_events row ``load_drift_event`` should find (None = vanished).
+        self.event_row = dict(event_row) if event_row is not None else None
         self.explode_on = explode_on
         #: Emulate a cursor that returns tuples instead of named rows.
         self.positional = positional
@@ -119,6 +122,9 @@ class WorkerAdapter:
             return [tuple(self.row[c] for c in self.COLUMN_ORDER)] if self.positional else [dict(self.row)]
         if statement.startswith("SELECT id, project_id, drift_event_id") and self.positional:
             return [] if self.row is None else [tuple(self.row[c] for c in self.COLUMN_ORDER)]
+        if statement.startswith("SELECT id, workspace_id") and "FROM drift_events" in statement:
+            # B-2 (kanban t_a741618b): the shared loader's explicit 11-column read.
+            return [] if self.event_row is None else [dict(self.event_row)]
         if statement.startswith("UPDATE remediation_proposals SET draft_error"):
             if self.row is not None:
                 self.row["draft_error"] = params["draft_error"]
@@ -295,16 +301,77 @@ def test_the_task_swallows_a_hostile_adapter(monkeypatch: pytest.MonkeyPatch):
     assert "exploded" in summary["error"]
 
 
-def test_context_reaches_the_agent_with_the_soft_drift_reference(wire):
+#: A realistic drift_events row (migration 034 shape, explicit-column subset).
+DRIFT_EVENT_ROW = {
+    "id": "evt-42",
+    "workspace_id": "ws-42",
+    "project_id": PROJECT,
+    "source": "tofu-refresh",
+    "scan_id": "scan-9",
+    "resource_address": "aws_security_group.web",
+    "action": "update",
+    "attribute_diff": '{"ingress": ["0.0.0.0/0"]}',
+    "severity": "high",
+    "status": "open",
+    "detected_at": "2026-03-01T11:00:00+00:00",
+}
+
+
+def test_draft_loads_the_real_drift_event(wire):
+    """B-2: the drafter now sees resource_address/action/severity/attribute_diff."""
     row = dict(PROPOSAL_ROW, drift_event_id="evt-42")
-    adapter = WorkerAdapter(row=row)
+    adapter = WorkerAdapter(row=row, event_row=DRIFT_EVENT_ROW)
     agent = wire(adapter, StubAgent())
 
-    celery_worker.remediation_draft(PROPOSAL_ID)
+    summary = celery_worker.remediation_draft(PROPOSAL_ID)
 
+    assert summary["status"] == "drafted"
     context = agent.seen_contexts[0]
     assert context["project_id"] == PROJECT
     trigger = context["trigger"]["event"]
+    assert trigger["resource_address"] == "aws_security_group.web"
+    assert trigger["action"] == "update"
+    assert trigger["severity"] == "high"
+    assert trigger["attribute_diff"] == '{"ingress": ["0.0.0.0/0"]}'
+    assert trigger["workspace_id"] == "ws-42"
+    # Lineage stays attached so the proposal card can trace both directions.
     assert trigger["proposal_id"] == PROPOSAL_ID
-    assert trigger["drift_event_id"] == "evt-42"
-    assert "F2.5" in trigger["note"], "the soft reference must admit it cannot be resolved yet"
+    assert trigger["linked_from"] == "remediation_proposals"
+    # The real row names itself via its own ``id`` column (migration 034 shape).
+    assert trigger["id"] == "evt-42"
+
+
+def test_vanished_drift_event_degrades_to_the_labelled_stub(wire, caplog):
+    """The event row went away: draft STILL succeeds, and says why."""
+    import logging
+
+    row = dict(PROPOSAL_ROW, drift_event_id="evt-gone")
+    adapter = WorkerAdapter(row=row)  # no event_row -> loader returns None
+    agent = wire(adapter, StubAgent())
+
+    with caplog.at_level(logging.WARNING):
+        summary = celery_worker.remediation_draft(PROPOSAL_ID)
+
+    assert summary["status"] == "drafted"
+    assert adapter.row["draft_error"] is None, "a vanished event must not fail the draft"
+    trigger = agent.seen_contexts[0]["trigger"]["event"]
+    assert "not found" in trigger["note"]
+    assert "resource_address" not in trigger
+    assert any("evt-gone" in record.getMessage() for record in caplog.records), (
+        "the fallback must be visible in the logs"
+    )
+
+
+def test_null_drift_event_id_keeps_the_soft_stub_path(wire):
+    """A manually commissioned proposal (no event) is untouched by the lookup."""
+    row = dict(PROPOSAL_ROW, drift_event_id=None)
+    adapter = WorkerAdapter(row=row, event_row=DRIFT_EVENT_ROW)
+    agent = wire(adapter, StubAgent())
+
+    summary = celery_worker.remediation_draft(PROPOSAL_ID)
+
+    assert summary["status"] == "drafted"
+    trigger = agent.seen_contexts[0]["trigger"]["event"]
+    assert trigger["proposal_id"] == PROPOSAL_ID
+    assert "resource_address" not in trigger, "no event id => no event lookup, ever"
+    assert not any("drift_events" in sql for sql in adapter.statements())

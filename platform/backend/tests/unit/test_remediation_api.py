@@ -100,11 +100,14 @@ class FakeRemediationAdapter:
         owner_uid: Optional[str] = OWNER["uid"],
         roster: Optional[List[Dict[str, Any]]] = None,
         missing_table: bool = False,
+        event_row: Optional[Dict[str, Any]] = None,
     ) -> None:
         self.owner_uid = owner_uid
         self.roster = roster
         #: Emulates a fresh database: migration 023 not applied.
         self.missing_table = missing_table
+        #: The drift_events row the rollback core's shared loader should find.
+        self.event_row = dict(event_row) if event_row is not None else None
         self.proposals: Dict[str, Dict[str, Any]] = {}
         self.audit_rows: List[Dict[str, Any]] = []
         self.calls: List[Dict[str, Any]] = []
@@ -165,6 +168,29 @@ class FakeRemediationAdapter:
 
         if statement.startswith("SELECT ") and "FROM remediation_proposals" in statement:
             return self._select(statement, params)
+
+        if statement.startswith("SELECT id, workspace_id") and "FROM drift_events" in statement:
+            # B-1 rollback route: the shared load_drift_event projection.
+            return [] if self.event_row is None else [dict(self.event_row)]
+
+        if statement.startswith("UPDATE remediation_proposals SET status = 'rolled_back'"):
+            # Guarded transition: only an 'applied' row may become 'rolled_back'.
+            row = self.proposals.get(str(params.get("id")))
+            if row is not None and row.get("status") == "applied":
+                row["status"] = "rolled_back"
+                row["updated_at"] = params.get("now")
+            return []
+
+        if statement.startswith("INSERT INTO audit_logs"):
+            self.audit_rows.append({
+                "id": params.get("id"),
+                "user_id": params.get("user_id"),
+                "action": params.get("action"),
+                "resource_type": params.get("resource_type"),
+                "resource_id": params.get("resource_id"),
+                "created_at": params.get("created_at"),
+            })
+            return []
 
         if statement.startswith("SELECT id, user_id, action") and "FROM audit_logs" in statement:
             return [[row[column] for column in (
@@ -513,18 +539,177 @@ def test_detail_tolerates_corrupt_json_cells(adapter: FakeRemediationAdapter, cl
     assert view["blast_radius"] is None
 
 
-def test_router_mounts_f78_decisions_but_still_no_rollback():
+def test_router_mounts_f78_decisions_and_the_f79_rollback_route():
     """F7.8 LANDED: approve/reject/escalate/change-windows ride underneath
     routers.remediation via routers.approvals (included at the bottom of that
-    module). F7.9's rollback route remains DELIBERATELY ABSENT — a stub flipping
-    status without rollback artefacts would be the dangerous no-op this file's
-    header warns about. Also guards the prefix-concatenation trap: every route
-    lives on exactly ONE /api/remediation surface."""
+    module). F7.9's proposal-scoped rollback route LANDED with kanban
+    t_a741618b — it delegates to services.remediation.apply_executor, which
+    restores the newest unused pre_apply triad; no stub flips status without
+    artefacts. Also guards the prefix-concatenation trap: every route lives on
+    exactly ONE /api/remediation surface."""
     paths = {route.path for route in remediation.router.routes}
     assert "/api/remediation/proposals/{proposal_id}/approve" in paths
     assert "/api/remediation/proposals/{proposal_id}/reject" in paths
     assert "/api/remediation/proposals/{proposal_id}/escalate" in paths
     assert "/api/remediation/change-windows" in paths
-    assert not any("rollback" in path for path in paths)
+    assert "/api/remediation/proposals/{proposal_id}/rollback" in paths
     assert all(path.startswith("/api/remediation/") for path in paths)
     assert not any("/api/remediation/api/" in path for path in paths)
+
+
+# ---------------------------------------------------------------------------
+# B-1 rollback route (kanban t_a741618b): POST /proposals/{id}/rollback
+# ---------------------------------------------------------------------------
+
+ROLLBACK_EVENT = {
+    "id": "evt-rb",
+    "workspace_id": "ws-rb",
+    "project_id": PROJECT,
+    "source": "tofu-refresh",
+    "scan_id": "scan-rb",
+    "resource_address": "aws_security_group.web",
+    "action": "update",
+    "attribute_diff": "{}",
+    "severity": "high",
+    "status": "open",
+    "detected_at": None,
+}
+
+
+@pytest.fixture()
+def rollback_artifacts_stub(monkeypatch: pytest.MonkeyPatch):
+    """Neutralise the artifact machinery; record every call the core makes."""
+    from services import rollback_artifacts as ra
+
+    calls: Dict[str, Any] = {"captures": [], "state": [], "code": [], "marked": []}
+    artifact = {
+        "id": "art-rb",
+        "purpose": "pre_apply",
+        "state_present": True,
+        "rolled_back_at": None,
+        "session_id": "ws-rb",
+        "state_sha256": "deadbeef",
+    }
+
+    async def fake_list(**kwargs: Any):
+        return [dict(artifact)]
+
+    async def fake_capture(**kwargs: Any):
+        calls["captures"].append(kwargs)
+        return {"artifact_id": "safety-rb"}
+
+    async def fake_restore_state(row: Dict[str, Any], *, workspace_root: str):
+        calls["state"].append(row)
+        return {"restored": True, "verified": True}
+
+    async def fake_restore_code(row: Dict[str, Any], *, workspace_root: str):
+        calls["code"].append(row)
+        return {"restored": ["main.tf"], "skipped": [], "wiped": 0}
+
+    async def fake_mark(artifact_id: str, *, actor_uid: Any, adapter: Any = None):
+        calls["marked"].append(artifact_id)
+        return True
+
+    monkeypatch.setattr(ra, "list_artifacts", fake_list)
+    monkeypatch.setattr(ra, "capture_snapshot", fake_capture)
+    monkeypatch.setattr(ra, "restore_state", fake_restore_state)
+    monkeypatch.setattr(ra, "restore_code", fake_restore_code)
+    monkeypatch.setattr(ra, "mark_rolled_back", fake_mark)
+    return calls
+
+
+def _seed_applied(adapter: FakeRemediationAdapter, *, proposal_id: str = "prop-rb") -> Dict[str, Any]:
+    row = adapter.seed_proposal(proposal_id=proposal_id, status="applied", title="Applied fix")
+    row["drift_event_id"] = "evt-rb"
+    adapter.event_row = dict(ROLLBACK_EVENT)
+    return row
+
+
+def test_rollback_missing_proposal_is_404(delays: List[str], monkeypatch: pytest.MonkeyPatch):
+    adapter = FakeRemediationAdapter()
+    client = TestClient(_build_app(adapter, OWNER))
+    response = client.post("/api/remediation/proposals/nope/rollback")
+    assert response.status_code == 404
+    assert response.json()["detail"]["code"] == "PROPOSAL_NOT_FOUND"
+
+
+def test_rollback_by_non_manager_is_403(delays: List[str]):
+    adapter = FakeRemediationAdapter()
+    _seed_applied(adapter)
+    client = TestClient(_build_app(adapter, VIEWER))
+    response = client.post("/api/remediation/proposals/prop-rb/rollback")
+    assert response.status_code == 403
+    assert response.json()["detail"]["code"] == "REMEDIATION_MANAGER_REQUIRED"
+    assert adapter.proposals["prop-rb"]["status"] == "applied", "nothing moved"
+
+
+def test_rollback_wrong_status_is_409(delays: List[str], rollback_artifacts_stub: Dict[str, Any]):
+    adapter = FakeRemediationAdapter()
+    adapter.seed_proposal(proposal_id="prop-draft", status="drafted")
+    adapter.proposals["prop-draft"]["drift_event_id"] = "evt-rb"
+    adapter.event_row = dict(ROLLBACK_EVENT)
+    client = TestClient(_build_app(adapter, OWNER))
+
+    response = client.post("/api/remediation/proposals/prop-draft/rollback")
+
+    assert response.status_code == 409
+    detail = response.json()["detail"]
+    assert detail["code"] == "INVALID_STATUS"
+    assert detail["current_status"] == "drafted"
+
+
+def test_rollback_missing_artifact_is_404(
+    delays: List[str], monkeypatch: pytest.MonkeyPatch, tmp_path
+):
+    from services import rollback_artifacts as ra
+
+    async def empty_list(**kwargs: Any):
+        return []
+
+    monkeypatch.setattr(ra, "list_artifacts", empty_list)
+    monkeypatch.setenv("WORKSPACE_ROOT", str(tmp_path))
+    (tmp_path / "ws-rb").mkdir()
+    adapter = FakeRemediationAdapter()
+    _seed_applied(adapter)
+    client = TestClient(_build_app(adapter, OWNER))
+
+    response = client.post("/api/remediation/proposals/prop-rb/rollback")
+
+    assert response.status_code == 404
+    assert response.json()["detail"]["code"] == "ROLLBACK_ARTIFACT_NOT_FOUND"
+    assert adapter.proposals["prop-rb"]["status"] == "applied", "a refused rollback changes NOTHING"
+
+
+def test_rollback_happy_path_restores_flips_and_audits(
+    delays: List[str], rollback_artifacts_stub: Dict[str, Any], tmp_path, monkeypatch
+):
+    monkeypatch.setenv("WORKSPACE_ROOT", str(tmp_path))
+    (tmp_path / "ws-rb").mkdir()
+    adapter = FakeRemediationAdapter()
+    _seed_applied(adapter)
+    client = TestClient(_build_app(adapter, OWNER))
+
+    response = client.post("/api/remediation/proposals/prop-rb/rollback")
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["item"]["status"] == "rolled_back"
+    assert body["rollback"]["artifact_id"] == "art-rb"
+    assert body["rollback"]["safety_backup_id"] == "safety-rb"
+    assert body["rollback"]["partial"] is False
+
+    # Storage truth + audit trail.
+    assert adapter.proposals["prop-rb"]["status"] == "rolled_back"
+    actions = [row["action"] for row in adapter.audit_rows]
+    assert "remediation.proposal.rolled_back" in actions
+
+    # Safety backup BEFORE restore; artifact consumed once.
+    assert rollback_artifacts_stub["captures"][0]["purpose"] == "pre_restore"
+    assert rollback_artifacts_stub["marked"] == ["art-rb"]
+
+
+def test_rollback_without_database_is_503(delays: List[str]):
+    client = TestClient(_build_app(None, OWNER))
+    response = client.post("/api/remediation/proposals/whatever/rollback")
+    assert response.status_code == 503
+    assert response.json()["detail"]["code"] == "DATABASE_UNAVAILABLE"

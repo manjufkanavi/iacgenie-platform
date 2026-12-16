@@ -2795,6 +2795,16 @@ celery_app.conf.task_routes = {
     # backing up?".
     "celery_worker.cm_drift_sweep_all": {"queue": "cm"},
     "celery_worker.cm_drift_probe_binding": {"queue": "cm"},
+    # B-1/B-2 (kanban t_a741618b): the whole remediation loop rides the DRIFT
+    # queue. ``drift`` is the only subscribed queue with a tofu-execution
+    # semantic (apply is the mutating sibling of the refresh-only drift probes),
+    # and every deployment that runs the drift lane ALREADY subscribes to it -
+    # no compose/Ansible prerequisite. Unrouted, these tasks would strand on the
+    # default "celery" queue that NOBODY subscribes to: a silent black hole that
+    # is exactly why drafting may appear never to run in standard deployments.
+    "celery_worker.remediation_apply": {"queue": DRIFT_TASK_QUEUE},
+    "celery_worker.remediation_draft": {"queue": DRIFT_TASK_QUEUE},
+    "celery_worker.remediation_critique": {"queue": DRIFT_TASK_QUEUE},
 }
 
 
@@ -3725,9 +3735,27 @@ async def _remediation_draft(adapter: Any, proposal_id: str, row: Dict[str, Any]
         "status": row.get("status"),
     }
     if drift_event_id:
-        # F2.5's normalized drift_events table does not exist yet: forwarding the
-        # soft reference is honest, inventing its contents would not be.
-        drift_event["note"] = "normalized drift event lookup lands with F2.5"
+        # B-2 (kanban t_a741618b): drift_events HAS existed since migration 034 -
+        # load the real row so the drafter sees resource_address / action /
+        # severity / attribute_diff instead of a soft reference. A vanished row
+        # degrades to the labelled stub + warning: drafting must not fail just
+        # because the event row went away.
+        from services.remediation.drift_event_lookup import load_drift_event
+
+        event = await load_drift_event(adapter, drift_event_id)
+        if event is not None:
+            drift_event = {
+                **event,
+                "proposal_id": proposal_id,
+                "linked_from": "remediation_proposals",
+            }
+        else:
+            logger.warning(
+                "drift event %s for proposal %s not found; drafting without event content",
+                drift_event_id,
+                proposal_id,
+            )
+            drift_event["note"] = "drift event row not found; trigger content unavailable"
 
     context = await assemble_context(
         str(row.get("project_id") or ""),
@@ -3903,6 +3931,39 @@ def remediation_critique(proposal_id: str) -> Dict[str, Any]:
         }
     except Exception as exc:  # noqa: BLE001 - one bad critique must not kill the beat
         logger.warning("remediation critique task crashed for %s: %s", pid, exc)
+        return {"proposal_id": pid, "status": "failed", "error": str(exc)}
+
+
+@celery_app.task(name="celery_worker.remediation_apply")
+def remediation_apply(proposal_id: str) -> Dict[str, Any]:
+    """Execute ONE approved remediation proposal: capture -> diff-write -> apply.
+
+    B-1 (kanban t_a741618b). Thin contained wrapper mirroring the
+    ``remediation_draft`` doctrine verbatim: blank id -> skipped; no adapter ->
+    skipped; everything else delegates to
+    :func:`services.remediation.apply_executor.execute_proposal_apply` via
+    ``asyncio.run``, and this body NEVER raises - a propagated exception would
+    surface nowhere an operator can see it, because the approval already landed
+    durably in the database. The executor owns the whole ten-step policy; the
+    task owns only containment.
+    """
+    pid = str(proposal_id or "").strip()
+    if not pid:
+        logger.warning("remediation apply skipped: no proposal_id")
+        return {"proposal_id": "", "status": "skipped", "error": "missing proposal_id"}
+
+    # Lazy import inside the body: importing celery_worker must never require
+    # the storage stack (rollback_artifacts, tofu_runner) at module load time.
+    try:
+        adapter = _get_optional_adapter()
+        if adapter is None:
+            return {"proposal_id": pid, "status": "skipped", "error": "no database adapter"}
+
+        from services.remediation.apply_executor import execute_proposal_apply
+
+        return asyncio.run(execute_proposal_apply(adapter, pid))
+    except Exception as exc:  # noqa: BLE001 - one bad apply must not kill the worker
+        logger.warning("remediation apply task crashed for %s: %s", pid, exc)
         return {"proposal_id": pid, "status": "failed", "error": str(exc)}
 
 

@@ -9,10 +9,13 @@ Three verbs, and pointedly NOT the rest of the loop:
 ``GET  /api/remediation/proposals/{proposal_id}``                             One proposal in full.
 =========================================================================  ==========================
 
-WHAT F7.3 DOES NOT OWN (UPDATED BY F7.8)
-----------------------------------------
-Rolling back is F7.9 and its route remains DELIBERATELY ABSENT rather than
-stubbed: a stub invites a caller to wire it up before the artefacts exist.
+WHAT F7.3 DOES NOT OWN (UPDATED BY F7.8/F7.9)
+---------------------------------------------
+``POST /api/remediation/proposals/{id}/rollback`` LANDED with kanban
+t_a741618b (F7.9 family): it delegates to
+:mod:`services.remediation.apply_executor`, which restores the newest unused
+pre_apply triad captured before the proposal was applied - no stub, because
+the artefacts now exist and every restore is SHA-256 verified.
 Approving and rejecting LANDED with F7.8 — but they live in
 :mod:`routers.approvals`, mounted underneath this router at the bottom of this
 file, because the decision path drags in role checks, change windows, gate
@@ -648,6 +651,74 @@ async def get_proposal(
     if not rows:
         raise _http(404, "PROPOSAL_NOT_FOUND", f"No remediation proposal with id '{ident}'.")
     return _proposal_view(rows[0], detail=True)
+
+
+@router.post("/proposals/{proposal_id}/rollback")
+async def rollback_proposal(
+    proposal_id: str,
+    user: Dict[str, Any] = Depends(verify_access_token),
+    adapter: Optional[Any] = Depends(get_remediation_adapter),
+) -> Dict[str, Any]:
+    """Undo ONE applied proposal by restoring its pre-apply triad (F7.9).
+
+    Proposal-scoped on purpose: the session endpoint ``/api/tofu/{session_id}/
+    rollback`` is authz-bound to tofu SESSIONS and would mean reworking session
+    authz for a drift workspace that is not one. The permission bar here is the
+    remediation lane's own (``_require_remediation_manager`` - the same bar as
+    commissioning/approving); the restore machinery is the IDENTICAL
+    ``rollback_artifacts`` one the session route uses. Structured refusals:
+    404 ``PROPOSAL_NOT_FOUND``, 404 ``ROLLBACK_ARTIFACT_NOT_FOUND``, 409
+    ``INVALID_STATUS`` unless status == 'applied', 409 ``ROLLBACK_FAILED`` for
+    capture/restore faults. Success returns the fresh proposal view plus a
+    ``rollback`` disclosure block (additive shape; the TS client unwraps).
+    """
+    if adapter is None:
+        raise _requires_database()
+    ident = str(proposal_id or "").strip()
+    if not ident:
+        raise _rejected("'proposal_id' is required.", "PROPOSAL_NOT_FOUND")
+
+    # Authorization BEFORE mutation, and the project comes from the ROW (not the
+    # request body) so a caller cannot aim standing at somebody else's project.
+    rows = _rows(await _query(adapter, _FIND_PROPOSAL_SQL, {"proposal_id": ident}))
+    if not rows:
+        raise _http(404, "PROPOSAL_NOT_FOUND", f"No remediation proposal with id '{ident}'.")
+    record = _row_as_dict(rows[0])
+    await _require_remediation_manager(str(record.get("project_id") or ""), user or {}, adapter)
+
+    # Lazy import: this module keeps its zero-driver/storage-import guarantee.
+    from services.remediation.apply_executor import rollback_proposal as _rollback_core
+
+    result = await _rollback_core(adapter, ident, actor_uid=_user_id(user) or None)
+    outcome = str(result.get("status") or "")
+    if outcome == "not_found":
+        raise _http(404, "PROPOSAL_NOT_FOUND", f"No remediation proposal with id '{ident}'.")
+    if outcome == "wrong_status":
+        raise _http(
+            409,
+            "INVALID_STATUS",
+            "Only an 'applied' proposal can be rolled back.",
+            {"current_status": result.get("current_status"), "required_status": "applied"},
+        )
+    if outcome == "no_artifact" or result.get("fault") == "no_artifact":
+        raise _http(
+            404,
+            "ROLLBACK_ARTIFACT_NOT_FOUND",
+            "No unused pre_apply rollback artifact exists for this proposal's workspace.",
+        )
+    if outcome != "rolled_back":
+        raise _http(
+            409,
+            "ROLLBACK_FAILED",
+            str(result.get("error") or "The rollback could not be completed."),
+            {"fault": result.get("fault")} if result.get("fault") else None,
+        )
+
+    # Re-read so the reply describes STORAGE rather than our intentions.
+    fresh = _rows(await _query(adapter, _FIND_PROPOSAL_SQL, {"proposal_id": ident}))
+    item = _proposal_view(fresh[0] if fresh else rows[0], detail=True)
+    rollback = {key: value for key, value in result.items() if key != "proposal_id"}
+    return {"item": item, "rollback": rollback}
 
 
 # ---------------------------------------------------------------------------

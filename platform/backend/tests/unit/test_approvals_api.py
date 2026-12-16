@@ -32,6 +32,7 @@ from fastapi.testclient import TestClient
 BACKEND_ROOT = Path(__file__).resolve().parents[2]  # platform/backend
 sys.path.insert(0, str(BACKEND_ROOT))
 
+import celery_worker  # noqa: E402
 import routers.approvals as approvals  # noqa: E402
 from middleware.auth_middleware import verify_access_token  # noqa: E402
 
@@ -367,6 +368,22 @@ def freeze_clock(monkeypatch: pytest.MonkeyPatch):
     _FrozenClock.now = WEDNESDAY_NOON
     monkeypatch.setattr(approvals, "_utc_now", lambda: _FrozenClock.now)
     return _FrozenClock
+
+
+@pytest.fixture(autouse=True)
+def apply_enqueues(monkeypatch: pytest.MonkeyPatch) -> List[str]:
+    """B-1 (kanban t_a741618b): keep unit runs broker-free.
+
+    ``approve_proposal`` best-effort enqueues the approved proposal to
+    ``celery_worker.remediation_apply``. Recording instead of publishing keeps
+    every test hermetic AND lets them assert exactly which proposals were handed
+    to the executor (and - on the compensating path - that NONE were).
+    """
+    recorded: List[str] = []
+    monkeypatch.setattr(
+        celery_worker.remediation_apply, "delay", lambda proposal_id: recorded.append(proposal_id)
+    )
+    return recorded
 
 
 def seed_ready(adapter: FakeApprovalsAdapter, *, requested_by: Optional[str] = OTHER_USER) -> Dict[str, Any]:
@@ -881,3 +898,52 @@ def test_approval_context_flags_blocking_gates(freeze_clock):
     client = build_client(adapter, OWNER)
     payload = client.get("/api/remediation/proposals/prop-1/approval-context").json()
     assert payload["gates"]["blocking"] is True
+
+
+# ---------------------------------------------------------------------------
+# B-1: apply enqueue on approval (kanban t_a741618b)
+# ---------------------------------------------------------------------------
+
+
+def test_approve_happy_path_enqueues_the_apply(freeze_clock, apply_enqueues: List[str]):
+    adapter = FakeApprovalsAdapter()
+    seed_ready(adapter)
+    client = build_client(adapter, OWNER)
+
+    response = client.post("/api/remediation/proposals/prop-1/approve", json={})
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["apply_queued"] is True, "the additive key discloses the hand-off"
+    assert apply_enqueues == ["prop-1"]
+    assert adapter.proposals["prop-1"]["status"] == "approved"
+
+
+def test_audit_compensation_path_never_enqueues(freeze_clock, apply_enqueues: List[str]):
+    """An UNAUDITED approval must never trigger execution."""
+    adapter = FakeApprovalsAdapter(audit_raises=True)
+    seed_ready(adapter)
+    client = build_client(adapter, OWNER)
+
+    response = client.post("/api/remediation/proposals/prop-1/approve", json={})
+
+    assert response.status_code == 500
+    assert response.json()["detail"]["code"] == "APPROVAL_AUDIT_FAILED"
+    assert apply_enqueues == [], "the compensating revert raises BEFORE the enqueue"
+
+
+def test_broker_fault_still_answers_200_with_apply_queued_false(freeze_clock, monkeypatch: pytest.MonkeyPatch):
+    """The decision is durable; a missed enqueue is fail-closed and DISCLOSED."""
+    def exploding_delay(_proposal_id: str) -> None:
+        raise RuntimeError("broker down")
+
+    monkeypatch.setattr(celery_worker.remediation_apply, "delay", exploding_delay)
+    adapter = FakeApprovalsAdapter()
+    seed_ready(adapter)
+    client = build_client(adapter, OWNER)
+
+    response = client.post("/api/remediation/proposals/prop-1/approve", json={})
+
+    assert response.status_code == 200
+    assert response.json()["apply_queued"] is False
+    assert adapter.proposals["prop-1"]["status"] == "approved"

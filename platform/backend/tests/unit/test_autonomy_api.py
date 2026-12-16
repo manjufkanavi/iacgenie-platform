@@ -32,6 +32,7 @@ from fastapi.testclient import TestClient
 BACKEND_ROOT = Path(__file__).resolve().parents[2]  # platform/backend
 sys.path.insert(0, str(BACKEND_ROOT))
 
+import celery_worker  # noqa: E402
 import routers.autonomy as autonomy_router_mod  # noqa: E402
 from middleware.auth_middleware import verify_access_token  # noqa: E402
 from services.remediation import autonomy as eng  # noqa: E402
@@ -541,6 +542,22 @@ def _seed_eligible(adapter: FakeAutonomyAdapter, *, level: int = 2, streak: int 
     assert streak == 3  # documentary: the fixture seeds exactly N approvals
 
 
+@pytest.fixture(autouse=True)
+def apply_enqueues(monkeypatch: pytest.MonkeyPatch) -> List[str]:
+    """B-1 (kanban t_a741618b): keep unit runs broker-free.
+
+    ``maybe_auto_approve`` best-effort enqueues the approved proposal to
+    ``celery_worker.remediation_apply``; recording instead of publishing keeps
+    every existing and new test hermetic AND lets them assert exactly which
+    proposals were handed to the executor.
+    """
+    recorded: List[str] = []
+    monkeypatch.setattr(
+        celery_worker.remediation_apply, "delay", lambda proposal_id: recorded.append(proposal_id)
+    )
+    return recorded
+
+
 def test_engine_auto_approves_earned_cosmetic_proposal(adapter):
     _seed_eligible(adapter)
     descriptor = run(eng.maybe_auto_approve("prop-1", adapter=adapter, now=WEDNESDAY_NOON.replace(tzinfo=None)))
@@ -616,6 +633,62 @@ def test_engine_defers_outside_change_window(adapter):
     # ...but INSIDE the same window the very same proposal sails through.
     inside = run(eng.maybe_auto_approve("prop-1", adapter=adapter, now=WEDNESDAY_NOON.replace(tzinfo=None)))
     assert inside["auto_approved"] is True
+
+
+def test_auto_approval_enqueues_the_apply_for_eligible_proposals(adapter, apply_enqueues: List[str]):
+    """The autonomy lane hands its OWN approvals to the executor - and only those."""
+    _seed_eligible(adapter)
+
+    descriptor = run(eng.maybe_auto_approve("prop-1", adapter=adapter, now=WEDNESDAY_NOON.replace(tzinfo=None)))
+
+    assert descriptor["auto_approved"] is True
+    assert descriptor["apply_queued"] is True, "the descriptor must disclose the hand-off"
+    assert apply_enqueues == ["prop-1"]
+
+
+def test_deferred_proposal_never_enqueues(adapter, apply_enqueues: List[str]):
+    _seed_eligible(adapter, level=1)  # below the auto whitelist level -> deferred
+    descriptor = run(eng.maybe_auto_approve("prop-1", adapter=adapter, now=WEDNESDAY_NOON.replace(tzinfo=None)))
+    assert descriptor["auto_approved"] is False
+    assert apply_enqueues == [], "a deferred proposal must never reach the executor"
+    assert "apply_queued" not in descriptor, "disclosure only when a decision was made"
+
+
+def test_structural_category_never_enqueues(adapter, apply_enqueues: List[str]):
+    """PROTECTED categories can never reach the enqueue point, by construction."""
+    run(eng.save_settings(adapter, PROJECT, level=3, user_id=OWNER["uid"]))
+    run(eng.add_whitelist_entry(adapter, PROJECT, class_key="class-structural", category="structural", user_id=OWNER["uid"]))
+    adapter.seed_proposal(class_key="class-structural", class_category="structural")
+    adapter.seed_gates("prop-1", {"g1": "pass"})
+    for _ in range(5):
+        run(eng.record_human_decision(adapter, PROJECT, "class-structural", approved=True))
+
+    descriptor = run(eng.maybe_auto_approve("prop-1", adapter=adapter, now=WEDNESDAY_NOON.replace(tzinfo=None)))
+
+    assert descriptor["auto_approved"] is False
+    assert apply_enqueues == []
+
+
+def test_unclassified_proposal_never_enqueues(adapter, apply_enqueues: List[str]):
+    adapter.seed_proposal(class_key=None, class_category=None)  # NO class -> ineligible
+    descriptor = run(eng.maybe_auto_approve("prop-1", adapter=adapter, now=WEDNESDAY_NOON.replace(tzinfo=None)))
+    assert descriptor["reason"] == "unclassified"
+    assert apply_enqueues == []
+
+
+def test_broker_fault_is_disclosed_not_raised(adapter, monkeypatch: pytest.MonkeyPatch):
+    """A dead broker must not spoil the durable auto-approval; it gets DISCLOSED."""
+    def exploding_delay(_proposal_id: str) -> None:
+        raise RuntimeError("broker down")
+
+    monkeypatch.setattr(celery_worker.remediation_apply, "delay", exploding_delay)
+    _seed_eligible(adapter)
+
+    descriptor = run(eng.maybe_auto_approve("prop-1", adapter=adapter, now=WEDNESDAY_NOON.replace(tzinfo=None)))
+
+    assert descriptor["auto_approved"] is True, "the approval itself is durable"
+    assert descriptor["apply_queued"] is False, "the missed enqueue is disclosed"
+    assert adapter.proposals["prop-1"]["status"] == "approved"
 
 
 def test_engine_fails_closed_on_failing_gates(adapter):

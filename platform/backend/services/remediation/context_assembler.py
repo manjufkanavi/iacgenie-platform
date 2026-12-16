@@ -20,9 +20,11 @@ supplied. Declaring the holes is what makes a proposal reviewable at all.
 WHY DEGRADE INSTEAD OF RAISE
 ----------------------------
 Five of the eight sections depend on things that routinely do not exist yet: a
-checked-out repository, a normalized ``drift_events`` table (F2.5), a live cloud
-refresh (F2.x/F5), a policies checkout (F7.12) and - on a fresh database - even
-the ``remediation_proposals`` table this very feature creates. A getter that
+checked-out repository, a resolvable ``drift_events`` row (the table itself has
+existed since migration 034; the shared loader lives in
+``services.remediation.drift_event_lookup`` and the CALLER supplies the event),
+a live cloud refresh (F2.x/F5), a policies checkout (F7.12) and - on a fresh
+database - even the ``remediation_proposals`` table this very feature creates. A getter that
 raised would convert "policies repo not bootstrapped" into "no proposal at all",
 which helps nobody. Every getter is therefore wrapped, and the exception TYPE and
 MESSAGE come back as the reason, so an operator can tell a missing directory from
@@ -439,12 +441,13 @@ def _section_state_summary() -> _Outcome:
 
     The tempting implementation guesses at a state-index table. Guessing wrongly
     produces either a permanent gap disguised as a bug report or, worse, a query
-    against a table that happens to exist with unrelated contents. Until F2.x
-    lands normalized state, the honest answer is a named absence: the agent knows
-    it has not seen state and must not narrate one.
+    against a table that happens to exist with unrelated contents. Normalized
+    state indexing has still not landed (unlike ``drift_events``, which arrived
+    with migration 034), so the honest answer remains a named absence: the agent
+    knows it has not seen state and must not narrate one.
     """
     return _gap(
-        "State indexing lands with F2.x; no normalized state artifact exists yet to summarize.",
+        "State indexing has not landed; no normalized state artifact exists yet to summarize.",
         note="deliberate absence rather than a speculative query",
     )
 

@@ -1242,8 +1242,24 @@ async def approve_proposal(
     except Exception as exc:  # noqa: BLE001
         logger.warning("streak bookkeeping degraded for approved proposal %s: %s", proposal_id, exc)
 
+    # B-1 (kanban t_a741618b): hand the DURABLE approval to the apply executor.
+    # Best effort BY DEFINITION and only on this path - the compensating revert
+    # above raises before reaching here, so an UNAUDITED approval can never
+    # trigger execution. A broker fault must not 500 the approval: the decision
+    # is durable, a missed enqueue is fail-closed (no apply happens), and the
+    # response discloses it via ``apply_queued``.
+    apply_queued = False
+    try:
+        import celery_worker
+
+        celery_worker.remediation_apply.delay(str(record.get("id") or ""))
+        apply_queued = True
+    except Exception as exc:  # noqa: BLE001 - see above; fail-closed, disclosed
+        logger.warning("apply not queued for approved proposal %s: %s", proposal_id, exc)
+
     return {
         "item": _proposal_view(stored_record or record, detail=True),
+        "apply_queued": apply_queued,
         "decision": {
             "approved_by": uid,
             "approved_at": _timestamp(decision_stamp),

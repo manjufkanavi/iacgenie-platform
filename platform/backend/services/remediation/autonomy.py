@@ -1116,6 +1116,26 @@ async def maybe_auto_approve(
             return descriptor
 
         await record_auto_approval(db, project_id, class_key)
+
+        # B-1 (kanban t_a741618b): hand the auto-approved proposal to the apply
+        # executor. Reached ONLY when decision.auto_approved is True, which by
+        # construction means the category is whitelisted AND eligible at this
+        # project's level - so "autonomy enqueues only for change classes it
+        # deems execution-safe" holds structurally. Best effort: a broker fault
+        # leaves the row durably approved and fail-closed (no apply happens);
+        # the descriptor discloses whether the enqueue landed. Lazy import per
+        # the result_store.py precedent - importing this module must never drag
+        # in the worker/storage stack.
+        apply_queued = False
+        try:
+            import celery_worker
+
+            celery_worker.remediation_apply.delay(ident)
+            apply_queued = True
+        except Exception as exc:  # noqa: BLE001 - disclosed, never raised
+            logger.warning("autonomy: apply not queued for auto-approved %s: %s", ident, exc)
+        descriptor["apply_queued"] = apply_queued
+
         logger.info(
             "autonomy: proposal %s AUTO-APPROVED (class=%s level=%d streak=%d>=%d)",
             ident, class_key, settings.level, streak_count, settings.auto_after_n_approvals,
