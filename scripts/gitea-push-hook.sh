@@ -81,10 +81,12 @@ push_internal() {
     GIT_DUAL_SYNC=1 git push "$@"
 }
 
-# Collect refspecs from git's pre-push stdin (lines: "<local_ref> <remote_ref>").
+# Collect refspecs from git's pre-push stdin. Real format is FOUR whitespace-separated
+# fields per line: "<local_ref> <local_sha> <remote_ref> <remote_sha>" (tab-separated).
+# Reading only 2 fields would capture the local SHA as the remote ref (bug fixed 2026-12-16).
 # bash 3.2-safe (macOS): avoid bare empty-array expansion under set -u.
 REFSPECS=""
-while read -r LOCAL_REF REMOTE_REF; do
+while read -r LOCAL_REF LOCAL_SHA REMOTE_REF REMOTE_SHA; do
     if [ -n "${REMOTE_REF:-}" ]; then
         if [ -z "$REFSPECS" ]; then
             REFSPECS="$LOCAL_REF:$REMOTE_REF"
