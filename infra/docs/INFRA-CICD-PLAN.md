@@ -379,18 +379,19 @@ jobs:
   - Endpoint: `https://api.smtp2go.com/v3/email/send`
 - **Log**: `/home/mkanavi/bin/sync-gitea.log`
 
-### Dual-Remote Push (Pre-Commit Hook)
-- **Mechanism**: Pre-push hook in `.git/hooks/pre-push` calls `scripts/gitea-push-hook.sh`
+### Dual-Remote Push (GitHub primary, Gitea CI mirror)
+- **Mechanism**: Pre-push hook at `.git/hooks/pre-push`, installed from `scripts/gitea-push-hook.sh` in THIS repo via `bash scripts/install-hooks.sh` (idempotent).
 - **Behavior**:
-  - Checks if `gitea.iacgenie.com` is reachable via HTTP
-  - **If Gitea is UP**: pushes to both `origin` (GitHub) and `gitea` (Gitea)
-  - **If Gitea is DOWN**: pushes only to GitHub, prints warning message, Gitea syncs on next cron job
-- **Locations**: `scripts/gitea-push-hook.sh` in each repo, installed in `.git/hooks/pre-push`
-- **Environments**: Both local (macOS) and VM (192.168.0.118)
-- **Prevents recursion**: Uses `GIT_DUAL_SYNC=1` env var to avoid infinite loop
+  - Checks if `gitea.iacgenie.com` is reachable via HTTP (2xx-4xx counts as UP; timeout knob `GITEA_TIMEOUT`)
+  - **If Gitea is UP**: pushes current branch to `origin` (GitHub, primary — failure fails the push) and to `gitea` (CI mirror — warn-not-fail)
+  - **If Gitea is DOWN**: pushes only to GitHub with a warning; exit 0 (the push never fails because of Gitea)
+- **No cron backfill**: there is NO auto-backfill for iacgenie-platform. When Gitea recovers, re-sync manually: `git push gitea <branch>`.
+- **Force-push caveat**: the hook does NOT propagate force-pushes (it pushes non-force). Avoid force-push on main; if used, re-sync gitea manually.
+- **Recursion guard**: internal pushes set `GIT_DUAL_SYNC=1`; the hook exits immediately on re-entry.
+- **Auth**: remote URLs are plain https (NO token in URLs or committed files); credentials come from the git credential helper (osxkeychain on macOS).
 - **Remotes per repo**:
-  - `origin` → GitHub (`https://github.com/manjufkanavi/<repo>.git`)
-  - `gitea` → Gitea (`https://<token>@gitea.iacgenie.com/manjufkanavi/<repo>.git`)
+  - `origin` → GitHub (`https://github.com/manjufkanavi/<repo>.git`) — primary
+  - `gitea` → Gitea (`https://gitea.iacgenie.com/manjufkanavi/<repo>.git`) — CI host (Gitea Actions)
 
 ### Remaining Tasks
 | Task | Priority | Notes |
@@ -401,3 +402,4 @@ jobs:
 | PHASE 4.x: Monitoring | P2 | Prometheus + Grafana |
 | OpenBao Vault Recovery | Critical | Vault sealed, unseal keys lost |
 | SMTP2GO credentials | ✅ Done | REST API key configured, email reports working |
+- 2026-12-16: dual-remote pre-push hook installed (scripts/gitea-push-hook.sh via scripts/install-hooks.sh); Gitea is the CI host
