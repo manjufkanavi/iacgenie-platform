@@ -131,20 +131,16 @@ services:
   pgbouncer:
     # NOTE: docker-pgbouncer/pgbouncer does not exist on Docker Hub; the
     # maintained image is edoburu/pgbouncer (repo: edoburu/docker-pgbouncer).
-    # That image configures itself from DATABASE_URL / LISTEN_PORT / pool
-    # env vars (no config-file mount needed).
+    # Its entrypoint DATABASE_URL parser breaks on passwords containing '/'
+    # (prod secrets do), so we mount a pre-rendered config + userlist instead
+    # of env-based generation. Both files are rendered by the deploy-env
+    # Ansible role; the entrypoint skips generation when they exist.
     image: ${PGBOUNCER_IMAGE:-edoburu/pgbouncer:latest}
     container_name: iacgenie_pgbouncer
     restart: unless-stopped
-    environment:
-      DATABASE_URL: postgres://${POSTGRES_USER:?set POSTGRES_USER in environments/<env>/.env}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in environments/<env>/.env}@postgres:5432/${POSTGRES_DB:-iacgenie}
-      LISTEN_ADDR: "0.0.0.0"
-      LISTEN_PORT: ${PGBOUNCER_PORT:-6432}
-      POOL_MODE: transaction
-      MAX_CLIENT_CONN: 400
-      DEFAULT_POOL_SIZE: 50
-      MIN_POOL_SIZE: 10
-      AUTH_TYPE: md5
+    volumes:
+      - ${IACGENIE_CONFIG_DIR:-/home/mkanavi/docker/iacgenie/config}/pgbouncer/pgbouncer.ini:/etc/pgbouncer/pgbouncer.ini:ro
+      - ${IACGENIE_SECRETS_DIR:-/home/mkanavi/docker/iacgenie/secrets}/pgbouncer_userlist.txt:/etc/pgbouncer/userlist.txt:ro
     ports:
       - "127.0.0.1:${PGBOUNCER_PORT:-6432}:6432"
     networks:

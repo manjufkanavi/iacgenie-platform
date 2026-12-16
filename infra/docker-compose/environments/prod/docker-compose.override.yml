@@ -23,17 +23,6 @@ services:
           cpus: '1.0'
           memory: 4g
 
-  pgbouncer:
-    environment:
-      # NOTE: the stored POSTGRES_PASSWORD contains URL-sensitive characters
-      # ('/'), which break edoburu/pgbouncer's DATABASE_URL parsing and yield
-      # a syntactically invalid pgbouncer.ini. Configure via explicit
-      # DATABASES + AUTH_USER/AUTH_PASSWORD env vars instead (no URL parse).
-      DATABASE_URL: ""
-      DATABASES: "iacgenie=host=postgres port=5432"
-      AUTH_USER: "${POSTGRES_USER:?set POSTGRES_USER in environments/<env>/.env}"
-      AUTH_PASSWORD: "${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in environments/<env>/.env}"
-
   redis:
     deploy:
       resources:
