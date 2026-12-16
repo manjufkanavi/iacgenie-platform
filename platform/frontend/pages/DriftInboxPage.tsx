@@ -27,7 +27,7 @@
  * notification bell lands an operator on the finding it announced.
  */
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import { BellRing, RefreshCw, Radar, X } from 'lucide-react';
 import { motion } from 'framer-motion'; // P2-1 — shared-element row → detail morph
@@ -959,6 +959,11 @@ const DriftEventDetailPanel: React.FC<DriftEventDetailPanelProps> = ({
     void run('snooze', () => onSnooze(event, snoozeHours));
   };
 
+  // T4 (kanban t_85105564) — after drafting, CLOSE THE LOOP: send the operator to
+  // the Proposals Inbox where the draft can actually be found and decided. React
+  // Router navigate() keeps it an SPA transition (LocationSyncer syncs the store).
+  const navigate = useNavigate();
+
   const handlePropose = async () => {
     if (!event.project_id) return;
     setBusy('propose');
@@ -969,7 +974,8 @@ const DriftEventDetailPanel: React.FC<DriftEventDetailPanelProps> = ({
         trigger: `drift:${event.resource_address ?? 'aggregate'}`,
       });
       setProposalDrafted(true);
-      toast.success('Remediation proposal drafted.');
+      toast.success('Remediation proposal drafted — opening the Proposals Inbox.');
+      navigate('/proposals-inbox');
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Could not draft a remediation proposal.');
     } finally {

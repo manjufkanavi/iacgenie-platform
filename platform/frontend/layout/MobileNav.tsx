@@ -3,7 +3,7 @@ import React from 'react';
 import { useAppStore } from '../store/useAppStore';
 import { View } from '../types';
 import { MOBILE_NAV_ARIA_LABEL, MOBILE_NAV_ITEM_LABELS } from '../constants/navigation';
-import { LayoutDashboard, Terminal, RefreshCw, Radar, Settings } from 'lucide-react';
+import { LayoutDashboard, Terminal, RefreshCw, Radar, Settings, ClipboardCheck } from 'lucide-react';
 
 /**
  * Phone bottom bar (EVOLUTION-PLAN §5 U1.13).
@@ -22,6 +22,7 @@ const MobileNav: React.FC = () => {
     { id: 'generator', label: MOBILE_NAV_ITEM_LABELS.generator, view: 'generator', icon: Terminal },
     { id: 'runs', label: MOBILE_NAV_ITEM_LABELS.runs, view: 'pipeline-dashboard', icon: RefreshCw },
     { id: 'drift', label: MOBILE_NAV_ITEM_LABELS.drift, view: 'drift-inbox', icon: Radar },
+    { id: 'proposals', label: MOBILE_NAV_ITEM_LABELS.proposals, view: 'proposals-inbox', icon: ClipboardCheck },
     { id: 'settings', label: MOBILE_NAV_ITEM_LABELS.settings, view: 'settings', icon: Settings },
   ];
 

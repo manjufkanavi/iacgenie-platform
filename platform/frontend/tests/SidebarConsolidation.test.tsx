@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
 /**
  * P2.1 — nav consolidation verify gate: the desktop rail is a flat list of
- * SIX destinations (Dashboard, Generate, Runs, Deployments, Drift, Settings)
- * plus the Sign Out footer. Sections are gone; retired surfaces (Session
+ * SEVEN destinations (Dashboard, Generate, Runs, Deployments, Drift, Proposals,
+ * Settings) plus the Sign Out footer. T4 (kanban t_85105564) added Proposals —
+ * the guarded remediation inbox the drift lane commissions into. Sections are gone; retired surfaces (Session
  * Manager, Human Review, Billing, Developer, Audit Log, Licensing, Team
  * Members, Usage Analytics, Docs, Architect, Import, Recipes)
  * no longer occupy top-level nav slots — they survive as redirects and
@@ -26,6 +27,7 @@ const SIX_ITEMS = [
   'pipeline-dashboard',
   'deployments',
   'drift-inbox',
+  'proposals-inbox',
   'settings',
 ] as const;
 
@@ -49,7 +51,7 @@ beforeEach(() => {
 });
 
 describe('P2.1 sidebar consolidation', () => {
-  it('renders exactly the six canonical items plus Sign Out', () => {
+  it('renders exactly the seven canonical items plus Sign Out', () => {
     render(<Sidebar />);
 
     for (const viewName of SIX_ITEMS) {
@@ -58,8 +60,8 @@ describe('P2.1 sidebar consolidation', () => {
     expect(screen.getByTestId('sidebar-item-signout')).toBeInTheDocument();
 
     const allItems = document.querySelectorAll('[data-testid^="sidebar-item-"]');
-    // Six destinations + the Sign Out footer — nothing else.
-    expect(allItems).toHaveLength(7);
+    // Seven destinations + the Sign Out footer — nothing else.
+    expect(allItems).toHaveLength(8);
   });
 
   it('has no collapsed sections or toggles left', () => {

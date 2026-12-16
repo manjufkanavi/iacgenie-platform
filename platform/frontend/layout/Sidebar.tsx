@@ -7,7 +7,7 @@ import {
   NAV_ITEM_LABELS,
   SIDEBAR_ARIA_LABEL,
 } from '../constants/navigation';
-import { ChevronRight, ChevronLeft, LayoutDashboard, Wrench, Rocket, Workflow, Settings, LogOut, Radar } from 'lucide-react';
+import { ChevronRight, ChevronLeft, LayoutDashboard, Wrench, Rocket, Workflow, Settings, LogOut, Radar, ClipboardCheck } from 'lucide-react';
 import BrandMark from '../ui/BrandMark';
 
 interface NavItemProps {
@@ -125,6 +125,9 @@ const Sidebar: React.FC<SidebarProps> = ({
             <NavItem viewName="deployments" icon={<Rocket className="h-4 w-4" />} label={NAV_ITEM_LABELS.deployments} isCollapsed={isSidebarCollapsed} isActive={currentView === 'deployments'} indicatorId={indicatorId} onClick={() => navigate('deployments')} />
             {/* F2.8 — drift lane: what the fleet ACTUALLY looks like vs the code. */}
             <NavItem viewName="drift-inbox" icon={<Radar className="h-4 w-4" />} label={NAV_ITEM_LABELS.drift} isCollapsed={isSidebarCollapsed} isActive={currentView === 'drift-inbox'} indicatorId={indicatorId} onClick={() => navigate('drift-inbox')} />
+            {/* T4 (kanban t_85105564) — the guarded remediation inbox: proposals
+                awaiting review, directly after the drift lane that commissions them. */}
+            <NavItem viewName="proposals-inbox" icon={<ClipboardCheck className="h-4 w-4" />} label={NAV_ITEM_LABELS.proposals} isCollapsed={isSidebarCollapsed} isActive={currentView === 'proposals-inbox'} indicatorId={indicatorId} onClick={() => navigate('proposals-inbox')} />
             {/* /settings/<tab> deep links map to this view via LocationSyncer,
                 so the gear also highlights Billing/Developer/Audit/License/Team tabs. */}
             <NavItem viewName="settings" icon={<Settings className="h-4 w-4" />} label={NAV_ITEM_LABELS.settings} isCollapsed={isSidebarCollapsed} isActive={currentView === 'settings'} indicatorId={indicatorId} onClick={() => navigate('settings')} />

@@ -21,6 +21,7 @@ import VerifyOtpPage from './pages/VerifyOtpPage';
 import ContactUsPage from './pages/ContactUsPage';
 import ForgotPasswordPage from './pages/ForgotPasswordPage';
 import DriftInboxPage from './pages/DriftInboxPage';
+import ProposalsInboxPage from './pages/ProposalsInboxPage';
 import LandingPage from './pages/LandingPage';
 import SignInPage from './pages/SignInPage';
 import SignUpPage from './pages/SignUpPage';
@@ -70,6 +71,7 @@ const LocationSyncer: React.FC = () => {
       '/contact': 'contact',
       '/aup': 'aup',
       '/drift-inbox': 'drift-inbox',
+      '/proposals-inbox': 'proposals-inbox',
       '/usage-analytics': 'usage-analytics',
       '/recipes': 'recipe-gallery',
       '/workspace-manager': 'workspace-manager',
@@ -231,6 +233,7 @@ const App: React.FC = () => {
       'aup': 'Acceptable Use Policy',
       'human-review': 'Human Review Queue',
       'drift-inbox': 'Drift',
+      'proposals-inbox': 'Proposals',
       'usage-analytics': 'Usage Analytics',
       'team-members': 'Team Members',
       'license': 'Licensing',
@@ -290,6 +293,9 @@ const App: React.FC = () => {
       case 'settings': return <SettingsPage />;
       // F2.8: the drift inbox - what the fleet ACTUALLY looks like versus the code.
       case 'drift-inbox': return <DriftInboxPage />;
+      // T4 (kanban t_85105564): the remediation proposals inbox - review/approve/
+      // reject/rollback the drafts the drift lane commissions.
+      case 'proposals-inbox': return <ProposalsInboxPage />;
       case 'usage-analytics': return <UsageAnalyticsPage />;
       // P5.6: the recipe gallery - browse/submit/moderate/rate + instantiate.
       case 'recipe-gallery': return <RecipeGalleryPage />;
@@ -359,6 +365,9 @@ const App: React.FC = () => {
             Propose-AI-Fix bridge into the guarded remediation loop. Accepts
             ?event=<id> so a notification bell deep-link lands on the finding. */}
         <Route path="/drift-inbox" element={<ProtectedRoute>{renderDashboardLayout()}</ProtectedRoute>} />
+        {/* T4 (kanban t_85105564) - Proposals Inbox: the guarded remediation loop's
+            review surface. Accepts ?proposal=<id> so a deep link lands on the item. */}
+        <Route path="/proposals-inbox" element={<ProtectedRoute>{renderDashboardLayout()}</ProtectedRoute>} />
         <Route path="/usage-analytics" element={<ProtectedRoute>{renderDashboardLayout()}</ProtectedRoute>} />
         {/* P5.6 - Recipe Gallery: the browsable face of the F3.2 catalog. */}
         <Route path="/recipes" element={<ProtectedRoute>{renderDashboardLayout()}</ProtectedRoute>} />

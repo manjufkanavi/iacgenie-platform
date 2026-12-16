@@ -143,29 +143,49 @@ export async function getProposal(id: string): Promise<RemediationProposal> {
   return (await unwrap(res, 'Failed to load remediation proposal')) as RemediationProposal;
 }
 
-export async function approveProposal(id: string, comment?: string): Promise<void> {
+/** Envelope of ``POST /proposals/{id}/approve`` (routers/approvals.py). */
+export interface ApproveProposalResponse {
+  item: RemediationProposal;
+  /** Additive: false when the apply task could not be queued (fail-closed). */
+  apply_queued?: boolean;
+  decision: any;
+}
+
+/** Envelope of ``POST /proposals/{id}/reject`` (routers/approvals.py). */
+export interface RejectProposalResponse {
+  item: RemediationProposal;
+  decision: any;
+}
+
+/** Envelope of ``POST /proposals/{id}/rollback`` (routers/remediation.py). */
+export interface RollbackProposalResponse {
+  item: RemediationProposal;
+  rollback: any;
+}
+
+export async function approveProposal(id: string, comment?: string): Promise<ApproveProposalResponse> {
   const res = await fetch(`${API_BASE}/api/remediation/proposals/${id}/approve`, {
     method: 'POST',
     headers: jsonHeaders(),
     body: JSON.stringify({ comment }),
   });
-  await unwrap(res, 'Failed to approve proposal');
+  return (await unwrap(res, 'Failed to approve proposal')) as ApproveProposalResponse;
 }
 
-export async function rejectProposal(id: string, reason?: string): Promise<void> {
+export async function rejectProposal(id: string, reason?: string): Promise<RejectProposalResponse> {
   const res = await fetch(`${API_BASE}/api/remediation/proposals/${id}/reject`, {
     method: 'POST',
     headers: jsonHeaders(),
     body: JSON.stringify({ reason }),
   });
-  await unwrap(res, 'Failed to reject proposal');
+  return (await unwrap(res, 'Failed to reject proposal')) as RejectProposalResponse;
 }
 
-export async function rollbackProposal(id: string): Promise<void> {
+export async function rollbackProposal(id: string): Promise<RollbackProposalResponse> {
   const res = await fetch(`${API_BASE}/api/remediation/proposals/${id}/rollback`, {
     method: 'POST',
     headers: jsonHeaders(),
     body: JSON.stringify({}),
   });
-  await unwrap(res, 'Failed to roll back proposal');
+  return (await unwrap(res, 'Failed to roll back proposal')) as RollbackProposalResponse;
 }

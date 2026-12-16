@@ -1,0 +1,163 @@
+// SPDX-License-Identifier: MPL-2.0
+/**
+ * T4 (kanban t_85105564) — remediationService envelope tolerance + honesty.
+ *
+ * Mirrors tests/driftService.test.ts: `globalThis.fetch` is stubbed with a
+ * recorder handing back canned Response-shaped doubles. What is asserted is the
+ * part a reviewer cannot see from the UI — the URL, the request bodies, the
+ * {item, decision|rollback} envelopes the shipped backend answers with, and the
+ * fact that a non-2xx answer THROWS with the server's authored message instead
+ * of resolving to a fabricated success.
+ */
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  approveProposal,
+  listProposals,
+  rejectProposal,
+  rollbackProposal,
+} from '../services/remediationService';
+
+interface RecordedCall {
+  url: string;
+  init: RequestInit | undefined;
+}
+
+let calls: RecordedCall[] = [];
+
+const respond = (status: number, body: unknown): Response =>
+  ({
+    ok: status >= 200 && status < 300,
+    status,
+    statusText: status === 200 ? 'OK' : `HTTP ${status}`,
+    json: async () => body,
+  }) as unknown as Response;
+
+const installResponder = (handler: (call: RecordedCall) => Response) => {
+  calls = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string, init?: RequestInit) => {
+      const call: RecordedCall = { url, init };
+      calls.push(call);
+      return handler(call);
+    }),
+  );
+};
+
+const PROPOSAL = {
+  id: 'prop-42',
+  project_id: 'proj-7',
+  drift_event_id: 'drift-99',
+  status: 'drafted',
+  title: 'Converge SG ingress to code',
+  summary: '',
+  diff_files: [],
+  impacted_resources: [],
+  gates: [],
+  blast_radius: null,
+  rollback_plan: null,
+  change_windows: null,
+  emergency_roles: [],
+  created_by_agent: 'remediation-agent',
+  created_at: '2026-03-01T12:00:00+00:00',
+  approved_by: null,
+  approved_at: null,
+  window_ok: null,
+};
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe('remediationService.listProposals', () => {
+  it('handles both bare array and {items} response envelopes', async () => {
+    installResponder(() => respond(200, { items: [PROPOSAL] }));
+    const wrapped = await listProposals();
+    expect(wrapped).toHaveLength(1);
+    expect(wrapped[0].id).toBe('prop-42');
+
+    installResponder(() => respond(200, [PROPOSAL]));
+    const bare = await listProposals('drafted');
+    expect(bare).toHaveLength(1);
+    // The filter travels as a query param — the backend implements ?status=.
+    const query = new URL(calls[calls.length - 1].url, 'http://x').searchParams;
+    expect(query.get('status')).toBe('drafted');
+  });
+});
+
+describe('remediationService decisions', () => {
+  it('returns the {item, apply_queued, decision} envelope from the backend', async () => {
+    installResponder(() =>
+      respond(200, {
+        item: { ...PROPOSAL, status: 'approved', approved_by: 'uid-1' },
+        apply_queued: true,
+        decision: { approved_by: 'uid-1', window_ok: true },
+      }),
+    );
+
+    const envelope = await approveProposal('prop-42', 'looks right');
+
+    expect(envelope.item.status).toBe('approved');
+    expect(envelope.apply_queued).toBe(true);
+    expect(envelope.decision).toEqual({ approved_by: 'uid-1', window_ok: true });
+    expect(new URL(calls[0].url, 'http://x').pathname).toBe(
+      '/api/remediation/proposals/prop-42/approve',
+    );
+    expect(JSON.parse(String(calls[0].init?.body))).toEqual({ comment: 'looks right' });
+  });
+
+  it('returns the {item, decision} envelope on reject', async () => {
+    installResponder(() =>
+      respond(200, {
+        item: { ...PROPOSAL, status: 'rejected' },
+        decision: { rejected_by: 'uid-1', reason: 'wrong fix' },
+      }),
+    );
+
+    const envelope = await rejectProposal('prop-42', 'wrong fix');
+
+    expect(envelope.item.status).toBe('rejected');
+    expect(envelope.decision.reason).toBe('wrong fix');
+    expect(new URL(calls[0].url, 'http://x').pathname).toBe(
+      '/api/remediation/proposals/prop-42/reject',
+    );
+  });
+});
+
+describe('remediationService.rollbackProposal', () => {
+  it('posts to /api/remediation/proposals/{id}/rollback and returns {item, rollback}', async () => {
+    installResponder(() =>
+      respond(200, {
+        item: { ...PROPOSAL, status: 'rolled_back' },
+        rollback: { restored: true, verified_sha256: 'abc123' },
+      }),
+    );
+
+    const envelope = await rollbackProposal('prop-42');
+
+    expect(new URL(calls[0].url, 'http://x').pathname).toBe(
+      '/api/remediation/proposals/prop-42/rollback',
+    );
+    expect(calls[0].init?.method).toBe('POST');
+    expect(JSON.parse(String(calls[0].init?.body))).toEqual({});
+    expect(envelope.item.status).toBe('rolled_back');
+    expect(envelope.rollback.restored).toBe(true);
+  });
+});
+
+describe('remediationService error honesty', () => {
+  it('throws with the server-authored message on a non-OK response', async () => {
+    installResponder(() =>
+      respond(409, {
+        detail: {
+          error: 'INVALID_TRANSITION',
+          message: "A proposal in status 'applied' cannot be decided.",
+        },
+      }),
+    );
+
+    await expect(approveProposal('prop-42')).rejects.toThrow(
+      "A proposal in status 'applied' cannot be decided.",
+    );
+  });
+});
