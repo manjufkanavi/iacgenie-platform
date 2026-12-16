@@ -1,0 +1,227 @@
+---
+# =============================================================================
+# prod-platform.yml — Production Platform Deployment (Foundation + Data Layer)
+# Stages: preflight -> env/config -> data-layer -> db-provision -> openbao-unseal
+#
+# Usage:
+#   ansible-playbook -i infra/ansible/inventory/prod-local.ini \
+#     infra/ansible/playbooks/prod-platform.yml -e @vars.yml
+#
+# Secrets (vault_postgres_password, vault_gitea_db_password,
+# openbao_unseal_keys) must be supplied externally (-e @vars.yml); they are
+# never hardcoded here.
+# =============================================================================
+- name: "Deploy IaCGenie Platform — Production"
+  hosts: prod
+  become: true
+  serial: 1
+
+  tasks:
+    # ------------------------------------------------------------------
+    # Stage 1: Preflight checks
+    # ------------------------------------------------------------------
+    - name: "Stage 1 | Preflight — verify Docker available"
+      ansible.builtin.command: docker --version
+      register: docker_version
+      changed_when: false
+
+    - name: "Stage 1 | Preflight — verify compose version"
+      ansible.builtin.command: docker compose version
+      register: compose_version
+      changed_when: false
+
+    - name: "Stage 1 | Preflight — verify repo path exists"
+      ansible.builtin.stat:
+        path: "{{ iacgenie_repo_path }}"
+      register: repo_stat
+
+    - name: "Stage 1 | Fail if repo path missing"
+      ansible.builtin.assert:
+        that: repo_stat.stat.exists
+        fail_msg: "Repo path {{ iacgenie_repo_path }} does not exist"
+
+    # ------------------------------------------------------------------
+    # Stage 2: Environment & Config Setup
+    # ------------------------------------------------------------------
+    - name: "Stage 2 | Import deploy-env role"
+      ansible.builtin.import_role:
+        name: deploy-env
+
+    - name: "Stage 2 | Ensure config directories exist"
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        mode: '0755'
+      loop:
+        - "{{ iacgenie_config_dir }}/openbao"
+        - "{{ iacgenie_config_dir }}/keycloak"
+        - "{{ iacgenie_config_dir }}/gitea"
+
+    - name: "Stage 2 | Copy OpenBao prod config (file-vs-dir trap)"
+      block:
+        - name: "Check if OpenBao config path is a directory"
+          ansible.builtin.stat:
+            path: "{{ iacgenie_config_dir }}/openbao/openbao-prod.hcl"
+          register: openbao_cfg_stat
+
+        - name: "Remove directory if found (Docker auto-created mistake)"
+          ansible.builtin.file:
+            path: "{{ iacgenie_config_dir }}/openbao/openbao-prod.hcl"
+            state: absent
+          when: openbao_cfg_stat.stat.isdir | default(false)
+
+        - name: "Copy prod.hcl from role files"
+          ansible.builtin.copy:
+            src: ../roles/openbao/files/prod.hcl
+            dest: "{{ iacgenie_config_dir }}/openbao/openbao-prod.hcl"
+            remote_src: no
+            mode: '0644'
+
+    # ------------------------------------------------------------------
+    # Stage 3: Data Layer Services
+    # ------------------------------------------------------------------
+    - name: "Stage 3 | Start data layer services"
+      ansible.builtin.command:
+        cmd: >-
+          docker compose
+          -f {{ iacgenie_repo_path }}/infra/docker-compose/docker-compose.base.yml
+          -f {{ iacgenie_repo_path }}/infra/docker-compose/environments/prod/docker-compose.override.yml
+          --env-file {{ iacgenie_repo_path }}/infra/docker-compose/environments/prod/.env
+          up -d postgres redis pgbouncer minio minio-client
+        chdir: "{{ iacgenie_repo_path }}/infra/docker-compose"
+      register: compose_up_result
+      changed_when: "'Started' in compose_up_result.stdout or 'Created' in compose_up_result.stdout"
+
+    - name: "Stage 3 | Wait for postgres to be healthy"
+      ansible.builtin.command:
+        cmd: >-
+          docker inspect --format='{{ "{{" }}.State.Health.Status{{ "}}" }}' iacgenie_postgres
+      register: pg_health
+      until: pg_health.stdout == 'healthy'
+      retries: 30
+      delay: 5
+      changed_when: false
+      when: not ansible_check_mode | bool
+
+    # ------------------------------------------------------------------
+    # Stage 4: Database Provisioning (idempotent; mirrors scripts/provision-dev-dbs.sh)
+    # ------------------------------------------------------------------
+    - name: "Stage 4 | Get postgres container ID"
+      ansible.builtin.command: docker ps -q --filter name=iacgenie_postgres
+      register: pg_cid
+      changed_when: false
+
+    - name: "Stage 4 | Create iacgenie role (idempotent)"
+      ansible.builtin.shell:
+        cmd: |
+          docker exec -i {{ pg_cid.stdout }} psql -U iacgenie -v ON_ERROR_STOP=1 -qtAX <<'EOSQL'
+          DO $$
+          BEGIN
+            IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'iacgenie') THEN
+              CREATE ROLE iacgenie WITH LOGIN PASSWORD '{{ vault_postgres_password }}';
+            ELSE
+              ALTER ROLE iacgenie WITH LOGIN PASSWORD '{{ vault_postgres_password }}';
+            END IF;
+          END
+          $$;
+          EOSQL
+      changed_when: false
+
+    - name: "Stage 4 | Create iacgenie database (idempotent)"
+      ansible.builtin.shell:
+        cmd: |
+          db_exists=$(docker exec -i {{ pg_cid.stdout }} psql -U iacgenie -qtAX -c "SELECT 1 FROM pg_database WHERE datname='iacgenie'" 2>/dev/null || true)
+          if [[ "$db_exists" != "1" ]]; then
+            docker exec {{ pg_cid.stdout }} psql -U iacgenie -qc "CREATE DATABASE iacgenie OWNER iacgenie;"
+          fi
+      changed_when: false
+
+    - name: "Stage 4 | Create gitea role (idempotent)"
+      ansible.builtin.shell:
+        cmd: |
+          docker exec -i {{ pg_cid.stdout }} psql -U iacgenie -v ON_ERROR_STOP=1 -qtAX <<'EOSQL'
+          DO $$
+          BEGIN
+            IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'gitea') THEN
+              CREATE ROLE gitea WITH LOGIN PASSWORD '{{ vault_gitea_db_password }}';
+            ELSE
+              ALTER ROLE gitea WITH LOGIN PASSWORD '{{ vault_gitea_db_password }}';
+            END IF;
+          END
+          $$;
+          EOSQL
+      changed_when: false
+
+    - name: "Stage 4 | Create gitea database (idempotent)"
+      ansible.builtin.shell:
+        cmd: |
+          db_exists=$(docker exec -i {{ pg_cid.stdout }} psql -U iacgenie -qtAX -c "SELECT 1 FROM pg_database WHERE datname='gitea'" 2>/dev/null || true)
+          if [[ "$db_exists" != "1" ]]; then
+            docker exec {{ pg_cid.stdout }} psql -U iacgenie -qc "CREATE DATABASE gitea OWNER gitea;"
+          fi
+      changed_when: false
+
+    # ------------------------------------------------------------------
+    # Stage 5: OpenBao Initialization & Unseal (HTTP — prod.hcl sets tls_disable)
+    # ------------------------------------------------------------------
+    - name: "Stage 5 | Start OpenBao service"
+      ansible.builtin.command:
+        cmd: >-
+          docker compose
+          -f {{ iacgenie_repo_path }}/infra/docker-compose/docker-compose.base.yml
+          -f {{ iacgenie_repo_path }}/infra/docker-compose/environments/prod/docker-compose.override.yml
+          --env-file {{ iacgenie_repo_path }}/infra/docker-compose/environments/prod/.env
+          up -d openbao
+        chdir: "{{ iacgenie_repo_path }}/infra/docker-compose"
+      register: openbao_up
+      changed_when: "'Started' in openbao_up.stdout or 'Created' in openbao_up.stdout"
+
+    - name: "Stage 5 | Wait for OpenBao container to respond (HTTP)"
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:8200/v1/sys/seal-status"
+        method: GET
+        status_code: [200]
+        timeout: 10
+      register: openbao_seal_status
+      retries: 30
+      delay: 5
+      until: openbao_seal_status.status == 200
+      changed_when: false
+
+    - name: "Stage 5 | Check if OpenBao needs unsealing"
+      ansible.builtin.set_fact:
+        openbao_is_sealed: "{{ openbao_seal_status.json.sealed | default(true) }}"
+
+    - name: "Stage 5 | Unseal OpenBao (if sealed)"
+      when: openbao_is_sealed
+      block:
+        - name: "Unseal OpenBao via HTTP API"
+          ansible.builtin.uri:
+            url: "http://127.0.0.1:8200/v1/sys/unseal"
+            method: PUT
+            body_format: json
+            body:
+              key: "{{ item }}"
+            status_code: [200, 400]
+            timeout: 15
+          loop: "{{ openbao_unseal_keys | default([]) }}"
+          register: unseal_results
+          changed_when: unseal_results.status == 200
+
+        - name: "Wait for unseal to complete"
+          ansible.builtin.wait_for:
+            timeout: 10
+
+        - name: "Verify OpenBao is unsealed"
+          ansible.builtin.uri:
+            url: "http://127.0.0.1:8200/v1/sys/seal-status"
+            method: GET
+            status_code: [200]
+            timeout: 10
+          register: final_seal_status
+          changed_when: false
+
+        - name: "Assert OpenBao is unsealed"
+          ansible.builtin.assert:
+            that: not (final_seal_status.json.sealed | default(false))
+            fail_msg: "OpenBao failed to unseal. Check unseal keys."
