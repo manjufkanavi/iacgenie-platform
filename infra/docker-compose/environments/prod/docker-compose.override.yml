@@ -123,7 +123,7 @@ services:
     restart: unless-stopped
     network_mode: host
     healthcheck:
-      test: ["CMD-SHELL", "wget -q --spider --no-check-certificate https://127.0.0.1/ || exit 1"]
+      test: ["CMD-SHELL", "wget -q --spider --no-check-certificate --header 'Host: app.iacgenie.com' https://127.0.0.1/ || exit 1"]
       interval: 30s
       timeout: 10s
       retries: 3
