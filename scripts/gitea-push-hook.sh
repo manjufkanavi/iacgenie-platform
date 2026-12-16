@@ -111,7 +111,14 @@ if check_gitea; then
     if push_internal "$MIRROR" $REFSPECS --no-verify 2>&1; then
         echo -e "${GREEN}✓${NC} Mirrored to $MIRROR"
     else
-        echo -e "${RED}✗${NC} Failed to mirror to $MIRROR (non-blocking)"
+        echo "Mirror push failed — retrying in 2s..."
+        sleep 2
+        # shellcheck disable=SC2086
+        if push_internal "$MIRROR" $REFSPECS --no-verify 2>&1; then
+            echo -e "${GREEN}✓${NC} Mirrored to $MIRROR (retry)"
+        else
+            echo -e "${RED}✗${NC} Failed to mirror to $MIRROR after retry (non-blocking)"
+        fi
     fi
 else
     echo -e "${YELLOW}⚠${NC} Gitea ($GITEA_BASE_URL) is DOWN — skipping mirror sync"
