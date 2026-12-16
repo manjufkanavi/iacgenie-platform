@@ -144,6 +144,21 @@ export default defineConfig(({ mode }) => {
                 const pkg = id.toString().split('node_modules/')[1].split('/')[0].toString();
                 // Keep UMD packages (react, react-dom, scheduler) in main bundle
                 if (['react', 'react-dom', 'scheduler'].includes(pkg)) return null;
+                // monaco's internal base/common async helper is shared with the entry's own
+                // async code; give it a neutral chunk so the entry doesn't statically depend
+                // on monaco-vendor (which would preload the 4.7MB editor on first paint).
+                // MUST be checked before the broad monaco-editor pkg rule below.
+                if (id.includes('monaco-editor/esm/vs/base/common/')) return 'monaco-base';
+                // Return null for monaco so Rollup merges it into the LAZY chunks that
+                // import it dynamically (MonacoWorkspacePanel, MonacoDiffPreview), NOT a
+                // shared vendor chunk. A shared 'monaco-vendor' chunk becomes a static
+                // dependency of the entry (Rollup hoists a __awaiter helper there that the
+                // entry reuses), which modulepreloads the 4.7MB editor on first paint.
+                if (pkg === 'monaco-editor' || pkg === '@monaco-editor') return null;
+                // TS runtime helpers (__awaiter/__generator etc.) go in their OWN shared
+                // chunk. Inlined into monaco they become the static entry→monaco edge;
+                // shared via tslib neither entry nor monaco owns them.
+                if (pkg === 'tslib') return 'ts-helpers';
                 return pkg;
               }
             }

@@ -37,7 +37,8 @@ import Button from '../ui/Button';
 import Select from '../ui/Select';
 import Badge from '../ui/Badge';
 import { Skeleton } from '../ui/Skeleton';
-import MonacoDiffPreview from '../pipeline/MonacoDiffPreview';
+// Lazy-loaded: monaco diff editor is heavy; only needed when a drift row is opened.
+const MonacoDiffPreview = React.lazy(() => import('../pipeline/MonacoDiffPreview'));
 import DriftAlertChannelsPanel from '../components/DriftAlertChannelsPanel';
 import { useProjectStore } from '../store/useProjectStore';
 import { useAppStore } from '../store/useAppStore';
@@ -1098,6 +1099,7 @@ const DriftEventDetailPanel: React.FC<DriftEventDetailPanelProps> = ({
               </table>
 
               {active && (
+                <React.Suspense fallback={<div className="h-[280px] flex items-center justify-center text-sm text-slate-500">Loading diff…</div>}>
                 <MonacoDiffPreview
                   height="280px"
                   language="json"
@@ -1105,6 +1107,7 @@ const DriftEventDetailPanel: React.FC<DriftEventDetailPanelProps> = ({
                   original={JSON.stringify(active.before, null, 2)}
                   modified={JSON.stringify(active.after, null, 2)}
                 />
+                </React.Suspense>
               )}
             </div>
           )}

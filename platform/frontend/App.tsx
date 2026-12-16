@@ -24,7 +24,10 @@ import DriftInboxPage from './pages/DriftInboxPage';
 import LandingPage from './pages/LandingPage';
 import SignInPage from './pages/SignInPage';
 import SignUpPage from './pages/SignUpPage';
-import SwaggerPage from './pages/SwaggerPage';
+// Lazy-loaded: monaco-editor (4.7MB) + swagger-ui are heavy; keep them out of
+// the entry chunk so the landing page / dashboard paint immediately.
+const SwaggerPage = React.lazy(() => import('./pages/SwaggerPage'));
+const MonacoWorkspacePanel = React.lazy(() => import('./ui/MonacoWorkspacePanel'));
 import TermsOfServicePage from './pages/TermsOfServicePage';
 import UsageAnalyticsPage from './pages/UsageAnalyticsPage';
 import VerifyEmailPage from './pages/VerifyEmailPage';
@@ -36,7 +39,7 @@ import ArchitectPage from './pages/ArchitectPage';
 import RecipeGalleryPage from './pages/RecipeGalleryPage';
 import ImportWizardPage from './pages/ImportWizardPage';
 import AppErrorBoundary from './common/AppErrorBoundary';
-import MonacoWorkspacePanel from './ui/MonacoWorkspacePanel';
+// MonacoWorkspacePanel is lazy-loaded above (with SwaggerPage) to keep monaco out of the entry chunk.
 import { localAuthService } from './services/localAuthService';
 import { useAppStore } from './store/useAppStore';
 import { ProtectedRoute, PublicOnlyRoute } from './auth/ProtectedRoute';
@@ -327,6 +330,7 @@ const App: React.FC = () => {
           reduced-motion setting (CSS-only coverage lives in tokens.css). */}
       <MotionConfig reducedMotion="user">
       <BrowserRouter>
+        <React.Suspense fallback={null}>
         <RouterBridgeRegistrar />
         <LocationSyncer />
         <ScrollReset />
@@ -395,6 +399,7 @@ const App: React.FC = () => {
         {/* Fallback to dashboard layout for all other routes when authenticated */}
         <Route path="*" element={<ProtectedRoute>{renderDashboardLayout()}</ProtectedRoute>} />
       </Routes>
+        </React.Suspense>
     </BrowserRouter>
       </MotionConfig>
   </AppErrorBoundary>

@@ -30,7 +30,7 @@
  */
 import React, { Component } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import PipelineDetailView from '../pages/PipelineDetailView';
 import CurrentPhasePanel from '../pipeline/CurrentPhasePanel';
@@ -376,7 +376,8 @@ describe('ROUND 2 — destroyed / COMPLETED session', () => {
     await flushMicrotasks();
 
     expect(crashed()).toBeNull();
-    expect(screen.getByTestId('sim-section')).toBeInTheDocument();
+    // SimulatedApplySection is lazy-loaded (React.lazy) — wait for Suspense resolve.
+    await waitFor(() => expect(screen.getByTestId('sim-section')).toBeInTheDocument());
   });
 });
 

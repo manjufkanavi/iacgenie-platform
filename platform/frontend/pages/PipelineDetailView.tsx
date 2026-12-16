@@ -33,7 +33,8 @@ import TimelineTabPanel from '../pipeline/TimelineTabPanel';
 import ObservabilityTabPanel from '../pipeline/ObservabilityTabPanel';
 // VFY-3.4: read-only rendering of the simulated-apply results (same shared component
 // the Generator workspace mounts interactively). Results only — zero mutations here.
-import SimulatedApplySection from '../ui/SimulatedApplySection';
+// Lazy-loaded: simulated-apply recap pulls simLifecycleService; keep out of entry.
+const SimulatedApplySection = React.lazy(() => import('../ui/SimulatedApplySection'));
 
 const phaseLabels: Record<PipelinePhase, string> = {
   clarify: 'Clarify',
@@ -793,7 +794,9 @@ const PipelineDetailView: React.FC = () => {
           {/* VFY-3.4 — read-only simulated-apply recap (Floci, local AWS emulator).
               Mounted after the core panel grid; `readOnly` strips every writer. */}
           <div className="mt-6">
-            <SimulatedApplySection readOnly sessionId={pipelineId} />
+            <React.Suspense fallback={null}>
+              <SimulatedApplySection readOnly sessionId={pipelineId} />
+            </React.Suspense>
           </div>
         </>
       )}

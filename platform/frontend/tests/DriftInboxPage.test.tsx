@@ -189,7 +189,8 @@ describe('DriftInboxPage', () => {
 
     expect(screen.getByTestId('drift-detail-panel')).toBeInTheDocument();
     expect(screen.getByTestId('drift-detail-title')).toHaveTextContent('aws_instance.web');
-    expect(screen.getByTestId('monaco-diff-stub')).toBeInTheDocument();
+    // MonacoDiffPreview is lazy-loaded (React.lazy) — wait for the Suspense resolve.
+    await waitFor(() => expect(screen.getByTestId('monaco-diff-stub')).toBeInTheDocument());
   });
 
   it('acknowledging calls the service and patches the row state', async () => {

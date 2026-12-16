@@ -10,7 +10,8 @@ import toast from 'react-hot-toast';
 import { getAuthHeaders } from './services/authHeaders';
 import { usePipelineWebSocket } from './hooks/usePipelineWebSocket';
 import PromptCanvas from './pipeline/PromptCanvas';
-import MonacoWorkspacePanel from './ui/MonacoWorkspacePanel';
+// Lazy-loaded: monaco-editor (4.7MB) must not block the initial paint.
+const MonacoWorkspacePanel = React.lazy(() => import('./ui/MonacoWorkspacePanel'));
 import { LABELS } from './hooks/useTofuStages';
 import AiChatPromptBar from './ui/AiChatPromptBar';
 import PipelineRail, { RailPhaseState } from './pipeline/PipelineRail';
@@ -1370,6 +1371,7 @@ const GeneratorUI: React.FC = () => {
               className="h-[calc(100vh-240px)] min-h-[520px] max-h-[860px] w-full overflow-hidden rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm bg-slate-50 dark:bg-gray-900 flex flex-col"
             >
               {generatedCode && generatedCode.length > 0 ? (
+                <React.Suspense fallback={<div className="flex-1 flex items-center justify-center p-8"><span className="text-sm text-slate-500">Loading editor…</span></div>}>
                 <MonacoWorkspacePanel
                   files={generatedCode}
                   selectedFile={selectedFile}
@@ -1396,6 +1398,7 @@ const GeneratorUI: React.FC = () => {
                   }}
                   gitRepos={gitRepos}
                 />
+                </React.Suspense>
               ) : (generationStatus === 'failed' || (generationStatus === 'completed' && (!generatedCode || generatedCode.length === 0))) ? (
                 <div className="flex-1 flex flex-col items-center justify-center text-slate-500 dark:text-slate-400 p-8 text-center overflow-auto">
                   <div className="w-16 h-16 bg-red-500/10 text-red-500 rounded-2xl flex items-center justify-center mb-4">
