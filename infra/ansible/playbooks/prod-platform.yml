@@ -146,6 +146,8 @@
             docker exec {{ pg_cid.stdout }} psql -U iacgenie -qc "CREATE DATABASE iacgenie OWNER iacgenie;"
           fi
       changed_when: false
+      args:
+        executable: /bin/bash
 
     - name: "Stage 4 | Create gitea role (idempotent)"
       ansible.builtin.shell:
@@ -172,6 +174,8 @@
             docker exec {{ pg_cid.stdout }} psql -U iacgenie -qc "CREATE DATABASE gitea OWNER gitea;"
           fi
       changed_when: false
+      args:
+        executable: /bin/bash
 
     - name: "Stage 4 | Create keycloak role (idempotent)"
       ansible.builtin.shell:
@@ -200,6 +204,8 @@
           final=$(docker exec {{ pg_cid.stdout }} psql -U iacgenie -qtAX -c "SELECT 1 FROM pg_database WHERE datname='keycloak'")
           [[ "$final" == "1" ]]
       changed_when: false
+      args:
+        executable: /bin/bash
 
     - name: "Stage 4 | Verify gitea database exists"
       ansible.builtin.shell:
@@ -207,6 +213,8 @@
           final=$(docker exec {{ pg_cid.stdout }} psql -U iacgenie -qtAX -c "SELECT 1 FROM pg_database WHERE datname='gitea'")
           [[ "$final" == "1" ]]
       changed_when: false
+      args:
+        executable: /bin/bash
 
     # ------------------------------------------------------------------
     # Stage 5: OpenBao Initialization & Unseal (HTTP — prod.hcl sets tls_disable)
