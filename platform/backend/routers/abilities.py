@@ -65,6 +65,10 @@ routers/state.py (prefix /api/state)
 
 routers/drift.py (prefix /api/drift)
     POST   /scans                     -> drift:scan          member
+    GET    /scans                     -> read-exempt         (org-scoped ledger
+                                                history; a GET reads, it does
+                                                not queue work - see the ALL-GET
+                                                exemption below)
     POST   /scans/cm                  -> drift:scan          member
     POST   /shadow-infra/scan         -> drift:scan          member
     POST   /events/{event_id}/ack     -> drift:acknowledge   member

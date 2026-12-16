@@ -69,9 +69,10 @@ def test_repair_revision_exists_and_chains_onto_049() -> None:
     assert down == "049"
 
 
-def test_graph_still_has_exactly_one_head_at_051() -> None:
-    # Head bumped 050 -> 051 by kanban ST-3 (projects.deployment_mode); this
-    # fence guards single-head, not the specific revision.
+def test_graph_still_has_exactly_one_head_at_052() -> None:
+    # Head bumped 050 -> 051 by kanban ST-3 (projects.deployment_mode), then
+    # 051 -> 052 by kanban T3 (cadence floor 10 minutes); this fence guards
+    # single-head, not the specific revision.
 
     revisions: dict[str, str] = {}
     parents: set[str] = set()
@@ -83,7 +84,7 @@ def test_graph_still_has_exactly_one_head_at_051() -> None:
         if down:
             parents.add(down)
     heads = sorted(set(revisions) - parents)
-    assert heads == ["051"], f"unexpected heads: {heads}"
+    assert heads == ["052"], f"unexpected heads: {heads}"
 
 
 # ---------------------------------------------------------------------------

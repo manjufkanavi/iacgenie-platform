@@ -3,6 +3,7 @@
 
 =========================================================================  ===========================
 ``POST /api/drift/scans``                                                    Queue a probe (manager).
+``GET  /api/drift/scans``                                                     Scan history (org-scoped ledger).
 ``POST /api/drift/scans/cm``                                                 Queue a CM (Layer B) probe.
 ``POST /api/drift/shadow-infra/scan``                                         Queue a Layer-B shadow scan.
 ``GET  /api/drift/shadow-infra/history``                                      Past shadow scans (trend/debug).
@@ -92,7 +93,12 @@ from services.drift.events import (
     SEVERITY_LEVELS,
     SOURCE_TOFU,
 )
-from services.drift.scheduler import SAFE_NAME_RE, _as_utc
+from services.drift.scheduler import (
+    SAFE_NAME_RE,
+    STATUS_COMPLETED,
+    STATUS_FAILED,
+    _as_utc,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -329,6 +335,39 @@ _SNAPSHOT_ORG_SCOPE = (
     "WHERE pj.id = shadow_infra_snapshots.project_id)) = %(caller_org)s"
 )
 
+#: Every column of ``drift_scans`` this router EXPOSES, in 050's canonical
+#: order minus ``org_id`` - the tenancy anchor stays internal, same treatment
+#: as :data:`_EVENT_COLUMNS`. Explicit for the same reasons: no silent
+#: contract widening, and positional driver rows map by ordinal honestly.
+_SCAN_COLUMNS: Tuple[str, ...] = (
+    "id",
+    "workspace_id",
+    "project_id",
+    "layer",
+    "tool",
+    "status",
+    "classification",
+    "exit_code",
+    "started_at",
+    "finished_at",
+)
+
+_SELECT_SCAN_COLUMNS_SQL = "SELECT " + ", ".join(_SCAN_COLUMNS) + " FROM drift_scans"
+
+_COUNT_SCANS_SQL = "SELECT COUNT(*) FROM drift_scans"
+
+#: Same tenancy shape as :data:`_EVENT_ORG_SCOPE`, against the scan ledger.
+_SCAN_ORG_SCOPE = (
+    "COALESCE(drift_scans.org_id, (SELECT pj.org_id FROM projects pj "
+    "WHERE pj.id = drift_scans.project_id)) = %(caller_org)s"
+)
+
+#: The ONLY statuses ever written to the ledger (scheduler._persist_scan is the
+#: single writer for both Layer A and the CM lane). Migration 050 dropped the
+#: status CHECK on purpose - the vocabulary stays closed HERE, at the API edge,
+#: via _validate_enum, rather than in storage.
+SCAN_STATUSES: Tuple[str, ...] = (STATUS_COMPLETED, STATUS_FAILED)
+
 
 # ---------------------------------------------------------------------------
 # Filter grammar (whitelist of COLUMN NAMES; values always bind as parameters)
@@ -430,6 +469,53 @@ def _snapshot_view(row: Any) -> Dict[str, Any]:
         "error_detail": record.get("error_detail"),
         "created_at": _iso(record.get("created_at")),
         "updated_at": _iso(record.get("updated_at")),
+    }
+
+
+def _row_as_scan(row: Any) -> Dict[str, Any]:
+    """Map one scan-ledger row onto :data:`_SCAN_COLUMNS`, whatever its shape."""
+    blank = {column: None for column in _SCAN_COLUMNS}
+    if row is None:
+        return blank
+    if isinstance(row, dict):
+        return {column: row.get(column) for column in _SCAN_COLUMNS}
+    mapping = getattr(row, "_mapping", None)
+    if isinstance(mapping, dict):
+        return {column: mapping.get(column) for column in _SCAN_COLUMNS}
+    keys = getattr(row, "keys", None)
+    if callable(keys):
+        try:
+            as_dict = {str(key): row[key] for key in keys()}
+            return {column: as_dict.get(column) for column in _SCAN_COLUMNS}
+        except Exception:  # noqa: BLE001 - fall through to positional handling
+            pass
+    if isinstance(row, (list, tuple)):
+        return {
+            column: (row[position] if position < len(row) else None)
+            for position, column in enumerate(_SCAN_COLUMNS)
+        }
+    return blank
+
+
+def _scan_view(row: Any) -> Dict[str, Any]:
+    """One ledger row as the API returns it: datetimes ISO, counters optional.
+
+    ``None`` survives as ``None`` everywhere it is MEANINGFUL - a scan still
+    running has no ``finished_at``, and a crash before exit carries no code;
+    inventing zeros there would draw trend lines that never happened.
+    """
+    record = _row_as_scan(row)
+    return {
+        "id": str(record.get("id") or ""),
+        "workspace_id": str(record.get("workspace_id") or ""),
+        "project_id": record.get("project_id"),
+        "layer": record.get("layer"),
+        "tool": record.get("tool"),
+        "status": record.get("status"),
+        "classification": record.get("classification"),
+        "exit_code": _optional_int(record.get("exit_code")),
+        "started_at": _iso(record.get("started_at")),
+        "finished_at": _iso(record.get("finished_at")),
     }
 
 
@@ -722,6 +808,59 @@ def _build_where(
             )
         clauses.append(f"detected_at {comparator} %({name})s")
         params[name] = moment
+
+    # The tenancy clause is always present, so the WHERE header is unconditional.
+    return f" WHERE {' AND '.join(clauses)}", params
+
+
+def _build_scan_where(
+    filters: Dict[str, Any], caller_org: Optional[str] = None
+) -> Tuple[str, Dict[str, Any]]:
+    """Translate validated scan filters into ``(WHERE-clause, bound-params)``.
+
+    DELIBERATELY parallel to :func:`_build_where` rather than a generalisation
+    of it: that helper is drift_events-specific (severity / detected_at /
+    EVENT_STATUSES) and pinned by existing tests, and forcing one function to
+    serve two ledgers would couple their vocabularies. The DISCIPLINE is
+    identical - clause fragments are literals this module owns, every USER
+    VALUE binds by name, nothing typed is concatenated.
+
+    ``caller_org`` is PREPENDED and ALWAYS bound (T1 mission D-1): a NULL
+    caller org compares false against everything, so a tenant-less caller
+    reads ZERO scan rows instead of everybody's.
+    """
+    clauses: List[str] = [_SCAN_ORG_SCOPE]
+    params: Dict[str, Any] = {"caller_org": caller_org}
+
+    workspace = str(filters.get("workspace_id") or "").strip()
+    if workspace:
+        # Same grammar the TRIGGER enforces: a filter value that could never
+        # have been stored is refused here, not answered with an empty page.
+        if not SAFE_NAME_RE.fullmatch(workspace):
+            raise _rejected(
+                f"'{workspace}' is not a usable workspace id.",
+                "UNSAFE_WORKSPACE_ID",
+                {"workspace_id": workspace},
+            )
+        clauses.append("workspace_id = %(workspace_id)s")
+        params["workspace_id"] = workspace
+
+    project = str(filters.get("project_id") or "").strip()
+    if project:
+        clauses.append("project_id = %(project_id)s")
+        params["project_id"] = project
+
+    statuses = _expand_multi(filters.get("status"))
+    if statuses:
+        validated = [
+            _validate_enum(token, SCAN_STATUSES, "INVALID_SCAN_STATUS") for token in statuses
+        ]
+        placeholders = ", ".join(
+            f"%(scan_status_{position})s" for position in range(len(validated))
+        )
+        clauses.append(f"status IN ({placeholders})")
+        for position, token in enumerate(validated):
+            params[f"scan_status_{position}"] = token
 
     # The tenancy clause is always present, so the WHERE header is unconditional.
     return f" WHERE {' AND '.join(clauses)}", params
@@ -1176,6 +1315,59 @@ async def trigger_cm_scan(
         sweep_all,
     )
     return {"enqueued": enqueued, "queue": CM_DRIFT_QUEUE}
+
+
+@router.get("/scans")
+async def list_scans(
+    request: Request,
+    workspace_id: Optional[str] = Query(default=None, description="Restrict to one sandbox."),
+    project_id: Optional[str] = Query(default=None, description="Restrict to one project."),
+    status: Optional[List[str]] = Query(default=None, description="Repeatable/comma list of states."),
+    limit: int = Query(default=DEFAULT_LIMIT, description=f"Page size (clamped 1..{MAX_LIMIT})."),
+    offset: int = Query(default=0, description="Rows to skip before paging."),
+    user: Dict[str, Any] = Depends(verify_access_token),
+    adapter: Optional[Any] = Depends(get_drift_adapter),
+) -> Dict[str, Any]:
+    """Scan history: filtered, paginated, newest probe first.
+
+    The raw LEDGER read path behind the frontend trends view - what the
+    schedulers REPORTED, not yet normalized into events. ``total`` reflects the
+    FILTERS, not the page (house convention, same as ``list_events``), so a
+    client can paginate without a second counting query of its own.
+
+    Authz is ``verify_access_token`` + the org-scope predicate ONLY, with NO
+    ability gate: GET routes are ability-exempt by the documented house rule
+    (see routers/abilities.py exemptions register), and reading history is not
+    the ``drift:scan`` action - gating this on it would deny trend charts to
+    every member who may not queue probes.
+    """
+    if adapter is None:
+        raise _requires_database()
+
+    where, params = _build_scan_where(
+        {"workspace_id": workspace_id, "project_id": project_id, "status": status},
+        caller_org=current_org_id(request),
+    )
+    params["limit"] = _clamp_limit(limit)
+    params["offset"] = _coerce_offset(offset)
+
+    try:
+        total_rows = _rows(await _query(adapter, f"{_COUNT_SCANS_SQL}{where}", dict(params)))
+        rows = _rows(
+            await _query(
+                adapter,
+                f"{_SELECT_SCAN_COLUMNS_SQL}{where} "
+                "ORDER BY started_at DESC, id LIMIT %(limit)s OFFSET %(offset)s",
+                params,
+            )
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:  # noqa: BLE001 - a missing table is not a 500 to hide
+        logger.error("failed to list drift scans: %s", exc)
+        raise _http(500, "SCAN_HISTORY_QUERY_FAILED", "Could not read scan history.") from exc
+
+    return {"items": [_scan_view(row) for row in rows], "total": _scalar_count(total_rows)}
 
 
 @router.post("/shadow-infra/scan", status_code=202, dependencies=SCAN_GATE)

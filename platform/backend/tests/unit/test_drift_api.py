@@ -47,6 +47,10 @@ OPERATOR = {"uid": "uid-operator", "email": "operator@example.com", "role": "adm
 #: ``proj-alpha`` onto it, mirroring production's ``projects.org_id`` anchor.
 ORG_ALPHA = "org-alpha"
 
+#: A SECOND org, planted mid-suite so cross-tenant scan rows can be proven
+#: invisible through the COALESCE tenancy predicate (kanban T3 GET /scans).
+ORG_BETA = "org-beta"
+
 BASE_TIME = datetime(2026, 3, 1, 12, 0, 0, tzinfo=timezone.utc)
 
 DIFF_JSON = json.dumps(
@@ -62,7 +66,7 @@ DIFF_JSON = json.dumps(
 
 
 class FakeDriftAdapter:
-    """Enough SQL for ``drift_events`` and nothing else.
+    """Enough SQL for ``drift_events``, ``drift_scans`` and CM lookups.
 
     Filtering is driven by the BOUND PARAMETERS rather than by parsing the WHERE
     clause: the point of these tests is that user text travels as a parameter,
@@ -74,6 +78,9 @@ class FakeDriftAdapter:
         #: Emulates a fresh database: migration 033 not applied.
         self.missing_table = missing_table
         self.events: Dict[str, Dict[str, Any]] = {}
+        #: Scan ledger rows (kanban T3 GET /scans). Same positional-tuple
+        #: discipline: the router's SELECT is answered from this dict.
+        self.scans: Dict[str, Dict[str, Any]] = {}
         #: CM bindings (F2.7): only the four columns the trigger SELECTs.
         self.bindings: Dict[str, Dict[str, Any]] = {}
         #: T1 mission D-1: project -> org attribution (``projects.org_id``,
@@ -91,11 +98,19 @@ class FakeDriftAdapter:
     def _handle(self, sql: str, params: Dict[str, Any]) -> List[Any]:
         statement = " ".join(sql.split())
         self.calls.append({"sql": statement, "params": dict(params)})
-        if self.missing_table and "drift_events" in statement:
-            raise RuntimeError('relation "drift_events" does not exist')
+        if self.missing_table and ("drift_events" in statement or "drift_scans" in statement):
+            table = "drift_scans" if "drift_scans" in statement else "drift_events"
+            raise RuntimeError(f'relation "{table}" does not exist')
 
         if statement.startswith("SELECT COUNT(*) FROM drift_events"):
             return [(len(self._filtered(params)),)]
+
+        if statement.startswith("SELECT COUNT(*) FROM drift_scans"):
+            return [(len(self._filtered_scans(params)),)]
+
+        if statement.startswith("SELECT ") and "FROM drift_scans" in statement:
+            columns = self._columns_of(statement)
+            return [self._tuple(row, columns) for row in self._paged_scans(params)]
 
         if statement.startswith("UPDATE drift_events"):
             return self._update(statement, params)
@@ -319,6 +334,63 @@ class FakeDriftAdapter:
         }
         self.events[event_id] = row
         return row
+
+    def seed_scan(
+        self,
+        *,
+        scan_id: str = "scan-1",
+        workspace_id: str = "ws-alpha",
+        project_id: Optional[str] = "proj-alpha",
+        layer: str = "a",
+        tool: str = "tofu",
+        status: str = "completed",
+        classification: Optional[str] = None,
+        exit_code: Optional[int] = 0,
+        started_at: Optional[datetime] = None,
+        finished_at: Optional[datetime] = None,
+        org_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Plant a ``drift_scans`` ledger row WITHOUT going through HTTP."""
+        row = {
+            "id": scan_id,
+            "workspace_id": workspace_id,
+            "project_id": project_id,
+            "layer": layer,
+            "tool": tool,
+            "status": status,
+            "classification": classification,
+            "exit_code": exit_code,
+            "started_at": started_at or BASE_TIME,
+            "finished_at": finished_at,
+            # Not SELECTed by the router (tenancy anchor stays internal), but
+            # honoured here so the COALESCE emulation sees stamped orgs too.
+            "org_id": org_id,
+        }
+        self.scans[scan_id] = row
+        return row
+
+    def _filtered_scans(self, params: Dict[str, Any]) -> List[Dict[str, Any]]:
+        rows = [row for row in self.scans.values() if self._row_in_caller_org(row, params)]
+        for key in ("workspace_id", "project_id"):
+            wanted = params.get(key)
+            if wanted:
+                rows = [row for row in rows if str(row.get(key) or "") == str(wanted)]
+        statuses = [value for name, value in params.items() if name.startswith("scan_status_")]
+        if statuses:
+            rows = [row for row in rows if str(row.get("status")) in set(statuses)]
+        return rows
+
+    def _paged_scans(self, params: Dict[str, Any]) -> List[Dict[str, Any]]:
+        """Newest probe first (ties by id ascending), sliced by bound limit/offset."""
+        rows = sorted(self._filtered_scans(params), key=lambda row: str(row.get("id")))
+        rows = sorted(
+            rows,
+            key=lambda row: _as_utc(row.get("started_at")) or BASE_TIME,
+            reverse=True,
+        )
+        offset = int(params.get("offset") or 0)
+        limit = int(params.get("limit") or 50)
+        return rows[offset : offset + limit]
 
 
 # ---------------------------------------------------------------------------
@@ -1156,3 +1228,188 @@ def test_every_column_the_router_selects_exists_in_the_migration():
         assert (f" {column} " in migration) or (column in widened), (
             f"{candidates[0].name} lacks column {column!r}"
         )
+
+
+# ---------------------------------------------------------------------------
+# GET /scans - the org-scoped ledger history (kanban T3)
+# ---------------------------------------------------------------------------
+
+SCAN_CONTRACT_KEYS = {
+    "id",
+    "workspace_id",
+    "project_id",
+    "layer",
+    "tool",
+    "status",
+    "classification",
+    "exit_code",
+    "started_at",
+    "finished_at",
+}
+
+
+def test_list_scans_empty_ledger_answers_the_envelope(client: TestClient):
+    response = client.get("/api/drift/scans")
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body == {"items": [], "total": 0}
+
+
+def test_list_scans_is_newest_first_with_the_contract_item_shape(client: TestClient, adapter: FakeDriftAdapter):
+    older = BASE_TIME - timedelta(hours=2)
+    newer = BASE_TIME + timedelta(hours=1)
+    adapter.seed_scan(
+        scan_id="scan-old",
+        started_at=older,
+        finished_at=older + timedelta(minutes=6),
+        classification="no drift",
+    )
+    adapter.seed_scan(
+        scan_id="scan-new",
+        status="failed",
+        exit_code=1,
+        started_at=newer,
+        finished_at=None,
+    )
+
+    body = client.get("/api/drift/scans").json()
+
+    assert body["total"] == 2
+    assert [item["id"] for item in body["items"]] == ["scan-new", "scan-old"]
+    first, second = body["items"]
+    assert set(first) == SCAN_CONTRACT_KEYS
+    # Datetimes travel as ISO strings; a running scan keeps finished_at null.
+    assert first["started_at"] == newer.isoformat()
+    assert first["finished_at"] is None
+    assert first["status"] == "failed"
+    assert first["exit_code"] == 1
+    assert second["classification"] == "no drift"
+    assert second["finished_at"] == (older + timedelta(minutes=6)).isoformat()
+    # org_id is deliberately NOT exposed: the tenancy anchor stays internal.
+    assert "org_id" not in first
+
+
+def test_list_scans_workspace_filter_narrows(client: TestClient, adapter: FakeDriftAdapter):
+    adapter.seed_scan(scan_id="s1", workspace_id="ws-alpha")
+    adapter.seed_scan(scan_id="s2", workspace_id="ws-beta")
+
+    body = client.get("/api/drift/scans", params={"workspace_id": "ws-beta"}).json()
+
+    assert body["total"] == 1
+    assert [item["id"] for item in body["items"]] == ["s2"]
+
+
+def test_list_scans_project_filter_narrows(client: TestClient, adapter: FakeDriftAdapter):
+    adapter.seed_scan(scan_id="s1", project_id="proj-alpha")
+    adapter.seed_scan(scan_id="s2", project_id="proj-beta")
+
+    body = client.get("/api/drift/scans", params={"project_id": "proj-beta"}).json()
+
+    assert body["total"] == 1
+    assert [item["id"] for item in body["items"]] == ["s2"]
+
+
+def test_list_scans_status_filter_is_repeatable_and_comma_separated(
+    client: TestClient, adapter: FakeDriftAdapter
+):
+    adapter.seed_scan(scan_id="s-done", status="completed")
+    adapter.seed_scan(scan_id="s-fail", status="failed")
+    adapter.seed_scan(scan_id="s-other", status="running")
+
+    single = client.get("/api/drift/scans", params=[("status", "failed")]).json()
+    assert single["total"] == 1
+    assert [item["id"] for item in single["items"]] == ["s-fail"]
+
+    both = client.get("/api/drift/scans", params={"status": "completed,failed"}).json()
+    assert both["total"] == 2
+    assert {item["id"] for item in both["items"]} == {"s-done", "s-fail"}
+
+
+def test_list_scans_rejects_unknown_status(client: TestClient):
+    response = client.get("/api/drift/scans", params={"status": "exploded"})
+
+    assert response.status_code == 422, response.text
+    detail = response.json()["detail"]
+    assert detail["code"] == "INVALID_SCAN_STATUS"
+    assert "exploded" in detail["message"]
+
+
+def test_list_scans_rejects_unsafe_workspace_id(client: TestClient):
+    response = client.get("/api/drift/scans", params={"workspace_id": "../etc"})
+
+    assert response.status_code == 422, response.text
+    assert response.json()["detail"]["code"] == "UNSAFE_WORKSPACE_ID"
+
+
+def test_list_scans_clamps_limit_and_honours_offset_paging(
+    client: TestClient, adapter: FakeDriftAdapter
+):
+    for index in range(5):
+        adapter.seed_scan(scan_id=f"s-{index}", started_at=BASE_TIME + timedelta(minutes=index))
+
+    page = client.get("/api/drift/scans", params={"limit": 2, "offset": 1}).json()
+    # Newest first: s-4, s-3, s-2, s-1, s-0 -> offset 1 skips s-4, keeps s-3, s-2.
+    assert page["total"] == 5
+    assert [item["id"] for item in page["items"]] == ["s-3", "s-2"]
+
+    huge = client.get("/api/drift/scans", params={"limit": 10_000, "offset": -3})
+    assert huge.status_code == 200
+    bound = adapter.calls[-1]["params"]
+    assert bound["limit"] == drift.MAX_LIMIT  # clamped, never 422
+    assert bound["offset"] == 0  # negative offsets coerce to zero
+
+
+def test_list_scans_without_adapter_is_an_honest_503():
+    client = TestClient(_build_app(None))
+
+    response = client.get("/api/drift/scans")
+
+    assert response.status_code == 503, response.text
+    assert response.json()["detail"]["code"] == "DATABASE_UNAVAILABLE"
+
+
+def test_list_scans_missing_table_surfaces_as_a_structured_500():
+    client = TestClient(_build_app(FakeDriftAdapter(missing_table=True)))
+
+    response = client.get("/api/drift/scans")
+
+    assert response.status_code == 500, response.text
+    assert response.json()["detail"]["code"] == "SCAN_HISTORY_QUERY_FAILED"
+
+
+def test_list_scans_sql_carries_the_tenancy_predicate_with_bound_caller_org(
+    client: TestClient, adapter: FakeDriftAdapter
+):
+    client.get("/api/drift/scans")
+
+    emitted = " ".join(adapter.statements())
+    assert "COALESCE(drift_scans.org_id," in emitted
+    assert "drift_scans.project_id)) = %(caller_org)s" in emitted
+    for call in adapter.calls:
+        assert call["params"].get("caller_org") == ORG_ALPHA
+
+
+def test_list_scans_null_caller_org_reads_zero_rows(
+    adapter: FakeDriftAdapter,
+):
+    """Fail-closed: a tenant-less caller binds NULL and sees nobody's ledger."""
+    adapter.seed_scan(scan_id="s-secret")
+    client = TestClient(_build_app(adapter, org=None))
+
+    body = client.get("/api/drift/scans").json()
+
+    assert body == {"items": [], "total": 0}
+
+
+def test_list_scans_another_org_rows_are_invisible(adapter: FakeDriftAdapter):
+    adapter.projects["proj-gamma"] = ORG_BETA
+    adapter.seed_scan(scan_id="s-mine", project_id="proj-alpha")
+    adapter.seed_scan(scan_id="s-theirs", project_id="proj-gamma")
+    adapter.seed_scan(scan_id="s-stamped", org_id=ORG_BETA)
+    client = TestClient(_build_app(adapter))
+
+    body = client.get("/api/drift/scans").json()
+
+    assert body["total"] == 1
+    assert [item["id"] for item in body["items"]] == ["s-mine"]

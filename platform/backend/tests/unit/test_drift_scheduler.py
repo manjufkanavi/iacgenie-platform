@@ -633,3 +633,72 @@ def test_statement_shapes_reference_the_migration_tables():
     assert "FROM monitoring_schedules" in scheduler._LIST_SCHEDULES_SQL
     assert "FROM drift_scans" in scheduler._LAST_SCANS_SQL
     assert "INTO drift_scans" in scheduler._INSERT_SCAN_SQL
+
+
+# ---------------------------------------------------------------------------
+# Ten-minute floor regression (kanban T3 / migration 052): the scheduler was
+# already float-safe; these fences keep it that way while the DB CHECK moved.
+# ---------------------------------------------------------------------------
+
+
+def test_ten_minute_cadence_sets_a_600_second_stagger_window():
+    """1/6 h = 600 s sits inside the 60..1800 clamp: no clamping, exact value."""
+    assert scheduler.stagger_window_seconds([1 / 6, 24.0]) == 600.0
+
+
+def test_fractional_cadence_makes_a_workspace_due_after_ten_minutes_plus_jitter(
+    tmp_path: Path,
+):
+    """A 1/6 h schedule turns due exactly at last + 10 min (zero-jitter row)."""
+    root = tmp_path / "sandboxes"
+    root.mkdir()
+    _touch_workspace(root, "fast-1", project_id="proj-fast")
+    adapter = FakeDriftAdapter(
+        schedules=[_schedule_row("proj-fast", cadence_hours=1 / 6, jitter_minutes=0)],
+        ledger=[("fast-1", NOW - timedelta(minutes=11))],
+    )
+
+    due = scheduler.enumerate_due_workspaces(adapter, NOW, str(root))
+
+    assert [entry["workspace_id"] for entry in due] == ["fast-1"]
+    assert due[0]["interval_hours"] == pytest.approx(1 / 6)
+    # The deadline quoted back is last + 10 minutes, to the second.
+    assert due[0]["next_scan_after"] == (NOW - timedelta(minutes=1)).isoformat()
+
+
+def test_fractional_cadence_does_not_turn_due_before_ten_minutes(tmp_path: Path):
+    """The mirror fence: 9 minutes old is NOT due on a 10-minute cadence."""
+    root = tmp_path / "sandboxes"
+    root.mkdir()
+    _touch_workspace(root, "fast-1", project_id="proj-fast")
+    adapter = FakeDriftAdapter(
+        schedules=[_schedule_row("proj-fast", cadence_hours=1 / 6, jitter_minutes=0)],
+        ledger=[("fast-1", NOW - timedelta(minutes=9))],
+    )
+
+    assert scheduler.enumerate_due_workspaces(adapter, NOW, str(root)) == []
+
+
+def test_jitter_widens_the_effective_interval_for_fast_cadences(tmp_path: Path):
+    """Jitter ADDS to the cadence (scheduler adds minutes on top of hours), so a
+    10-minute cadence with 5 minutes of jitter is not due until 15 minutes in.
+    Documented risk #1 of kanban T3, pinned here so the arithmetic cannot drift.
+    """
+    root = tmp_path / "sandboxes"
+    root.mkdir()
+    _touch_workspace(root, "fast-1", project_id="proj-fast")
+    # The per-workspace jitter offset is hash-derived (stable across restarts),
+    # so the test DERIVES it instead of assuming the cap.
+    jitter = scheduler._deterministic_jitter_minutes("fast-1", 5)
+    effective = timedelta(minutes=10) + timedelta(minutes=jitter)
+    adapter = FakeDriftAdapter(
+        schedules=[_schedule_row("proj-fast", cadence_hours=1 / 6, jitter_minutes=5)],
+        ledger=[("fast-1", NOW - effective + timedelta(seconds=1))],
+    )
+
+    # One second short of last + cadence + jitter => still waiting.
+    assert scheduler.enumerate_due_workspaces(adapter, NOW, str(root)) == []
+    adapter.ledger = [("fast-1", NOW - effective - timedelta(seconds=1))]
+    assert [
+        e["workspace_id"] for e in scheduler.enumerate_due_workspaces(adapter, NOW, str(root))
+    ] == ["fast-1"]

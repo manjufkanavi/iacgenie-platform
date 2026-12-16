@@ -55,7 +55,9 @@ logger = logging.getLogger(__name__)
 
 
 # ---------------------------------------------------------------------------
-# Tunables (defaults mirrored by migration 020 and routers/monitoring.py)
+# Tunables (defaults mirrored by migrations 021/052 and
+# routers/monitoring.py - 052 lowered the cadence floor to 10 minutes;
+# every consumer here already reads cadence as a float)
 # ---------------------------------------------------------------------------
 
 #: Hours between probes when a project has said nothing. Matches HCP Terraform's

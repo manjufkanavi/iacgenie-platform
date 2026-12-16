@@ -167,7 +167,7 @@ class FakeMonitoringAdapter:
         self,
         *,
         project_id: str = PROJECT,
-        cadence_hours: int = 48,
+        cadence_hours: float = 48,
         jitter_minutes: int = 5,
         layers_enabled: Any = '{"layer_a": true, "layer_b": false, "cm": false}',
         cm_adapters: Any = "{}",
@@ -409,8 +409,10 @@ def test_put_without_adapter_never_fakes_success():
     assert response.json()["detail"]["code"] == "DATABASE_UNAVAILABLE"
 
 
-@pytest.mark.parametrize("cadence", [0, 200, -1])
-def test_put_rejects_out_of_range_cadence(client: TestClient, cadence: int):
+@pytest.mark.parametrize("cadence", [0, 200, -1, 0.16])
+def test_put_rejects_out_of_range_cadence(client: TestClient, cadence):
+    # 0.16 h < 1/6 h: BELOW the ten-minute floor migration 052 opened. Pydantic
+    # must refuse it here rather than let the CHECK reject it ten ms later.
     response = client.put(
         "/api/monitoring/schedules",
         params={"project": PROJECT},
@@ -488,3 +490,74 @@ def test_router_mounts_under_the_documented_prefix():
     assert ("/api/monitoring/schedules", "GET") in routes
     assert ("/api/monitoring/schedules", "PUT") in routes
     assert monitoring.MANAGER_ROLES == ("owner", "admin")
+
+
+# ---------------------------------------------------------------------------
+# Fractional cadences (kanban T3: floor 1h -> 10 minutes, migration 052)
+# ---------------------------------------------------------------------------
+
+
+def test_put_accepts_a_fractional_cadence_and_echoes_it_back(
+    client: TestClient, adapter: FakeMonitoringAdapter
+):
+    adapter.seed_schedule(cadence_hours=24)
+
+    response = client.put(
+        "/api/monitoring/schedules",
+        params={"project": PROJECT},
+        json={"cadence_hours": 0.1667},
+    )
+
+    assert response.status_code == 200, response.text
+    stored = adapter.params_for("UPDATE monitoring_schedules")["cadence_hours"]
+    assert isinstance(stored, float)
+    assert stored == pytest.approx(0.1667)
+    body = response.json()
+    assert body["cadence_hours"] == pytest.approx(0.1667)
+    # The reply describes STORAGE: a re-read returns the same float.
+    echoed = client.get("/api/monitoring/schedules", params={"project": PROJECT}).json()
+    assert echoed["cadence_hours"] == pytest.approx(0.1667)
+
+
+def test_put_accepts_exactly_ten_minutes(client: TestClient, adapter: FakeMonitoringAdapter):
+    """The two fuses agree bit-for-bit at 1/6: pydantic ge= AND the DB CHECK."""
+    response = client.put(
+        "/api/monitoring/schedules",
+        params={"project": PROJECT},
+        json={"cadence_hours": 1 / 6},
+    )
+
+    assert response.status_code == 200, response.text
+    stored = adapter.params_for("INSERT INTO monitoring_schedules")["cadence_hours"]
+    assert stored == 1 / 6
+    assert response.json()["cadence_hours"] == 1 / 6
+
+
+def test_put_cadence_is_a_json_number_not_a_string(client: TestClient):
+    response = client.put(
+        "/api/monitoring/schedules",
+        params={"project": PROJECT},
+        json={"cadence_hours": 12},
+    )
+
+    assert response.status_code == 200, response.text
+    # Float on the wire (T5 types it as number): 12 comes back as 12.0.
+    assert isinstance(response.json()["cadence_hours"], (int, float))
+
+
+def test_partial_update_keeps_a_fractional_cadence(
+    client: TestClient, adapter: FakeMonitoringAdapter
+):
+    """Omitted cadence must NOT rewind a tuned ten-minute posture."""
+    adapter.seed_schedule(cadence_hours=1 / 6, jitter_minutes=5)
+
+    response = client.put(
+        "/api/monitoring/schedules",
+        params={"project": PROJECT},
+        json={"enabled": False},
+    )
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["cadence_hours"] == 1 / 6
+    assert body["enabled"] is False

@@ -54,6 +54,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import uuid
 from datetime import date, datetime, timezone
 from typing import Any, Dict, List, Optional, Set
@@ -73,10 +74,14 @@ router = APIRouter(prefix="/api/monitoring", tags=["monitoring"])
 MANAGER_ROLES = ("owner", "admin")
 
 #: Effective posture for a project that has never declared one. These literals
-#: are duplicated - deliberately - in migration 020's column defaults, so the
+#: are duplicated - deliberately - in migration 021's column defaults, so the
 #: database and the API describe the same world even when the row is absent.
 DEFAULT_CADENCE_HOURS = 24
 DEFAULT_JITTER_MINUTES = 30
+#: NOTE FOR OPERATORS: jitter is ADDED TO the cadence (the scheduler computes
+#: ``last + timedelta(hours=cadence, minutes=jitter)``), so the default 30
+#: minutes turns a 10-minute cadence into an effective every-10-to-40-minutes
+#: probe. Tight cadences need a matching jitter reduction via this same API.
 DEFAULT_LAYERS_ENABLED: Dict[str, bool] = {
     "layer_a": True,
     "layer_b": False,
@@ -84,10 +89,13 @@ DEFAULT_LAYERS_ENABLED: Dict[str, bool] = {
 }
 DEFAULT_CM_ADAPTERS: Dict[str, bool] = {}
 
-#: Cadence window in hours (1h..7d, EVOLUTION-PLAN F2.4) and jitter cap in
-#: minutes. Enforced by pydantic on the wire AND by named CHECKs in migration
-#: 020, so a hand-written UPDATE cannot create a schedule the sweep mishandles.
-MIN_CADENCE_HOURS = 1
+#: Cadence window in hours (10m..7d, EVOLUTION-PLAN F2.4; the floor dropped
+#: from 1h to 10 minutes in migration 052) and jitter cap in minutes. Enforced
+#: by pydantic on the wire AND by named CHECKs in migration 052, so a
+#: hand-written UPDATE cannot create a schedule the sweep mishandles. The
+#: floor is written as the division so SQL (1.0 / 6.0) and Python (1 / 6)
+#: produce the SAME IEEE-754 double at exactly ten minutes - see 052.
+MIN_CADENCE_HOURS = 1 / 6
 MAX_CADENCE_HOURS = 168
 MIN_JITTER_MINUTES = 0
 MAX_JITTER_MINUTES = 120
@@ -305,6 +313,23 @@ def _coerce_int(value: Any, fallback: int) -> int:
         return fallback
 
 
+def _coerce_float(value: Any, fallback: float) -> float:
+    """Float coercion mirroring scheduler ``_positive_float`` semantics.
+
+    Refuses noise, non-finite values and anything <= 0 rather than trusting a
+    stored cell blindly: a zero/negative cadence would make the sweep divide by
+    nothing in spirit and hammer providers, while junk must degrade to the
+    documented default instead of crashing a GET over one bad cell.
+    """
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return fallback
+    if not math.isfinite(number) or number <= 0.0:
+        return fallback
+    return number
+
+
 def _schedule_view(
     *,
     project_id: str,
@@ -320,7 +345,7 @@ def _schedule_view(
     return {
         "project_id": project_id,
         "configured": configured,
-        "cadence_hours": _coerce_int(cadence_hours, DEFAULT_CADENCE_HOURS),
+        "cadence_hours": _coerce_float(cadence_hours, float(DEFAULT_CADENCE_HOURS)),
         "jitter_minutes": _coerce_int(jitter_minutes, DEFAULT_JITTER_MINUTES),
         "layers_enabled": _as_mapping(layers_enabled, DEFAULT_LAYERS_ENABLED),
         "cm_adapters": _as_mapping(cm_adapters, DEFAULT_CM_ADAPTERS),
@@ -459,15 +484,15 @@ class ScheduleUpsert(BaseModel):
     """Partial description of a project's monitoring posture.
 
     Every field is optional in SPIRIT: an omitted field keeps its current value.
-    Bounds mirror migration 020's CHECK constraints so the cheapest possible
+    Bounds mirror migration 052's CHECK constraints so the cheapest possible
     feedback (a 422 here) replaces a database rejection ten milliseconds later.
     """
 
-    cadence_hours: int = Field(
+    cadence_hours: float = Field(
         DEFAULT_CADENCE_HOURS,
         ge=MIN_CADENCE_HOURS,
         le=MAX_CADENCE_HOURS,
-        description="Hours between drift probes (1h..7d).",
+        description="Hours between drift probes (10m..7d; fractional allowed).",
     )
     jitter_minutes: int = Field(
         DEFAULT_JITTER_MINUTES,
@@ -577,7 +602,7 @@ async def upsert_schedule(
     cadence = (
         body.cadence_hours
         if "cadence_hours" in sent
-        else _coerce_int((current or {}).get("cadence_hours"), DEFAULT_CADENCE_HOURS)
+        else _coerce_float((current or {}).get("cadence_hours"), float(DEFAULT_CADENCE_HOURS))
     )
     jitter = (
         body.jitter_minutes
@@ -602,7 +627,7 @@ async def upsert_schedule(
 
     params: Dict[str, Any] = {
         "project_id": pid,
-        "cadence_hours": int(cadence),
+        "cadence_hours": float(cadence),
         "jitter_minutes": int(jitter),
         "layers_enabled": json.dumps(dict(merged_layers)),
         "cm_adapters": json.dumps(dict(merged_adapters)),
