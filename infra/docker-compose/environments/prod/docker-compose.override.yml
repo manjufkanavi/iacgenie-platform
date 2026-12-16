@@ -143,6 +143,16 @@ services:
     container_name: iacgenie_cloudflared
     restart: unless-stopped
     network_mode: host
-    command: tunnel run iacgenie-pi
+    # --config is a GLOBAL flag and must precede the subcommand; without it
+    # cloudflared cannot find the credentials file (hangs after precheck).
+    command: --config /etc/cloudflared/config.yml tunnel run
+    healthcheck:
+      # Image is shell-less: validate the binary executes (crash-loops are
+      # caught by restart policy + compose ps state otherwise).
+      test: ["CMD", "cloudflared", "--version"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
     volumes:
       - /etc/cloudflared:/etc/cloudflared:ro
