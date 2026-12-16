@@ -313,6 +313,11 @@ services:
       KC_DB_USERNAME: ${KEYCLOAK_DB_USER:-keycloak}
       KC_HEALTH_ENABLED: 'true'
       KC_METRICS_ENABLED: 'true'
+    # KC_*_PASSWORD_FILE vars above point at /run/secrets/*; compose only
+    # materializes those when the service declares the secrets explicitly.
+    secrets:
+      - keycloak_admin_password
+      - keycloak_db_password
     volumes:
       - ${IACGENIE_DATA_DIR:-/home/mkanavi/docker/iacgenie/data}/keycloak:/opt/keycloak/data
       - ${IACGENIE_CONFIG_DIR:-/home/mkanavi/docker/iacgenie/config}/keycloak:/opt/keycloak/conf:ro
