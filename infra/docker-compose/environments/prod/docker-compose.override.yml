@@ -137,6 +137,6 @@ services:
     container_name: iacgenie_cloudflared
     restart: unless-stopped
     network_mode: host
-    command: tunnel --no-autoupdate --config /etc/cloudflared/config.yml
+    command: tunnel --no-autoupdate run --config /etc/cloudflared/config.yml
     volumes:
       - /etc/cloudflared:/etc/cloudflared:ro
