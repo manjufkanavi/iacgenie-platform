@@ -58,6 +58,15 @@
         - "{{ iacgenie_config_dir }}/keycloak"
         - "{{ iacgenie_config_dir }}/gitea"
 
+    - name: "Stage 2 | Own gitea config dir for rootless image (uid/gid 1000)"
+      ansible.builtin.file:
+        path: "{{ iacgenie_config_dir }}/gitea"
+        state: directory
+        owner: '1000'
+        group: '1000'
+        mode: '0755'
+        recurse: true
+
     - name: "Stage 2 | Copy OpenBao prod config (file-vs-dir trap)"
       block:
         - name: "Check if OpenBao config path is a directory"
@@ -162,6 +171,41 @@
           if [[ "$db_exists" != "1" ]]; then
             docker exec {{ pg_cid.stdout }} psql -U iacgenie -qc "CREATE DATABASE gitea OWNER gitea;"
           fi
+      changed_when: false
+
+    - name: "Stage 4 | Create keycloak role (idempotent)"
+      ansible.builtin.shell:
+        cmd: |
+          docker exec -i {{ pg_cid.stdout }} psql -U iacgenie -v ON_ERROR_STOP=1 -qtAX <<'EOSQL'
+          DO $$
+          BEGIN
+            IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'keycloak') THEN
+              CREATE ROLE keycloak WITH LOGIN PASSWORD '{{ keycloak_db_password }}';
+            ELSE
+              ALTER ROLE keycloak WITH LOGIN PASSWORD '{{ keycloak_db_password }}';
+            END IF;
+          END
+          $$;
+          EOSQL
+      changed_when: false
+      no_log: true
+
+    - name: "Stage 4 | Create keycloak database (idempotent)"
+      ansible.builtin.shell:
+        cmd: |
+          db_exists=$(docker exec -i {{ pg_cid.stdout }} psql -U iacgenie -qtAX -c "SELECT 1 FROM pg_database WHERE datname='keycloak'" 2>/dev/null || true)
+          if [[ "$db_exists" != "1" ]]; then
+            docker exec {{ pg_cid.stdout }} psql -U iacgenie -qc "CREATE DATABASE keycloak OWNER keycloak;"
+          fi
+          final=$(docker exec {{ pg_cid.stdout }} psql -U iacgenie -qtAX -c "SELECT 1 FROM pg_database WHERE datname='keycloak'")
+          [[ "$final" == "1" ]]
+      changed_when: false
+
+    - name: "Stage 4 | Verify gitea database exists"
+      ansible.builtin.shell:
+        cmd: |
+          final=$(docker exec {{ pg_cid.stdout }} psql -U iacgenie -qtAX -c "SELECT 1 FROM pg_database WHERE datname='gitea'")
+          [[ "$final" == "1" ]]
       changed_when: false
 
     # ------------------------------------------------------------------
