@@ -15,8 +15,9 @@ on:
         description: 'Services to backup (comma-separated, only if selective)'
         required: false
         default: 'postgres,openbao,gitea,keycloak'
-  schedule:
-    - cron: '0 2 * * *'  # Daily at 2am UTC
+  # disabled 2026-12-16: legacy trigger; ported-to-Gitea follow-up
+  # schedule:
+  #   - cron: '0 2 * * *'  # Daily at 2am UTC
 
 concurrency:
   group: iacgenie-platform-lifecycle

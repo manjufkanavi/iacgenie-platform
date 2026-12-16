@@ -1,9 +1,8 @@
-name: Prod Deploy (newvm)
+# DEPRECATED (2026-12-16): prod CI moved to Gitea Actions (gitea.iacgenie.com). Kept for manual emergency use only; the cloudflared-access chain it depends on has been deleted, so it will fail if dispatched.
+name: "Prod Deploy (newvm) - DEPRECATED: superseded by .gitea/workflows/prod-deploy.yml"
 
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
 
 concurrency:
   group: prod-deploy-newvm

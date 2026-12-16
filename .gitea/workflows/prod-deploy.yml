@@ -1,0 +1,70 @@
+name: Prod Deploy (newvm)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+concurrency:
+  group: prod-deploy-newvm
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Sync VM repo checkout
+        run: |
+          set -euo pipefail
+          git config --global --add safe.directory /home/mkanavi/iacgenie-platform
+          cd /home/mkanavi/iacgenie-platform
+          git fetch origin main
+          git checkout main
+          git reset --hard origin/main
+
+      - name: Ensure tooling in job container
+        run: |
+          command -v jq >/dev/null || (apt-get update -qq && apt-get install -y -qq jq)
+          command -v docker compose >/dev/null 2>&1 || docker compose version
+
+      - name: Build vars file (secrets never echoed)
+        run: |
+          set -euo pipefail
+          umask 077
+          bash "${GITHUB_WORKSPACE:-/home/mkanavi/iacgenie-platform}/scripts/gitea-ci-vars.sh" > /tmp/prod-vars.yml
+          test -s /tmp/prod-vars.yml
+
+      - name: Run Ansible prod-platform playbook
+        run: |
+          set -euo pipefail
+          python3 -m venv /tmp/ansible-venv
+          /tmp/ansible-venv/bin/pip install -q "ansible-core>=2.15,<3.0"
+          if [ -f /home/mkanavi/iacgenie-platform/infra/ansible/requirements.yml ]; then
+            /tmp/ansible-venv/bin/ansible-galaxy collection install \
+              -r /home/mkanavi/iacgenie-platform/infra/ansible/requirements.yml \
+              -p /tmp/ansible-collections -q --force
+          fi
+          cd /home/mkanavi/iacgenie-platform/infra/ansible
+          ANSIBLE_COLLECTIONS_PATH=/tmp/ansible-collections \
+            /tmp/ansible-venv/bin/ansible-playbook \
+            -i inventory/prod-local.ini \
+            playbooks/prod-platform.yml \
+            -e @/tmp/prod-vars.yml
+
+      - name: Public verification
+        run: |
+          set -euo pipefail
+          APP_RESPONSE=$(curl -fsS --max-time 20 https://app.iacgenie.com/ 2>/dev/null || echo "")
+          echo "$APP_RESPONSE" | grep -qiE '(iacgenie|<html|<!DOCTYPE)' || { echo "app.iacgenie.com failed"; exit 1; }
+          AUTH_CODE=$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 \
+            https://auth.iacgenie.com/realms/iacgenie/.well-known/openid-configuration || echo 000)
+          [ "$AUTH_CODE" = "200" ] || { echo "auth returned $AUTH_CODE"; exit 1; }
+          echo "public endpoints OK"
+
+      - name: Cleanup vars file
+        if: always()
+        run: shred -u /tmp/prod-vars.yml 2>/dev/null || rm -f /tmp/prod-vars.yml
