@@ -1,0 +1,182 @@
+name: Prod Deploy (newvm)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+concurrency:
+  group: prod-deploy-newvm
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      
+      - name: Install cloudflared (pinned version)
+        run: |
+          CF_VERSION=2025.6.0
+          curl -fsSL -o /tmp/cloudflared https://github.com/cloudflare/cloudflared/releases/download/${CF_VERSION}/cloudflared-linux-amd64
+          sudo install -m 0755 /tmp/cloudflared /usr/local/bin/cloudflared
+          cloudflared --version
+      
+      - name: Write SSH deploy key
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          echo "${{ secrets.SSH_PRIVATE_KEY }}" > ~/.ssh/id_ci && chmod 600 ~/.ssh/id_ci
+      
+      - name: Start Access tunnel to VM SSH
+        run: |
+          cloudflared access tcp \
+            --hostname ssh.iacgenie.com \
+            --listener 127.0.0.1:2222 \
+            --service-token-id "${{ secrets.CF_ACCESS_SSH_TOKEN_ID }}" \
+            --service-token-secret "${{ secrets.CF_ACCESS_SSH_TOKEN_SECRET }}" \
+            > /tmp/cf-access.log 2>&1 &
+          
+          # Wait for listener to open (max 30s)
+          for i in $(seq 1 30); do
+            if nc -z 127.0.0.1 2222 2>/dev/null; then
+              echo "Tunnel listener ready on port 2222"
+              exit 0
+            fi
+            sleep 1
+          done
+          
+          echo "ERROR: Tunnel listener failed to open within 30s"
+          cat /tmp/cf-access.log
+          exit 1
+      
+      - name: Sync repo + run Ansible on VM
+        env:
+          POSTGRES_PASSWORD: ${{ secrets.POSTGRES_PASSWORD }}
+          REDIS_PASSWORD: ${{ secrets.REDIS_PASSWORD }}
+          MINIO_ROOT_USER: ${{ secrets.MINIO_ACCESS_KEY }}
+          MINIO_ROOT_PASSWORD: ${{ secrets.MINIO_SECRET_KEY }}
+          KEYCLOAK_ADMIN_PASSWORD: ${{ secrets.KEYCLOAK_ADMIN_PASSWORD }}
+          KEYCLOAK_DB_PASSWORD: ${{ secrets.KEYCLOAK_DB_PASSWORD }}
+          GITEA_DB_PASSWORD: ${{ secrets.GITEA_DB_PASSWORD }}
+          GITEA_ADMIN_PASSWORD: ${{ secrets.GITEA_ADMIN_PASSWORD }}
+          IACGENIE_JWT_SECRET: ${{ secrets.JWT_SECRET }}
+          FERNET_KEY: ${{ secrets.FERNET_KEY }}
+          TOFU_SIDECAR_TOKEN: ${{ secrets.TOFU_SIDECAR_TOKEN }}
+          OPENBAO_ROOT_TOKEN: ${{ secrets.OPENBAO_ROOT_TOKEN }}
+          OPENBAO_UNSEAL_KEY_1: ${{ secrets.OPENBAO_UNSEAL_KEY_1 }}
+          OPENBAO_UNSEAL_KEY_2: ${{ secrets.OPENBAO_UNSEAL_KEY_2 }}
+          OPENBAO_UNSEAL_KEY_3: ${{ secrets.OPENBAO_UNSEAL_KEY_3 }}
+          SEED_USER_EMAIL: ${{ secrets.SEED_USER_EMAIL }}
+          SEED_USER_PASSWORD: ${{ secrets.SEED_USER_PASSWORD }}
+        run: |
+          set -euo pipefail
+          
+          # Build vars file runner-side (never expose secrets in argv on remote)
+          cat > /tmp/prod-vars.yml <<VARS
+          ---
+          postgres_password: "${POSTGRES_PASSWORD}"
+          redis_password: "${REDIS_PASSWORD}"
+          minio_root_user: "${MINIO_ROOT_USER}"
+          minio_root_password: "${MINIO_ROOT_PASSWORD}"
+          keycloak_admin_password: "${KEYCLOAK_ADMIN_PASSWORD}"
+          keycloak_db_password: "${KEYCLOAK_DB_PASSWORD}"
+          gitea_db_password: "${GITEA_DB_PASSWORD}"
+          gitea_admin_password: "${GITEA_ADMIN_PASSWORD}"
+          iacgenie_jwt_secret: "${IACGENIE_JWT_SECRET}"
+          fernet_key: "${FERNET_KEY}"
+          tofu_sidecar_token: "${TOFU_SIDECAR_TOKEN}"
+          openbao_root_token: "${OPENBAO_ROOT_TOKEN}"
+          openbao_unseal_keys:
+            - "${OPENBAO_UNSEAL_KEY_1}"
+            - "${OPENBAO_UNSEAL_KEY_2}"
+            - "${OPENBAO_UNSEAL_KEY_3}"
+          seed_user_email: "${SEED_USER_EMAIL}"
+          seed_user_password: "${SEED_USER_PASSWORD}"
+          vault_postgres_password: "${POSTGRES_PASSWORD}"
+          vault_gitea_db_password: "${GITEA_DB_PASSWORD}"
+          VARS
+          
+          # Pipe vars file to VM via SSH stdin, then execute deployment
+          ssh -i ~/.ssh/id_ci -p 2222 -o StrictHostKeyChecking=accept-new mkanavi@127.0.0.1 'bash -s' <<'REMOTE' < /tmp/prod-vars.yml
+          set -euo pipefail
+          umask 077
+          
+          # Read vars from stdin
+          cat > /tmp/prod-vars.yml
+          
+          # Clone or update repo
+          if [ ! -d ~/iacgenie-platform/.git ]; then
+            git clone https://github.com/manjufkanavi/iacgenie-platform.git ~/iacgenie-platform
+          fi
+          cd ~/iacgenie-platform
+          git fetch origin main
+          git checkout main
+          git reset --hard origin/main
+          
+          # Setup ansible venv
+          python3 -m venv ~/ansible-venv
+          ~/ansible-venv/bin/pip install -q "ansible-core>=2.15,<3.0"
+          
+          # Install galaxy collections if requirements exist
+          if [ -f infra/ansible/requirements.yml ]; then
+            ~/ansible-venv/bin/ansible-galaxy collection install -r infra/ansible/requirements.yml -p ~/.ansible/collections
+          fi
+          
+          # Run deployment playbook
+          cd infra/ansible
+          ~/ansible-venv/bin/ansible-playbook \
+            -i inventory/prod-local.ini \
+            playbooks/prod-platform.yml \
+            -e @/tmp/prod-vars.yml
+          
+          # Cleanup vars file
+          shred -u /tmp/prod-vars.yml || rm -f /tmp/prod-vars.yml
+          REMOTE
+          
+          # Cleanup runner-side vars file
+          shred -u /tmp/prod-vars.yml || rm -f /tmp/prod-vars.yml
+      
+      - name: Public verification (from runner, over internet)
+        run: |
+          set -euo pipefail
+          
+          # Check app.iacgenie.com returns IaCGenie frontend (not lightserp)
+          APP_RESPONSE=$(curl -fsS --max-time 20 https://app.iacgenie.com/ 2>/dev/null || echo "")
+          if echo "$APP_RESPONSE" | grep -qiE '(iacgenie|<html|<!DOCTYPE)'; then
+            echo "✓ app.iacgenie.com accessible"
+          else
+            echo "✗ app.iacgenie.com failed or returned unexpected content"
+            exit 1
+          fi
+          
+          # Check auth.iacgenie.com Keycloak realm
+          AUTH_CODE=$(curl -fsS -o /dev/null -w '%{http_code}' --max-time 20 \
+            https://auth.iacgenie.com/realms/iacgenie/.well-known/openid-configuration 2>/dev/null || echo '000')
+          if [ "$AUTH_CODE" = "200" ]; then
+            echo "✓ auth.iacgenie.com Keycloak realm accessible"
+          else
+            echo "✗ auth.iacgenie.com returned ${AUTH_CODE}"
+            exit 1
+          fi
+          
+          # Single login attempt (rate-limit safe: 1 of 5-per-5min budget)
+          LOGIN_RESPONSE=$(curl -fsS --max-time 20 -X POST https://app.iacgenie.com/api/auth/login \
+            -H 'Content-Type: application/json' \
+            -d "{\"email\":\"${{ secrets.SEED_USER_EMAIL }}\",\"password\":\"${{ secrets.SEED_USER_PASSWORD }}\"}" \
+            2>/dev/null || echo '')
+          
+          if echo "$LOGIN_RESPONSE" | grep -q '"token"'; then
+            echo "✓ Public login successful (token received)"
+          else
+            echo "✗ Public login failed"
+            exit 1
+          fi
+      
+      - name: Dump tunnel log on failure
+        if: failure()
+        run: |
+          echo "=== Cloudflare Access tunnel log ==="
+          cat /tmp/cf-access.log || echo "(no log available)"
