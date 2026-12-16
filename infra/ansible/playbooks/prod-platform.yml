@@ -441,3 +441,13 @@
         fail_msg: >-
           Unhealthy containers:
           {{ container_health.results | rejectattr('stdout', 'equalto', 'healthy') | map(attribute='item') | list }}
+
+    # ------------------------------------------------------------------
+    # Stage 9: Run verification script (fail loudly on any check failure)
+    # ------------------------------------------------------------------
+    - name: "Stage 9 | Run verify-prod.sh"
+      ansible.builtin.command:
+        cmd: bash {{ iacgenie_repo_path }}/scripts/verify-prod.sh
+      register: verify_result
+      changed_when: false
+      failed_when: verify_result.rc != 0
