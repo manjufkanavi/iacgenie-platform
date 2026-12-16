@@ -448,6 +448,10 @@
     - name: "Stage 9 | Run verify-prod.sh"
       ansible.builtin.command:
         cmd: bash {{ iacgenie_repo_path }}/scripts/verify-prod.sh
+      environment:
+        # LOGIN check reads seeded credentials from env only (never argv).
+        SEED_USER_EMAIL: "{{ seed_user_email }}"
+        SEED_USER_PASSWORD: "{{ seed_user_password }}"
       register: verify_result
       changed_when: false
       failed_when: verify_result.rc != 0
