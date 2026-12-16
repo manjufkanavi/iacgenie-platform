@@ -30,6 +30,17 @@ iacgenie_config_dir: "{{ iacgenie_home }}/config"
 iacgenie_secrets_dir: "{{ iacgenie_home }}/secrets"
 iacgenie_env_file: "{{ iacgenie_config_dir }}/.env"
 
+# -----------------------------------------------------------------------------
+# Repo checkout on the VM — canonical compose execution path (master plan DEC-2)
+# -----------------------------------------------------------------------------
+# deploy-env renders environments/prod/.env here; prod-platform.yml runs
+# docker compose from {{ iacgenie_repo_path }}/infra/docker-compose.
+iacgenie_repo_path: /home/mkanavi/iacgenie-platform
+
+# Seed admin login user (master plan DEC-9). Email is a non-secret literal;
+# seed_user_password arrives via -e @vars.yml — NEVER in group_vars.
+seed_user_email: admin@iacgenie.com
+
 # Redis data path (roles reference this directly, no default fallback)
 redis_data_dir: "{{ iacgenie_data_dir }}/redis"
 

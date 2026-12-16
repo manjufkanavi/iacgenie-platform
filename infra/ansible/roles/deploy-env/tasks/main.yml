@@ -1,49 +1,170 @@
 ---
-# Deploy-env role: Generate unified .env from OpenBao KV
-# Depends on: openbao-secrets (which ensures OpenBao is running and unsealed)
+# Deploy-env role: canonical prod .env rendering + file-based compose secrets.
+#
+# DEFAULT (canonical) path — secret inputs arrive via `-e @vars.yml` (names fixed,
+# master plan §5.3): postgres_password, redis_password, minio_root_user,
+# minio_root_password, keycloak_admin_password, keycloak_db_password,
+# gitea_db_password, gitea_admin_password, iacgenie_jwt_secret, fernet_key,
+# tofu_sidecar_token. Renders:
+#   {{ iacgenie_repo_path }}/infra/docker-compose/environments/prod/.env  (0600)
+#   {{ iacgenie_secrets_dir }}/{keycloak_admin_password,keycloak_db_password,iacgenie_jwt_secret}.txt (0600)
+#   {{ iacgenie_data_dir }}/licenses/license-public.pem (EMPTY placeholder, force=no)
+# openbao_root_token / openbao_unseal_keys / seed_user_password are consumed by
+# OTHER playbook stages (unseal/KV bootstrap, seeding) — not asserted or rendered here.
+#
+# LEGACY path (deploy_env_legacy=true): the old OpenBao-fetch flow
+# (scripts/fetch-openbao-env.py -> flat /home/mkanavi/docker/iacgenie/.env),
+# kept intact for rollback/legacy flows (Q11: flat file is a rollback aid).
 
-- name: "Deploy Env | Check if .env already exists"
-  ansible.builtin.stat:
-    path: /home/mkanavi/docker/iacgenie/.env
-  register: _existing_env_file
+# =============================================================================
+# Canonical path (default)
+# =============================================================================
 
-- name: "Deploy Env | Check if OpenBao is healthy"
-  ansible.builtin.command: docker inspect --format='{{ "{{" }}.State.Health.Status{{ "}}" }}' iacgenie_openbao
-  register: _openbao_health
-  changed_when: false
-  failed_when: false
+- name: "Deploy Env | Assert canonical-path inputs are defined"
+  ansible.builtin.assert:
+    that:
+      - iacgenie_repo_path is defined
+      - iacgenie_data_dir is defined
+      - iacgenie_config_dir is defined
+      - iacgenie_secrets_dir is defined
+      - postgres_password is defined
+      - redis_password is defined
+      - minio_root_user is defined
+      - minio_root_password is defined
+      - keycloak_admin_password is defined
+      - keycloak_db_password is defined
+      - gitea_db_password is defined
+      - gitea_admin_password is defined
+      - iacgenie_jwt_secret is defined
+      - fernet_key is defined
+      - tofu_sidecar_token is defined
+    fail_msg: >-
+      deploy-env canonical path requires -e @vars.yml inputs (postgres_password,
+      redis_password, minio_root_user, minio_root_password, keycloak_admin_password,
+      keycloak_db_password, gitea_db_password, gitea_admin_password,
+      iacgenie_jwt_secret, fernet_key, tofu_sidecar_token) and group vars
+      (iacgenie_repo_path, iacgenie_data_dir, iacgenie_config_dir,
+      iacgenie_secrets_dir). Pass the vars file, or set deploy_env_legacy=true
+      for the OpenBao-fetch path.
+    quiet: true
+  when: not (deploy_env_legacy | default(false) | bool)
 
-- name: "Deploy Env | Deploy fetch script to VM"
+- name: "Deploy Env | Ensure secrets dir exists"
+  ansible.builtin.file:
+    path: "{{ iacgenie_secrets_dir }}"
+    state: directory
+    owner: mkanavi
+    group: mkanavi
+    mode: "0700"
+  when: not (deploy_env_legacy | default(false) | bool)
+
+- name: "Deploy Env | Render canonical prod .env"
+  ansible.builtin.template:
+    src: prod.env.j2
+    dest: "{{ iacgenie_repo_path }}/infra/docker-compose/environments/prod/.env"
+    owner: mkanavi
+    group: mkanavi
+    mode: "0600"
+  when: not (deploy_env_legacy | default(false) | bool)
+
+- name: "Deploy Env | Write keycloak_admin_password.txt"
   ansible.builtin.copy:
-    src: ../../../scripts/fetch-openbao-env.py
-    dest: /tmp/fetch-openbao-env.py
+    content: "{{ keycloak_admin_password }}"
+    dest: "{{ iacgenie_secrets_dir }}/keycloak_admin_password.txt"
+    owner: mkanavi
+    group: mkanavi
+    mode: "0600"
+  no_log: true
+  when: not (deploy_env_legacy | default(false) | bool)
+
+- name: "Deploy Env | Write keycloak_db_password.txt"
+  ansible.builtin.copy:
+    content: "{{ keycloak_db_password }}"
+    dest: "{{ iacgenie_secrets_dir }}/keycloak_db_password.txt"
+    owner: mkanavi
+    group: mkanavi
+    mode: "0600"
+  no_log: true
+  when: not (deploy_env_legacy | default(false) | bool)
+
+- name: "Deploy Env | Write iacgenie_jwt_secret.txt"
+  ansible.builtin.copy:
+    content: "{{ iacgenie_jwt_secret }}"
+    dest: "{{ iacgenie_secrets_dir }}/iacgenie_jwt_secret.txt"
+    owner: mkanavi
+    group: mkanavi
+    mode: "0600"
+  no_log: true
+  when: not (deploy_env_legacy | default(false) | bool)
+
+- name: "Deploy Env | Ensure licenses dir exists (bind-mount trap: missing host path becomes a dir)"
+  ansible.builtin.file:
+    path: "{{ iacgenie_data_dir }}/licenses"
+    state: directory
     owner: mkanavi
     group: mkanavi
     mode: "0755"
+  when: not (deploy_env_legacy | default(false) | bool)
 
-- name: "Deploy Env | Run script on VM to generate .env from OpenBao"
-  ansible.builtin.command: python3 /tmp/fetch-openbao-env.py
-  register: _env_result
-  changed_when: true
-  failed_when: false
-  when: _openbao_health.stdout == 'healthy'
+- name: "Deploy Env | Create empty license-public.pem placeholder (force=no preserves a real key)"
+  ansible.builtin.copy:
+    content: ""
+    dest: "{{ iacgenie_data_dir }}/licenses/license-public.pem"
+    force: false
+    owner: mkanavi
+    group: mkanavi
+    mode: "0644"
+  when: not (deploy_env_legacy | default(false) | bool)
 
-- name: "Deploy Env | Use existing .env fallback if OpenBao is down"
-  ansible.builtin.debug:
-    msg: "OpenBao is not healthy. Skipping .env generation and falling back to existing .env file."
-  when: _openbao_health.stdout != 'healthy' and _existing_env_file.stat.exists
+# =============================================================================
+# Legacy path — OpenBao fetch (only when deploy_env_legacy=true)
+# =============================================================================
 
-- name: "Deploy Env | Fail if OpenBao is down and NO fallback .env exists"
-  ansible.builtin.fail:
-    msg: "OpenBao is down AND no existing .env file was found. Cannot proceed with deployment."
-  when: _openbao_health.stdout != 'healthy' and not _existing_env_file.stat.exists
+- name: "Deploy Env | Legacy OpenBao-fetch path"
+  when: deploy_env_legacy | default(false) | bool
+  block:
+    - name: "Deploy Env | Check if .env already exists"
+      ansible.builtin.stat:
+        path: /home/mkanavi/docker/iacgenie/.env
+      register: _existing_env_file
 
-- name: "Deploy Env | Verify .env file exists after all checks"
-  ansible.builtin.stat:
-    path: /home/mkanavi/docker/iacgenie/.env
-  register: _env_file
+    - name: "Deploy Env | Check if OpenBao is healthy"
+      ansible.builtin.command: docker inspect --format='{{ "{{" }}.State.Health.Status{{ "}}" }}' iacgenie_openbao
+      register: _openbao_health
+      changed_when: false
+      failed_when: false
 
-- name: "Deploy Env | Fail if .env not generated"
-  ansible.builtin.fail:
-    msg: "Failed to generate .env from OpenBao. Check OpenBao KV health."
-  when: not _env_file.stat.exists
+    - name: "Deploy Env | Deploy fetch script to VM"
+      ansible.builtin.copy:
+        src: ../../../scripts/fetch-openbao-env.py
+        dest: /tmp/fetch-openbao-env.py
+        owner: mkanavi
+        group: mkanavi
+        mode: "0755"
+
+    - name: "Deploy Env | Run script on VM to generate .env from OpenBao"
+      ansible.builtin.command: python3 /tmp/fetch-openbao-env.py
+      register: _env_result
+      changed_when: true
+      failed_when: false
+      when: _openbao_health.stdout == 'healthy'
+
+    - name: "Deploy Env | Use existing .env fallback if OpenBao is down"
+      ansible.builtin.debug:
+        msg: "OpenBao is not healthy. Skipping .env generation and falling back to existing .env file."
+      when: _openbao_health.stdout != 'healthy' and _existing_env_file.stat.exists
+
+    - name: "Deploy Env | Fail if OpenBao is down and NO fallback .env exists"
+      ansible.builtin.fail:
+        msg: "OpenBao is down AND no existing .env file was found. Cannot proceed with deployment."
+      when: _openbao_health.stdout != 'healthy' and not _existing_env_file.stat.exists
+
+    - name: "Deploy Env | Verify .env file exists after all checks"
+      ansible.builtin.stat:
+        path: /home/mkanavi/docker/iacgenie/.env
+      register: _env_file
+
+    - name: "Deploy Env | Fail if .env not generated"
+      ansible.builtin.fail:
+        msg: "Failed to generate .env from OpenBao. Check OpenBao KV health."
+      when: not _env_file.stat.exists
