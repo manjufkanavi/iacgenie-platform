@@ -419,6 +419,9 @@ services:
     container_name: iacgenie_backend
     restart: unless-stopped
     environment:
+      # Force local auth provider: process env beats any stale /app/.env
+      # (python-dotenv does not override existing vars).
+      AUTH_PROVIDER: local
       APP_ENV: ${APP_ENV:-production}
       LOG_LEVEL: ${LOG_LEVEL:-info}
       # The app image bakes PORT=8010 (platform/backend/.env) because host
@@ -678,6 +681,9 @@ services:
     container_name: iacgenie_celery_worker
     restart: unless-stopped
     environment:
+      # Force local auth provider: process env beats any stale /app/.env
+      # (python-dotenv does not override existing vars).
+      AUTH_PROVIDER: local
       APP_ENV: ${APP_ENV:-production}
       LOG_LEVEL: ${LOG_LEVEL:-info}
       # Same connectivity env as iacgenie-backend (minus PORT — the worker
@@ -872,6 +878,9 @@ services:
     # namespaces. Entries that describe worker-only machinery (tofu sidecar
     # token, CM timeouts, DOCKER_BIN) are inert here - beat runs nothing.
     environment:
+      # Force local auth provider: process env beats any stale /app/.env
+      # (python-dotenv does not override existing vars).
+      AUTH_PROVIDER: local
       APP_ENV: ${APP_ENV:-production}
       LOG_LEVEL: ${LOG_LEVEL:-info}
       # Same connectivity env as iacgenie-backend (minus PORT — the worker
@@ -1023,6 +1032,9 @@ services:
     restart: unless-stopped
     user: "999:999"  # Match appuser uid/gid from backend Dockerfile
     environment:
+      # Force local auth provider: process env beats any stale /app/.env
+      # (python-dotenv does not override existing vars).
+      AUTH_PROVIDER: local
       # Force inline mode INSIDE the sidecar (it IS the tofu executor)
       TOFU_RUNNER_MODE: inline
       WORKSPACE_ROOT: /workspace/sandboxes
