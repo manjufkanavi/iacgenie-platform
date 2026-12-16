@@ -414,6 +414,58 @@ done'
 
 ---
 
+## DNS/Tunnel Trim Review (T12 Findings)
+
+**Date:** 2026-12-16  
+**Decision:** LEAVE DNS records in place, rely on trimmed tunnel ingress. Do NOT delete DNS records.
+
+### Rationale
+
+1. **Safety:** Deleting DNS records is irreversible without re-creating them. Leaving them in place allows quick re-enablement if needed.
+2. **No security risk:** Historical hostnames return HTTP 530 (Cloudflare "origin unreachable") because the tunnel ingress no longer routes them. This is effectively a soft 404.
+3. **Simplicity:** Managing fewer moving parts reduces operational complexity. The trimmed nginx config + cloudflared ingress already enforces access control.
+
+### Verification Matrix
+
+| Hostname | DNS Resolution | HTTP Status | Tunnel Ingress | Notes |
+|----------|----------------|-------------|----------------|-------|
+| app.iacgenie.com | ✅ 172.67.219.34 | ✅ 200 | ✅ Enabled | IaCGenie frontend |
+| auth.iacgenie.com | ✅ 104.21.67.88 | ✅ 200 | ✅ Enabled | Keycloak IdP |
+| ssh.iacgenie.com | ✅ 172.67.219.34 | N/A (SSH) | ✅ Enabled | CI runner access |
+| api.iacgenie.com | ✅ 104.21.67.88 | ❌ 530 | ❌ Disabled | Legacy LightSerp API |
+| platform.iacgenie.com | ✅ 172.67.219.34 | ❌ 530 | ❌ Disabled | Legacy platform |
+| search.iacgenie.com | ✅ 172.67.219.34 | ❌ 530 | ❌ Disabled | SearXNG |
+| gitea.iacgenie.com | ✅ 104.21.67.88 | ❌ 530 | ❌ Disabled | Gitea web UI |
+| vault.iacgenie.com | ✅ 104.21.67.88 | ❌ 530 | ❌ Disabled | OpenBao UI |
+| grafana.iacgenie.com | ✅ 172.67.219.34 | ❌ 530 | ❌ Disabled | Grafana dashboards |
+| lightserp.iacgenie.com | ✅ 172.67.219.34 | ❌ 530 | ❌ Disabled | LightSerp WebUI |
+| resume.iacgenie.com | ✅ 172.67.219.34 | ❌ 530 | ❌ Disabled | Resume platform |
+| n8n.iacgenie.com | ✅ 172.67.219.34 | ❌ 530 | ❌ Disabled | n8n workflows |
+
+**Legend:**
+- ✅ = Working/expected
+- ❌ = Not working (expected for disabled services)
+- 530 = Cloudflare error code indicating origin unreachable (tunnel not routing this hostname)
+
+### Re-enablement Procedure
+
+To re-enable any historical hostname:
+
+1. Add service back to `cloudflared_enabled_services` in `infra/ansible/roles/cloudflare_tunnel/defaults/main.yml`
+2. Add corresponding vhost to `nginx-unified.conf.j2` if needed
+3. Redeploy via CI or manually
+4. DNS record will automatically start routing again (no DNS changes needed)
+
+**Example:** To re-enable Gitea web UI:
+```yaml
+# In cloudflared defaults/main.yml
+gitea: true  # Change from false to true
+```
+
+Then redeploy. The existing DNS record for `gitea.iacgenie.com` will immediately start working.
+
+---
+
 ## Related Documentation
 
 - Master plan: `~/.claude/plans/mission-master-plan-quirky-kay.md`
