@@ -234,11 +234,14 @@ check_login() {
 
     # SINGLE attempt only — backend rate-limits 5 logins / 5 min per IP+email.
     # Capture status code AND body in this one request; never retry.
-    resp="$(curl -s --max-time 15 -w '\n%{http_code}' -X POST "$LOGIN_URL" \
+    # (Body goes to a temp file: multi-line JSON breaks naive suffix splitting.)
+    local body_file
+    body_file="$(mktemp)"
+    code="$(curl -s --max-time 15 -o "$body_file" -w '%{http_code}' -X POST "$LOGIN_URL" \
         -H 'Content-Type: application/json' \
         -d "{\"email\":\"$email\",\"password\":\"$password\"}" || true)"
-    code="${resp##*\n}"
-    body="${resp%\n*}"
+    body="$(cat "$body_file")"
+    rm -f "$body_file"
 
     if [[ "$code" != "200" ]]; then
         fail LOGIN "POST $LOGIN_URL returned HTTP ${code:-no response} (expected 200)" \
