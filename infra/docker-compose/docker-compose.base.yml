@@ -137,7 +137,7 @@ services:
     container_name: iacgenie_pgbouncer
     restart: unless-stopped
     environment:
-      DATABASE_URL: postgres://${POSTGRES_USER:?set POSTGRES_USER in environments/<env>/.env}${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in environments/<env>/.env}@postgres:5432/${POSTGRES_DB:-iacgenie}
+      DATABASE_URL: postgres://${POSTGRES_USER:?set POSTGRES_USER in environments/<env>/.env}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in environments/<env>/.env}@postgres:5432/${POSTGRES_DB:-iacgenie}
       LISTEN_ADDR: "0.0.0.0"
       LISTEN_PORT: ${PGBOUNCER_PORT:-6432}
       POOL_MODE: transaction
