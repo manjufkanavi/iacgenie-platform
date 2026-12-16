@@ -392,6 +392,9 @@
         body_format: form-urlencoded
         body:
           grant_type: password
+          # Keycloak 26 no longer defaults client_id for direct access grants
+          # ("client_not_found" otherwise) — admin-cli is the canonical choice.
+          client_id: admin-cli
           username: admin
           password: "{{ keycloak_admin_password }}"
         status_code: [200]
