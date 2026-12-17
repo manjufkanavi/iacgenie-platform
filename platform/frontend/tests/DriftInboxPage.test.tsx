@@ -82,9 +82,16 @@ vi.mock('../components/ShadowInfraSection', () => ({
   default: () => <div data-testid="shadow-infra-stub" />,
 }));
 
+// Captured so a test can assert the page still feeds the trends section the
+// ACTIVE PROJECT (kanban t_e9c35496 regression guard).
+const trends = vi.hoisted(() => ({ props: null as Record<string, unknown> | null }));
+
 vi.mock('../components/DriftTrendsSection', () => ({
   __esModule: true,
-  default: () => <div data-testid="drift-trends-stub" />,
+  default: (props: Record<string, unknown>) => {
+    trends.props = props;
+    return <div data-testid="drift-trends-stub" />;
+  },
 }));
 
 vi.mock('react-hot-toast', () => ({
@@ -146,6 +153,7 @@ beforeEach(() => {
   drift.getEvent.mockResolvedValue(EVENT);
   drift.ackEvent.mockResolvedValue({ ...EVENT, effective_status: 'acknowledged' });
   remediation.proposeRemediationForDrift.mockResolvedValue(undefined);
+  trends.props = null;
 });
 
 describe('DriftInboxPage', () => {
@@ -163,7 +171,10 @@ describe('DriftInboxPage', () => {
     await waitFor(() =>
       expect(drift.listEvents).toHaveBeenCalledWith(
         expect.objectContaining({
-          workspace_id: 'proj-alpha',
+          // The ACTIVE PROJECT scopes the query via `project_id`; the sandbox
+          // box starts EMPTY (it is a name override, never a project UUID).
+          project_id: 'proj-alpha',
+          workspace_id: undefined,
           resource_address: 'aws_instance',
           severity: ['high'],
           status: ['open'],
@@ -274,15 +285,59 @@ describe('DriftInboxPage', () => {
     await waitFor(() => expect(screen.getByTestId('drift-detail-panel')).toBeInTheDocument());
   });
 
+  it('scopes the events query to the active project without any typed filter', async () => {
+    renderPage();
+
+    await waitFor(() => expect(screen.getByTestId('drift-row-evt-1')).toBeInTheDocument());
+
+    await waitFor(() =>
+      expect(drift.listEvents).toHaveBeenCalledWith(
+        expect.objectContaining({ project_id: 'proj-alpha', workspace_id: undefined }),
+      ),
+    );
+  });
+
+  it('sends a typed sandbox name as workspace_id ALONGSIDE the active project_id', async () => {
+    renderPage();
+
+    await waitFor(() => expect(screen.getByTestId('drift-row-evt-1')).toBeInTheDocument());
+
+    fireEvent.change(screen.getByTestId('drift-workspace-input'), {
+      target: { value: '0335d2c1da49' },
+    });
+
+    // Backend ANDs both predicates: typing narrows WITHIN the active project.
+    await waitFor(() =>
+      expect(drift.listEvents).toHaveBeenCalledWith(
+        expect.objectContaining({
+          project_id: 'proj-alpha',
+          workspace_id: '0335d2c1da49',
+        }),
+      ),
+    );
+  });
+
+  it('feeds the trends section the active project id', async () => {
+    renderPage();
+
+    await waitFor(() => expect(screen.getByTestId('drift-trends-stub')).toBeInTheDocument());
+    expect(trends.props).toMatchObject({ projectId: 'proj-alpha' });
+  });
+
   it('"Run scan" queues a probe for the entered workspace', async () => {
     drift.triggerScan.mockResolvedValue({ enqueued: 1, queue: 'drift' });
     renderPage();
 
     await waitFor(() => expect(screen.getByTestId('drift-run-scan')).toBeInTheDocument());
+    // The sandbox box starts empty (a scan needs a SANDBOX NAME, not a project
+    // UUID), so the operator must type one before the scan has a subject.
+    fireEvent.change(screen.getByTestId('drift-workspace-input'), {
+      target: { value: '0335d2c1da49' },
+    });
     fireEvent.click(screen.getByTestId('drift-run-scan'));
 
     await waitFor(() =>
-      expect(drift.triggerScan).toHaveBeenCalledWith({ workspace_id: 'proj-alpha' }),
+      expect(drift.triggerScan).toHaveBeenCalledWith({ workspace_id: '0335d2c1da49' }),
     );
   });
 

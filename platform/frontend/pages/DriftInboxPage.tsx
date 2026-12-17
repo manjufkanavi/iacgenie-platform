@@ -167,12 +167,13 @@ const DriftInboxPage: React.FC = () => {
   const [pageSize, setPageSize] = useState<number>(PAGE_SIZES[0]);
   const [page, setPage] = useState<number>(1);
 
-  // Seed the sandbox box from the ACTIVE PROJECT at mount (lazily, so the very
-  // first query already carries it instead of firing a second, broader one).
-  // Deliberately NOT re-synced afterwards: switching projects must not overwrite
-  // something the operator typed, and the field is labelled honestly because the
-  // backend's `workspace_id` is a SANDBOX NAME, not a project id.
-  const [workspaceId, setWorkspaceId] = useState<string>(() => currentProjectId ?? '');
+  // The events query is scoped by the ACTIVE PROJECT via `project_id` (see the
+  // filters memo below). This box stays a MANUAL sandbox-name override: the
+  // backend's `workspace_id` is a SANDBOX NAME (e.g. '0335d2c1da49'), never a
+  // project id — seeding it from currentProjectId sent a UUID under a name
+  // predicate and matched zero rows (kanban t_e9c35496). Deliberately not
+  // re-synced when the project changes: typing must not be overwritten.
+  const [workspaceId, setWorkspaceId] = useState<string>('');
 
   // Address search is debounced; every other filter refetches immediately.
   useEffect(() => {
@@ -200,8 +201,14 @@ const DriftInboxPage: React.FC = () => {
   const [inboxCleared, setInboxCleared] = useState(false);
   const [bulkSnoozing, setBulkSnoozing] = useState(false);
 
+  // Backend ANDs `project_id` and `workspace_id` when both are present
+  // (routers/drift.py:_build_where), so an operator who types a sandbox name
+  // narrows WITHIN the active project; no project + no sandbox = unscoped (the
+  // existing broad behavior). `currentProjectId` must be a dep or the query
+  // keeps scoping to the PREVIOUS project after a switch.
   const filters = useMemo<DriftEventFilters>(
     () => ({
+      project_id: currentProjectId || undefined,
       workspace_id: workspaceId.trim() || undefined,
       source: source || undefined,
       severity: severities.length ? severities : undefined,
@@ -210,7 +217,7 @@ const DriftInboxPage: React.FC = () => {
       limit: pageSize,
       offset: (page - 1) * pageSize,
     }),
-    [workspaceId, source, severities, statuses, debouncedAddress, pageSize, page],
+    [currentProjectId, workspaceId, source, severities, statuses, debouncedAddress, pageSize, page],
   );
 
   const loadEvents = useCallback(async () => {
@@ -238,7 +245,7 @@ const DriftInboxPage: React.FC = () => {
   // would render as an inexplicably empty page of the new one.
   useEffect(() => {
     setPage(1);
-  }, [workspaceId, source, severities, statuses, debouncedAddress, pageSize]);
+  }, [currentProjectId, workspaceId, source, severities, statuses, debouncedAddress, pageSize]);
 
   const selected = useMemo(
     () => events.find((event) => event.id === selectedId) ?? null,
