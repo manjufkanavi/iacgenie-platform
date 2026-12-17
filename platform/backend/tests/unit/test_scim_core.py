@@ -596,8 +596,10 @@ def test_the_graph_has_exactly_one_head():
     # Head bumped 050 -> 051 by kanban ST-3, 051 -> 052 by kanban T3
     # (cadence floor ten minutes), then 052 -> 053 by T8 E2E hotfix
     # (drift_events timestamp columns aligned to TIMESTAMPTZ), then
-    # 053 -> 054 by T13 (notification timestamps TIMESTAMPTZ).
-    assert heads == ["054"], f"multiple heads detected: {heads}"
+    # 053 -> 054 by T13 (notification timestamps TIMESTAMPTZ), then
+    # 054 -> 055 by T15 (remaining drift/remediation-lane timestamps
+    # TIMESTAMPTZ).
+    assert heads == ["055"], f"multiple heads detected: {heads}"
 
 
 def test_migration_defines_both_tables_with_org_scoping_and_role_checks():

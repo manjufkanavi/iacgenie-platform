@@ -72,8 +72,9 @@ def test_repair_revision_exists_and_chains_onto_049() -> None:
 def test_graph_still_has_exactly_one_head_at_052() -> None:
     # Head bumped 050 -> 051 by kanban ST-3 (projects.deployment_mode), then
     # 051 -> 052 by kanban T3 (cadence floor 10 minutes), then 052 -> 053 by
-    # T8, then 053 -> 054 by T13 (notification timestamps TIMESTAMPTZ); this
-    # fence guards single-head, not the specific revision.
+    # T8, then 053 -> 054 by T13 (notification timestamps TIMESTAMPTZ), then
+    # 054 -> 055 by T15 (remaining drift/remediation-lane timestamps
+    # TIMESTAMPTZ); this fence guards single-head, not the specific revision.
 
     revisions: dict[str, str] = {}
     parents: set[str] = set()
@@ -85,7 +86,7 @@ def test_graph_still_has_exactly_one_head_at_052() -> None:
         if down:
             parents.add(down)
     heads = sorted(set(revisions) - parents)
-    assert heads == ["054"], f"unexpected heads: {heads}"
+    assert heads == ["055"], f"unexpected heads: {heads}"
 
 
 # ---------------------------------------------------------------------------

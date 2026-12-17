@@ -108,10 +108,11 @@ def test_filename_prefix_matches_its_revision_id() -> None:
 
 def test_graph_still_has_exactly_one_head() -> None:
     # Head advanced 052 -> 053 by the T8 E2E hotfix (drift_events TIMESTAMPTZ),
-    # -> 054 by T13 (notification timestamps TIMESTAMPTZ); the cadence-floor
-    # fence still requires exactly one head, now 054.
+    # -> 054 by T13 (notification timestamps TIMESTAMPTZ), -> 055 by T15
+    # (remaining drift/remediation-lane timestamps TIMESTAMPTZ); the
+    # cadence-floor fence still requires exactly one head, now 055.
     heads = _heads()
-    assert heads == ["054"], f"unexpected heads: {heads}"
+    assert heads == ["055"], f"unexpected heads: {heads}"
 
 
 # ---------------------------------------------------------------------------
