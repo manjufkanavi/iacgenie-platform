@@ -81,6 +81,9 @@ class FakeDriftAdapter:
         #: Scan ledger rows (kanban T3 GET /scans). Same positional-tuple
         #: discipline: the router's SELECT is answered from this dict.
         self.scans: Dict[str, Dict[str, Any]] = {}
+        #: Remediation proposals (kanban T3 summary counters). Only the columns
+        #: the fleet-summary COUNTs read are carried.
+        self.proposals: Dict[str, Dict[str, Any]] = {}
         #: CM bindings (F2.7): only the four columns the trigger SELECTs.
         self.bindings: Dict[str, Dict[str, Any]] = {}
         #: T1 mission D-1: project -> org attribution (``projects.org_id``,
@@ -107,6 +110,45 @@ class FakeDriftAdapter:
 
         if statement.startswith("SELECT COUNT(*) FROM drift_scans"):
             return [(len(self._filtered_scans(params)),)]
+
+        # Kanban T3 fleet reads. These branches MUST precede the drift_scans
+        # paged catch-all below: the /workspaces UNION embeds "FROM drift_scans"
+        # INSIDE its body and would be swallowed (answered as paged scans).
+        if statement.startswith("SELECT severity, COUNT(*) FROM drift_events"):
+            return self._tally(self._filtered(params), "severity")
+
+        if statement.startswith("SELECT status, COUNT(*) FROM drift_events"):
+            return self._tally(self._filtered(params), "status")
+
+        if statement.startswith("SELECT COUNT(*) FROM remediation_proposals"):
+            rows = [
+                row for row in self.proposals.values() if self._row_in_caller_org(row, params)
+            ]
+            wanted = params.get("project_id")
+            if wanted:
+                rows = [
+                    row for row in rows if str(row.get("project_id") or "") == str(wanted)
+                ]
+            if "status IN ('drafted', 'gated')" in statement:
+                rows = [row for row in rows if str(row.get("status")) in ("drafted", "gated")]
+            elif "status = 'applied'" in statement:
+                cutoff = datetime.now(timezone.utc) - timedelta(days=7)
+                rows = [
+                    row
+                    for row in rows
+                    if str(row.get("status")) == "applied"
+                    and _as_utc(row.get("updated_at")) is not None
+                    and _as_utc(row["updated_at"]) >= cutoff
+                ]
+            return [(len(rows),)]
+
+        if statement.startswith("SELECT COUNT(*) FROM ("):
+            return [(len(self._fleet_workspaces(params)),)]
+
+        if statement.startswith("SELECT workspace_id, event_count, last_detected_at FROM ("):
+            fleet = self._fleet_workspaces(params)
+            limit = int(params.get("limit") or 50)
+            return [tuple(item) for item in fleet[:limit]]
 
         if statement.startswith("SELECT ") and "FROM drift_scans" in statement:
             columns = self._columns_of(statement)
@@ -376,6 +418,33 @@ class FakeDriftAdapter:
         self.scans[scan_id] = row
         return row
 
+    def seed_proposal(
+        self,
+        *,
+        proposal_id: str = "prop-1",
+        project_id: Optional[str] = "proj-alpha",
+        status: str = "drafted",
+        updated_at: Optional[datetime] = None,
+        org_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Plant a ``remediation_proposals`` row for the summary counters.
+
+        The COALESCE tenancy emulation sees a stamped ``org_id`` first, then
+        resolves through ``self.projects`` exactly like the SQL predicate would.
+        ``updated_at`` defaults to BASE_TIME (far outside the 7-day window), so
+        week-window tests must seed a recent stamp explicitly.
+        """
+        row = {
+            "id": proposal_id,
+            "project_id": project_id,
+            "status": status,
+            "updated_at": updated_at or BASE_TIME,
+            "org_id": org_id,
+        }
+        self.proposals[proposal_id] = row
+        return row
+
+
     def _filtered_scans(self, params: Dict[str, Any]) -> List[Dict[str, Any]]:
         rows = [row for row in self.scans.values() if self._row_in_caller_org(row, params)]
         for key in ("workspace_id", "project_id"):
@@ -398,6 +467,46 @@ class FakeDriftAdapter:
         offset = int(params.get("offset") or 0)
         limit = int(params.get("limit") or 50)
         return rows[offset : offset + limit]
+
+
+    def _tally(self, rows: List[Dict[str, Any]], key: str) -> List[tuple]:
+        """(value, count) pairs for one GROUP BY column, deterministic order."""
+        counts: Dict[str, int] = {}
+        for row in rows:
+            label = str(row.get(key) or "")
+            if label:
+                counts[label] = counts.get(label, 0) + 1
+        return [(label, total) for label, total in sorted(counts.items())]
+
+    def _fleet_workspaces(self, params: Dict[str, Any]) -> List[tuple]:
+        """Emulate the /workspaces UNION: evented sandboxes (count + newest
+        detection) then scan-only targets (zero events, null timestamp); newest
+        detection first, undated last, ties by workspace id ascending.
+        """
+        evented: Dict[str, List[Any]] = {}
+        for row in self._filtered(params):
+            workspace = str(row.get("workspace_id") or "")
+            if not workspace:
+                continue
+            bucket = evented.setdefault(workspace, [0, None])
+            bucket[0] += 1
+            detected = _as_utc(row.get("detected_at"))
+            if detected is not None and (bucket[1] is None or detected > bucket[1]):
+                bucket[1] = detected
+        items: List[tuple] = [
+            (workspace, count, last) for workspace, (count, last) in evented.items()
+        ]
+        seen = set(evented)
+        for row in self._filtered_scans(params):
+            workspace = str(row.get("workspace_id") or "")
+            if workspace and workspace not in seen:
+                items.append((workspace, 0, None))
+        dated = [item for item in items if item[2] is not None]
+        undated = [item for item in items if item[2] is None]
+        dated.sort(key=lambda item: str(item[0]))
+        dated.sort(key=lambda item: item[2], reverse=True)
+        undated.sort(key=lambda item: str(item[0]))
+        return dated + undated
 
 
 # ---------------------------------------------------------------------------
@@ -1276,6 +1385,8 @@ def test_a_dead_store_breaks_every_read_route():
     assert client.post("/api/drift/events/x/snooze", json={"hours": 1}).status_code == 503
     assert client.post("/api/drift/events/x/resolve", json={}).status_code == 503
     assert client.post("/api/drift/events/x/accept", json={}).status_code == 503
+    assert client.get("/api/drift/events/summary").status_code == 503
+    assert client.get("/api/drift/workspaces").status_code == 503
 
 
 def test_the_503_names_the_problem_structurally():
@@ -1285,6 +1396,471 @@ def test_the_503_names_the_problem_structurally():
 
     assert detail["code"] == "DATABASE_UNAVAILABLE"
     assert detail["error"] == "DATABASE_UNAVAILABLE"
+
+
+# ---------------------------------------------------------------------------
+# GET /api/drift/events/summary  (kanban T3 fleet reads)
+# ---------------------------------------------------------------------------
+
+
+def test_summary_empty_fleet_answers_zero_filled_vocabularies(client: TestClient):
+    """Filters narrow the ROW SET; the count KEYS never shift under the consumer."""
+    response = client.get("/api/drift/events/summary")
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body == {
+        "total": 0,
+        "severity_counts": {"critical": 0, "high": 0, "medium": 0, "low": 0},
+        "status_counts": {
+            "open": 0,
+            "acknowledged": 0,
+            "snoozed": 0,
+            "resolved": 0,
+            "accepted": 0,
+        },
+        "awaiting_approval_count": 0,
+        "fixes_applied_this_week": 0,
+    }
+    # Stable key order for T11's heat strip: loudest rank first, lifecycle order.
+    assert list(body["severity_counts"]) == ["critical", "high", "medium", "low"]
+    assert list(body["status_counts"]) == [
+        "open",
+        "acknowledged",
+        "snoozed",
+        "resolved",
+        "accepted",
+    ]
+
+
+def test_summary_counts_follow_the_filters(adapter: FakeDriftAdapter, client: TestClient):
+    adapter.seed_event(
+        event_id="evt-a",
+        workspace_id="ws-alpha",
+        project_id="proj-alpha",
+        severity="critical",
+        status="open",
+        detected_at=BASE_TIME,
+    )
+    adapter.seed_event(
+        event_id="evt-b",
+        workspace_id="ws-other",
+        project_id="proj-beta",
+        severity="high",
+        status="resolved",
+        detected_at=BASE_TIME + timedelta(days=1),
+    )
+    adapter.seed_event(
+        event_id="evt-c",
+        workspace_id="ws-alpha",
+        severity="medium",
+        status="open",
+        detected_at=BASE_TIME + timedelta(days=2),
+    )
+    adapter.seed_event(
+        event_id="evt-d",
+        workspace_id="ws-alpha",
+        severity="medium",
+        status="acknowledged",
+        detected_at=BASE_TIME + timedelta(days=3),
+    )
+
+    unfiltered = client.get("/api/drift/events/summary").json()
+    assert unfiltered["total"] == 4
+    assert unfiltered["severity_counts"] == {"critical": 1, "high": 1, "medium": 2, "low": 0}
+    assert unfiltered["status_counts"] == {
+        "open": 2,
+        "acknowledged": 1,
+        "snoozed": 0,
+        "resolved": 1,
+        "accepted": 0,
+    }
+
+    critical_only = client.get("/api/drift/events/summary?severity=critical").json()
+    assert critical_only["total"] == 1
+    assert critical_only["severity_counts"] == {"critical": 1, "high": 0, "medium": 0, "low": 0}
+    assert critical_only["status_counts"] == {
+        "open": 1,
+        "acknowledged": 0,
+        "snoozed": 0,
+        "resolved": 0,
+        "accepted": 0,
+    }
+
+    open_resolved = client.get("/api/drift/events/summary?status=open,resolved").json()
+    assert open_resolved["total"] == 3
+    assert open_resolved["status_counts"] == {
+        "open": 2,
+        "acknowledged": 0,
+        "snoozed": 0,
+        "resolved": 1,
+        "accepted": 0,
+    }
+
+
+def test_summary_counts_are_not_capped_by_the_default_page_size(
+    adapter: FakeDriftAdapter, client: TestClient
+):
+    """Server-side COUNT over ALL filtered rows - a page-limited implementation
+    would report <= DEFAULT_LIMIT (50) here."""
+    for i in range(51):
+        adapter.seed_event(
+            event_id=f"evt-{i}",
+            workspace_id=f"ws-{i}",
+            severity=("critical", "high", "medium", "low")[i % 4],
+            status="open",
+            detected_at=BASE_TIME + timedelta(minutes=i),
+        )
+
+    body = client.get("/api/drift/events/summary").json()
+
+    assert body["total"] == 51
+    assert sum(body["severity_counts"].values()) == 51
+    assert sum(body["status_counts"].values()) == 51
+
+
+def test_summary_awaiting_approval_counts_drafted_and_gated_in_scope(
+    adapter: FakeDriftAdapter, client: TestClient
+):
+    """The dashboard's 'Needs me' chip: drafted OR gated, scoped by org AND the
+    optional project narrowing (proposals carry no workspace/severity axis)."""
+    adapter.projects["proj-gamma"] = ORG_BETA
+    adapter.seed_proposal(proposal_id="prop-d1", project_id="proj-alpha", status="drafted")
+    adapter.seed_proposal(proposal_id="prop-g1", project_id="proj-alpha", status="gated")
+    adapter.seed_proposal(proposal_id="prop-ap", project_id="proj-alpha", status="approved")
+    adapter.seed_proposal(proposal_id="prop-re", project_id="proj-alpha", status="rejected")
+    adapter.seed_proposal(proposal_id="prop-g2", project_id="proj-beta", status="gated")
+    adapter.seed_proposal(proposal_id="prop-d3", project_id="proj-gamma", status="drafted")
+
+    unfiltered = client.get("/api/drift/events/summary").json()
+    assert unfiltered["awaiting_approval_count"] == 3  # d1, g1, g2
+
+    alpha = client.get("/api/drift/events/summary?project_id=proj-alpha").json()
+    assert alpha["awaiting_approval_count"] == 2
+
+    beta = client.get("/api/drift/events/summary?project_id=proj-beta").json()
+    assert beta["awaiting_approval_count"] == 1
+
+
+def test_summary_fixes_applied_this_week_windows_on_updated_at(
+    adapter: FakeDriftAdapter, client: TestClient
+):
+    now = datetime.now(timezone.utc)
+    adapter.projects["proj-gamma"] = ORG_BETA
+    adapter.seed_proposal(
+        proposal_id="prop-fresh",
+        project_id="proj-alpha",
+        status="applied",
+        updated_at=now - timedelta(hours=1),
+    )
+    adapter.seed_proposal(
+        proposal_id="prop-stale",
+        project_id="proj-alpha",
+        status="applied",
+        updated_at=now - timedelta(days=30),
+    )
+    adapter.seed_proposal(
+        proposal_id="prop-draft",
+        project_id="proj-alpha",
+        status="drafted",
+        updated_at=now - timedelta(hours=1),
+    )
+    adapter.seed_proposal(
+        proposal_id="prop-theirs",
+        project_id="proj-gamma",
+        status="applied",
+        updated_at=now - timedelta(hours=1),
+    )
+
+    body = client.get("/api/drift/events/summary").json()
+
+    assert body["fixes_applied_this_week"] == 1
+
+
+def test_summary_null_caller_org_reads_zero_everywhere(adapter: FakeDriftAdapter):
+    """Fail-closed across BOTH tables: the NULL-org predicate compares false
+    against every drift_events AND remediation_proposals row."""
+    adapter.seed_event(event_id="evt-1")
+    adapter.seed_proposal(proposal_id="prop-1")
+
+    client = TestClient(_build_app(adapter, org=None))
+    body = client.get("/api/drift/events/summary").json()
+
+    assert body == {
+        "total": 0,
+        "severity_counts": {"critical": 0, "high": 0, "medium": 0, "low": 0},
+        "status_counts": {
+            "open": 0,
+            "acknowledged": 0,
+            "snoozed": 0,
+            "resolved": 0,
+            "accepted": 0,
+        },
+        "awaiting_approval_count": 0,
+        "fixes_applied_this_week": 0,
+    }
+
+
+def test_summary_another_orgs_rows_are_invisible(adapter: FakeDriftAdapter, client: TestClient):
+    adapter.projects["proj-gamma"] = ORG_BETA
+    adapter.seed_event(event_id="evt-mine", project_id="proj-alpha")
+    adapter.seed_event(event_id="evt-theirs", project_id="proj-gamma")
+    adapter.seed_proposal(proposal_id="prop-mine", project_id="proj-alpha", status="drafted")
+    adapter.seed_proposal(proposal_id="prop-theirs", project_id="proj-gamma", status="drafted")
+
+    body = client.get("/api/drift/events/summary").json()
+
+    assert body["total"] == 1
+    assert body["awaiting_approval_count"] == 1
+
+
+def test_summary_rejects_unknown_enum_and_bad_dates(client: TestClient):
+    """Identical validation to ``list_events`` - fired inside ``_build_where``
+    BEFORE any query touches the store."""
+    bad_status = client.get("/api/drift/events/summary?status=exploded")
+    assert bad_status.status_code == 422
+    assert bad_status.json()["detail"]["code"] == "INVALID_STATUS"
+
+    bad_severity = client.get("/api/drift/events/summary?severity=nope")
+    assert bad_severity.status_code == 422
+    assert bad_severity.json()["detail"]["code"] == "INVALID_SEVERITY"
+
+    bad_since = client.get("/api/drift/events/summary?since=not-a-date")
+    assert bad_since.status_code == 422
+    assert bad_since.json()["detail"]["code"] == "INVALID_TIMESTAMP"
+
+
+def test_summary_route_is_not_shadowed_by_the_event_id_path(
+    adapter: FakeDriftAdapter, client: TestClient
+):
+    """THE registration-order guard: a static path registered AFTER the dynamic
+    one would be captured as an unknown event id and answered as a 404."""
+    adapter.seed_event(event_id="evt-1")
+
+    summary = client.get("/api/drift/events/summary")
+    assert summary.status_code == 200, summary.text
+    assert "severity_counts" in summary.json()
+
+    one = client.get("/api/drift/events/evt-1")
+    assert one.status_code == 200
+    assert one.json()["id"] == "evt-1"
+
+
+def test_summary_without_adapter_is_an_honest_503():
+    client = TestClient(_build_app(None))
+
+    response = client.get("/api/drift/events/summary")
+
+    assert response.status_code == 503
+    assert response.json()["detail"]["code"] == "DATABASE_UNAVAILABLE"
+
+
+def test_summary_missing_table_surfaces_as_a_structured_500():
+    client = TestClient(_build_app(FakeDriftAdapter(missing_table=True)))
+
+    response = client.get("/api/drift/events/summary")
+
+    assert response.status_code == 500
+    assert response.json()["detail"]["code"] == "DRIFT_SUMMARY_QUERY_FAILED"
+
+
+def test_summary_row_shape_reports_real_counts():
+    """``_grouped_counts``/``_scalar_count`` must tolerate live-driver ``_Row``
+    shapes on the NEW statements (positional reading, no AS aliases trusted)."""
+    adapter = RowShapeAdapter()
+    adapter.seed_event(event_id="evt-crit", severity="critical", status="open")
+    adapter.seed_event(event_id="evt-med", severity="medium", status="resolved")
+    adapter.seed_proposal(proposal_id="prop-d", status="drafted")
+    adapter.seed_proposal(
+        proposal_id="prop-f", status="applied", updated_at=datetime.now(timezone.utc)
+    )
+
+    client = TestClient(_build_app(adapter))
+    body = client.get("/api/drift/events/summary").json()
+
+    assert body["total"] == 2
+    assert body["severity_counts"]["critical"] == 1
+    assert body["severity_counts"]["medium"] == 1
+    assert body["awaiting_approval_count"] == 1
+    assert body["fixes_applied_this_week"] == 1
+
+
+# ---------------------------------------------------------------------------
+# GET /api/drift/workspaces  (kanban T3 fleet reads)
+# ---------------------------------------------------------------------------
+
+
+def test_workspaces_empty_fleet_answers_the_envelope(client: TestClient):
+    response = client.get("/api/drift/workspaces")
+
+    assert response.status_code == 200, response.text
+    assert response.json() == {"items": [], "total": 0}
+
+
+def test_workspaces_lists_evented_sandboxes_newest_first(
+    adapter: FakeDriftAdapter, client: TestClient
+):
+    adapter.seed_event(event_id="evt-a1", workspace_id="ws-alpha", detected_at=BASE_TIME)
+    adapter.seed_event(
+        event_id="evt-a2",
+        workspace_id="ws-alpha",
+        detected_at=BASE_TIME + timedelta(days=2),
+    )
+    adapter.seed_event(
+        event_id="evt-o", workspace_id="ws-old", detected_at=BASE_TIME + timedelta(days=1)
+    )
+    adapter.seed_event(
+        event_id="evt-z", workspace_id="ws-zzz", detected_at=BASE_TIME + timedelta(days=3)
+    )
+
+    body = client.get("/api/drift/workspaces").json()
+
+    assert body["total"] == 3
+    assert [item["workspace_id"] for item in body["items"]] == ["ws-zzz", "ws-alpha", "ws-old"]
+    for item in body["items"]:
+        assert set(item) == {"workspace_id", "event_count", "last_detected_at"}
+    by_ws = {item["workspace_id"]: item for item in body["items"]}
+    assert by_ws["ws-alpha"]["event_count"] == 2
+    assert by_ws["ws-alpha"]["last_detected_at"].startswith("2026-03-03T12:00:00")
+    assert by_ws["ws-old"]["event_count"] == 1
+
+
+def test_workspaces_includes_never_evented_scan_targets(
+    adapter: FakeDriftAdapter, client: TestClient
+):
+    """A sandbox that only ever appeared in the scan ledger is still a scan
+    TARGET: zero events, NO invented ``last_detected_at`` (a scan is not a
+    detection), ordered after every dated sandbox."""
+    adapter.seed_scan(scan_id="scan-s1", workspace_id="ws-scanonly", project_id="proj-alpha")
+    adapter.seed_event(event_id="evt-a", workspace_id="ws-alpha")
+    adapter.seed_scan(scan_id="scan-a1", workspace_id="ws-alpha")
+
+    body = client.get("/api/drift/workspaces").json()
+
+    assert body["total"] == 2
+    by_ws = {item["workspace_id"]: item for item in body["items"]}
+    # Dedup: the event branch owns ws-alpha; the scan branch does NOT zero it.
+    assert by_ws["ws-alpha"]["event_count"] == 1
+    assert by_ws["ws-scanonly"]["event_count"] == 0
+    assert by_ws["ws-scanonly"]["last_detected_at"] is None
+    ids = [item["workspace_id"] for item in body["items"]]
+    assert ids.index("ws-alpha") < ids.index("ws-scanonly")
+
+
+def test_workspaces_project_filter_narrows_both_sources(
+    adapter: FakeDriftAdapter, client: TestClient
+):
+    adapter.seed_event(event_id="evt-alpha", workspace_id="ws-a", project_id="proj-alpha")
+    adapter.seed_event(event_id="evt-beta", workspace_id="ws-b", project_id="proj-beta")
+    adapter.seed_scan(scan_id="scan-c", workspace_id="ws-c", project_id="proj-beta")
+    adapter.seed_scan(scan_id="scan-d", workspace_id="ws-d", project_id="proj-alpha")
+
+    unfiltered = client.get("/api/drift/workspaces").json()
+    assert unfiltered["total"] == 4
+    assert {item["workspace_id"] for item in unfiltered["items"]} == {
+        "ws-a",
+        "ws-b",
+        "ws-c",
+        "ws-d",
+    }
+
+    alpha = client.get("/api/drift/workspaces?project_id=proj-alpha").json()
+    assert alpha["total"] == 2
+    assert {item["workspace_id"] for item in alpha["items"]} == {"ws-a", "ws-d"}
+
+
+def test_workspaces_null_caller_org_reads_zero_rows(adapter: FakeDriftAdapter):
+    """Fail-closed on BOTH union branches: a tenant-less caller sees nothing."""
+    adapter.seed_event(event_id="evt-1")
+    adapter.seed_scan(scan_id="scan-1")
+
+    client = TestClient(_build_app(adapter, org=None))
+
+    assert client.get("/api/drift/workspaces").json() == {"items": [], "total": 0}
+
+
+def test_workspaces_another_org_rows_are_invisible(adapter: FakeDriftAdapter, client: TestClient):
+    adapter.projects["proj-gamma"] = ORG_BETA
+    adapter.seed_event(event_id="evt-mine", workspace_id="ws-mine", project_id="proj-alpha")
+    adapter.seed_event(event_id="evt-theirs", workspace_id="ws-theirs", project_id="proj-gamma")
+    adapter.seed_scan(
+        scan_id="scan-t", workspace_id="ws-scantheirs", project_id="proj-gamma"
+    )
+
+    body = client.get("/api/drift/workspaces").json()
+
+    assert body["total"] == 1
+    assert [item["workspace_id"] for item in body["items"]] == ["ws-mine"]
+
+
+def test_workspaces_limit_clamps_and_total_survives_truncation(
+    adapter: FakeDriftAdapter, client: TestClient
+):
+    """``total`` reflects the FILTERS, not the page (house doctrine); the limit
+    clamps into MIN_LIMIT..MAX_LIMIT without a 422."""
+    adapter.seed_event(event_id="evt-1", workspace_id="ws-1")
+    adapter.seed_event(event_id="evt-2", workspace_id="ws-2")
+    adapter.seed_event(event_id="evt-3", workspace_id="ws-3")
+
+    one = client.get("/api/drift/workspaces?limit=1").json()
+    assert len(one["items"]) == 1
+    assert one["total"] == 3
+
+    many = client.get("/api/drift/workspaces?limit=5000").json()
+    assert len(many["items"]) == 3
+
+    zero = client.get("/api/drift/workspaces?limit=0").json()
+    assert len(zero["items"]) == 1
+
+
+def test_workspaces_sql_carries_tenancy_predicates_with_bound_caller_org(
+    adapter: FakeDriftAdapter, client: TestClient
+):
+    client.get("/api/drift/workspaces")
+
+    joined = " ".join(adapter.statements())
+    assert "COALESCE(drift_events.org_id," in joined
+    assert "COALESCE(drift_scans.org_id," in joined
+    assert "NOT EXISTS" in joined
+    assert adapter.calls
+    for call in adapter.calls:
+        assert call["params"]["caller_org"] == ORG_ALPHA
+
+
+def test_workspaces_without_adapter_is_an_honest_503():
+    client = TestClient(_build_app(None))
+
+    response = client.get("/api/drift/workspaces")
+
+    assert response.status_code == 503
+    assert response.json()["detail"]["code"] == "DATABASE_UNAVAILABLE"
+
+
+def test_workspaces_missing_table_surfaces_as_a_structured_500():
+    client = TestClient(_build_app(FakeDriftAdapter(missing_table=True)))
+
+    response = client.get("/api/drift/workspaces")
+
+    assert response.status_code == 500
+    assert response.json()["detail"]["code"] == "WORKSPACES_QUERY_FAILED"
+
+
+def test_workspaces_row_shape_reports_real_fields():
+    """Live-driver ``_Row`` shapes survive the mapping: scan-only workspaces
+    keep their meaningful NULL ``last_detected_at``."""
+    adapter = RowShapeAdapter()
+    adapter.seed_event(event_id="evt-a", workspace_id="ws-alpha")
+    adapter.seed_scan(scan_id="scan-s", workspace_id="ws-scanonly")
+
+    client = TestClient(_build_app(adapter))
+    body = client.get("/api/drift/workspaces").json()
+
+    by_ws = {item["workspace_id"]: item for item in body["items"]}
+    assert isinstance(by_ws["ws-alpha"]["workspace_id"], str)
+    assert by_ws["ws-alpha"]["event_count"] == 1
+    assert by_ws["ws-alpha"]["last_detected_at"] is not None
+    assert by_ws["ws-scanonly"]["event_count"] == 0
+    assert by_ws["ws-scanonly"]["last_detected_at"] is None
 
 
 # ---------------------------------------------------------------------------
@@ -1318,6 +1894,9 @@ def test_router_mounts_under_the_drift_prefix_with_the_expected_paths():
         "/api/drift/events/{event_id}/snooze",
         "/api/drift/events/{event_id}/resolve",
         "/api/drift/events/{event_id}/accept",
+        # Kanban T3 fleet reads.
+        "/api/drift/events/summary",
+        "/api/drift/workspaces",
         # F2.9 Layer-B shadow-infrastructure detection.
         "/api/drift/shadow-infra/scan",
         "/api/drift/shadow-infra/history",

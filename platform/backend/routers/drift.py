@@ -13,6 +13,8 @@
 ``POST /api/drift/events/{event_id}/ack``                                    "Seen, working on it."
 ``POST /api/drift/events/{event_id}/snooze``                                 "Not for N hours."
 ``POST /api/drift/events/{event_id}/resolve``                                "Handled.", with a note.
+``GET  /api/drift/events/summary``                                           Fleet counts for the filters.
+``GET  /api/drift/workspaces``                                               Sandboxes the fleet has seen.
 =========================================================================  ===========================
 
 WHAT THIS ROUTER IS FOR
@@ -277,6 +279,50 @@ _EVENT_ORG_SCOPE = (
 _FIND_EVENT_SQL = _SELECT_EVENT_COLUMNS_SQL + " WHERE id = %(event_id)s AND " + _EVENT_ORG_SCOPE
 
 _COUNT_EVENTS_SQL = "SELECT COUNT(*) FROM drift_events"
+
+#: Fleet-summary aggregates (kanban T3): the inbox header counts, computed over
+#: the SAME filtered row set ``list_events`` pages through. NO ``AS`` alias on
+#: the count column: the router reads these rows POSITIONALLY (see
+#: :func:`_grouped_counts`) because a driver's COUNT label varies while the
+#: statement's own ordinals do not.
+_SUMMARY_SEVERITY_SQL = "SELECT severity, COUNT(*) FROM drift_events"
+_SUMMARY_STATUS_SQL = "SELECT status, COUNT(*) FROM drift_events"
+
+#: T1 mission D-1 tenancy for the PROPOSAL side of the summary, against
+#: ``remediation_proposals`` (``org_id`` added by migration 042). Same COALESCE
+#: shape as :data:`_EVENT_ORG_SCOPE`: stamped org first, project anchor second,
+#: and a NULL caller org compares false against everything (fail-closed).
+_PROPOSAL_ORG_SCOPE = (
+    "COALESCE(remediation_proposals.org_id, (SELECT pj.org_id FROM projects pj "
+    "WHERE pj.id = remediation_proposals.project_id)) = %(caller_org)s"
+)
+
+#: Proposals awaiting a human decision (the dashboard's "Needs me" chip):
+#: ``drafted`` OR ``gated`` - both are pre-approval states in the F7.8 lifecycle.
+_COUNT_AWAITING_APPROVAL_SQL = (
+    "SELECT COUNT(*) FROM remediation_proposals WHERE status IN ('drafted', 'gated') AND "
+    + _PROPOSAL_ORG_SCOPE
+)
+
+#: Fixes landed in the last seven days. ``updated_at`` is TIMESTAMPTZ since
+#: migration 055 and the apply executor stamps it on the status flip
+#: (services/remediation/apply_executor.py), so the window is server-clock true.
+_COUNT_FIXES_APPLIED_WEEK_SQL = (
+    "SELECT COUNT(*) FROM remediation_proposals WHERE status = 'applied' "
+    "AND updated_at >= now() - INTERVAL '7 days' AND " + _PROPOSAL_ORG_SCOPE
+)
+
+#: Fleet workspace listing (kanban T3). The UNION body is assembled PER REQUEST
+#: (its WHERE clauses carry the bound project filter and the tenant anchor), so
+#: only the two outer wrappers are static here. Branch one aggregates
+#: ``drift_events`` per sandbox; branch two offers NEVER-EVENTED sandboxes that
+#: appear only in the scan ledger, as a scan target with zero events and NO
+#: invented ``last_detected_at`` (a scan is not a detection).
+_COUNT_WORKSPACES_SQL = "SELECT COUNT(*) FROM ({}) fleet"
+_SELECT_WORKSPACES_SQL = (
+    "SELECT workspace_id, event_count, last_detected_at FROM ({}) fleet "
+    "ORDER BY last_detected_at DESC NULLS LAST, workspace_id ASC LIMIT %(limit)s"
+)
 
 #: Triage transitions. Each carries its own status guard so a concurrent worker
 #: write cannot be overwritten blindly; the row is re-SELECTed afterwards and the
@@ -710,6 +756,33 @@ def _scalar_count(rows: List[Any]) -> int:
     except (TypeError, StopIteration):
         pass
     return _int_cell(row)
+
+
+def _grouped_counts(rows: List[Any]) -> Dict[str, int]:
+    """Read ``(<grouping label>, COUNT(*))`` pairs out of GROUP BY results.
+
+    POSITIONAL-first for the same reason as :func:`_scalar_count`: the COUNT
+    column's LABEL varies by driver, but the statement's own ORDINALS do not -
+    cell 0 is the grouping value, cell 1 the count. A dict row is read by
+    insertion order (drivers hand columns back in SELECT order); a SQLAlchemy
+    ``Row`` is a Sequence and iterates its values. Junk cells degrade to 0
+    rather than raising - a summary is a dashboard aid, not a ledger.
+    """
+    counts: Dict[str, int] = {}
+    for row in rows:
+        if isinstance(row, dict):
+            values = list(row.values())
+        else:
+            try:
+                values = list(row)
+            except TypeError:
+                values = [row]
+        if not values:
+            continue
+        label = str(values[0]).strip()
+        if label:
+            counts[label] = _int_cell(values[1] if len(values) > 1 else 0)
+    return counts
 
 
 def _escape_like(term: str) -> str:
@@ -1582,6 +1655,183 @@ async def list_events(
 
     now = _utc_now()
     return {"items": [_event_view(row, now=now) for row in rows], "total": _scalar_count(total_rows)}
+
+
+@router.get("/events/summary")
+async def summarize_events(
+    request: Request,
+    workspace_id: Optional[str] = Query(default=None, description="Restrict to one sandbox."),
+    project_id: Optional[str] = Query(default=None, description="Restrict to one project."),
+    source: Optional[str] = Query(default=None, description="Producer, e.g. 'tofu'."),
+    severity: Optional[str] = Query(default=None, description="Repeatable/comma list of ranks."),
+    status: Optional[List[str]] = Query(default=None, description="Repeatable/comma list of states."),
+    resource_address: Optional[str] = Query(default=None, description="Substring match on the address."),
+    since: Optional[str] = Query(default=None, description="ISO-8601 lower bound on detected_at."),
+    until: Optional[str] = Query(default=None, description="ISO-8601 upper bound on detected_at."),
+    user: Dict[str, Any] = Depends(verify_access_token),
+    adapter: Optional[Any] = Depends(get_drift_adapter),
+) -> Dict[str, Any]:
+    """Fleet counts for the filtered inbox - the header the page does NOT page.
+
+    REGISTERED BEFORE ``/events/{event_id}`` ON PURPOSE: FastAPI matches routes
+    in registration order, so a later static path would be captured by the
+    dynamic one and answered as an unknown-event 404.
+
+    Every count is computed SERVER-SIDE over ALL filtered rows (COUNT / GROUP
+    BY), never over a loaded page - there is no page here to undercount. The
+    filter grammar, validation and tenancy are IDENTICAL to ``list_events``
+    (same :func:`_build_where`, same fail-closed NULL-org posture); only the
+    projection differs. The two proposal counters are scoped by project + org
+    (proposals carry no workspace/severity axis), and both count maps 0-fill the
+    closed vocabularies so the payload's keys never shift under the consumer.
+    """
+    if adapter is None:
+        raise _requires_database()
+
+    caller_org = current_org_id(request)
+    where, params = _build_where(
+        {
+            "workspace_id": workspace_id,
+            "project_id": project_id,
+            "source": source,
+            "severity": severity,
+            "status": _expand_multi(status),
+            "resource_address": resource_address,
+            "since": since,
+            "until": until,
+        },
+        caller_org=caller_org,
+    )
+
+    # The proposal counters reference ONLY the tenant anchor and (when the
+    # caller narrowed by project) that project - proposals carry no other
+    # filter axis. Bind EXACTLY those: the live adapter rewrites %(name)s into
+    # SQLAlchemy text() named binds (db/adapters/postgres_adapter.py:3774-3778),
+    # and each statement should receive precisely the parameters it references.
+    proposal_params: Dict[str, Any] = {"caller_org": caller_org}
+    proposal_scope = ""
+    project_filter = str(project_id or "").strip()
+    if project_filter:
+        proposal_scope = " AND project_id = %(project_id)s"
+        proposal_params["project_id"] = project_filter
+
+    try:
+        total_rows = _rows(await _query(adapter, f"{_COUNT_EVENTS_SQL}{where}", dict(params)))
+        severity_rows = _rows(
+            await _query(adapter, f"{_SUMMARY_SEVERITY_SQL}{where} GROUP BY severity", dict(params))
+        )
+        status_rows = _rows(
+            await _query(adapter, f"{_SUMMARY_STATUS_SQL}{where} GROUP BY status", dict(params))
+        )
+        awaiting_rows = _rows(
+            await _query(
+                adapter, f"{_COUNT_AWAITING_APPROVAL_SQL}{proposal_scope}", dict(proposal_params)
+            )
+        )
+        fixes_rows = _rows(
+            await _query(
+                adapter, f"{_COUNT_FIXES_APPLIED_WEEK_SQL}{proposal_scope}", dict(proposal_params)
+            )
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:  # noqa: BLE001 - a missing table is not a 500 to hide
+        logger.error("failed to summarize drift events: %s", exc)
+        raise _http(
+            500, "DRIFT_SUMMARY_QUERY_FAILED", "Could not compute drift summary counts."
+        ) from exc
+
+    severity_counts = _grouped_counts(severity_rows)
+    status_counts = _grouped_counts(status_rows)
+    return {
+        "total": _scalar_count(total_rows),
+        # Loudest rank first (the heat strip reads left-to-right); every rank
+        # present even at zero so the consumer never guards a missing key.
+        "severity_counts": {
+            level: severity_counts.get(level, 0) for level in SEVERITY_LEVELS[::-1]
+        },
+        "status_counts": {state: status_counts.get(state, 0) for state in EVENT_STATUSES},
+        "awaiting_approval_count": _scalar_count(awaiting_rows),
+        "fixes_applied_this_week": _scalar_count(fixes_rows),
+    }
+
+
+@router.get("/workspaces")
+async def list_workspaces(
+    request: Request,
+    project_id: Optional[str] = Query(default=None, description="Restrict to one project."),
+    limit: int = Query(default=DEFAULT_LIMIT, description=f"Page size (clamped 1..{MAX_LIMIT})."),
+    user: Dict[str, Any] = Depends(verify_access_token),
+    adapter: Optional[Any] = Depends(get_drift_adapter),
+) -> Dict[str, Any]:
+    """Every sandbox the fleet has SEEN - evented or merely probed.
+
+    The workspace picker's source of truth: a sandbox that only ever appears in
+    the scan ledger is still a legitimate scan TARGET, so the scan side joins
+    the event side (zero events, NO invented ``last_detected_at`` - a scan is
+    not a detection). Both sides carry the tenant anchor and the optional
+    project narrowing; ``total`` counts the FULL filtered set, not the page
+    (house doctrine, same as ``list_events`` / ``list_scans``).
+    """
+    if adapter is None:
+        raise _requires_database()
+
+    caller_org = current_org_id(request)
+    event_clauses: List[str] = [_EVENT_ORG_SCOPE]
+    scan_clauses: List[str] = [_SCAN_ORG_SCOPE]
+    params: Dict[str, Any] = {"caller_org": caller_org}
+    project_filter = str(project_id or "").strip()
+    if project_filter:
+        event_clauses.append("project_id = %(project_id)s")
+        scan_clauses.append("project_id = %(project_id)s")
+        params["project_id"] = project_filter
+    event_where = " WHERE " + " AND ".join(event_clauses)
+    scan_where = " WHERE " + " AND ".join(scan_clauses)
+
+    # Branch two excludes any sandbox the event side already reports, so the
+    # UNION yields exactly one row per workspace (NOT EXISTS is NULL-safe,
+    # unlike NOT IN). The inner correlation names the OUTER table explicitly;
+    # unqualified ``project_id`` inside each branch resolves to that branch's
+    # own table (innermost scope wins), exactly as the COALESCE subqueries rely
+    # on at :270-271.
+    union_sql = (
+        "SELECT workspace_id, COUNT(*) AS event_count, MAX(detected_at) AS last_detected_at "
+        f"FROM drift_events{event_where} GROUP BY workspace_id "
+        "UNION ALL "
+        "SELECT drift_scans.workspace_id, 0, NULL "
+        f"FROM drift_scans{scan_where} "
+        "AND drift_scans.workspace_id NOT EXISTS ("
+        "SELECT 1 FROM drift_events"
+        f"{event_where} AND drift_events.workspace_id = drift_scans.workspace_id"
+        ")"
+    )
+
+    try:
+        # COUNT first, while ``params`` still carries ONLY what the union
+        # references (caller_org + optional project_id); ``limit`` is bound onto
+        # the page query alone, immediately below.
+        total_rows = _rows(
+            await _query(adapter, _COUNT_WORKSPACES_SQL.format(union_sql), dict(params))
+        )
+        params["limit"] = _clamp_limit(limit)
+        rows = _rows(await _query(adapter, _SELECT_WORKSPACES_SQL.format(union_sql), params))
+    except HTTPException:
+        raise
+    except Exception as exc:  # noqa: BLE001 - a missing table is not a 500 to hide
+        logger.error("failed to list drift workspaces: %s", exc)
+        raise _http(500, "WORKSPACES_QUERY_FAILED", "Could not read drift workspaces.") from exc
+
+    items: List[Dict[str, Any]] = []
+    for row in rows:
+        record = _map_row(row, ("workspace_id", "event_count", "last_detected_at"))
+        items.append(
+            {
+                "workspace_id": str(record.get("workspace_id") or ""),
+                "event_count": _int_cell(record.get("event_count")),
+                "last_detected_at": _iso(record.get("last_detected_at")),
+            }
+        )
+    return {"items": items, "total": _scalar_count(total_rows)}
 
 
 @router.get("/events/{event_id}")
