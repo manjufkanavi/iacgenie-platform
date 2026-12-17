@@ -60,6 +60,7 @@ vi.mock('../services/driftService', () => ({
 const svc = vi.hoisted(() => ({
   listProposals: vi.fn(),
   getProposal: vi.fn(),
+  getProposalTimeline: vi.fn(),
   approveProposal: vi.fn(),
   rejectProposal: vi.fn(),
   rollbackProposal: vi.fn(),
@@ -70,6 +71,7 @@ vi.mock('../services/remediationService', () => ({
   __esModule: true,
   listProposals: (...args: unknown[]) => svc.listProposals(...args),
   getProposal: (...args: unknown[]) => svc.getProposal(...args),
+  getProposalTimeline: (...args: unknown[]) => svc.getProposalTimeline(...args),
   approveProposal: (...args: unknown[]) => svc.approveProposal(...args),
   rejectProposal: (...args: unknown[]) => svc.rejectProposal(...args),
   rollbackProposal: (...args: unknown[]) => svc.rollbackProposal(...args),
@@ -298,6 +300,7 @@ beforeEach(() => {
   remediation.proposeRemediationForDrift.mockReset();
   svc.listProposals.mockReset();
   svc.getProposal.mockReset();
+  svc.getProposalTimeline.mockReset();
   svc.approveProposal.mockReset();
   svc.rejectProposal.mockReset();
   svc.rollbackProposal.mockReset();
@@ -314,6 +317,7 @@ beforeEach(() => {
   remediation.proposeRemediationForDrift.mockResolvedValue(PROPOSAL);
   svc.listProposals.mockResolvedValue([PROPOSAL]);
   svc.getProposal.mockResolvedValue(PROPOSAL);
+  svc.getProposalTimeline.mockResolvedValue([]);
   svc.approveProposal.mockResolvedValue({ item: PROPOSAL, apply_queued: false, decision: {} });
   svc.rejectProposal.mockResolvedValue({ item: PROPOSAL, decision: {} });
   svc.rollbackProposal.mockResolvedValue({ item: PROPOSAL, rollback: {} });
@@ -1238,5 +1242,61 @@ it('a broker refusal on retry is disclosed and leaves the stuck offer standing',
         }),
       ),
     );
+  });
+
+  // --- T14: per-item lifecycle timeline ------------------------------------
+
+  const TRAIL_ITEM = {
+    id: 'audit-1',
+    action: 'remediation.proposal.approved',
+    actor_user_id: 'uid-owner',
+    created_at: '2026-03-01T13:00:00+00:00',
+    details: { comment: 'lgtm' },
+  };
+
+  it('opens the proposal timeline for the selected proposal', async () => {
+    svc.getProposalTimeline.mockResolvedValue([TRAIL_ITEM]);
+    renderPage('/drift?proposal=prop-42');
+
+    // WAIT FOR THE RESOLVED STATE, not just the call — asserting between the
+    // call and the promise resolution would race the loading line.
+    await waitFor(() =>
+      expect(screen.getByTestId('ws-proposal-timeline')).toHaveTextContent('Approved'),
+    );
+    expect(svc.getProposalTimeline).toHaveBeenCalledWith('prop-42');
+    const trail = screen.getByTestId('ws-proposal-timeline');
+    expect(within(trail).getByText('Human')).toBeInTheDocument();
+    expect(within(trail).getByText('uid-owner')).toBeInTheDocument();
+    expect(within(trail).getByText('comment: lgtm')).toBeInTheDocument();
+  });
+
+  it('shows the honest empty line for a proposal with no audit rows', async () => {
+    renderPage('/drift?proposal=prop-42');
+    await waitFor(() =>
+      expect(screen.getByTestId('ws-proposal-timeline')).toHaveTextContent('No recorded events yet'),
+    );
+  });
+
+  it('renders the timeline error honestly when the fetch fails', async () => {
+    svc.getProposalTimeline.mockRejectedValue(new Error('backend exploded'));
+    renderPage('/drift?proposal=prop-42');
+    await waitFor(() => expect(screen.getByTestId('timeline-error')).toHaveTextContent('backend exploded'));
+    // The pane itself survives: the proposal card still renders.
+    expect(screen.getByTestId('ws-proposal-detail')).toHaveTextContent('Converge SG ingress to code');
+  });
+
+  it('event pane merges event milestones with the attached proposal timeline', async () => {
+    // Default mocks: EVENT (open, evt-1) + PROPOSAL (drafted, drift_event_id
+    // evt-1) => needs-me stage attaches it; deep link opens the event pane.
+    svc.getProposalTimeline.mockResolvedValue([TRAIL_ITEM]);
+    renderPage('/drift?event=evt-1');
+
+    await waitFor(() =>
+      expect(screen.getByTestId('ws-event-timeline')).toHaveTextContent('Approved'),
+    );
+    expect(svc.getProposalTimeline).toHaveBeenCalledWith('prop-42');
+    const trail = screen.getByTestId('ws-event-timeline');
+    expect(within(trail).getByText('Detected')).toBeInTheDocument();   // event column
+    expect(within(trail).getAllByTestId('timeline-day').length).toBeGreaterThan(0);
   });
 });

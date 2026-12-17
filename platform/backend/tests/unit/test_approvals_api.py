@@ -104,7 +104,14 @@ class FakeApprovalsAdapter:
             raise RuntimeError("audit sink exploded")
         self._counter += 1
         entry_id = f"audit-{self._counter}"
-        self.audit_entries.append({"id": entry_id, "user_id": user_id, **log})
+        self.audit_entries.append({
+            "id": entry_id,
+            "user_id": user_id,
+            # T14: the timeline endpoint orders by created_at — every entry
+            # needs one. Seconds-apart stamps keep insertion order == time order.
+            "created_at": WEDNESDAY_NOON + timedelta(seconds=self._counter),
+            **log,
+        })
         return entry_id
 
     # -- driver surface ---------------------------------------------------------
@@ -147,6 +154,8 @@ class FakeApprovalsAdapter:
             return self._select_escalations(statement, params)
         if statement.startswith("UPDATE proposal_escalations"):
             return self._update_escalation(params)
+        if statement.startswith("SELECT ") and "FROM audit_logs" in statement:
+            return self._select_audit_logs(statement, params)
         if statement.startswith("INSERT INTO audit_logs"):
             self.audit_sql_rows.append({
                 "user_id": params.get("user_id"),
@@ -237,6 +246,17 @@ class FakeApprovalsAdapter:
         rows.sort(key=lambda r: r.get("created_at") or datetime.min.replace(tzinfo=UTC), reverse=True)
         limit = int(params.get("limit") or 50)
         return [tuple(r.get(c) for c in columns) for r in rows[:limit]]
+
+    # -- audit trail (T14) -----------------------------------------------------
+    def _select_audit_logs(self, statement: str, params: Dict[str, Any]) -> List[Any]:
+        columns = _columns_of(statement)
+        rows = [
+            entry for entry in self.audit_entries
+            if str(entry.get("resource_type")) == "remediation_proposal"
+            and str(entry.get("resource_id")) == str(params.get("proposal_id"))
+        ]
+        rows.sort(key=lambda entry: entry.get("created_at") or datetime.min.replace(tzinfo=UTC))
+        return [tuple(entry.get(column) for column in columns) for entry in rows]
 
     def _update_escalation(self, params: Dict[str, Any]) -> List[Any]:
         row = self.escalations.get(str(params.get("escalation_id")))
@@ -1107,3 +1127,103 @@ def test_apply_retry_broker_fault_answers_200_with_apply_queued_false(monkeypatc
     body = response.json()
     assert body["apply_queued"] is False
     assert body["item"]["id"] == "prop-1"
+
+
+# ---------------------------------------------------------------------------
+# Proposal timeline (kanban T14)
+# ---------------------------------------------------------------------------
+
+
+def test_timeline_without_database_is_503(freeze_clock):
+    client = build_client(None, OWNER)
+    response = client.get("/api/remediation/proposals/whatever/timeline")
+    assert response.status_code == 503
+    assert response.json()["detail"]["code"] == "DATABASE_UNAVAILABLE"
+
+
+def test_timeline_missing_proposal_is_404(freeze_clock):
+    adapter = FakeApprovalsAdapter()
+    client = build_client(adapter, OWNER)
+    response = client.get("/api/remediation/proposals/nope/timeline")
+    assert response.status_code == 404
+    assert response.json()["detail"]["code"] == "PROPOSAL_NOT_FOUND"
+
+
+def test_timeline_empty_for_proposal_without_audit_rows(freeze_clock):
+    adapter = FakeApprovalsAdapter()
+    adapter.seed_proposal()
+    client = build_client(adapter, OWNER)
+    response = client.get("/api/remediation/proposals/prop-1/timeline")
+    assert response.status_code == 200
+    assert response.json() == {"items": []}
+
+
+def test_timeline_orders_and_scopes_audit_rows(freeze_clock):
+    adapter = FakeApprovalsAdapter()
+    adapter.seed_proposal()
+    # Seeded OUT OF ORDER, plus two rows that must NOT come back: another
+    # proposal's trail, and a non-proposal resource_type sharing the id.
+    adapter.audit_entries.extend([
+        {
+            "id": "a2", "user_id": OWNER["uid"],
+            "created_at": WEDNESDAY_NOON + timedelta(hours=1),
+            "action": "remediation.proposal.applied",
+            "resource_type": "remediation_proposal", "resource_id": "prop-1",
+            "details": {"session_id": "sbx-1"},
+        },
+        {
+            "id": "a1", "user_id": OTHER_USER,
+            "created_at": WEDNESDAY_NOON,
+            "action": "remediation.proposal.approved",
+            "resource_type": "remediation_proposal", "resource_id": "prop-1",
+            "details": {"comment": "lgtm"},
+        },
+        {
+            "id": "a3", "user_id": OWNER["uid"],
+            "created_at": WEDNESDAY_NOON + timedelta(hours=2),
+            "action": "remediation.proposal.approved",
+            "resource_type": "remediation_proposal", "resource_id": "prop-OTHER",
+            "details": {},
+        },
+        {
+            "id": "a4", "user_id": OWNER["uid"],
+            "created_at": WEDNESDAY_NOON + timedelta(hours=3),
+            "action": "login", "resource_type": "session", "resource_id": "prop-1",
+            "details": {},
+        },
+    ])
+    client = build_client(adapter, OWNER)
+    response = client.get("/api/remediation/proposals/prop-1/timeline")
+    assert response.status_code == 200
+    items = response.json()["items"]
+    assert [item["id"] for item in items] == ["a1", "a2"]  # ASC, scoped rows only
+    assert items[0]["actor_user_id"] == OTHER_USER
+    assert items[1]["details"] == {"session_id": "sbx-1"}  # JSON decoded, not str
+
+
+def test_timeline_reflects_a_real_decision_flow(freeze_clock):
+    adapter = FakeApprovalsAdapter()
+    seed_ready(adapter)
+    client = build_client(adapter, OWNER)
+    approved = client.post("/api/remediation/proposals/prop-1/approve", json={})
+    assert approved.status_code == 200
+
+    response = client.get("/api/remediation/proposals/prop-1/timeline")
+    assert response.status_code == 200
+    items = response.json()["items"]
+    assert len(items) == 1
+    item = items[0]
+    assert item["action"] == "remediation.proposal.approved"
+    assert item["actor_user_id"] == OWNER["uid"]
+    assert item["created_at"]  # ISO stamp present
+    assert isinstance(item["details"], dict)
+
+
+def test_timeline_is_readable_by_any_authenticated_caller(freeze_clock):
+    # GET reads stay role-readable (routers/abilities.py ALL-GET exemption) —
+    # same doctrine as approval-context: the history is not a secret.
+    adapter = FakeApprovalsAdapter()
+    adapter.seed_proposal()
+    client = build_client(adapter, VIEWER)
+    response = client.get("/api/remediation/proposals/prop-1/timeline")
+    assert response.status_code == 200

@@ -244,6 +244,17 @@ _GATE_READ_SQL = (
     "WHERE proposal_id = %(proposal_id)s ORDER BY ran_at ASC"
 )
 
+#: T14 — the per-proposal audit trail. Column-explicit like every sibling;
+#: `details` is decoded through _decode_json in the view (JSON column arrives
+#: as dict/str/bytes depending on driver).
+_TIMELINE_AUDIT_COLUMNS = ("id", "user_id", "action", "details", "created_at")
+
+_FIND_PROPOSAL_TIMELINE_SQL = (
+    "SELECT id, user_id, action, details, created_at FROM audit_logs"
+    " WHERE resource_type = 'remediation_proposal' AND resource_id = %(proposal_id)s"
+    " ORDER BY created_at ASC"
+)
+
 _WINDOW_COLUMNS = (
     "id",
     "project_id",
@@ -1659,3 +1670,45 @@ async def approval_context(
             )
         ],
     }
+
+
+@router.get("/proposals/{proposal_id}/timeline")
+async def proposal_timeline(
+    proposal_id: str,
+    user: Dict[str, Any] = Depends(verify_access_token),
+    adapter: Optional[Any] = Depends(get_approvals_adapter),
+) -> Dict[str, Any]:
+    """The audit trail of ONE proposal, oldest first (kanban T14).
+
+    Read-only and open to any authenticated caller — the inbox philosophy of
+    approval-context above: the history is not a secret, the DECISION is.
+    Covers the PROPOSAL side of the lifecycle only; drift triage verbs write
+    no audit rows (routers/drift.py::_transition), so the workspace merges
+    event-column milestones client-side.
+    """
+    if adapter is None:
+        raise _requires_database()
+    ident = str(proposal_id or "").strip()
+    if not ident:
+        raise _http(404, "PROPOSAL_NOT_FOUND", "A proposal id is required.")
+    rows = _rows(await _query(adapter, _FIND_PROPOSAL_SQL, {"proposal_id": ident}))
+    if not rows:
+        raise _http(404, "PROPOSAL_NOT_FOUND", f"No remediation proposal with id '{ident}'.")
+    try:
+        audit_rows = _rows(
+            await _query(adapter, _FIND_PROPOSAL_TIMELINE_SQL, {"proposal_id": ident})
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.error("failed to read proposal timeline for %s: %s", ident, exc)
+        raise _http(500, "TIMELINE_QUERY_FAILED", "Could not read the proposal timeline.") from exc
+    items = [
+        {
+            "id": str(record.get("id") or ""),
+            "action": str(record.get("action") or ""),
+            "actor_user_id": record.get("user_id"),
+            "created_at": _timestamp(record.get("created_at")),
+            "details": _decode_json(record.get("details")),
+        }
+        for record in (_row_map(row, _TIMELINE_AUDIT_COLUMNS) for row in audit_rows)
+    ]
+    return {"items": items}

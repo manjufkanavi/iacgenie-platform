@@ -214,3 +214,28 @@ export async function retryApply(id: string): Promise<RetryApplyResponse> {
   });
   return (await unwrap(res, 'Failed to retry the proposal apply')) as RetryApplyResponse;
 }
+
+/** One audit_logs row surfaced by GET /proposals/{id}/timeline (kanban T14). */
+export interface ProposalTimelineItem {
+  id: string;
+  action: string;
+  actor_user_id: string | null;
+  created_at: string | null;
+  /** Decoded JSON details (object/string/null) — rendered by the timeline. */
+  details: unknown;
+}
+
+/**
+ * The audit trail of ONE proposal, oldest first (routers/approvals.py, T14).
+ * Tolerates both envelope shapes like listProposals: an EMPTY LIST IS STILL
+ * AN ANSWER (HTTP 200); a non-2xx still THROWS via unwrap().
+ */
+export async function getProposalTimeline(id: string): Promise<ProposalTimelineItem[]> {
+  const res = await fetch(
+    `${API_BASE}/api/remediation/proposals/${encodeURIComponent(id)}/timeline`,
+    { method: 'GET', headers: jsonHeaders() },
+  );
+  const payload = await unwrap(res, 'Failed to load the proposal timeline');
+  const rows = Array.isArray(payload) ? payload : payload?.items;
+  return Array.isArray(rows) ? (rows as ProposalTimelineItem[]) : [];
+}

@@ -12,6 +12,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   approveProposal,
+  getProposalTimeline,
   listProposals,
   rejectProposal,
   retryApply,
@@ -234,5 +235,40 @@ describe('remediationService.retryApply (kanban T2 contract)', () => {
     );
 
     await expect(retryApply('prop-42')).rejects.toThrow(/only approved proposals can/);
+  });
+});
+
+describe('remediationService.getProposalTimeline', () => {
+  it('GETs the timeline URL and tolerates both envelope shapes', async () => {
+    installResponder(() =>
+      respond(200, {
+        items: [
+          {
+            id: 'a1',
+            action: 'remediation.proposal.approved',
+            actor_user_id: 'uid-1',
+            created_at: '2026-03-01T13:00:00+00:00',
+            details: { comment: 'lgtm' },
+          },
+        ],
+      }),
+    );
+    const items = await getProposalTimeline('prop-42');
+    expect(items).toHaveLength(1);
+    expect(items[0].action).toBe('remediation.proposal.approved');
+    const url = new URL(calls[calls.length - 1].url, 'http://x');
+    expect(url.pathname).toBe('/api/remediation/proposals/prop-42/timeline');
+
+    installResponder(() => respond(200, []));
+    expect(await getProposalTimeline('prop-42')).toEqual([]);
+  });
+
+  it('throws with the server message on a non-2xx answer', async () => {
+    installResponder(() =>
+      respond(404, { detail: { message: "No remediation proposal with id 'nope'." } }),
+    );
+    await expect(getProposalTimeline('nope')).rejects.toThrow(
+      "No remediation proposal with id 'nope'.",
+    );
   });
 });

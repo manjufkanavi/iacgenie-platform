@@ -61,12 +61,17 @@ import type { DriftAttributeDiff, DriftEvent, DriftEventFilters, DriftSummary, D
 import {
   approveProposal,
   getProposal,
+  getProposalTimeline,
   listProposals,
   rejectProposal,
   retryApply,
   rollbackProposal,
 } from '../services/remediationService';
-import type { ProposalStatus, RemediationProposal } from '../services/remediationService';
+import type { ProposalStatus, ProposalTimelineItem, RemediationProposal } from '../services/remediationService';
+import LifecycleTimeline, {
+  auditItemsToEntries,
+  mergeEventTimeline,
+} from '../components/LifecycleTimeline';
 
 /** Severity ranks, hottest first — mirrors services/drift/events.SEVERITY_LEVELS. */
 const SEVERITIES = ['critical', 'high', 'medium', 'low'] as const;
@@ -650,6 +655,16 @@ const DriftWorkspacePage: React.FC = () => {
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
   const [detailNonce, setDetailNonce] = useState(0);
+  // T14 — the per-item audit trail for whichever proposal the OPEN pane
+  // belongs to. Keyed by proposal id so a selection change can never show
+  // the PREVIOUS proposal's trail for one frame.
+  const [timelineState, setTimelineState] = useState<{
+    id: string;
+    items: ProposalTimelineItem[];
+    loading: boolean;
+    error: string | null;
+  } | null>(null);
+  const [timelineNonce, setTimelineNonce] = useState(0);
   const [busyAction, setBusyAction] = useState<'approve' | 'reject' | 'rollback' | null>(null);
 
   /** T10 — proposal whose apply watch hit the 30s deadline without a terminal status. */
@@ -931,6 +946,45 @@ const DriftWorkspacePage: React.FC = () => {
     };
   }, [selectedKind, selectedId, detailNonce]);
 
+  // T14 — the audit trail keys off whichever proposal the OPEN pane belongs
+  // to: the selected proposal itself, or the proposal attached to the
+  // selected event (client-side join — same limitation as the attached card).
+  const timelineTargetId =
+    selectedKind === 'proposal' && detailProposal
+      ? detailProposal.id
+      : selectedKind === 'event' && attachedProposal
+        ? attachedProposal.id
+        : null;
+
+  useEffect(() => {
+    if (!timelineTargetId) {
+      setTimelineState(null);
+      return;
+    }
+    let cancelled = false;
+    setTimelineState({ id: timelineTargetId, items: [], loading: true, error: null });
+    getProposalTimeline(timelineTargetId)
+      .then((items) => {
+        if (cancelled) return;
+        setTimelineState({ id: timelineTargetId, items, loading: false, error: null });
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setTimelineState({
+          id: timelineTargetId,
+          items: [],
+          loading: false,
+          error: err instanceof Error ? err.message : 'unknown error',
+        });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [timelineTargetId, timelineNonce]);
+
+  const timeline = timelineState && timelineState.id === timelineTargetId ? timelineState : null;
+  const timelineItems = timeline?.items ?? [];
+
   // --- lifecycle polling (2s cadence, 30s deadline, manual refresh fallback) --
   const pollTimerRef = useRef<number | null>(null);
 
@@ -952,6 +1006,7 @@ const DriftWorkspacePage: React.FC = () => {
   const patchProposal = useCallback((updated: RemediationProposal) => {
     setProposals((previous) => previous.map((row) => (row.id === updated.id ? updated : row)));
     setDetailProposal((previous) => (previous && previous.id === updated.id ? updated : previous));
+    setTimelineNonce((nonce) => nonce + 1); // T14: a status move means new audit rows.
   }, []);
 
   const startLifecyclePolling = useCallback(
@@ -1654,6 +1709,8 @@ const DriftWorkspacePage: React.FC = () => {
                 onResolve={handleResolve}
                 onAccept={handleAccept}
                 onProposalCommissioned={focusCommissionedProposal}
+                attachedTimeline={timelineItems}
+                attachedTimelineError={timeline?.error ?? null}
               />
               {/* OQ-6: the attached proposal card renders in the SAME column,
                   directly after the panel (single scroll) when already loaded. */}
@@ -1693,6 +1750,14 @@ const DriftWorkspacePage: React.FC = () => {
                 error={detailError}
                 {...proposalCardProps}
               />
+              <div className="mt-4 border-t border-slate-200 dark:border-slate-700 pt-4" data-testid="ws-proposal-timeline">
+                <LifecycleTimeline
+                  entries={auditItemsToEntries(timelineItems)}
+                  loading={timeline?.loading ?? false}
+                  error={timeline?.error ?? null}
+                  title="Lifecycle"
+                />
+              </div>
             </div>
           ) : (
             <p
@@ -1722,6 +1787,8 @@ const DriftWorkspacePage: React.FC = () => {
           onResolve={handleResolve}
           onAccept={handleAccept}
           onProposalCommissioned={focusCommissionedProposal}
+          attachedTimeline={timelineItems}
+          attachedTimelineError={timeline?.error ?? null}
         />
       )}
       {selectedKind === 'proposal' && !isWideScreen && (
@@ -1759,6 +1826,14 @@ const DriftWorkspacePage: React.FC = () => {
                 error={detailError}
                 {...proposalCardProps}
               />
+              <div className="mt-4 border-t border-slate-200 dark:border-slate-700 pt-4" data-testid="ws-proposal-timeline">
+                <LifecycleTimeline
+                  entries={auditItemsToEntries(timelineItems)}
+                  loading={timeline?.loading ?? false}
+                  error={timeline?.error ?? null}
+                  title="Lifecycle"
+                />
+              </div>
             </div>
           </div>
         </div>
@@ -1968,6 +2043,11 @@ interface WorkspaceEventDetailPanelProps {
   /** T7 handoff — fires with the commissioned proposal so the PAGE can select
    *  it in place via ?proposal=<id> (the pane morphs to the review card). */
   onProposalCommissioned?: (proposal: RemediationProposal) => void;
+  /** T14 — audit trail of the attached proposal (when loaded); merged with
+   *  the event-column milestones at the bottom of the pane. */
+  attachedTimeline?: ProposalTimelineItem[] | null;
+  /** Honest error line when the attached trail could not be fetched. */
+  attachedTimelineError?: string | null;
 }
 
 const WorkspaceEventDetailPanel: React.FC<WorkspaceEventDetailPanelProps> = ({
@@ -1979,6 +2059,8 @@ const WorkspaceEventDetailPanel: React.FC<WorkspaceEventDetailPanelProps> = ({
   onResolve,
   onAccept,
   onProposalCommissioned,
+  attachedTimeline,
+  attachedTimelineError,
 }) => {
   const hasProjectEditAccess = useAppStore((state) => state.hasProjectEditAccess);
   const [busy, setBusy] = useState<string>('');
@@ -2261,6 +2343,15 @@ const WorkspaceEventDetailPanel: React.FC<WorkspaceEventDetailPanelProps> = ({
               </div>
             </div>
           )}
+        </div>
+        {/* T14 — lifecycle timeline: event-column milestones merged with the
+            attached proposal's audit trail, grouped by day. */}
+        <div data-testid="ws-event-timeline">
+          <LifecycleTimeline
+            entries={mergeEventTimeline(event, attachedTimeline)}
+            error={attachedTimelineError ?? null}
+            title="Lifecycle"
+          />
         </div>
       </div>
     </div>
