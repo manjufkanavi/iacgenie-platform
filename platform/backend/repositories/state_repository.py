@@ -38,7 +38,11 @@ class StateRepository:
         """Save the current state to the repository."""
         try:
             checkpoint_data = state.checkpoint()
-            state_json = json.dumps(checkpoint_data)
+            # ``checkpoint()`` is a plain model_dump — started_at/completed_at
+            # come back as datetime objects, which json.dumps refuses. The
+            # ISO-8601 strings it produces round-trip through pydantic on
+            # restore just as well (and survive SQLite TEXT storage).
+            state_json = json.dumps(checkpoint_data, default=str)
             with sqlite3.connect(self.db_path) as conn:
                 cursor = conn.cursor()
                 cursor.execute(
