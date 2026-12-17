@@ -12,7 +12,7 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 
 import NotificationBell from '../layout/NotificationBell';
 
@@ -50,9 +50,16 @@ const makeItem = (id: string, read_at: string | null = null) => ({
   workspace_id: null,
   project_id: null,
   drift_event_id: null,
+  proposal_id: null,
   read_at,
   created_at: new Date().toISOString(),
 });
+
+/** Reports the router's current search string — must be a COMPONENT: the route
+ * element JSX is built in the test body, where hooks may not run inline. */
+const SearchProbe = () => {
+  return <span data-testid="probe-search">{useLocation().search}</span>;
+};
 
 const bell = () =>
   render(
@@ -159,7 +166,7 @@ describe('NotificationBell', () => {
     );
   });
 
-  it('renders a drift alert row and deep-links to the drift inbox when clicked', async () => {
+  it('renders a drift alert row and deep-links to the drift workspace when clicked', async () => {
     // T10 (kanban t_ba15589a): the bell must SHOW the drift notification and
     // route to the event. The component derives the route from kind +
     // drift_event_id (no link column), so this pins the existing wiring
@@ -181,7 +188,7 @@ describe('NotificationBell', () => {
       <MemoryRouter initialEntries={['/']}>
         <Routes>
           <Route path="/" element={<NotificationBell />} />
-          <Route path="/drift-inbox" element={<div data-testid="inbox-landed" />} />
+          <Route path="/drift" element={<div data-testid="inbox-landed"><SearchProbe /></div>} />
         </Routes>
       </MemoryRouter>,
     );
@@ -198,5 +205,38 @@ describe('NotificationBell', () => {
     await waitFor(() => {
       expect(screen.getByTestId('inbox-landed')).toBeTruthy();
     });
+    expect(screen.getByTestId('probe-search').textContent).toBe('?event=evt-9');
+    expect(row.className).toContain('cursor-pointer');
+  });
+
+  it('renders a proposal_created row and deep-links to the proposal in the workspace (T8)', async () => {
+    notification.listNotifications.mockResolvedValue({
+      items: [{ ...makeItem('n-prop'), kind: 'proposal_created', severity: 'info', proposal_id: 'prop-7' }],
+      total: 1,
+      unread: 1,
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/']}>
+        <Routes>
+          <Route path="/" element={<NotificationBell />} />
+          <Route path="/drift" element={<div data-testid="workspace-landed"><SearchProbe /></div>} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('notifications-unread-count')).toHaveTextContent('1');
+    });
+
+    fireEvent.click(screen.getByTestId('top-bar-notifications'));
+    const row = screen.getByTestId('notification-row-n-prop');
+    expect(row.className).toContain('cursor-pointer');
+
+    fireEvent.click(row);
+    await waitFor(() => {
+      expect(screen.getByTestId('workspace-landed')).toBeTruthy();
+    });
+    expect(screen.getByTestId('probe-search').textContent).toBe('?proposal=prop-7');
   });
 });

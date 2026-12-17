@@ -90,7 +90,6 @@ describe('phone bottom bar', () => {
       MOBILE_NAV_ITEM_LABELS.generator,
       MOBILE_NAV_ITEM_LABELS.runs,
       MOBILE_NAV_ITEM_LABELS.drift,
-      MOBILE_NAV_ITEM_LABELS.proposals,
       MOBILE_NAV_ITEM_LABELS.settings,
     ]);
 

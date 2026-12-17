@@ -40,9 +40,11 @@ interface AlertNotification {
   time: string;
   unread: boolean;
   type: 'info' | 'success' | 'warning' | 'error';
-  /** Carried through so a drift alert can deep-link to the inbox. */
+  /** Carried through so a drift alert can deep-link to the workspace. */
   kind: string;
   driftEventId: string | null;
+  /** Carried through so a proposal_created alert can deep-link to the workspace. */
+  proposalId: string | null;
 }
 
 /** Severity -> dot colour vocabulary. Critical and high read as urgent. */
@@ -80,6 +82,7 @@ const toViewModel = (notification: AppNotification): AlertNotification => ({
   type: typeForSeverity(notification.severity),
   kind: String(notification.kind ?? ''),
   driftEventId: notification.drift_event_id,
+  proposalId: notification.proposal_id,
 });
 
 const NotificationBell: React.FC = () => {
@@ -175,7 +178,14 @@ const NotificationBell: React.FC = () => {
   const handleOpen = (item: AlertNotification) => {
     if (item.kind === 'drift_alert' && item.driftEventId) {
       setIsOpen(false);
-      navigate(`/drift-inbox?event=${encodeURIComponent(item.driftEventId)}`);
+      navigate(`/drift?event=${encodeURIComponent(item.driftEventId)}`);
+      return;
+    }
+    // T8 — kanban t_f58e4b1d: commissioned proposals ring the bell too; the deep link
+    // lands on the proposal row inside the unified workspace.
+    if (item.kind === 'proposal_created' && item.proposalId) {
+      setIsOpen(false);
+      navigate(`/drift?proposal=${encodeURIComponent(item.proposalId)}`);
     }
   };
 
@@ -239,7 +249,7 @@ const NotificationBell: React.FC = () => {
                 onClick={() => handleOpen(item)}
                 className={`p-3 transition-colors relative flex items-start gap-3 hover:bg-gray-50/80 dark:hover:bg-slate-700/50 ${
                   item.unread ? 'bg-brand-primary/5' : ''
-                } ${item.kind === 'drift_alert' && item.driftEventId ? 'cursor-pointer' : ''}`}
+                } ${(item.kind === 'drift_alert' && item.driftEventId) || (item.kind === 'proposal_created' && item.proposalId) ? 'cursor-pointer' : ''}`}
               >
                 <span
                   className={`h-2.5 w-2.5 rounded-full mt-1.5 flex-shrink-0 transition-opacity ${

@@ -93,7 +93,7 @@ export const STATIC_PAGES: EntityItem[] = [
   { id: 'page:developer', title: 'Developer Settings', subtitle: 'Keys and webhooks', keywords: ['api'], href: '/settings/developer' },
   { id: 'page:audit', title: 'Audit Log', subtitle: 'Who did what', keywords: ['compliance'], href: '/settings/audit-log' },
   { id: 'page:review', title: 'Runs awaiting review', subtitle: 'Approval queue', keywords: ['approval'], href: '/pipelines?status=awaiting_human' },
-  { id: 'page:drift', title: 'Drift', subtitle: 'What actually differs', keywords: ['drift', 'terraform', 'tofu', 'config'], href: '/drift-inbox' },
+  { id: 'page:drift', title: 'Drift', subtitle: 'What actually differs', keywords: ['drift', 'terraform', 'tofu', 'config'], href: '/drift' },
   { id: 'page:team', title: 'Team Members', subtitle: 'Access and roles', keywords: ['rbac'], href: '/settings/team' },
   { id: 'page:docs', title: 'Documentation', subtitle: 'Guides and glossary', keywords: ['help'], href: '/docs' },
 ];

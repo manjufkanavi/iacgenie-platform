@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { Fragment, isValidElement, type ReactElement, type ReactNode } from 'react';
 import { render, screen } from '@testing-library/react';
 import { MemoryRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
-import RetiredRouteRedirects, { RETIRED_ROUTE_REDIRECTS } from '../routes/RetiredRouteRedirects';
+import RetiredRouteRedirects, { RETIRED_ROUTE_REDIRECTS, QueryCarryingRedirect } from '../routes/RetiredRouteRedirects';
 
 // ---------------------------------------------------------------------------
 // GT-3 — retired-route redirects. The redirect list is DATA, so the behavioural suite is
@@ -50,7 +50,7 @@ describe('RetiredRouteRedirects — 301-style redirects for retired routes', () 
     });
   });
 
-  it('covers the five historical deletions, GT-3, the P2.1 consolidations and the T4 API Reference retirement', () => {
+  it('covers the five historical deletions, GT-3, the P2.1 consolidations, the T4 API Reference retirement and the T8 drift consolidation', () => {
     const fromPaths = RETIRED_ROUTE_REDIRECTS.map((entry) => entry.from);
     expect(fromPaths).toEqual([
       '/generation-history',
@@ -68,8 +68,12 @@ describe('RetiredRouteRedirects — 301-style redirects for retired routes', () 
       '/license',
       '/pipelines/new',
       // T4 — the public API Reference surface was removed entirely; /api-docs
-      // redirects to the customer docs. Its retirement row keeps append order last.
+      // redirects to the customer docs.
       '/api-docs',
+      // T8 — the two drift-lane inboxes fold into the unified workspace. Their
+      // retirement rows keep append order last.
+      '/drift-inbox',
+      '/proposals-inbox',
     ]);
     // No duplicate sources — a repeated `from` would make matching order-dependent.
     expect(new Set(fromPaths).size).toBe(fromPaths.length);
@@ -79,6 +83,8 @@ describe('RetiredRouteRedirects — 301-style redirects for retired routes', () 
     expect(byFrom['/human-review']).toBe('/pipelines?status=awaiting_human');
     expect(byFrom['/billing']).toBe('/settings/billing');
     expect(byFrom['/team-members']).toBe('/settings/team');
+    expect(byFrom['/drift-inbox']).toBe('/drift');
+    expect(byFrom['/proposals-inbox']).toBe('/drift');
   });
 
   it('registers exactly one /tofu-workbench entry and aims it at /generator', () => {
@@ -119,9 +125,15 @@ describe('RetiredRouteRedirects — 301-style redirects for retired routes', () 
       expect(route.type).toBe(Route);
       expect(String(route.key)).toContain(from);
       expect(route.props.path).toBe(from);
-      expect(route.props.element.type).toBe(Navigate);
-      expect((route.props.element.props as { to: string; replace?: boolean }).to).toBe(to);
-      expect((route.props.element.props as { replace?: boolean }).replace).toBe(true);
+      const entry = RETIRED_ROUTE_REDIRECTS[index];
+      if (entry.carryQuery) {
+        expect(route.props.element.type).toBe(QueryCarryingRedirect);
+        expect((route.props.element.props as { to: string }).to).toBe(to);
+      } else {
+        expect(route.props.element.type).toBe(Navigate);
+        expect((route.props.element.props as { to: string; replace?: boolean }).to).toBe(to);
+        expect((route.props.element.props as { replace?: boolean }).replace).toBe(true);
+      }
     });
   });
 
@@ -130,5 +142,16 @@ describe('RetiredRouteRedirects — 301-style redirects for retired routes', () 
 
     expect(screen.getByText('Sentinel:/generator')).toBeInTheDocument();
     expect(screen.getByTestId('probe-pathname').textContent).toBe('/generator');
+  });
+
+  it('carries the query string across a carryQuery redirect (T8)', () => {
+    renderAt('/drift-inbox?event=evt-9', '/drift');
+    expect(screen.getByTestId('probe-pathname').textContent).toBe('/drift?event=evt-9');
+    expect(screen.getByText('Sentinel:/drift')).toBeInTheDocument();
+  });
+
+  it('carries ?proposal= across the proposals-inbox retirement (T8)', () => {
+    renderAt('/proposals-inbox?proposal=prop-7', '/drift');
+    expect(screen.getByTestId('probe-pathname').textContent).toBe('/drift?proposal=prop-7');
   });
 });

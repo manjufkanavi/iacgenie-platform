@@ -51,6 +51,7 @@ const listDeployments = vi.fn();
 const getBillingInfo = vi.fn();
 const getPipelines = vi.fn();
 const listEvents = vi.fn();
+const getSummary = vi.fn();
 
 vi.mock('../services/projectService', () => ({
   projectService: {
@@ -72,7 +73,11 @@ vi.mock('../services/workflowService', () => ({
   workflowService: { getPipelines: (...args: unknown[]) => getPipelines(...args) },
 }));
 vi.mock('../services/driftService', () => ({
-  driftService: { listEvents: (...args: unknown[]) => listEvents(...args) },
+  // T8 — DashboardPage also reads the fleet summary for the awaiting-approval chip.
+  driftService: {
+    listEvents: (...args: unknown[]) => listEvents(...args),
+    getSummary: (...args: unknown[]) => getSummary(...args),
+  },
 }));
 vi.mock('react-hot-toast', () => ({ default: { error: vi.fn(), success: vi.fn() } }));
 
@@ -130,6 +135,7 @@ describe('components/FirstRunWizard', () => {
     getBillingInfo.mockReset().mockResolvedValue({ plan: 'Free', usage: { generations: { current: 0, limit: 5 } } });
     getPipelines.mockReset().mockResolvedValue({ success: true, data: { sessions: [], total: 0 } });
     listEvents.mockReset().mockResolvedValue({ items: [], total: 0 });
+    getSummary.mockReset().mockResolvedValue({ awaiting_approval_count: 0 });
     probeModelHealth.mockReset();
   });
 
@@ -255,6 +261,7 @@ describe('DashboardPage onboarding CTAs', () => {
     getBillingInfo.mockReset().mockResolvedValue({ plan: 'Free', usage: {} });
     getPipelines.mockReset().mockResolvedValue({ success: true, data: { sessions: [], total: 0 } });
     listEvents.mockReset().mockResolvedValue({ items: [], total: 0 });
+    getSummary.mockReset().mockResolvedValue({ awaiting_approval_count: 0 });
   });
 
   it('greets a brand-new account with the primary CTA and auto-opens the wizard', async () => {

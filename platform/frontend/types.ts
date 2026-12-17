@@ -66,7 +66,7 @@ export type View =
   | 'dashboard' | 'generator' | 'deployments' | 'settings'
   | 'developer' | 'billing' | 'audit-log'
   | 'docs' | 'about' | 'privacy' | 'terms' | 'contact' | 'aup'
-  | 'human-review' | 'usage-analytics' | 'drift-inbox' | 'proposals-inbox'
+  | 'human-review' | 'usage-analytics' | 'drift'
   | 'team-members'
   // P5.6 recipe gallery (browse / submit / moderate / instantiate)
   | 'recipe-gallery'

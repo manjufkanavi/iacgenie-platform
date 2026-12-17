@@ -21,7 +21,6 @@ export const NAV_ITEM_LABELS = {
   runs: 'Runs',
   deployments: 'Deployments',
   drift: 'Drift',          // naming decision: never "Drift Inbox"
-  proposals: 'Proposals',  // guarded remediation inbox (kanban t_85105564)
   settings: 'Settings',    // never "Project Settings" again
 } as const;
 
@@ -43,7 +42,6 @@ export const MOBILE_NAV_ITEM_LABELS = {
   generator: NAV_ITEM_LABELS.generator,
   runs: NAV_ITEM_LABELS.runs,
   drift: NAV_ITEM_LABELS.drift,
-  proposals: NAV_ITEM_LABELS.proposals,
   settings: NAV_ITEM_LABELS.settings,
 } as const;
 

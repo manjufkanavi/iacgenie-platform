@@ -20,8 +20,7 @@ import AcceptableUsePolicyPage from './pages/AcceptableUsePolicyPage';
 import VerifyOtpPage from './pages/VerifyOtpPage';
 import ContactUsPage from './pages/ContactUsPage';
 import ForgotPasswordPage from './pages/ForgotPasswordPage';
-import DriftInboxPage from './pages/DriftInboxPage';
-import ProposalsInboxPage from './pages/ProposalsInboxPage';
+import DriftWorkspacePage from './pages/DriftWorkspacePage';
 import LandingPage from './pages/LandingPage';
 import SignInPage from './pages/SignInPage';
 import SignUpPage from './pages/SignUpPage';
@@ -70,8 +69,7 @@ const LocationSyncer: React.FC = () => {
       '/terms': 'terms',
       '/contact': 'contact',
       '/aup': 'aup',
-      '/drift-inbox': 'drift-inbox',
-      '/proposals-inbox': 'proposals-inbox',
+      '/drift': 'drift',
       '/usage-analytics': 'usage-analytics',
       '/recipes': 'recipe-gallery',
       '/workspace-manager': 'workspace-manager',
@@ -232,8 +230,7 @@ const App: React.FC = () => {
       'contact': 'Contact Us',
       'aup': 'Acceptable Use Policy',
       'human-review': 'Human Review Queue',
-      'drift-inbox': 'Drift',
-      'proposals-inbox': 'Proposals',
+      'drift': 'Drift',
       'usage-analytics': 'Usage Analytics',
       'team-members': 'Team Members',
       'license': 'Licensing',
@@ -291,11 +288,9 @@ const App: React.FC = () => {
       case 'generator': return <GeneratorUI />;
       case 'deployments': return <DeploymentsPage />;
       case 'settings': return <SettingsPage />;
-      // F2.8: the drift inbox - what the fleet ACTUALLY looks like versus the code.
-      case 'drift-inbox': return <DriftInboxPage />;
-      // T4 (kanban t_85105564): the remediation proposals inbox - review/approve/
-      // reject/rollback the drafts the drift lane commissions.
-      case 'proposals-inbox': return <ProposalsInboxPage />;
+      // T8 — the unified Drift Workspace: drift events and their remediation proposals
+      // in one surface (F2.8 inbox + T4 proposals inbox folded together).
+      case 'drift': return <DriftWorkspacePage />;
       case 'usage-analytics': return <UsageAnalyticsPage />;
       // P5.6: the recipe gallery - browse/submit/moderate/rate + instantiate.
       case 'recipe-gallery': return <RecipeGalleryPage />;
@@ -361,13 +356,11 @@ const App: React.FC = () => {
         <Route path="/settings" element={<ProtectedRoute>{renderDashboardLayout()}</ProtectedRoute>} />
         {/* U1.6 — settings tabs are addressable: /settings/models-style deep links. */}
         <Route path="/settings/:tab" element={<ProtectedRoute>{renderDashboardLayout()}</ProtectedRoute>} />
-        {/* F2.8 — Drift Inbox: filtered drift events, diff viewer, triage and the
-            Propose-AI-Fix bridge into the guarded remediation loop. Accepts
-            ?event=<id> so a notification bell deep-link lands on the finding. */}
-        <Route path="/drift-inbox" element={<ProtectedRoute>{renderDashboardLayout()}</ProtectedRoute>} />
-        {/* T4 (kanban t_85105564) - Proposals Inbox: the guarded remediation loop's
-            review surface. Accepts ?proposal=<id> so a deep link lands on the item. */}
-        <Route path="/proposals-inbox" element={<ProtectedRoute>{renderDashboardLayout()}</ProtectedRoute>} />
+        {/* T8 — the unified Drift Workspace (F2.8 drift inbox + T4 proposals inbox
+            consolidated). Accepts ?event=<id>, ?proposal=<id> and ?stage=<stage> deep
+            links; the retired /drift-inbox and /proposals-inbox URLs redirect here via
+            routes/RetiredRouteRedirects.tsx with the query carried. */}
+        <Route path="/drift" element={<ProtectedRoute>{renderDashboardLayout()}</ProtectedRoute>} />
         <Route path="/usage-analytics" element={<ProtectedRoute>{renderDashboardLayout()}</ProtectedRoute>} />
         {/* P5.6 - Recipe Gallery: the browsable face of the F3.2 catalog. */}
         <Route path="/recipes" element={<ProtectedRoute>{renderDashboardLayout()}</ProtectedRoute>} />

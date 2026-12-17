@@ -44,7 +44,15 @@ vi.mock('../services/projectService', () => ({
   projectService: { listProjects: vi.fn() },
 }));
 vi.mock('../services/workflowService', () => ({ workflowService: { getPipelines: vi.fn() } }));
-vi.mock('../services/driftService', () => ({ driftService: { listEvents: vi.fn() } }));
+vi.mock('../services/driftService', () => ({ driftService: { listEvents: vi.fn(), getSummary: vi.fn() } }));
+
+const ZERO_SUMMARY = {
+  total: 0,
+  severity_counts: { low: 0, medium: 0, high: 0, critical: 0 },
+  status_counts: { open: 0, acknowledged: 0, snoozed: 0, resolved: 0, accepted: 0 },
+  awaiting_approval_count: 0,
+  fixes_applied_this_week: 0,
+};
 
 const GENERATIONS = {
   generations: [
@@ -101,6 +109,7 @@ beforeEach(() => {
   // P3.1 attention-strip feeds: calm defaults (zero counts) unless a test poses otherwise.
   (workflowService.getPipelines as any).mockResolvedValue({ success: true, data: { sessions: [], total: 0 } });
   (driftService.listEvents as any).mockResolvedValue({ items: [], total: 0 });
+  (driftService.getSummary as any).mockResolvedValue(ZERO_SUMMARY);
 });
 
 describe('billing honesty', () => {
@@ -151,7 +160,7 @@ describe('metric cards are doorways', () => {
     expect(links).toHaveLength(3);
 
     const hrefs = links.map((link) => link.getAttribute('href'));
-    expect(hrefs).toEqual(['/pipelines', '/deployments', '/drift-inbox']);
+    expect(hrefs).toEqual(['/pipelines', '/deployments', '/drift']);
     links.forEach((link) => expect(link.getAttribute('aria-label')).toBeTruthy());
   });
 
@@ -293,7 +302,7 @@ describe('needs-attention strip', () => {
     expect(within(chips[2]).getByText('1')).toBeInTheDocument();
     expect(chips.map((chip) => chip.getAttribute('href'))).toEqual([
       '/pipelines?status=awaiting_human',
-      '/drift-inbox',
+      '/drift?stage=needs-me',
       '/deployments',
     ]);
 
@@ -302,6 +311,20 @@ describe('needs-attention strip', () => {
     expect(runsCard).toHaveTextContent('6');
     const rows = screen.queryAllByTestId(/^recent-generation-row-/);
     expect(rows.length).toBeLessThanOrEqual(5);
+  });
+
+  it('shows the awaiting-approval chip only when proposals wait (T8)', async () => {
+    (billingService.getBillingInfo as any).mockResolvedValue({ plan: 'Pro' });
+    (driftService.getSummary as any).mockResolvedValue({ ...ZERO_SUMMARY, awaiting_approval_count: 3 });
+
+    renderDashboard();
+
+    const strip = await screen.findByTestId('needs-attention-strip');
+    const chip = within(strip).getByTestId('attention-chip-awaiting-approval');
+    expect(chip).toHaveAttribute('href', '/drift?stage=needs-me');
+    expect(within(chip).getByText('3')).toBeInTheDocument();
+    // Sibling chips stay absent: every chip is gated on its own verified count.
+    expect(within(strip).queryByTestId('attention-chip-drift')).toBeNull();
   });
 });
 

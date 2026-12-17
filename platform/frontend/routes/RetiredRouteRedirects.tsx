@@ -14,6 +14,8 @@
  *
  * `replace` matters: the retired URL is swapped OUT of the history stack instead of being
  * stacked on top of it, so Back leaves the app rather than bouncing into the dead link.
+ * Entries flagged `carryQuery` render `QueryCarryingRedirect` instead — same replace
+ * semantics, but the incoming query string is preserved across the hop.
  *
  * History: these rows used to be hand-written inline in `App.tsx` under the
  * "301 redirects for deleted routes" heading. GT-3 lifted them into data so the retirement
@@ -31,11 +33,11 @@
  * `<RetiredRouteRedirects />` in its place would render those `<Route>` elements directly
  * and throw at runtime.
  */
-import { Fragment, type ReactElement } from 'react';
-import { Navigate, Route } from 'react-router-dom';
+import { Fragment, type FC, type ReactElement } from 'react';
+import { Navigate, Route, useLocation } from 'react-router-dom';
 
 /** Retired request path -> surviving destination. Order is irrelevant (exact-match routing). */
-export const RETIRED_ROUTE_REDIRECTS: ReadonlyArray<{ from: string; to: string }> = [
+export const RETIRED_ROUTE_REDIRECTS: ReadonlyArray<{ from: string; to: string; carryQuery?: boolean }> = [
   { from: '/generation-history', to: '/pipelines' },
   { from: '/generation-diff', to: '/pipelines' },
   { from: '/state-timeline', to: '/pipelines' },
@@ -60,13 +62,32 @@ export const RETIRED_ROUTE_REDIRECTS: ReadonlyArray<{ from: string; to: string }
   // T4 — the public API Reference (SwaggerPage) is removed entirely; the
   // customer docs at /docs are the closest living destination.
   { from: '/api-docs', to: '/docs' },
+  // T8 — drift lane consolidation: the F2.8 inbox and the T4 proposals inbox fold into the
+  // single Drift Workspace. Query strings (?event=, ?proposal=) ride along so bell deep
+  // links and bookmarks keep their target.
+  { from: '/drift-inbox', to: '/drift', carryQuery: true },
+  { from: '/proposals-inbox', to: '/drift', carryQuery: true },
 ];
+
+/**
+ * Redirect that carries the incoming query string across — `/drift-inbox?event=X` must
+ * land on `/drift?event=X`, not the bare page. Same `replace` semantics as the plain
+ * rows: the retired URL leaves the history stack.
+ */
+export const QueryCarryingRedirect: FC<{ to: string }> = ({ to }) => {
+  const { search } = useLocation();
+  return <Navigate to={`${to}${search}`} replace />;
+};
 
 /** Maps the table to one keyed `<Route>`/`<Navigate replace />` pair per retired path. */
 const RetiredRouteRedirects = (): ReactElement => (
   <Fragment>
-    {RETIRED_ROUTE_REDIRECTS.map(({ from, to }) => (
-      <Route key={from} path={from} element={<Navigate to={to} replace />} />
+    {RETIRED_ROUTE_REDIRECTS.map(({ from, to, carryQuery }) => (
+      <Route
+        key={from}
+        path={from}
+        element={carryQuery ? <QueryCarryingRedirect to={to} /> : <Navigate to={to} replace />}
+      />
     ))}
   </Fragment>
 );

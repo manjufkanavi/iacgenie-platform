@@ -28,7 +28,7 @@ import Reveal from '../components/Reveal';
 import Sparkline from '../ui/Sparkline';
 import { stagger } from '../lib/motion';
 // P3.1 — lucide components (SVGProps-compatible) for EmptyState + attention strip chips.
-import { Box, Radar, AlertTriangle, Sparkles, Check } from 'lucide-react';
+import { Box, Radar, AlertTriangle, Sparkles, Check, ClipboardCheck } from 'lucide-react';
 
 // Error boundary for dashboard section
 class DashboardErrorBoundary extends React.Component<any, { hasError: boolean, error: any }> {
@@ -266,6 +266,7 @@ const DashboardPage: React.FC = () => {
   // P3.1 — attention counts for the "Needs attention" strip (zero = chip omitted).
   const [awaitingReviewCount, setAwaitingReviewCount] = useState(0);
   const [openDriftCount, setOpenDriftCount] = useState(0);
+  const [awaitingApprovalCount, setAwaitingApprovalCount] = useState(0);
   const [failedDeploymentCount, setFailedDeploymentCount] = useState(0);
   // UX11 — freshness: when did the last fetch settle, and how many runs are still moving?
   const [lastLoadedAt, setLastLoadedAt] = useState<number | null>(null);
@@ -444,6 +445,12 @@ const DashboardPage: React.FC = () => {
     driftService.listEvents({ project_id: projectId, status: ['open'], limit: 1 })
       .then(page => { markLoaded(); if (!cancelled) setOpenDriftCount(Number(page?.total ?? 0)); })
       .catch(() => { markLoaded(); if (!cancelled) setOpenDriftCount(0); });
+    // T8 — kanban t_120ff457: SERVER-computed fleet counts (never derived from a loaded
+    // page); the awaiting-approval chip reads awaiting_approval_count (drafted|gated
+    // proposals, same project scope). A failed fetch yields 0 and the chip is omitted.
+    driftService.getSummary({ project_id: projectId })
+      .then(summary => { markLoaded(); if (!cancelled) setAwaitingApprovalCount(Number(summary?.awaiting_approval_count ?? 0)); })
+      .catch(() => { markLoaded(); if (!cancelled) setAwaitingApprovalCount(0); });
     return () => { cancelled = true; };
   }, [projectId, noProject]);
 
@@ -633,7 +640,8 @@ const DashboardPage: React.FC = () => {
         {(() => {
           const attentionChips = [
             awaitingReviewCount > 0 && { key: 'runs', testId: 'attention-chip-runs', count: awaitingReviewCount, label: 'Runs awaiting review', href: '/pipelines?status=awaiting_human', icon: <AlertTriangle size={16} className="text-status-escalated-text" aria-hidden="true" /> },
-            openDriftCount > 0 && { key: 'drift', testId: 'attention-chip-drift', count: openDriftCount, label: 'Open drift events', href: '/drift-inbox', icon: <Radar size={16} className="text-status-info-text" aria-hidden="true" /> },
+            openDriftCount > 0 && { key: 'drift', testId: 'attention-chip-drift', count: openDriftCount, label: 'Open drift events', href: '/drift?stage=needs-me', icon: <Radar size={16} className="text-status-info-text" aria-hidden="true" /> },
+            awaitingApprovalCount > 0 && { key: 'awaiting-approval', testId: 'attention-chip-awaiting-approval', count: awaitingApprovalCount, label: 'Proposals awaiting approval', href: '/drift?stage=needs-me', icon: <ClipboardCheck size={16} className="text-status-escalated-text" aria-hidden="true" /> },
             failedDeploymentCount > 0 && { key: 'deployments', testId: 'attention-chip-deployments', count: failedDeploymentCount, label: 'Failed deployments', href: '/deployments', icon: <Box size={16} className="text-status-failed-text" aria-hidden="true" /> },
           ].filter(Boolean) as Array<{key:string;testId:string;count:number;label:string;href:string;icon:React.ReactNode}>;
 
@@ -644,7 +652,7 @@ const DashboardPage: React.FC = () => {
                 <>
                   <div className="flex items-center justify-between mb-3">
                     <h2 className="text-sm font-bold uppercase tracking-wider text-amber-700 dark:text-amber-400">Needs attention</h2>
-                    <Link to="/drift-inbox" data-testid="view-all-drift-link" className="text-sm font-medium text-brand-primary hover:underline">View all -&gt;</Link>
+                    <Link to="/drift" data-testid="view-all-drift-link" className="text-sm font-medium text-brand-primary hover:underline">View all -&gt;</Link>
                   </div>
                   <div className="flex flex-wrap gap-3">
                     {attentionChips.map(chip => (
@@ -712,7 +720,7 @@ const DashboardPage: React.FC = () => {
             icon={<Radar size={20} />}
             title="Open Drift"
             value={openDriftCount}
-            href="/drift-inbox"
+            href="/drift"
             spark={new Array<number>(14).fill(openDriftCount)}
             sub="unresolved drift events"
           />
