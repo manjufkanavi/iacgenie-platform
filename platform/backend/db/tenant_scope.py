@@ -413,7 +413,13 @@ async def lookup_org_for_project(db: Any, project_id: Any) -> str | None:
             value = row.get("org_id")
         else:
             mapping = getattr(row, "_mapping", None)
-            if isinstance(mapping, dict):
+            # Row._mapping is a SQLAlchemy ``RowMapping`` — NOT a plain dict —
+            # so an isinstance(dict) check misses it and the code falls through
+            # to ``value = row``, whose str() is "(UUID(...),)". asyncpg then
+            # rejects that as an invalid UUID and the drift ledger row is lost
+            # (kanban T8 E2E, live on the dev stack). Accept ANY mapping that
+            # supports .get so the column is read BY NAME.
+            if isinstance(mapping, dict) or callable(getattr(mapping, "get", None)):
                 value = mapping.get("org_id")
             else:
                 keys = getattr(row, "keys", None)

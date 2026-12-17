@@ -235,12 +235,56 @@ class _CleanListAdapter:
         return [{"org_id": self._org}]
 
 
+class _RowMapping:
+    """Stands in for SQLAlchemy's ``RowMapping`` — a mapping that is NOT a dict."""
+
+    def __init__(self, data):
+        self._data = data
+
+    def get(self, key, default=None):
+        return self._data.get(key, default)
+
+
+class _Row:
+    """Stands in for a SQLAlchemy ``Row``: has a non-dict ``_mapping``, no
+    ``keys()``, and is neither a dict nor a list/tuple. Its str() is the
+    tuple-ish "(UUID(...),)" that leaked into the UUID bind when the mapping
+    branch was missed."""
+
+    def __init__(self, org):
+        self._mapping = _RowMapping({"org_id": org})
+
+    def __str__(self):  # mirrors Row's tuple-like repr
+        return f"({self._mapping.get('org_id')!r},)"
+
+
+class _RowListAdapter:
+    """Reproduces the EXACT live failure: the real PostgreSQLAdapter returns
+    SQLAlchemy Rows, whose _mapping is a RowMapping (not a dict)."""
+
+    def __init__(self, org):
+        self._org = org
+
+    def execute_query(self, sql, params=None):
+        return [_Row(self._org)]
+
+
 async def test_lookup_org_for_project_unwraps_nested_adapter_results():
     org = uuid.UUID("22222222-2222-2222-2222-222222222222")
     result = await lookup_org_for_project(_NestedListAdapter(org), "proj-1")
     # Must be the BARE uuid string — never str() of a wrapped collection.
     assert result == str(org)
     assert result and not result.startswith("("), f"stringified tuple leaked: {result!r}"
+
+
+async def test_lookup_org_for_project_reads_sqlalchemy_row_mapping():
+    """The live bug: a SQLAlchemy Row whose _mapping is a RowMapping (NOT a
+    dict). Pre-fix this fell through to str(Row) == '(UUID(...),)' and asyncpg
+    rejected it, losing the drift ledger row."""
+    org = uuid.UUID("44444444-4444-4444-4444-444444444444")
+    result = await lookup_org_for_project(_RowListAdapter(org), "proj-1")
+    assert result == str(org)
+    assert result and not result.startswith("("), f"Row str leaked: {result!r}"
 
 
 async def test_lookup_org_for_project_clean_shape_still_works():
