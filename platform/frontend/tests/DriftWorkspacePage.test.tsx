@@ -18,7 +18,7 @@
  *      counters) and degrades independently of the list.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import toast from 'react-hot-toast';
 
@@ -1122,5 +1122,121 @@ it('a broker refusal on retry is disclosed and leaves the stuck offer standing',
 
     fireEvent.click(screen.getByTestId('ws-alert-channels'));
     expect(channels.props).toMatchObject({ workspaceId: '0335d2c1da49' });
+  });
+
+  // --- T13: ported coverage from the retired inbox suites -------------------
+
+  // N1 — ported: "shows a loading skeleton, an error panel with retry, and an
+  // empty message" (third picture). Loading+error+retry are already covered by
+  // 'a failed load renders the ERROR panel…'; EMPTY was never asserted.
+  it('an empty result set renders the EMPTY picture, not the loading or error ones', async () => {
+    drift.listEvents.mockResolvedValue({ items: [], total: 0 });
+    svc.listProposals.mockResolvedValue([]);
+    renderPage();
+
+    await waitFor(() => expect(screen.getByTestId('ws-empty-state')).toBeInTheDocument());
+    expect(screen.getByTestId('ws-empty-state')).toHaveTextContent(
+      'No drift findings match this stage',
+    );
+    expect(screen.queryByTestId('ws-loading-state')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('ws-error-state')).not.toBeInTheDocument();
+  });
+
+  // N2 — ported: "mounts RemediationProposalCard with gates when a row is
+  // clicked". The deep-link variant exists; the ROW-CLICK variant did not.
+  it('clicking a proposal row fetches the detail and mounts the real card', async () => {
+    svc.listProposals.mockResolvedValue([ORPHAN]);
+    renderPage();
+
+    await waitFor(() => expect(screen.getByTestId('ws-row-prop-orphan')).toBeInTheDocument());
+    expect(screen.queryByTestId('ws-proposal-detail')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('ws-row-prop-orphan'));
+
+    await waitFor(() => expect(svc.getProposal).toHaveBeenCalledWith('prop-orphan'));
+    const panel = screen.getByTestId('ws-proposal-detail');
+    // The REAL card renders inside the detail pane: title + gate vocabulary.
+    expect(panel).toHaveTextContent('Converge SG ingress to code');
+    expect(within(panel).getByText('Policy')).toBeInTheDocument();
+  });
+
+  // N3 — ported: "rolls back an applied proposal, toasting the server answer".
+  // Was entirely missing from the workspace suite.
+  it('rolls back an applied proposal, toasting the server answer', async () => {
+    const APPLIED: RemediationProposal = { ...PROPOSAL, status: 'applied' };
+    svc.listProposals.mockResolvedValue([APPLIED]);
+    svc.getProposal.mockResolvedValue(APPLIED);
+    svc.rollbackProposal.mockResolvedValue({
+      item: { ...APPLIED, status: 'rolled_back' },
+      rollback: { restored: true },
+    });
+    renderPage('/drift?proposal=prop-42');
+
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Rollback' })).toBeInTheDocument(),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Rollback' }));
+
+    await waitFor(() => expect(svc.rollbackProposal).toHaveBeenCalledWith('prop-42'));
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith(expect.stringContaining('Rolled back')),
+    );
+  });
+
+  // N4 — ported: "failed actions show the server error, not a fake success"
+  // (approve-specific variant; accept/propose/retry failures are covered).
+  it('a failed approve shows the SERVER error, not a fake success', async () => {
+    svc.approveProposal.mockRejectedValue(
+      new Error('Only project owners and admins can take remediation decisions.'),
+    );
+    renderPage('/drift?proposal=prop-42');
+
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Approve' })).toBeInTheDocument(),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
+
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(
+        'Only project owners and admins can take remediation decisions.',
+      ),
+    );
+    expect(toast.success).not.toHaveBeenCalled();
+  });
+
+  // N5 — ported (unmapped-but-live): propose CTA blocked without project
+  // binding. Deviation from the old fixture: uses EVENT (not the aggregate)
+  // with project_id null — the page guard is purely `!event.project_id`, and
+  // the regular-event detail pane deterministically renders the Decide section.
+  it('blocks the propose CTA when the event has no project binding', async () => {
+    drift.listEvents.mockResolvedValue({ items: [{ ...EVENT, project_id: null }], total: 1 });
+    renderPage();
+
+    await waitFor(() => expect(screen.getByTestId('ws-row-evt-1')).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId('ws-row-evt-1'));
+
+    expect(screen.getByTestId('ws-propose-fix')).toBeDisabled();
+    expect(screen.getByTestId('ws-propose-blocked')).toBeInTheDocument();
+  });
+
+  // N6 — ported (unmapped-but-live): the selected sandbox narrows the events
+  // query WITHIN the active project (backend ANDs both predicates). Uses the
+  // T12 picker (current UI); the old free-text box moved behind Advanced.
+  it('scopes the events query to the selected sandbox ALONGSIDE the active project', async () => {
+    renderPage();
+
+    await waitFor(() => expect(screen.getByTestId('ws-row-evt-1')).toBeInTheDocument());
+    fireEvent.change(screen.getByTestId('ws-workspace-select'), {
+      target: { value: '0335d2c1da49' },
+    });
+
+    await waitFor(() =>
+      expect(drift.listEvents).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          project_id: 'proj-alpha',
+          workspace_id: '0335d2c1da49',
+        }),
+      ),
+    );
   });
 });
