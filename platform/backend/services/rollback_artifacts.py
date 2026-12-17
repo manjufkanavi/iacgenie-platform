@@ -277,11 +277,19 @@ _DATETIME_COLUMNS = ("rolled_back_at", "retained_until", "created_at")
 
 
 def _rows_of(result: Any) -> List[Dict[str, Any]]:
-    """Squeeze a driver result into a list of dicts keyed by :data:`_COLUMNS`.
+    """Squeeze a driver result into a list of plain dicts.
 
     Normalising HERE (rather than at each call site) is what lets one code path
     serve psycopg tuples, RealDictRow mappings and hand-built test doubles
     alike - the same trick ``services.state_backend._row_to_dict`` plays.
+
+    WHICH keys win depends on the row shape: a SQLAlchemy ``Row`` carries its
+    query's REAL column names in ``_mapping`` (a RowMapping, not a dict), and
+    those names always win - positional zipping against :data:`_COLUMNS` is
+    only valid when the projection IS the ledger shape, and ``_SEQ_SQL``
+    projects ONE column. Rows without a mapping (psycopg tuples, sqlite3-style
+    rows) fall back to the positional zip, whose contract is that column order
+    matches :data:`_COLUMNS`.
     """
     if result is None:
         return []
@@ -294,8 +302,21 @@ def _rows_of(result: Any) -> List[Dict[str, Any]]:
             continue
         if isinstance(row, dict):
             out.append(dict(row))
-        else:
-            out.append(dict(zip(_COLUMNS, tuple(row))))
+            continue
+        # WHY: a SQLAlchemy Row carries its query's REAL column names in
+        # ``_mapping`` (a RowMapping, not a dict). Positional zipping against
+        # ``_COLUMNS`` is only correct when the projection IS the ledger shape;
+        # an aggregate like ``_SEQ_SQL`` selects ONE column, and the zip would
+        # file ``next_seq`` under ``'id'`` (kanban T17: every re-apply fell back
+        # to seq 1 and died on uq_rollback_artifacts_seq). Same widening as
+        # routers/drift.py::_map_row (T9/T14).
+        mapping = getattr(row, "_mapping", None)
+        if isinstance(mapping, dict) or callable(getattr(mapping, "get", None)):
+            out.append({key: mapping.get(key) for key in mapping.keys()})
+            continue
+        # True positional drivers (psycopg tuples / hand-built test doubles)
+        # whose column order matches ``_COLUMNS``.
+        out.append(dict(zip(_COLUMNS, tuple(row))))
     return out
 
 

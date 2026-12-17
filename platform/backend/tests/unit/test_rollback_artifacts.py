@@ -63,6 +63,7 @@ from services.rollback_artifacts import (  # noqa: E402
     CaptureError,
     RestoreError,
 )
+from _row_shape_fakes import _Row  # noqa: E402 (tests/unit is on sys.path under pytest)
 
 SESSION = "sess-abc123"
 PROJECT = "proj-42"
@@ -681,6 +682,71 @@ async def test_list_and_get_normalize_rows() -> None:
     # Reads degrade: no adapter is an empty list, never an exception.
     assert await artifacts.list_artifacts(session_id=SESSION) == []
     assert await artifacts.get_artifact("art-1") is None
+
+
+# ---------------------------------------------------------------------------
+# Row-shape normalization (kanban T17) - ``_rows_of`` must honour a Row's own
+# column names instead of assuming every projection is the 24-column ledger.
+# ---------------------------------------------------------------------------
+
+
+async def test_sequence_row_keeps_its_real_column_name(ws: Tuple[str, Path]) -> None:
+    """A single-column aggregate Row keys its value by NAME, not by position.
+
+    ``_SEQ_SQL`` selects ONE column, so the old positional zip filed ``next_seq``
+    under ``'id'`` and every re-apply silently fell back to seq 1 - colliding on
+    ``uq_rollback_artifacts_seq`` the moment a first triad existed (T17).
+    """
+    root, _workspace = ws
+    adapter = FakeAdapter(results=[_Row({"next_seq": 2}), None])
+
+    await artifacts.capture_snapshot(session_id=SESSION, workspace_root=root, adapter=adapter)
+
+    assert adapter.writes()[0]["params"]["artifact_seq"] == 2, (
+        "a pre_apply re-capture must take seq 2, never fall back to 1"
+    )
+
+    direct = FakeAdapter(results=[_Row({"next_seq": 2})])
+    assert await artifacts._next_sequence(direct, PROJECT) == 2
+
+
+async def test_full_ledger_row_maps_every_field() -> None:
+    """A 24-column Row carries the ledger shape in ``_mapping`` - same view as the tuple path."""
+    values = dict(zip(artifacts._COLUMNS, _tuple_row()))
+    adapter = FakeAdapter(results=[[_Row(values)], [_Row({**values, "id": "art-2"})]])
+
+    listed = await artifacts.list_artifacts(session_id=SESSION, project_id=PROJECT, adapter=adapter)
+    assert len(listed) == 1
+    row = listed[0]
+    assert row["id"] == "art-1"
+    assert row["artifact_seq"] == 3
+    assert row["state_present"] is True
+    assert row["rolled_back_by"] == "u2"
+    assert row["created_at"] == CREATED_AT.isoformat()
+
+    single = await artifacts.get_artifact("art-2", adapter=adapter)
+    assert single is not None and single["id"] == "art-2"
+
+
+def test_positional_tuple_rows_still_zip_against_the_ledger_shape() -> None:
+    """True positional drivers keep the old contract: order IS the key source."""
+    row = artifacts._rows_of([_tuple_row()])[0]
+    assert row["id"] == "art-1"
+    assert row["artifact_seq"] == 3
+
+
+def test_describe_row_coerces_a_mapping_sourced_ledger_row() -> None:
+    """Coercion survives both shapes: datetime -> ISO, bool -> bool, ints -> ints."""
+    values = dict(zip(artifacts._COLUMNS, _tuple_row()))
+
+    described = artifacts._describe_row(artifacts._rows_of([_Row(values)])[0])
+
+    assert described["created_at"] == CREATED_AT.isoformat()
+    assert described["rolled_back_at"] == CREATED_AT.isoformat()
+    assert described["state_present"] is True
+    assert described["artifact_seq"] == 3
+    assert described["code_size_bytes"] == 2048
+    assert described["retained_until"] is None
 
 
 async def test_mark_rolled_back_issues_guarded_update() -> None:
