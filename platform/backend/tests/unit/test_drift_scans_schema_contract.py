@@ -86,7 +86,7 @@ def test_graph_still_has_exactly_one_head_at_052() -> None:
         if down:
             parents.add(down)
     heads = sorted(set(revisions) - parents)
-    assert heads == ["055"], f"unexpected heads: {heads}"
+    assert heads == ["056"], f"unexpected heads: {heads}"
 
 
 # ---------------------------------------------------------------------------

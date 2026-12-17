@@ -213,6 +213,7 @@ class FakeNotificationAdapter:
         workspace_id: str = WORKSPACE,
         project_id: str = "proj-alpha",
         drift_event_id: Optional[str] = "evt-1",
+        proposal_id: Optional[str] = None,
         read_at: Optional[datetime] = None,
         created_at: Optional[datetime] = None,
     ) -> Dict[str, Any]:
@@ -226,6 +227,7 @@ class FakeNotificationAdapter:
             "workspace_id": workspace_id,
             "project_id": project_id,
             "drift_event_id": drift_event_id,
+            "proposal_id": proposal_id,
             "read_at": read_at,
             "created_at": created_at or BASE_TIME,
             "updated_at": created_at or BASE_TIME,
@@ -382,6 +384,36 @@ def test_timestamps_serialize_and_nulls_survive(adapter: FakeNotificationAdapter
     assert item["created_at"].startswith("2026-03-01T12:00:00")
     assert item["kind"] == "drift_alert"
     assert item["drift_event_id"] == "evt-1"
+
+
+def test_list_items_carry_the_proposal_id(adapter: FakeNotificationAdapter):
+    """T4: a proposal_created receipt names the proposal it announces."""
+    adapter.seed_notification(
+        notification_id="notif-prop",
+        kind="proposal_created",
+        severity="info",
+        title="Remediation proposal commissioned — drafting queued",
+        body="Proposal prop-9 commissioned for project proj-alpha.",
+        drift_event_id=None,
+        proposal_id="prop-9",
+    )
+    client = TestClient(_build_app(adapter, OWNER))
+
+    item = client.get("/api/notifications").json()["items"][0]
+
+    assert item["proposal_id"] == "prop-9"
+    assert item["kind"] == "proposal_created"
+    assert item["severity"] == "info"
+
+
+def test_legacy_notifications_report_a_null_proposal_id(adapter: FakeNotificationAdapter):
+    """Pre-056 rows have no proposal; NULL survives - never an empty-string lie."""
+    adapter.seed_notification()
+    client = TestClient(_build_app(adapter, OWNER))
+
+    item = client.get("/api/notifications").json()["items"][0]
+
+    assert item["proposal_id"] is None
 
 
 # ---------------------------------------------------------------------------
@@ -830,6 +862,14 @@ def test_setting_columns_match_the_migration_contract():
         ].split(",")
     )
     assert router_columns[:-2] == _SETTING_COLUMNS
+
+
+def test_notification_columns_carry_proposal_id():
+    """The router contract and migration 056 must agree on the new link."""
+    assert "proposal_id" in notifications._NOTIFICATION_COLUMNS
+    assert "proposal_id" in notifications._SELECT_NOTIFICATION_COLUMNS_SQL
+    view = notifications._notification_view({"id": "n1", "proposal_id": "prop-1"})
+    assert view["proposal_id"] == "prop-1"
 
 
 # ---------------------------------------------------------------------------

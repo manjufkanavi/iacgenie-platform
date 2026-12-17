@@ -598,8 +598,8 @@ def test_the_graph_has_exactly_one_head():
     # (drift_events timestamp columns aligned to TIMESTAMPTZ), then
     # 053 -> 054 by T13 (notification timestamps TIMESTAMPTZ), then
     # 054 -> 055 by T15 (remaining drift/remediation-lane timestamps
-    # TIMESTAMPTZ).
-    assert heads == ["055"], f"multiple heads detected: {heads}"
+    # TIMESTAMPTZ), then 055 -> 056 by T4 (notifications.proposal_id link).
+    assert heads == ["056"], f"multiple heads detected: {heads}"
 
 
 def test_migration_defines_both_tables_with_org_scoping_and_role_checks():

@@ -305,9 +305,11 @@ def _utc_now() -> datetime:
 # Statement shapes (column-explicit so positional driver rows stay readable)
 # ---------------------------------------------------------------------------
 
-#: Every column of ``notifications`` (migration 039), in DDL order. Selected
-#: explicitly - never ``*`` - so widening the table does not silently widen the
-#: API contract and a positional driver row maps honestly.
+#: Every column of ``notifications`` the API exposes (migrations 039 + 056),
+#: in DDL order. Selected explicitly - never ``*`` - so widening the table does
+#: not silently widen the API contract and a positional driver row maps
+#: honestly. ``proposal_id`` (056) links a ``proposal_created`` receipt to the
+#: remediation proposal it announces; NULL on every older row.
 _NOTIFICATION_COLUMNS: Tuple[str, ...] = (
     "id",
     "user_id",
@@ -321,6 +323,7 @@ _NOTIFICATION_COLUMNS: Tuple[str, ...] = (
     "read_at",
     "created_at",
     "updated_at",
+    "proposal_id",
 )
 
 _SELECT_NOTIFICATION_COLUMNS_SQL = (
@@ -463,6 +466,7 @@ def _notification_view(row: Any) -> Dict[str, Any]:
         "workspace_id": record.get("workspace_id"),
         "project_id": record.get("project_id"),
         "drift_event_id": record.get("drift_event_id"),
+        "proposal_id": record.get("proposal_id"),
         "read_at": _iso(record.get("read_at")),
         "created_at": _iso(record.get("created_at")),
     }

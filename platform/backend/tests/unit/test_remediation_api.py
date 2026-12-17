@@ -111,6 +111,9 @@ class FakeRemediationAdapter:
         self.proposals: Dict[str, Dict[str, Any]] = {}
         self.audit_rows: List[Dict[str, Any]] = []
         self.calls: List[Dict[str, Any]] = []
+        # T4 emission: projects.org_id per project (the doctrine stamp the
+        # router resolves via db.tenant_scope.lookup_org_for_project).
+        self.project_orgs: Dict[str, str] = {PROJECT: "org-1"}
         self._clock = BASE_TIME
 
     # -- authorisation probes used by _require_remediation_manager ----------
@@ -196,6 +199,12 @@ class FakeRemediationAdapter:
             return [[row[column] for column in (
                 "id", "user_id", "action", "resource_type", "resource_id", "created_at"
             )] for row in self.audit_rows]
+
+        if statement.startswith("SELECT org_id FROM projects WHERE id"):
+            # T4 emission: doctrine org resolution (db.tenant_scope), same
+            # spelling FakeNotifierAdapter/FakeNotificationAdapter already use.
+            org = self.project_orgs.get(str(params.get("project_id")))
+            return [] if org is None else [(org,)]
 
         raise AssertionError(f"unexpected SQL: {statement}")
 
@@ -403,6 +412,86 @@ def test_post_as_admin_via_roster_is_allowed(adapter: FakeRemediationAdapter, de
 
     assert response.status_code == 201, response.text
     assert len(delays) == 1
+
+
+@pytest.fixture()
+def emitted(monkeypatch: pytest.MonkeyPatch) -> List[Dict[str, Any]]:
+    """Record proposal-notification emissions instead of ringing anything."""
+    recorded: List[Dict[str, Any]] = []
+
+    async def recorder(_adapter: Any, **kwargs: Any) -> int:
+        recorded.append(kwargs)
+        return 0
+
+    import services.drift.notifier as notifier_module
+
+    monkeypatch.setattr(notifier_module, "emit_proposal_notification", recorder)
+    return recorded
+
+
+def test_post_attempts_the_proposal_created_notification(
+    adapter: FakeRemediationAdapter, delays: List[str], emitted: List[Dict[str, Any]]
+):
+    """T4: a successful commission rings the bell with the ids it announced."""
+    client = TestClient(_build_app(adapter))
+
+    response = client.post(
+        "/api/remediation/proposals",
+        json={"project_id": PROJECT, "drift_event_id": "evt-9"},
+    )
+
+    assert response.status_code == 201, response.text
+    assert len(emitted) == 1, "exactly one emission per commissioned proposal"
+    kwargs = emitted[0]
+    assert kwargs["project_id"] == PROJECT
+    assert kwargs["proposal_id"] == response.json()["item"]["id"]
+    assert kwargs["drift_event_id"] == "evt-9"
+    assert kwargs["org_id"] == "org-1", "the doctrine stamp reaches the emitter"
+    assert kwargs["workspace_id"] is None, "OQ-1 default: the lane persists no workspace"
+
+
+def test_post_still_answers_201_when_the_notification_emitter_faults(
+    adapter: FakeRemediationAdapter, delays: List[str], monkeypatch: pytest.MonkeyPatch
+):
+    """A dead bell is a courtesy lost, never a commission failed."""
+    import services.drift.notifier as notifier_module
+
+    async def exploding(_adapter: Any, **_kwargs: Any) -> int:
+        raise RuntimeError("bell exploded")
+
+    monkeypatch.setattr(notifier_module, "emit_proposal_notification", exploding)
+    client = TestClient(_build_app(adapter))
+
+    response = client.post("/api/remediation/proposals", json={"project_id": PROJECT})
+
+    assert response.status_code == 201, response.text
+    assert len(delays) == 1, "the draft was still queued"
+
+
+def test_broker_dead_path_emits_no_notification(
+    adapter: FakeRemediationAdapter, monkeypatch: pytest.MonkeyPatch
+):
+    """AC: the 503 REMEDIATION_ENQUEUE_FAILED path emits NOTHING."""
+    recorded: List[Dict[str, Any]] = []
+
+    async def recorder(_adapter: Any, **kwargs: Any) -> int:
+        recorded.append(kwargs)
+        return 0
+
+    def exploding_delay(_proposal_id: str) -> None:
+        raise RuntimeError("broker unreachable")
+
+    import services.drift.notifier as notifier_module
+
+    monkeypatch.setattr(notifier_module, "emit_proposal_notification", recorder)
+    monkeypatch.setattr(celery_worker.remediation_draft, "delay", exploding_delay)
+    client = TestClient(_build_app(adapter))
+
+    response = client.post("/api/remediation/proposals", json={"project_id": PROJECT})
+
+    assert response.status_code == 503, response.text
+    assert response.json()["detail"]["code"] == "REMEDIATION_ENQUEUE_FAILED"
+    assert recorded == [], "an unqueued draft must not announce itself"
 
 
 # ---------------------------------------------------------------------------

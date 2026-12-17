@@ -1262,3 +1262,109 @@ async def test_fetch_events_for_scan_degrades_quietly():
     assert await fetch_events_for_scan(adapter, "") == []
     assert await fetch_events_for_scan(adapter, "scan-missing") == []
     assert await fetch_events_for_scan(ExplodingAdapter(), "scan-1") == []
+
+
+# ---------------------------------------------------------------------------
+# Proposal-created bell receipt (kanban T4)
+# ---------------------------------------------------------------------------
+
+
+async def test_emit_proposal_notification_rings_the_project_managers():
+    """Happy path: one info row per owner/admin, naming proposal AND event."""
+    adapter = FakeNotifierAdapter()
+
+    written = await notifier.emit_proposal_notification(
+        adapter,
+        project_id="proj-alpha",
+        proposal_id="prop-1",
+        drift_event_id="evt-1",
+        workspace_id=WORKSPACE,
+        org_id="org-alpha",
+    )
+
+    assert written == 2, "owner + admin hear; the viewer does not"
+    recipients = sorted(note["user_id"] for note in adapter.notifications)
+    assert recipients == ["usr-admin", "usr-owner"]
+    for note in adapter.notifications:
+        assert note["kind"] == "proposal_created"
+        assert note["severity"] == "info"
+        assert note["proposal_id"] == "prop-1"
+        assert note["drift_event_id"] == "evt-1"
+        assert note["workspace_id"] == WORKSPACE
+        assert note["org_id"] == "org-alpha"
+        assert note["title"] == "Remediation proposal commissioned \u2014 drafting queued"
+        assert "prop-1" in note["body"] and "evt-1" in note["body"]
+    assert adapter.deliveries == [], "a receipt is not an alert: no ledger row"
+
+
+async def test_emit_proposal_notification_stays_inside_the_project():
+    """B-4 doctrine on the receipt lane too: outsiders get nothing."""
+    adapter = FakeNotifierAdapter(
+        members=[
+            ("usr-owner", "proj-alpha", "owner"),
+            ("usr-outsider", "proj-beta", "admin"),
+        ],
+        creators={"proj-beta": "usr-founder"},
+    )
+
+    await notifier.emit_proposal_notification(
+        adapter,
+        project_id="proj-alpha",
+        proposal_id="prop-2",
+        drift_event_id=None,
+        workspace_id=WORKSPACE,
+        org_id="org-alpha",
+    )
+
+    assert [note["user_id"] for note in adapter.notifications] == ["usr-owner"]
+    assert adapter.notifications[0]["drift_event_id"] is None, "unknown event stays NULL"
+
+
+async def test_emit_proposal_notification_without_a_project_writes_nothing():
+    adapter = FakeNotifierAdapter()
+
+    written = await notifier.emit_proposal_notification(
+        adapter,
+        project_id="",
+        proposal_id="prop-3",
+        drift_event_id=None,
+        workspace_id=WORKSPACE,
+        org_id="org-alpha",
+    )
+
+    assert written == 0
+    assert adapter.notifications == []
+    assert not [s for s in adapter.statements() if s.startswith("INSERT INTO notifications")]
+
+
+async def test_emit_proposal_notification_never_raises_on_a_dead_database():
+    """Dispatcher doctrine: the receipt lane absorbs everything."""
+    written = await notifier.emit_proposal_notification(
+        ExplodingAdapter(),
+        project_id="proj-alpha",
+        proposal_id="prop-4",
+        drift_event_id="evt-1",
+        workspace_id=WORKSPACE,
+        org_id="org-alpha",
+    )
+
+    assert written == 0
+
+
+async def test_emit_proposal_notification_tolerates_unattributed_rows():
+    """B-5 doctrine: NULL org/workspace are WRITTEN, logged, never omitted."""
+    adapter = FakeNotifierAdapter()
+
+    written = await notifier.emit_proposal_notification(
+        adapter,
+        project_id="proj-alpha",
+        proposal_id="prop-5",
+        drift_event_id=None,
+        workspace_id=None,
+        org_id=None,
+    )
+
+    assert written == 2
+    for note in adapter.notifications:
+        assert note["org_id"] is None
+        assert note["workspace_id"] is None

@@ -583,6 +583,28 @@ async def create_proposal(
             {"proposal_id": proposal_id, "persisted": True},
         ) from exc
 
+    # T4: ring the project's bell for the commission. Best effort BY DESIGN -
+    # the row exists and the queue accepted it, so a dead notifier must not
+    # retroactively fail the 201. The 503 path ABOVE emits NOTHING by contrast:
+    # an unqueued draft must not announce itself as commissioned.
+    try:
+        from db.tenant_scope import lookup_org_for_project
+        from services.drift.notifier import emit_proposal_notification
+
+        org_id = await lookup_org_for_project(adapter, pid)
+        await emit_proposal_notification(
+            adapter,
+            project_id=pid,
+            proposal_id=proposal_id,
+            drift_event_id=params["drift_event_id"],
+            workspace_id=None,
+            org_id=org_id,
+        )
+    except Exception as exc:  # noqa: BLE001 - a courtesy never fails the commission
+        logger.warning(
+            "proposal_created notification failed for %s: %s", proposal_id, exc
+        )
+
     logger.info("remediation draft queued for project %s as %s", pid, proposal_id)
     return {"item": item}
 

@@ -235,6 +235,20 @@ _INSERT_NOTIFICATION_SQL = (
     "%(created_at)s, %(org_id)s)"
 )
 
+#: T4: the bell receipt for a COMMISSIONED proposal - the same columns as
+#: :data:`_INSERT_NOTIFICATION_SQL` in the same order, plus ``proposal_id``
+#: (migration 056) linking the row to the ``remediation_proposals`` row it
+#: announces. ``kind='proposal_created'`` rides the vocabulary 039 reserved
+#: for producers beyond drift detection.
+_INSERT_PROPOSAL_NOTIFICATION_SQL = (
+    "INSERT INTO notifications (id, user_id, kind, severity, title, body, "
+    "workspace_id, project_id, drift_event_id, read_at, created_at, updated_at, "
+    "org_id, proposal_id) "
+    "VALUES (%(id)s, %(user_id)s, %(kind)s, %(severity)s, %(title)s, %(body)s, "
+    "%(workspace_id)s, %(project_id)s, %(drift_event_id)s, NULL, %(created_at)s, "
+    "%(created_at)s, %(org_id)s, %(proposal_id)s)"
+)
+
 #: Adjacent write hygiene (T1 mission Risks #7): ``drift_alert_deliveries`` is a
 #: 042-scoped table like the notifications insert above, so the same stamping
 #: applies. Deliberately NOT extended to cm_bindings/cm_runs (out of scope).
@@ -669,6 +683,91 @@ async def _deliver_bell(
 def _event_ids(events: Sequence[Mapping[str, Any]]) -> List[str]:
     """Event ids for the receipt book, blanks dropped."""
     return [str(event.get("id")) for event in events if str(event.get("id") or "").strip()]
+
+
+# ---------------------------------------------------------------------------
+# Bell receipt: commissioned proposals (kanban T4)
+# ---------------------------------------------------------------------------
+
+#: The honest headline a proposal receipt wears: the row exists and the draft
+#: is QUEUED - not "proposed", not "ready": drafting has not happened yet.
+PROPOSAL_NOTIFICATION_TITLE = "Remediation proposal commissioned — drafting queued"
+
+
+async def emit_proposal_notification(
+    db: Any,
+    *,
+    project_id: Optional[str],
+    proposal_id: str,
+    drift_event_id: Optional[str] = None,
+    workspace_id: Optional[str] = None,
+    org_id: Optional[str] = None,
+) -> int:
+    """Ring the project's bell once per owner/admin: a draft was commissioned.
+
+    Bell-channel ONLY, and deliberately NOT the alert pipeline: a proposal
+    receipt is a workflow courtesy, not an alarm - no severity floor, no
+    cooldown, no email/webhook/chat fan-out, no ``drift_alert_deliveries``
+    row. The audience is the SAME membership proof as :func:`_deliver_bell`
+    (:data:`_NOTIFY_USERS_SQL`: project owner/admins plus the creator) - never
+    the platform roster. NEVER raises (dispatcher doctrine): the persisted row
+    and the queued draft are the facts; the bell is a courtesy on top, and a
+    dead store must not retroactively fail the commission. Returns the number
+    of notification rows written (0 when nothing could be proven or written).
+    """
+    scoped_project = _text(project_id)
+    if not scoped_project:
+        # No project => no membership to consult => nobody may be notified.
+        return 0
+
+    if not org_id:
+        # B-5 doctrine: an unattributed row is still WRITTEN (visibility equals
+        # today's behaviour); the case is logged, never silently omitted.
+        logger.warning(
+            "proposal_created notification for project '%s' could not resolve "
+            "an org; rows will be unattributed",
+            scoped_project,
+        )
+
+    event_id = _text(drift_event_id)
+    body = f"Proposal {_text(proposal_id)} commissioned for project {scoped_project}."
+    if event_id:
+        body += f" Addresses drift event {event_id}."
+    created_at = datetime.now(timezone.utc)
+
+    delivered = 0
+    try:
+        rows = await _read(db, _NOTIFY_USERS_SQL, {"project_id": scoped_project})
+        mapper = _row_mapper(("id",))
+        for row in rows:
+            user_id = _text(mapper(row).get("id"))
+            if not user_id:
+                continue
+            try:
+                await _write(
+                    db,
+                    _INSERT_PROPOSAL_NOTIFICATION_SQL,
+                    {
+                        "id": uuid.uuid4().hex,
+                        "user_id": user_id,
+                        "kind": "proposal_created",
+                        "severity": "info",
+                        "title": PROPOSAL_NOTIFICATION_TITLE,
+                        "body": body,
+                        "workspace_id": workspace_id or None,
+                        "project_id": scoped_project,
+                        "drift_event_id": event_id or None,
+                        "created_at": created_at,
+                        "org_id": org_id or None,
+                        "proposal_id": _text(proposal_id) or None,
+                    },
+                )
+                delivered += 1
+            except Exception as exc:  # noqa: BLE001 - one bad recipient is not an outage
+                logger.warning("proposal_created notification failed for %s: %s", user_id, exc)
+    except Exception as exc:  # noqa: BLE001 - the lane outranks its own receipt
+        logger.warning("proposal_created bell fan-out failed for %s: %s", scoped_project, exc)
+    return delivered
 
 
 # ---------------------------------------------------------------------------
