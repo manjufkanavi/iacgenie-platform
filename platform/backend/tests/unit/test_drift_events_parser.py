@@ -74,6 +74,37 @@ Changes to Outputs:
 Plan: 1 to add, 1 to change, 0 to destroy.
 """
 
+#: Refresh-only "Objects have changed outside of OpenTofu" — the shape the drift
+#: probe (``tofu plan -refresh-only``) ACTUALLY emits for external drift. Note
+#: the past-tense header (``has been deleted``) and the ``- attr = before ->
+#: after`` deltas (marker, ``=``, thin arrow) — NOT the full-plan
+#: ``will be destroyed`` / ``~ attr: =>`` shape. Verbatim from a live Floci
+#: probe (kanban T8): a DynamoDB table deleted out-of-band.
+DRIFT_DELETED_PLAN = """
+Note: Objects have changed outside of OpenTofu
+
+OpenTofu detected the following changes made outside of OpenTofu since the
+last "tofu apply" which may have affected this plan:
+
+  # aws_dynamodb_table.drift_demo has been deleted
+  - resource "aws_dynamodb_table" "drift_demo" {
+      - arn          = "arn:aws:dynamodb:us-east-1:000000000000:table/drift-demo-table" -> null
+      - billing_mode = "PAY_PER_REQUEST" -> null
+      - hash_key     = "id" -> null
+      - name         = "drift-demo-table" -> null
+    }
+"""
+
+#: A resource whose attributes changed outside of OpenTofu (not deleted) — the
+#: ``has changed`` header plus ``~ attr = old -> new`` deltas.
+DRIFT_CHANGED_PLAN = """
+Note: Objects have changed outside of OpenTofu
+
+  # aws_s3_bucket.logs has changed
+  ~ versioning = {"enabled" = false} -> {"enabled" = true}
+  ~ tags       = {"Env" = "dev"} -> {"Env" = "prod"}
+"""
+
 
 # ---------------------------------------------------------------------------
 # parse_plan_diff - the shapes that carry meaning
@@ -105,6 +136,49 @@ def test_destroyed_resource_is_attributed_but_has_no_attribute_delta():
     # A teardown prints no '~' lines; claiming invented deltas here would be a
     # fabrication, so the list stays honestly empty.
     assert all(entry["changes"] == [] for entry in parsed)
+
+
+def test_refresh_only_deleted_resource_is_attributed_with_delete_action():
+    """The drift probe runs ``-refresh-only``, so external deletion arrives as
+    ``has been deleted`` + ``- attr = ... -> null`` — NOT ``will be destroyed``.
+    Before kanban T8 this fell through to the aggregate fallback and lost the
+    resource address; it must now be attributed like any other finding."""
+    parsed = events.parse_plan_diff(DRIFT_DELETED_PLAN)
+
+    assert len(parsed) == 1
+    entry = parsed[0]
+    assert entry["resource_address"] == "aws_dynamodb_table.drift_demo"
+    assert entry["action"] == "delete"
+    # The '- attr = before -> null' lines are real deltas, captured verbatim
+    # (wrapping quotes stripped by _clean_scalar).
+    attrs = {c["attribute"]: c for c in entry["changes"]}
+    assert attrs["billing_mode"] == {
+        "attribute": "billing_mode",
+        "before": "PAY_PER_REQUEST",
+        "after": "null",
+    }
+    assert attrs["name"]["before"] == "drift-demo-table"
+    assert attrs["name"]["after"] == "null"
+    # The '- resource "..." {' wrapper line is structural, NOT an attribute.
+    assert all(c["attribute"] != "resource" for c in entry["changes"])
+
+
+def test_refresh_only_changed_resource_maps_to_update_action():
+    parsed = events.parse_plan_diff(DRIFT_CHANGED_PLAN)
+
+    assert len(parsed) == 1
+    entry = parsed[0]
+    assert entry["resource_address"] == "aws_s3_bucket.logs"
+    assert entry["action"] == "update"
+    assert {c["attribute"] for c in entry["changes"]} == {"versioning", "tags"}
+
+
+def test_deleted_drift_ranks_high_severity():
+    """External deletion is serious: the delete action must outrank the medium
+    default. (LARGE_CHANGE_THRESHOLD is 10, so a handful of deltas stays high.)"""
+    parsed = events.parse_plan_diff(DRIFT_DELETED_PLAN)
+    sev = events.severity_for_action(parsed[0]["action"], len(parsed[0]["changes"]))
+    assert sev == "high"
 
 
 def test_created_resource_maps_to_the_compact_create_action():

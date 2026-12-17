@@ -125,6 +125,10 @@ ACTION_BY_PLAN_VERB: Dict[str, str] = {
     "updated in-place": "update",
     "destroyed": "delete",
     "replaced": "replace",
+    # Refresh-only "changed outside of OpenTofu" phrasings (plan -refresh-only):
+    "deleted": "delete",
+    "removed": "delete",
+    "changed": "update",
 }
 
 
@@ -144,8 +148,11 @@ ACTION_BY_PLAN_VERB: Dict[str, str] = {
 #: first surviving line arrives flush-left, and demanding two leading spaces
 #: there would discard the very first resource of every plan.
 _RESOURCE_HEADER_RE = re.compile(
-    r"^[ \t]*# (?P<address>\S.*?) (?:will|must) be "
-    r"(?P<verb>created|updated in-place|destroyed|replaced)\s*$"
+    r"^[ \t]*# (?P<address>\S.*?) (?:"
+    r"(?:will|must) be (?P<verb>created|updated in-place|destroyed|replaced)"
+    r"|has been (?P<verb_past>deleted|removed)"
+    r"|has (?P<verb_drift>changed)"
+    r")\s*$"
 )
 
 #: ``  ~ instance_type: "t3.small" => "t3.medium"`` - one per changed attribute.
@@ -155,6 +162,17 @@ _RESOURCE_HEADER_RE = re.compile(
 _ATTRIBUTE_RE = re.compile(
     r"^[ \t]*~\s+(?P<attribute>[\w.-]+(?:\[[^\]]*\])?):\s*"
     r"(?P<before>.*)\s+=>\s+(?P<after>.*)$"
+)
+
+#: Refresh-only "Objects have changed outside of OpenTofu" deltas use a
+#: DIFFERENT shape from the full-plan ``~ attr: before => after``: a marker
+#: (``-`` removed / ``+`` added / ``~`` changed), an ``=`` separator and a thin
+#: ``->`` arrow, e.g. ``- billing_mode = "PAY_PER_REQUEST" -> null``. The drift
+#: probe runs ``plan -refresh-only``, so THIS is the shape external drift
+#: actually arrives in; missing it dropped every attribute delta.
+_ATTRIBUTE_DRIFT_RE = re.compile(
+    r"^[ \t]*[-+~]\s+(?P<attribute>[\w.-]+(?:\[[^\]]*\])?)\s*=\s*"
+    r"(?P<before>.*)\s*->\s*(?P<after>.*)$"
 )
 
 #: Quotes the CLI wraps scalars in. Stripped for readability, never interpreted.
@@ -227,16 +245,21 @@ def parse_plan_diff(plan_output: Optional[str]) -> List[Dict[str, Any]]:
         for line in plan_output.splitlines():
             header = _RESOURCE_HEADER_RE.match(line)
             if header is not None:
+                verb = (
+                    header.group("verb")
+                    or header.group("verb_past")
+                    or header.group("verb_drift")
+                )
                 current = {
                     "resource_address": header.group("address").strip(),
-                    "action": ACTION_BY_PLAN_VERB.get(header.group("verb")),
+                    "action": ACTION_BY_PLAN_VERB.get(verb),
                     "changes": [],
                 }
                 entries.append(current)
                 continue
             if current is None:
                 continue  # preamble/footer chatter belongs to no resource
-            attribute = _ATTRIBUTE_RE.match(line)
+            attribute = _ATTRIBUTE_RE.match(line) or _ATTRIBUTE_DRIFT_RE.match(line)
             if attribute is not None:
                 current["changes"].append(
                     {
