@@ -15,12 +15,12 @@
  *   5. a failed load renders the ERROR panel, never an empty list; filters
  *      re-query the SERVER with params.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import toast from 'react-hot-toast';
 
-import DriftWorkspacePage from '../pages/DriftWorkspacePage';
+import DriftWorkspacePage, { PROPOSAL_POLL_INTERVAL_MS } from '../pages/DriftWorkspacePage';
 import type { RemediationProposal } from '../services/remediationService';
 
 const drift = vi.hoisted(() => ({
@@ -57,6 +57,7 @@ const svc = vi.hoisted(() => ({
   approveProposal: vi.fn(),
   rejectProposal: vi.fn(),
   rollbackProposal: vi.fn(),
+  retryApply: vi.fn(),
 }));
 
 vi.mock('../services/remediationService', () => ({
@@ -66,6 +67,7 @@ vi.mock('../services/remediationService', () => ({
   approveProposal: (...args: unknown[]) => svc.approveProposal(...args),
   rejectProposal: (...args: unknown[]) => svc.rejectProposal(...args),
   rollbackProposal: (...args: unknown[]) => svc.rollbackProposal(...args),
+  retryApply: (...args: unknown[]) => svc.retryApply(...args),
 }));
 
 // Monaco is a real editor with its own tests; here it only has to EXIST.
@@ -221,6 +223,19 @@ const APPROVED: RemediationProposal = {
   drift_event_id: null,
 };
 
+const DANGEROUS: RemediationProposal = {
+  ...PROPOSAL,
+  id: 'prop-danger',
+  blast_radius: {
+    resources_added: 0,
+    resources_changed: 1,
+    resources_destroyed: 2,
+    environments: ['prod', 'staging'],
+    estimated_cost_delta_usd: 9.99,
+    notes: [],
+  },
+};
+
 // Location probe: proves row clicks NEVER navigate (row clicks open in place).
 let latestLocation = '';
 const LocationProbe = () => {
@@ -253,6 +268,7 @@ beforeEach(() => {
   svc.approveProposal.mockReset();
   svc.rejectProposal.mockReset();
   svc.rollbackProposal.mockReset();
+  svc.retryApply.mockReset();
   (toast.success as ReturnType<typeof vi.fn>).mockClear();
   (toast.error as ReturnType<typeof vi.fn>).mockClear();
   drift.listEvents.mockResolvedValue({ items: [EVENT], total: 1 });
@@ -267,7 +283,13 @@ beforeEach(() => {
   svc.approveProposal.mockResolvedValue({ item: PROPOSAL, apply_queued: false, decision: {} });
   svc.rejectProposal.mockResolvedValue({ item: PROPOSAL, decision: {} });
   svc.rollbackProposal.mockResolvedValue({ item: PROPOSAL, rollback: {} });
+  svc.retryApply.mockResolvedValue({ item: { ...PROPOSAL, status: 'approved' }, apply_queued: true });
   trends.props = null;
+});
+
+// T10 deadline cases run on fake timers; never leak them into the real-timer tests.
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 describe('DriftWorkspacePage', () => {
@@ -705,4 +727,169 @@ describe('DriftWorkspacePage', () => {
     expect(screen.getByTestId('ws-ack-button')).toBeDisabled();
     expect(screen.getByTestId('ws-snooze-24')).toBeDisabled();
   });
+
+// --- T10: approval safety + the apply state machine -------------------------
+
+it('a dangerous blast radius demands an explicit confirm before approveProposal fires', async () => {
+  svc.listProposals.mockResolvedValue([DANGEROUS]);
+  svc.getProposal.mockResolvedValue(DANGEROUS);
+  svc.approveProposal.mockResolvedValue({
+    item: { ...DANGEROUS, status: 'approved' },
+    apply_queued: true,
+    decision: {},
+  });
+  renderPage('/drift?proposal=prop-danger');
+
+  await waitFor(() => expect(screen.getByTestId('ws-proposal-detail')).toBeInTheDocument());
+  fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
+
+  // THE GATE: nothing reaches the service until the operator confirms.
+  expect(svc.approveProposal).not.toHaveBeenCalled();
+  const dialog = screen.getByRole('dialog');
+  expect(dialog).toHaveTextContent('2 resources destroyed');
+  expect(dialog).toHaveTextContent('+$9.99/mo');
+  expect(dialog).toHaveTextContent('prod, staging');
+
+  fireEvent.click(screen.getByRole('button', { name: 'Apply changes' }));
+  await waitFor(() => expect(svc.approveProposal).toHaveBeenCalledWith('prop-danger', undefined));
+});
+
+it('safe blast approves in one click and the pane narrates applying→applied', async () => {
+  svc.listProposals.mockResolvedValue([]);
+  svc.getProposal
+    .mockResolvedValueOnce(PROPOSAL) // deep-link fetch-by-id
+    .mockResolvedValueOnce(PROPOSAL) // detail-pane fetch
+    .mockResolvedValueOnce({ ...PROPOSAL, status: 'approved' }) // poll tick 1
+    .mockResolvedValue({ ...PROPOSAL, status: 'applied' }); // poll tick 2+
+  svc.approveProposal.mockResolvedValue({
+    item: { ...PROPOSAL, status: 'approved' },
+    apply_queued: true,
+    decision: {},
+  });
+  renderPage('/drift?proposal=prop-42');
+
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: 'Approve' })).toBeInTheDocument(),
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
+
+  // Safe proposal: NO dialog, single click, the approve landed.
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  await waitFor(() => expect(svc.approveProposal).toHaveBeenCalledWith('prop-42', undefined), {
+    timeout: 5000,
+  });
+  expect(toast.success).toHaveBeenCalledWith(expect.stringContaining("'approved'"));
+
+  // 'approved' is NOT terminal for the apply lifecycle: the pane says so.
+  await waitFor(
+    () =>
+      expect(screen.getByTestId('ws-applying-banner')).toHaveTextContent(
+        'Approved — applying changes…',
+      ),
+    { timeout: 5000 },
+  );
+
+  // The lifecycle lands on 'applied' — terminal: the watch stops, copy flips.
+  await waitFor(
+    () => expect(screen.getByTestId('ws-applied-banner')).toHaveTextContent('Applied'),
+    { timeout: 8000 },
+  );
+  const callsAfterApplied = svc.getProposal.mock.calls.length;
+  await new Promise((resolve) => setTimeout(resolve, PROPOSAL_POLL_INTERVAL_MS + 500));
+  await waitFor(() => expect(screen.getByTestId('ws-applied-banner')).toBeInTheDocument());
+  expect(svc.getProposal.mock.calls.length).toBe(callsAfterApplied);
+}, 20000);
+
+it('the 30s deadline leaves an honest stuck offer; Retry re-queues and resumes the watch', async () => {
+  vi.useFakeTimers();
+  svc.listProposals.mockResolvedValue([]);
+  svc.getProposal
+    .mockResolvedValueOnce(PROPOSAL) // deep-link fetch
+    .mockResolvedValueOnce(PROPOSAL) // detail fetch — the card must be DECIDABLE
+    .mockResolvedValue({ ...PROPOSAL, status: 'approved' }); // every poll tick
+  svc.approveProposal.mockResolvedValue({
+    item: { ...PROPOSAL, status: 'approved' },
+    apply_queued: true,
+    decision: {},
+  });
+  renderPage('/drift?proposal=prop-42');
+
+  // Drain the deep-link + detail fetch chains (pure promises — no timers).
+  // If this prove inadequate, the stronger variant is:
+  //   await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+  await act(async () => {});
+  expect(screen.getByRole('button', { name: 'Approve' })).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
+  await act(async () => {}); // approve resolves; the watch schedules its first tick
+  expect(screen.getByTestId('ws-applying-banner')).toBeInTheDocument();
+
+  // 16 × 2s = 32s ≥ the 30s deadline; every tick still reports 'approved'.
+  for (let i = 0; i < 16; i += 1) {
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(PROPOSAL_POLL_INTERVAL_MS);
+    });
+  }
+  expect(screen.getByTestId('ws-apply-stuck')).toHaveTextContent(/Apply failed or stuck/i);
+  expect(screen.queryByTestId('ws-applying-banner')).not.toBeInTheDocument();
+
+  // Retry re-queues (apply_queued:true) → the watch resumes from 'applying'.
+  fireEvent.click(screen.getByTestId('ws-apply-retry'));
+  await act(async () => {});
+  expect(svc.retryApply).toHaveBeenCalledWith('prop-42');
+  expect(toast.success).toHaveBeenCalledWith(expect.stringContaining('Apply re-queued'));
+  expect(screen.queryByTestId('ws-apply-stuck')).not.toBeInTheDocument();
+  expect(screen.getByTestId('ws-applying-banner')).toBeInTheDocument();
+
+  // The resumed watch lands the terminal status.
+  svc.getProposal.mockResolvedValue({ ...PROPOSAL, status: 'applied' });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(PROPOSAL_POLL_INTERVAL_MS);
+  });
+  expect(screen.getByTestId('ws-applied-banner')).toHaveTextContent('Applied');
+});
+
+it('a broker refusal on retry is disclosed and leaves the stuck offer standing', async () => {
+  vi.useFakeTimers();
+  svc.listProposals.mockResolvedValue([]);
+  svc.getProposal
+    .mockResolvedValueOnce(PROPOSAL)
+    .mockResolvedValueOnce(PROPOSAL)
+    .mockResolvedValue({ ...PROPOSAL, status: 'approved' });
+  svc.approveProposal.mockResolvedValue({
+    item: { ...PROPOSAL, status: 'approved' },
+    apply_queued: true,
+    decision: {},
+  });
+  svc.retryApply.mockResolvedValue({
+    item: { ...PROPOSAL, status: 'approved' },
+    apply_queued: false,
+  });
+  renderPage('/drift?proposal=prop-42');
+
+  await act(async () => {});
+  fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
+  await act(async () => {});
+  for (let i = 0; i < 16; i += 1) {
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(PROPOSAL_POLL_INTERVAL_MS);
+    });
+  }
+  expect(screen.getByTestId('ws-apply-stuck')).toBeInTheDocument();
+
+  const pollsBefore = svc.getProposal.mock.calls.length;
+  fireEvent.click(screen.getByTestId('ws-apply-retry'));
+  await act(async () => {});
+
+  expect(svc.retryApply).toHaveBeenCalledWith('prop-42');
+  expect(toast.error).toHaveBeenCalledWith(
+    expect.stringContaining('could not be re-queued'),
+  );
+  // Disclosed, not swallowed: the offer stays and NO new watch was started.
+  expect(screen.getByTestId('ws-apply-stuck')).toBeInTheDocument();
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(PROPOSAL_POLL_INTERVAL_MS * 2);
+  });
+  expect(svc.getProposal.mock.calls.length).toBe(pollsBefore);
+});
 });

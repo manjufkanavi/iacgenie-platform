@@ -60,6 +60,7 @@ import {
   getProposal,
   listProposals,
   rejectProposal,
+  retryApply,
   rollbackProposal,
 } from '../services/remediationService';
 import type { ProposalStatus, RemediationProposal } from '../services/remediationService';
@@ -93,9 +94,13 @@ export const PROPOSAL_POLL_INTERVAL_MS = 2000;
 /** After this long without a terminal status, stop and offer manual refresh. */
 export const PROPOSAL_POLL_TIMEOUT_MS = 30_000;
 
-/** Statuses that mean "the lifecycle stopped moving on its own" (per plan). */
-// T10 owns the lifecycle fix: 'approved' must become NON-terminal here.
-const TERMINAL_STATUSES = ['approved', 'rejected', 'failed', 'applied'] as const;
+/** Statuses that end the lifecycle watch. T10: 'approved' is NOT terminal —
+ *  the apply runs through Celery AFTER approval, so the watch continues while
+ *  'approved' until applied/rejected/rolled_back lands, or the 30s deadline
+ *  leaves the honest 'stuck — Retry' offer. ('failed' stays as defensive
+ *  vocabulary: isTerminal is string-based even though ProposalStatus omits it;
+ *  'expired' stays non-terminal per the card's terminal list.) */
+const TERMINAL_STATUSES = ['rejected', 'failed', 'applied', 'rolled_back'] as const;
 
 const isTerminal = (status: string): boolean =>
   (TERMINAL_STATUSES as readonly string[]).includes(status);
@@ -469,6 +474,71 @@ const WorkspaceRowView: React.FC<WorkspaceRowViewProps> = ({ row, isCursor, onSe
   </button>
 );
 
+interface ProposalLifecycleBannerProps {
+  proposal: RemediationProposal;
+  /** True once the apply watch hit its deadline without a terminal status. */
+  stuck: boolean;
+  retryBusy: boolean;
+  onRetry: () => void;
+}
+
+/**
+ * T10 — apply-lifecycle narration above the proposal card. 'approved' is
+ * MID-FLIGHT (Celery apply), the 30s deadline leaves an honest 'stuck' offer
+ * wired to retryApply, and 'applied' is the success picture. Any other status
+ * renders nothing — the card's own pill already speaks for it.
+ */
+const ProposalLifecycleBanner: React.FC<ProposalLifecycleBannerProps> = ({
+  proposal,
+  stuck,
+  retryBusy,
+  onRetry,
+}) => {
+  if (stuck) {
+    return (
+      <div
+        role="status"
+        data-testid="ws-apply-stuck"
+        className="flex flex-wrap items-center gap-2 border-b border-amber-200 dark:border-amber-900 bg-amber-50 dark:bg-amber-950/30 px-4 py-2 text-xs text-amber-800 dark:text-amber-200"
+      >
+        <span className="font-semibold">Apply failed or stuck.</span>
+        <button
+          type="button"
+          data-testid="ws-apply-retry"
+          disabled={retryBusy}
+          onClick={onRetry}
+          className="rounded-md border border-amber-300 dark:border-amber-800 px-2 py-1 font-semibold hover:bg-amber-100 dark:hover:bg-amber-900/50 disabled:opacity-50 transition-colors"
+        >
+          {retryBusy ? 'Retrying…' : 'Retry'}
+        </button>
+      </div>
+    );
+  }
+  if (proposal.status === 'approved') {
+    return (
+      <div
+        role="status"
+        data-testid="ws-applying-banner"
+        className="border-b border-emerald-200 dark:border-emerald-900 bg-emerald-50 dark:bg-emerald-950/30 px-4 py-2 text-xs font-medium text-emerald-700 dark:text-emerald-300"
+      >
+        Approved — applying changes…
+      </div>
+    );
+  }
+  if (proposal.status === 'applied') {
+    return (
+      <div
+        role="status"
+        data-testid="ws-applied-banner"
+        className="border-b border-violet-200 dark:border-slate-700 bg-violet-50 dark:bg-violet-950/30 px-4 py-2 text-xs font-medium text-violet-700 dark:text-violet-300"
+      >
+        Applied
+      </div>
+    );
+  }
+  return null;
+};
+
 // ---------------------------------------------------------------------------
 // Main component
 // ---------------------------------------------------------------------------
@@ -514,6 +584,10 @@ const DriftWorkspacePage: React.FC = () => {
   const [detailError, setDetailError] = useState<string | null>(null);
   const [detailNonce, setDetailNonce] = useState(0);
   const [busyAction, setBusyAction] = useState<'approve' | 'reject' | 'rollback' | null>(null);
+
+  /** T10 — proposal whose apply watch hit the 30s deadline without a terminal status. */
+  const [applyStuckId, setApplyStuckId] = useState<string | null>(null);
+  const [retryBusy, setRetryBusy] = useState(false);
 
   const [channelsOpen, setChannelsOpen] = useState(false);
   const [scheduleOpen, setScheduleOpen] = useState(false);
@@ -752,6 +826,7 @@ const DriftWorkspacePage: React.FC = () => {
   useEffect(() => stopLifecyclePolling, [stopLifecyclePolling]);
   useEffect(() => {
     stopLifecyclePolling();
+    setApplyStuckId(null);
   }, [selectedId, stopLifecyclePolling]);
 
   /** Patch the list row AND the open detail from one authoritative proposal. */
@@ -763,6 +838,7 @@ const DriftWorkspacePage: React.FC = () => {
   const startLifecyclePolling = useCallback(
     (proposalId: string) => {
       stopLifecyclePolling();
+      setApplyStuckId(null); // T10: a fresh watch clears any stale stuck offer.
       const startedAt = Date.now();
       const tick = async () => {
         try {
@@ -779,7 +855,10 @@ const DriftWorkspacePage: React.FC = () => {
         }
         if (Date.now() - startedAt >= PROPOSAL_POLL_TIMEOUT_MS) {
           stopLifecyclePolling();
-          toast('Still waiting on the lifecycle update — press Refresh to check again.');
+          // T10 — the deadline is an ANSWER, not a shrug: leave the retry verb
+          // on screen instead of a generic "press Refresh" shrug.
+          setApplyStuckId(proposalId);
+          toast('Apply did not finish within 30s — retry it from the proposal pane.');
           return;
         }
         pollTimerRef.current = window.setTimeout(() => {
@@ -1034,6 +1113,30 @@ const DriftWorkspacePage: React.FC = () => {
       toast.error(err instanceof Error ? err.message : 'Could not roll back the proposal.');
     } finally {
       setBusyAction(null);
+    }
+  };
+
+  /** T10 — re-queue the apply for a stuck 'approved' proposal (T2 endpoint), then
+   *  resume the lifecycle watch. A broker refusal (apply_queued:false) is DISCLOSED,
+   *  not swallowed: the banner stays and the proposal remains retryable. */
+  const handleRetryApply = async (proposalId: string) => {
+    setRetryBusy(true);
+    try {
+      const envelope = await retryApply(proposalId);
+      patchProposal(envelope.item);
+      if (envelope.apply_queued === false) {
+        toast.error(
+          "Apply could not be re-queued — the proposal stays 'approved' and remains retryable.",
+        );
+        return;
+      }
+      toast.success(`Apply re-queued — watching proposal ${proposalId.slice(0, 8)}.`);
+      // Clears applyStuckId and restarts the 30s watch.
+      startLifecyclePolling(proposalId);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Could not retry the apply.');
+    } finally {
+      setRetryBusy(false);
     }
   };
 
@@ -1362,6 +1465,12 @@ const DriftWorkspacePage: React.FC = () => {
                   directly after the panel (single scroll) when already loaded. */}
               {attachedProposal && (
                 <div className="mt-4" data-testid="ws-attached-proposal-card">
+                  <ProposalLifecycleBanner
+                    proposal={attachedProposal}
+                    stuck={applyStuckId === attachedProposal.id}
+                    retryBusy={retryBusy}
+                    onRetry={() => void handleRetryApply(attachedProposal.id)}
+                  />
                   <RemediationProposalCard
                     proposal={attachedProposal}
                     {...proposalCardProps}
@@ -1377,6 +1486,14 @@ const DriftWorkspacePage: React.FC = () => {
               className="rounded-xl border border-slate-200 dark:border-slate-700 shadow-sm"
               data-testid="ws-proposal-detail"
             >
+              {detailProposal && (
+                <ProposalLifecycleBanner
+                  proposal={detailProposal}
+                  stuck={applyStuckId === detailProposal.id}
+                  retryBusy={retryBusy}
+                  onRetry={() => void handleRetryApply(detailProposal.id)}
+                />
+              )}
               <RemediationProposalCard
                 proposal={detailLoading ? null : detailProposal}
                 error={detailError}
@@ -1435,6 +1552,14 @@ const DriftWorkspacePage: React.FC = () => {
               </button>
             </div>
             <div data-testid="ws-proposal-detail">
+              {detailProposal && (
+                <ProposalLifecycleBanner
+                  proposal={detailProposal}
+                  stuck={applyStuckId === detailProposal.id}
+                  retryBusy={retryBusy}
+                  onRetry={() => void handleRetryApply(detailProposal.id)}
+                />
+              )}
               <RemediationProposalCard
                 proposal={detailLoading ? null : detailProposal}
                 error={detailError}

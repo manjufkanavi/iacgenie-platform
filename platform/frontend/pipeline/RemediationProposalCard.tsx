@@ -32,6 +32,7 @@ import RepairDiffModal from './RepairDiffModal';
 import { evaluateChangeWindow } from './changeWindow';
 import { PERMISSION_HINTS } from '../constants/roles';
 import PermissionDenied from '../components/ui/PermissionDenied';
+import ConfirmDialog from '../ui/ConfirmDialog';
 import { useAbilities } from '../hooks/useAbilities';
 import type { Role } from '../constants/roles';
 import type { ProposalStatus, RemediationProposal } from '../services/remediationService';
@@ -183,6 +184,7 @@ const LoadedCard: React.FC<RemediationProposalCardProps & { proposal: Remediatio
   const [diffOpen, setDiffOpen] = useState(false);
   const [rejectOpen, setRejectOpen] = useState(false);
   const [rejectReason, setRejectReason] = useState('');
+  const [confirmApproveOpen, setConfirmApproveOpen] = useState(false);
 
   const clock = now ?? new Date();
 
@@ -256,6 +258,47 @@ const LoadedCard: React.FC<RemediationProposalCardProps & { proposal: Remediatio
     approveHint = evaluation.label;
     approveHintIsAmber = true;
   }
+
+  // ---- T10 APPROVAL SAFETY ---------------------------------------------------
+  // A blast radius that destroys resources, moves cost off zero, or spans more
+  // than one environment earns an explicit restatement BEFORE the apply fires.
+  // Safe proposals keep the single-click path untouched.
+  const destroyedCount = blast ? blast.resources_destroyed : 0;
+  const costDelta =
+    blast && typeof blast.estimated_cost_delta_usd === 'number'
+      ? blast.estimated_cost_delta_usd
+      : null;
+  const envList = blast && Array.isArray(blast.environments) ? blast.environments : [];
+
+  const dangerFacts: string[] = [];
+  if (destroyedCount > 0) {
+    dangerFacts.push(
+      `${destroyedCount} resource${destroyedCount === 1 ? '' : 's'} destroyed`,
+    );
+  }
+  if (costDelta !== null && costDelta !== 0) {
+    dangerFacts.push(`estimated cost ${formatMonthlyCost(costDelta)}`);
+  }
+  if (envList.length > 1) {
+    dangerFacts.push(`${envList.length} environments (${envList.join(', ')})`);
+  }
+  const needsApprovalConfirm = dangerFacts.length > 0;
+
+  // ONE gate for BOTH approve paths (footer button + diff-modal Approve):
+  // dangerous ⇒ confirm first; safe ⇒ fire immediately.
+  const requestApprove = (): void => {
+    if (needsApprovalConfirm) {
+      setConfirmApproveOpen(true);
+      return;
+    }
+    onApprove();
+  };
+
+  const confirmApprove = (): void => {
+    setConfirmApproveOpen(false);
+    setDiffOpen(false); // the diff modal (if it opened the confirm) closes too
+    onApprove();
+  };
 
   const confirmReject = (): void => {
     const trimmed = rejectReason.trim();
@@ -479,7 +522,7 @@ const LoadedCard: React.FC<RemediationProposalCardProps & { proposal: Remediatio
             <>
               <button
                 type="button"
-                onClick={onApprove}
+                onClick={requestApprove}
                 disabled={!approveEnabled}
                 className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md bg-emerald-600 text-white hover:bg-emerald-500 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
               >
@@ -589,7 +632,25 @@ const LoadedCard: React.FC<RemediationProposalCardProps & { proposal: Remediatio
         diffs={diffFiles}
         history={[]}
         onClose={() => setDiffOpen(false)}
-        onAccept={onApprove}
+        onAccept={requestApprove}
+      />
+
+      {/* T10 — dangerous blast radius: restate the concrete counts before the apply
+          fires. ConfirmDialog lands focus on CANCEL — the destructive label never
+          auto-focuses (its own contract, ui/ConfirmDialog.tsx:45-58). */}
+      <ConfirmDialog
+        isOpen={confirmApproveOpen}
+        onClose={() => setConfirmApproveOpen(false)}
+        onConfirm={confirmApprove}
+        variant="danger"
+        title="Apply these changes?"
+        description={
+          <>
+            Restating the blast radius: {dangerFacts.join(' · ')}. Approving queues the
+            apply immediately.
+          </>
+        }
+        confirmLabel="Apply changes"
       />
     </article>
   );
