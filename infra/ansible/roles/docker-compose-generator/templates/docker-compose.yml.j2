@@ -937,6 +937,14 @@ services:
       # endpoints) + in-network floci endpoint. Default false; dev opt-in.
       IACGENIE_SIM_ENABLED: "${IACGENIE_SIM_ENABLED:-false}"
       FLOCI_ENDPOINT: "${FLOCI_ENDPOINT:-http://iacgenie-floci:4566}"
+      # T14 follow-up: remediation drafting agent (agents/remediation_agent.py)
+      # resolves its chat-completions URL from LLM_ENDPOINT (or CUSTOM_API_BASE)
+      # and the model from MODEL_NAME. Empty default = fail loudly at draft time
+      # rather than silently skipping; environments set it to their local LLM
+      # proxy (dev: splash_proxy -> host Splash on :8000).
+      LLM_ENDPOINT: "${LLM_ENDPOINT:-}"
+      MODEL_NAME: "${MODEL_NAME:-}"
+      LLM_API_KEY: "${LLM_API_KEY:-}"
       # VFY-3.3: simulated lifecycle — retention window + GC sweep cadence.
       SIM_RETENTION_HOURS: "${SIM_RETENTION_HOURS:-4}"
       SIM_GC_INTERVAL_SECONDS: "${SIM_GC_INTERVAL_SECONDS:-60}"
@@ -1014,6 +1022,14 @@ services:
       # simulated applies; same contract as iacgenie-backend).
       IACGENIE_SIM_ENABLED: "${IACGENIE_SIM_ENABLED:-false}"
       FLOCI_ENDPOINT: "${FLOCI_ENDPOINT:-http://iacgenie-floci:4566}"
+      # T14 follow-up: remediation drafting agent (agents/remediation_agent.py)
+      # resolves its chat-completions URL from LLM_ENDPOINT (or CUSTOM_API_BASE)
+      # and the model from MODEL_NAME. Empty default = fail loudly at draft time
+      # rather than silently skipping; environments set it to their local LLM
+      # proxy (dev: splash_proxy -> host Splash on :8000).
+      LLM_ENDPOINT: "${LLM_ENDPOINT:-}"
+      MODEL_NAME: "${MODEL_NAME:-}"
+      LLM_API_KEY: "${LLM_API_KEY:-}"
       # VFY-3.3: simulated lifecycle — retention window + GC sweep cadence.
       SIM_RETENTION_HOURS: "${SIM_RETENTION_HOURS:-4}"
       SIM_GC_INTERVAL_SECONDS: "${SIM_GC_INTERVAL_SECONDS:-60}"
@@ -1072,6 +1088,14 @@ services:
       TMPDIR: /workspace/sandboxes/_tmp
       IACGENIE_SIM_ENABLED: "${IACGENIE_SIM_ENABLED:-false}"
       FLOCI_ENDPOINT: "${FLOCI_ENDPOINT:-http://iacgenie-floci:4566}"
+      # T14 follow-up: remediation drafting agent (agents/remediation_agent.py)
+      # resolves its chat-completions URL from LLM_ENDPOINT (or CUSTOM_API_BASE)
+      # and the model from MODEL_NAME. Empty default = fail loudly at draft time
+      # rather than silently skipping; environments set it to their local LLM
+      # proxy (dev: splash_proxy -> host Splash on :8000).
+      LLM_ENDPOINT: "${LLM_ENDPOINT:-}"
+      MODEL_NAME: "${MODEL_NAME:-}"
+      LLM_API_KEY: "${LLM_API_KEY:-}"
       SIM_RETENTION_HOURS: "${SIM_RETENTION_HOURS:-4}"
       SIM_GC_INTERVAL_SECONDS: "${SIM_GC_INTERVAL_SECONDS:-60}"
     command: celery -A celery_worker:celery_app beat -l INFO -s /tmp/celerybeat-schedule --pidfile=/tmp/celerybeat.pid

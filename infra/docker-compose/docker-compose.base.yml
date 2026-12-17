@@ -486,6 +486,14 @@ services:
       # credentials (test/test convention), never real cloud keys.
       IACGENIE_SIM_ENABLED: ${IACGENIE_SIM_ENABLED:-false}
       FLOCI_ENDPOINT: ${FLOCI_ENDPOINT:-http://iacgenie-floci:4566}
+      # T14 follow-up: remediation drafting agent (agents/remediation_agent.py)
+      # resolves its chat-completions URL from LLM_ENDPOINT (or CUSTOM_API_BASE)
+      # and the model from MODEL_NAME. Empty default = fail loudly at draft time
+      # rather than silently skipping; environments set it to their local LLM
+      # proxy (dev: splash_proxy -> host Splash on :8000).
+      LLM_ENDPOINT: ${LLM_ENDPOINT:-}
+      MODEL_NAME: ${MODEL_NAME:-}
+      LLM_API_KEY: ${LLM_API_KEY:-}
       # T3: diagrammer sidecar (dev profile). In-network DNS name on
       # iacgenie-diagram-net; prod stacks without the dev profile simply take
       # the graceful error path in generate_diagram_task.
@@ -735,6 +743,14 @@ services:
       # simulated applies; same contract as iacgenie-backend).
       IACGENIE_SIM_ENABLED: ${IACGENIE_SIM_ENABLED:-false}
       FLOCI_ENDPOINT: ${FLOCI_ENDPOINT:-http://iacgenie-floci:4566}
+      # T14 follow-up: remediation drafting agent (agents/remediation_agent.py)
+      # resolves its chat-completions URL from LLM_ENDPOINT (or CUSTOM_API_BASE)
+      # and the model from MODEL_NAME. Empty default = fail loudly at draft time
+      # rather than silently skipping; environments set it to their local LLM
+      # proxy (dev: splash_proxy -> host Splash on :8000).
+      LLM_ENDPOINT: ${LLM_ENDPOINT:-}
+      MODEL_NAME: ${MODEL_NAME:-}
+      LLM_API_KEY: ${LLM_API_KEY:-}
       # T3: diagrammer sidecar — same connectivity env as iacgenie-backend.
       DIAGRAMMER_URL: ${DIAGRAMMER_URL:-http://iacgenie-diagrammer:3000}
       # VFY-3.3: simulated lifecycle — retention window + GC sweep cadence.
@@ -926,6 +942,14 @@ services:
       # simulated applies; same contract as iacgenie-backend).
       IACGENIE_SIM_ENABLED: ${IACGENIE_SIM_ENABLED:-false}
       FLOCI_ENDPOINT: ${FLOCI_ENDPOINT:-http://iacgenie-floci:4566}
+      # T14 follow-up: remediation drafting agent (agents/remediation_agent.py)
+      # resolves its chat-completions URL from LLM_ENDPOINT (or CUSTOM_API_BASE)
+      # and the model from MODEL_NAME. Empty default = fail loudly at draft time
+      # rather than silently skipping; environments set it to their local LLM
+      # proxy (dev: splash_proxy -> host Splash on :8000).
+      LLM_ENDPOINT: ${LLM_ENDPOINT:-}
+      MODEL_NAME: ${MODEL_NAME:-}
+      LLM_API_KEY: ${LLM_API_KEY:-}
       # VFY-3.3: simulated lifecycle — retention window + GC sweep cadence.
       SIM_RETENTION_HOURS: ${SIM_RETENTION_HOURS:-4}
       SIM_GC_INTERVAL_SECONDS: ${SIM_GC_INTERVAL_SECONDS:-60}
