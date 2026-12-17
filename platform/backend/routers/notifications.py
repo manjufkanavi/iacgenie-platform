@@ -413,6 +413,10 @@ def _row_as_dict(row: Any, columns: Tuple[str, ...]) -> Dict[str, Any]:
     Same tolerance as :func:`routers.drift._row_as_dict`: mappings, SQLAlchemy
     ``Row`` (``_mapping``), sqlite3 ``Row`` (``keys()``) and positional tuples. A
     short row yields ``None`` cells rather than an IndexError.
+
+    WHY the widened mapping gate: SQLAlchemy ``RowMapping`` is not a dict and
+    ``Row`` has no ``keys()`` (kanban T9/T10); any mapping supporting ``.get``
+    reads by name.
     """
     blank = {column: None for column in columns}
     if row is None:
@@ -420,7 +424,7 @@ def _row_as_dict(row: Any, columns: Tuple[str, ...]) -> Dict[str, Any]:
     if isinstance(row, dict):
         return {column: row.get(column) for column in columns}
     mapping = getattr(row, "_mapping", None)
-    if isinstance(mapping, dict):
+    if isinstance(mapping, dict) or callable(getattr(mapping, "get", None)):
         return {column: mapping.get(column) for column in columns}
     keys = getattr(row, "keys", None)
     if callable(keys):
@@ -508,7 +512,14 @@ def _int_cell(value: Any, fallback: int) -> int:
 
 
 def _scalar_count(rows: List[Any]) -> int:
-    """Read a ``COUNT(*)`` result out of whatever shape the driver returned."""
+    """Read a ``COUNT(*)`` result out of whatever shape the driver returned.
+
+    WHY the extra branches: the live adapter hands back SQLAlchemy ``Row``
+    objects, which are neither dict nor list/tuple; ``int(Row)`` raises, so
+    the old ladder silently reported total=0/unread=0 on a feed that carried
+    rows (kanban T9 class; RUNBOOK folded this copy into T10). ``Row`` is a
+    Sequence in 2.0.36: indexable and iterable over its values.
+    """
     if not rows:
         return 0
     row = rows[0]
@@ -516,6 +527,14 @@ def _scalar_count(rows: List[Any]) -> int:
         return _int_cell(next(iter(row.values()), 0), 0)
     if isinstance(row, (list, tuple)):
         return _int_cell(row[0] if row else 0, 0)
+    try:
+        return _int_cell(row[0], 0)
+    except (TypeError, IndexError, KeyError):
+        pass
+    try:
+        return _int_cell(next(iter(row)), 0)
+    except (TypeError, StopIteration):
+        pass
     return _int_cell(row, 0)
 
 

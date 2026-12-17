@@ -431,7 +431,17 @@ def test_garbage_manifest_does_not_hide_a_workspace(tmp_path: Path):
 _USE_DEFAULT_DB = object()
 
 
-def _probe(workspace_id: str, *, exit_code: Any = 0, db: Any = _USE_DEFAULT_DB):
+def _probe(
+    workspace_id: str,
+    *,
+    exit_code: Any = 0,
+    db: Any = _USE_DEFAULT_DB,
+    normalizer: Any = None,
+):
+    # ``normalizer`` is threaded through (kanban T10): the dispatch-coupling
+    # cases below drive the scan->notify gate, which only opens when a
+    # normalizer produced rows. Default None keeps every pre-existing probe
+    # byte-identical (no notifier path was ever wired for them).
     return asyncio.run(
         scheduler.scan_one_workspace(
             workspace_id=workspace_id,
@@ -439,6 +449,7 @@ def _probe(workspace_id: str, *, exit_code: Any = 0, db: Any = _USE_DEFAULT_DB):
             runner=FakeRunner(exit_code=exit_code),
             db=FakeScanDb() if db is _USE_DEFAULT_DB else db,
             now=NOW,
+            normalizer=normalizer,
         )
     )
 
@@ -702,3 +713,148 @@ def test_jitter_widens_the_effective_interval_for_fast_cadences(tmp_path: Path):
     assert [
         e["workspace_id"] for e in scheduler.enumerate_due_workspaces(adapter, NOW, str(root))
     ] == ["fast-1"]
+
+
+# ---------------------------------------------------------------------------
+# Dispatch coupling: scan -> events -> notifier (kanban T10, mission item 5a)
+# ---------------------------------------------------------------------------
+
+# The scheduler imports the notifier functions LOCALLY at call time
+# (``scheduler.py`` inside the ``if produced:`` block), so module-attribute
+# patching on ``services.drift.notifier`` is what the probe actually calls.
+# With both patched, no unexpected-SQL assertions can fire from the notifier.
+
+
+def _wire_notifier(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    dispatched: Optional[List[Dict[str, Any]]] = None,
+    events: Optional[List[Dict[str, Any]]] = None,
+    dispatch_raises: Optional[Exception] = None,
+) -> List[Dict[str, Any]]:
+    """Patch the notifier pair with recorders; return the fetch-call log."""
+    from services.drift import notifier as drift_notifier
+
+    fetched: List[Any] = []
+    sentinel = events if events is not None else [{"id": "evt-a"}, {"id": "evt-b"}]
+
+    async def fake_dispatch(db: Any, **kwargs: Any) -> Dict[str, Any]:
+        if dispatched is not None:
+            dispatched.append(kwargs)
+        if dispatch_raises is not None:
+            raise dispatch_raises
+        return {"dispatched": True, "reason": None}
+
+    async def fake_fetch(db: Any, scan_id: Any) -> List[Dict[str, Any]]:
+        fetched.append(scan_id)
+        return list(sentinel)
+
+    monkeypatch.setattr(drift_notifier, "dispatch_drift_alerts", fake_dispatch)
+    monkeypatch.setattr(drift_notifier, "fetch_events_for_scan", fake_fetch)
+    return fetched
+
+
+def test_exit_two_persisted_with_events_dispatches_the_notifier(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    """The gate's happy path: drift + persisted ledger + produced rows -> alarm."""
+    monkeypatch.setenv("WORKSPACE_ROOT", str(tmp_path))
+    _touch_workspace(tmp_path, "alpha-1")
+    calls: List[Dict[str, Any]] = []
+    fetched = _wire_notifier(monkeypatch, dispatched=calls)
+
+    summary = _probe(
+        "alpha-1", exit_code=2, normalizer=lambda **kwargs: 2
+    )
+
+    assert summary["classification"] == "drift_detected"
+    assert len(calls) == 1, "the notifier fires exactly once per producing scan"
+    assert calls[0]["workspace_id"] == "alpha-1"
+    assert calls[0]["project_id"] == "proj-alpha"
+    assert calls[0]["events"] == [{"id": "evt-a"}, {"id": "evt-b"}], (
+        "events come from fetch_events_for_scan, not from the normalizer's int"
+    )
+    assert fetched, "fetch ran before dispatch"
+
+
+def test_omitted_normalizer_never_alerts_even_on_drift(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    """No recorder wired => nothing to talk about => no alarm (refresh-only probes)."""
+    monkeypatch.setenv("WORKSPACE_ROOT", str(tmp_path))
+    _touch_workspace(tmp_path, "alpha-1")
+    calls: List[Dict[str, Any]] = []
+    _wire_notifier(monkeypatch, dispatched=calls)
+
+    summary = _probe("alpha-1", exit_code=2)  # normalizer defaults to None
+
+    assert summary["classification"] == "drift_detected"
+    assert calls == []
+
+
+def test_failed_persistence_never_alerts(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    """Events pointing at a scan that did not land are worse than no events."""
+    monkeypatch.setenv("WORKSPACE_ROOT", str(tmp_path))
+    _touch_workspace(tmp_path, "alpha-1")
+    calls: List[Dict[str, Any]] = []
+    _wire_notifier(monkeypatch, dispatched=calls)
+
+    summary = _probe(
+        "alpha-1",
+        exit_code=2,
+        db=FakeScanDb(fail=RuntimeError("boom")),
+        normalizer=lambda **kwargs: 2,
+    )
+
+    assert summary["persisted"] is False
+    assert calls == [], "an untraceable alarm must never leave the building"
+
+
+def test_in_sync_scan_never_alerts(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+    """Exit 0 is the healthy path: no verdict to announce."""
+    monkeypatch.setenv("WORKSPACE_ROOT", str(tmp_path))
+    _touch_workspace(tmp_path, "alpha-1")
+    calls: List[Dict[str, Any]] = []
+    _wire_notifier(monkeypatch, dispatched=calls)
+
+    summary = _probe(
+        "alpha-1", exit_code=0, normalizer=lambda **kwargs: 2
+    )
+
+    assert summary["classification"] == "in_sync"
+    assert calls == []
+
+
+def test_zero_produced_events_never_alerts(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    """The normalizer wrote nothing => there are no events to narrate."""
+    monkeypatch.setenv("WORKSPACE_ROOT", str(tmp_path))
+    _touch_workspace(tmp_path, "alpha-1")
+    calls: List[Dict[str, Any]] = []
+    _wire_notifier(monkeypatch, dispatched=calls)
+
+    summary = _probe(
+        "alpha-1", exit_code=2, normalizer=lambda **kwargs: 0
+    )
+
+    assert summary["classification"] == "drift_detected"
+    assert calls == [], "produced==0 is falsy: the gate stays shut"
+
+
+def test_a_raising_notifier_cannot_fail_the_probe(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    """Containment guard (scheduler.py): the verdict outranks its alarm."""
+    monkeypatch.setenv("WORKSPACE_ROOT", str(tmp_path))
+    _touch_workspace(tmp_path, "alpha-1")
+    _wire_notifier(monkeypatch, dispatch_raises=RuntimeError("smtp down"))
+
+    summary = _probe(
+        "alpha-1", exit_code=2, normalizer=lambda **kwargs: 2
+    )
+
+    assert summary["status"] == "completed"
+    assert summary["classification"] == "drift_detected"

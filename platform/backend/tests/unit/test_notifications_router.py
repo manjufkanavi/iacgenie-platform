@@ -1006,3 +1006,160 @@ def test_test_send_refuses_a_masked_chat_url_before_dispatching(
 
     assert response.status_code == 422
     assert dispatched == [], "nothing left the building"
+
+
+# ---------------------------------------------------------------------------
+# Row-shape tolerance (kanban T10 - the T9 defect class on the bell's read path)
+# ---------------------------------------------------------------------------
+
+# ``sqlalchemy.engine.Row`` objects (sqlalchemy 2.0.36): not dicts, their
+# ``_mapping`` is a ``RowMapping`` that is NOT a dict subclass, ``Row`` itself
+# has no callable ``keys()``, and it is neither list nor tuple. The fakes below
+# reproduce that shape faithfully (cloned from ``test_drift_api.py``) so the
+# router's tolerance ladders are proven against the driver opinion that ships.
+
+
+class _RowMapping:
+    """Stands in for SQLAlchemy's ``RowMapping`` - a mapping that is NOT a dict.
+
+    In 2.0.36 ``RowMapping`` subclasses ``typing.Mapping`` (an abc.Mapping), so
+    an ``isinstance(mapping, dict)`` gate misses it even though ``.get(col)``
+    reads by name. Only ``.get`` is exposed here: that is exactly the surface
+    the widened mapping branch in the router relies on.
+    """
+
+    def __init__(self, data: Dict[str, Any]) -> None:
+        self._data = dict(data)
+
+    def get(self, key: str, default: Any = None) -> Any:
+        return self._data.get(key, default)
+
+
+class _Row:
+    """Stands in for a ``sqlalchemy.engine.Row``: non-dict ``_mapping``, no
+    callable ``keys()``, neither dict nor list/tuple.
+
+    Faithful to 2.0.36 where the only ``def keys`` in ``sqlalchemy/engine/row.py``
+    belongs to ``RowMapping`` - the absence of ``Row.keys()`` is precisely what
+    makes these tests RED pre-fix. ``__getitem__`` takes int (positional) or str
+    (by key); ``__iter__`` walks the values (Row is a Sequence); NO ``_asdict``
+    either, so a fake cannot pass through a different branch and mask the
+    defect (plan Risk #8).
+    """
+
+    def __init__(self, data: Dict[str, Any]) -> None:
+        self._data = dict(data)
+        self._mapping = _RowMapping(self._data)
+
+    def __getitem__(self, key: Any) -> Any:
+        if isinstance(key, int):
+            return list(self._data.values())[key]
+        return self._data.get(key)
+
+    def __iter__(self):
+        return iter(self._data.values())
+
+    def __str__(self) -> str:
+        values = ", ".join(repr(value) for value in self._data.values())
+        return f"({values},)"
+
+
+def test_row_as_dict_reads_a_sqlalchemy_row_shape():
+    """Every column reads by NAME out of a Row-shaped answer (T10 case 1).
+
+    Pre-fix the mapping gate demanded ``isinstance(mapping, dict)``, missed the
+    ``RowMapping``, fell through the absent ``keys()`` and yielded a blank
+    record: every field None.
+    """
+    sample = {column: f"value-for-{column}" for column in notifications._NOTIFICATION_COLUMNS}
+
+    record = notifications._row_as_dict(_Row(sample), notifications._NOTIFICATION_COLUMNS)
+
+    assert record == sample
+
+
+def test_scalar_count_reads_a_row_shape():
+    """A COUNT(*) answered as a Row yields the number, not a silent zero."""
+    assert notifications._scalar_count([_Row({"count": 3})]) == 3
+
+
+def test_scalar_count_legacy_shapes_are_preserved():
+    """dict, positional tuple and bare scalar paths keep working unchanged."""
+    assert notifications._scalar_count([{"count": 3}]) == 3
+    assert notifications._scalar_count([(3,)]) == 3
+    assert notifications._scalar_count([3]) == 3
+
+
+class RowShapeNotificationAdapter(FakeNotificationAdapter):
+    """The tuple-talking fake above, now answering in SHAPE OF THE LIVE DRIVER.
+
+    Every tuple result the parent produces is re-wrapped as a ``_Row`` keyed by
+    the statement's own column list (COUNT results become ``_Row({"count": n})``
+    because the COUNT(*) label varies by driver). Filtering, paging and scoping
+    logic stay the PARENT's - byte-identical on the default path - and unexpected
+    SQL still fails loudly via the parent's AssertionError.
+    """
+
+    async def execute_query(self, sql: str, params: Optional[Dict[str, Any]] = None):
+        return self._rowify(sql, params or {})
+
+    async def execute_command(self, sql: str, params: Optional[Dict[str, Any]] = None):
+        return self._rowify(sql, params or {})
+
+    def _rowify(self, sql: str, params: Dict[str, Any]) -> FakeResult:
+        statement = " ".join(sql.split())
+        result = FakeNotificationAdapter._handle(self, sql, params)
+        converted: List[Any] = []
+        for item in result.fetchall():
+            if not isinstance(item, tuple):
+                # Non-row payloads (DML guards answer []) pass through untouched.
+                converted.append(item)
+            elif statement.startswith("SELECT COUNT(*)"):
+                converted.append(_Row({"count": item[0]}))
+            else:
+                converted.append(
+                    _Row(dict(zip(_select_columns(statement), item)))
+                )
+        return FakeResult(converted, result.rowcount)
+
+
+def test_owner_feed_shows_the_real_drift_row_when_driver_answers_rows():
+    """The bell feed READS Row-shaped answers: real fields, honest counts (T10).
+
+    This is the exact defect the live Postgres stack hit: items came back with
+    blank title/body/null drift_event_id and total=0/unread=0 on a feed that
+    carried rows, because ``_row_as_dict`` missed the ``RowMapping`` and
+    ``_scalar_count`` could not read a ``Row``.
+    """
+    adapter = RowShapeNotificationAdapter()
+    adapter.seed_notification(notification_id="drift-mine", user_id="usr-owner")
+    adapter.seed_notification(notification_id="drift-theirs", user_id="usr-other")
+
+    client = TestClient(_build_app(adapter, OWNER))
+    body = client.get("/api/notifications").json()
+
+    assert body["total"] >= 1, "TOTAL must count the Row-shaped answer, not silently zero"
+    assert body["unread"] >= 1, "the badge must count unread Rows, not silently zero"
+    item = next(entry for entry in body["items"] if entry["id"] == "drift-mine")
+    assert item["kind"] == "drift_alert"
+    assert item["title"] == "Drift detected in ws-alpha", "not a blank string"
+    assert item["body"] == "1 event(s) at maximum severity 'high'"
+    assert item["drift_event_id"] == "evt-1", "the deep-link anchor survives shaping"
+    assert item["severity"] == "high"
+    assert item["workspace_id"] == WORKSPACE
+    assert item["project_id"] == "proj-alpha"
+
+
+def test_another_users_feed_does_not_show_the_owners_drift_row():
+    """Row-shape tolerance widens READING, never SCOPING (T10 scoping guard)."""
+    adapter = RowShapeNotificationAdapter()
+    adapter.seed_notification(notification_id="drift-mine", user_id="usr-owner")
+    adapter.seed_notification(notification_id="drift-theirs", user_id="usr-stranger")
+
+    stranger = {"uid": "usr-stranger", "email": "stranger@example.com", "role": "viewer"}
+    client = TestClient(_build_app(adapter, stranger))
+    body = client.get("/api/notifications").json()
+
+    assert [item["id"] for item in body["items"]] == ["drift-theirs"]
+    assert body["total"] == 1
+    assert body["unread"] == 1

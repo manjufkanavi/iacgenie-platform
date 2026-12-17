@@ -12,7 +12,7 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
 
 import NotificationBell from '../layout/NotificationBell';
 
@@ -157,5 +157,46 @@ describe('NotificationBell', () => {
       'aria-label',
       'View notifications, 1 unread',
     );
+  });
+
+  it('renders a drift alert row and deep-links to the drift inbox when clicked', async () => {
+    // T10 (kanban t_ba15589a): the bell must SHOW the drift notification and
+    // route to the event. The component derives the route from kind +
+    // drift_event_id (no link column), so this pins the existing wiring
+    // against a regression - NO component change accompanies it.
+    notification.listNotifications.mockResolvedValue({
+      items: [
+        {
+          ...makeItem('n-drift'),
+          kind: 'drift_alert',
+          severity: 'critical',
+          drift_event_id: 'evt-9',
+        },
+      ],
+      total: 1,
+      unread: 1,
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/']}>
+        <Routes>
+          <Route path="/" element={<NotificationBell />} />
+          <Route path="/drift-inbox" element={<div data-testid="inbox-landed" />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('notifications-unread-count')).toHaveTextContent('1');
+    });
+
+    fireEvent.click(screen.getByTestId('top-bar-notifications'));
+    const row = screen.getByTestId('notification-row-n-drift');
+    expect(row.textContent).toContain('Alert n-drift');
+
+    fireEvent.click(row);
+    await waitFor(() => {
+      expect(screen.getByTestId('inbox-landed')).toBeTruthy();
+    });
   });
 });
