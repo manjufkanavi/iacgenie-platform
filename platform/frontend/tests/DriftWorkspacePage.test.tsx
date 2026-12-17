@@ -429,8 +429,10 @@ describe('DriftWorkspacePage', () => {
       }),
     );
     expect(toast.success).toHaveBeenCalled();
-    expect(latestLocation).toBe('/drift');
-    await waitFor(() => expect(screen.getByTestId('ws-propose-fix')).toHaveTextContent('Drafted'));
+    // T7: the SAME page keeps owning the selection — only ?proposal= appears;
+    // the pathname never changes (no jump to another inbox).
+    await waitFor(() => expect(latestLocation).toContain('proposal=prop-42'));
+    expect(latestLocation.split('?')[0]).toBe('/drift');
 
     // Failure variant: the SERVER'S words surface, never a fabricated success.
     cleanup();
@@ -502,5 +504,70 @@ describe('DriftWorkspacePage', () => {
 
     fireEvent.click(screen.getByText('close monitoring'));
     expect(screen.queryByTestId('monitoring-panel-stub')).not.toBeInTheDocument();
+  });
+
+  // --- T7: the propose→review handoff closes IN PLACE (no page jump) -------
+
+  it('Propose AI fix commissions a proposal and selects it in place (?proposal=<id>, no page jump)', async () => {
+    const commissioned: RemediationProposal = {
+      ...PROPOSAL,
+      id: 'prop-new',
+      drift_event_id: 'evt-1',
+      status: 'drafted',
+    };
+    remediation.proposeRemediationForDrift.mockResolvedValue(commissioned);
+    svc.getProposal.mockResolvedValue(commissioned);
+    renderPage();
+
+    await waitFor(() => expect(screen.getByTestId('ws-row-evt-1')).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId('ws-row-evt-1'));
+    fireEvent.click(screen.getByTestId('ws-propose-fix'));
+
+    await waitFor(() =>
+      expect(remediation.proposeRemediationForDrift).toHaveBeenCalledWith({
+        project_id: 'proj-alpha',
+        drift_event_id: 'evt-1',
+        trigger: 'drift:aws_instance.web',
+      }),
+    );
+    // The commissioned card mounts IN THIS pane with the returned proposal…
+    await waitFor(() => expect(screen.getByTestId('ws-proposal-detail')).toHaveTextContent('prop-new'));
+    // …selected via ?proposal=<id>, and the pathname NEVER changed.
+    await waitFor(() => expect(latestLocation).toContain('proposal=prop-new'));
+    expect(latestLocation.split('?')[0]).toBe('/drift');
+  });
+
+  it('Failed propose keeps the operator on the event (no ?proposal= written)', async () => {
+    remediation.proposeRemediationForDrift.mockRejectedValue(
+      new Error('HTTP 503 — broker unavailable'),
+    );
+    renderPage();
+
+    await waitFor(() => expect(screen.getByTestId('ws-row-evt-1')).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId('ws-row-evt-1'));
+    fireEvent.click(screen.getByTestId('ws-propose-fix'));
+
+    // The SERVER'S words surface; the operator stays on the event detail and
+    // no proposal selection is ever written to the URL.
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith('HTTP 503 — broker unavailable'),
+    );
+    expect(latestLocation).toBe('/drift');
+    expect(screen.getByTestId('ws-detail-title')).toHaveTextContent('aws_instance.web');
+  });
+
+  it("The card's drift link selects the originating event (?event=<id>)", async () => {
+    renderPage('/drift?proposal=prop-42');
+
+    await waitFor(() => expect(screen.getByTestId('ws-proposal-detail')).toBeInTheDocument());
+    const link = await screen.findByTestId('proposal-drift-link');
+    expect(link).toHaveTextContent('drift evt-1');
+
+    fireEvent.click(link);
+
+    await waitFor(() => expect(latestLocation).toContain('event=evt-1'));
+    expect(latestLocation).not.toContain('proposal=');
+    expect(latestLocation.split('?')[0]).toBe('/drift');
+    await waitFor(() => expect(screen.getByTestId('ws-detail-title')).toHaveTextContent('aws_instance.web'));
   });
 });

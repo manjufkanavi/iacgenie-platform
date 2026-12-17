@@ -339,4 +339,30 @@ describe('RemediationProposalCard', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Close repair diff' }));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
+
+  it('renders the drift fact as a clickable link when onDriftEventClick is wired', () => {
+    const onDriftEventClick = vi.fn();
+    renderCard({ onDriftEventClick });
+
+    const link = screen.getByTestId('proposal-drift-link');
+    expect(link).toHaveTextContent('drift drift-99');
+
+    fireEvent.click(link);
+    expect(onDriftEventClick).toHaveBeenCalledTimes(1);
+    expect(onDriftEventClick).toHaveBeenCalledWith('drift-99');
+  });
+
+  it('keeps the drift fact as inert text when the prop is absent', () => {
+    renderCard();
+
+    expect(screen.queryByTestId('proposal-drift-link')).not.toBeInTheDocument();
+    expect(screen.getByText('drift drift-99')).toBeInTheDocument();
+  });
+
+  it('omits the drift fact entirely when the proposal has no drift event', () => {
+    renderCard({}, makeProposal({ drift_event_id: null }));
+
+    expect(screen.queryByTestId('proposal-drift-link')).not.toBeInTheDocument();
+    expect(screen.queryByText(/^drift /)).not.toBeInTheDocument();
+  });
 });

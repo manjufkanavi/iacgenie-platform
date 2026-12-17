@@ -647,6 +647,16 @@ const DriftWorkspacePage: React.FC = () => {
     setSearchParams(params, { replace: true });
   };
 
+  // T7 handoff — close the loop IN PLACE: select the freshly commissioned
+  // proposal via ?proposal=<id> so the SAME pane morphs to the review card
+  // (the deep-link effect above selects and mounts it). NEVER navigate away.
+  const focusCommissionedProposal = (proposal: RemediationProposal) => {
+    const next = new URLSearchParams(searchParams);
+    next.set('proposal', proposal.id);
+    next.delete('event');
+    setSearchParams(next, { replace: true });
+  };
+
   // Deep link (?event=<id>) — the bell's arrival point. The announced event may
   // not be on the current page/stage, so it is fetched by id when it is not among
   // the loaded rows.
@@ -1037,6 +1047,15 @@ const DriftWorkspacePage: React.FC = () => {
     onApprove: () => void handleApprove(),
     onReject: (reason?: string) => void handleReject(reason),
     onRollback: () => void handleRollback(),
+    // T7 handoff — the card's `drift <id>` provenance fact jumps BACK to the
+    // originating event row via ?event=<id> (the deep-link effect selects it;
+    // the proposal param is cleared so exactly one pane owns the selection).
+    onDriftEventClick: (driftEventId: string) => {
+      const next = new URLSearchParams(searchParams);
+      next.set('event', driftEventId);
+      next.delete('proposal');
+      setSearchParams(next, { replace: true });
+    },
   };
 
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
@@ -1333,6 +1352,7 @@ const DriftWorkspacePage: React.FC = () => {
                 onAck={handleAck}
                 onSnooze={handleSnooze}
                 onResolve={handleResolve}
+                onProposalCommissioned={focusCommissionedProposal}
               />
               {/* OQ-6: the attached proposal card renders in the SAME column,
                   directly after the panel (single scroll) when already loaded. */}
@@ -1385,6 +1405,7 @@ const DriftWorkspacePage: React.FC = () => {
           onAck={handleAck}
           onSnooze={handleSnooze}
           onResolve={handleResolve}
+          onProposalCommissioned={focusCommissionedProposal}
         />
       )}
       {selectedKind === 'proposal' && !isWideScreen && (
@@ -1453,6 +1474,9 @@ interface WorkspaceEventDetailPanelProps {
   onAck: (event: DriftEvent) => Promise<boolean>;
   onSnooze: (event: DriftEvent, hours: number) => Promise<boolean>;
   onResolve: (event: DriftEvent, note: string) => Promise<boolean>;
+  /** T7 handoff — fires with the commissioned proposal so the PAGE can select
+   *  it in place via ?proposal=<id> (the pane morphs to the review card). */
+  onProposalCommissioned?: (proposal: RemediationProposal) => void;
 }
 
 const WorkspaceEventDetailPanel: React.FC<WorkspaceEventDetailPanelProps> = ({
@@ -1462,6 +1486,7 @@ const WorkspaceEventDetailPanel: React.FC<WorkspaceEventDetailPanelProps> = ({
   onAck,
   onSnooze,
   onResolve,
+  onProposalCommissioned,
 }) => {
   const hasProjectEditAccess = useAppStore((state) => state.hasProjectEditAccess);
   const [busy, setBusy] = useState<string>('');
@@ -1497,20 +1522,22 @@ const WorkspaceEventDetailPanel: React.FC<WorkspaceEventDetailPanelProps> = ({
     void run('snooze', () => onSnooze(event, snoozeHours));
   };
 
-  // T6: commission the draft and TOAST — no navigation. T7 replaces this with
-  // the in-place morph (?proposal=<id> + the card inside this pane).
+  // T7: commission the draft and MORPH IN PLACE — the page selects the new
+  // proposal via ?proposal=<id> so this pane becomes the review card. NEVER
+  // navigate to another page.
   const handlePropose = async () => {
     if (!event.project_id) return;
     setBusy('propose');
     try {
-      await proposeRemediationForDrift({
+      // T5 made this resolve to the commissioned proposal (201 {"item":…}).
+      const proposal = await proposeRemediationForDrift({
         project_id: event.project_id,
         drift_event_id: event.id,
         trigger: `drift:${event.resource_address ?? 'aggregate'}`,
       });
       setProposalDrafted(true);
-      // T7 replaces this toast with the in-place morph (?proposal=<id> + card).
-      toast.success('Remediation proposal commissioned — drafting queued.');
+      onProposalCommissioned?.(proposal);
+      toast.success('Remediation proposal commissioned — reviewing it here.');
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Could not draft a remediation proposal.');
     } finally {

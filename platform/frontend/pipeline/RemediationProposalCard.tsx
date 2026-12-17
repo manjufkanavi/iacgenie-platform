@@ -51,6 +51,10 @@ export interface RemediationProposalCardProps {
   onApprove: () => void;
   onReject: (reason?: string) => void;
   onRollback: () => void;
+  /** When provided, the provenance strip's `drift <id>` fact renders as a
+   *  clickable link asking the parent to select the originating drift event.
+   *  Absent ⇒ the fact stays inert text (rendering unchanged). */
+  onDriftEventClick?: (driftEventId: string) => void;
 }
 
 const dash = (value: number | string | null | undefined): string =>
@@ -174,6 +178,7 @@ const LoadedCard: React.FC<RemediationProposalCardProps & { proposal: Remediatio
   onApprove,
   onReject,
   onRollback,
+  onDriftEventClick,
 }) => {
   const [diffOpen, setDiffOpen] = useState(false);
   const [rejectOpen, setRejectOpen] = useState(false);
@@ -195,12 +200,24 @@ const LoadedCard: React.FC<RemediationProposalCardProps & { proposal: Remediatio
   );
 
   // Provenance strip: who drafted it, when, and which drift event triggered it.
-  const metaFacts = [
-    dash(proposal.id),
-    dash(proposal.created_by_agent),
-    dash(proposal.created_at),
-    ...(proposal.drift_event_id ? [`drift ${proposal.drift_event_id}`] : []),
+  // The drift fact carries its id so the render pass can turn it into a link
+  // when — and only when — the parent wires onDriftEventClick.
+  const metaFacts: Array<{ text: string; driftEventId?: string }> = [
+    { text: dash(proposal.id) },
+    { text: dash(proposal.created_by_agent) },
+    { text: dash(proposal.created_at) },
+    ...(proposal.drift_event_id
+      ? [{ text: `drift ${proposal.drift_event_id}`, driftEventId: proposal.drift_event_id }]
+      : []),
   ];
+
+  // Narrowing happens INSIDE this callback so the click handler never sees a
+  // possibly-null event id.
+  const openDriftEvent = (): void => {
+    if (proposal.drift_event_id && onDriftEventClick) {
+      onDriftEventClick(proposal.drift_event_id);
+    }
+  };
 
   const failedGates = gates.filter((gate) => gate && gate.verdict === 'fail');
   const evaluation = evaluateChangeWindow(clock, proposal.change_windows);
@@ -263,18 +280,33 @@ const LoadedCard: React.FC<RemediationProposalCardProps & { proposal: Remediatio
             {statusLabel(String(proposal.status))}
           </span>
         </div>
-        {/* One span per fact so a tester (or a screen reader pause) can isolate it. */}
+        {/* One span per fact so a tester (or a screen reader pause) can isolate it.
+            The drift fact upgrades to a button ONLY when onDriftEventClick is wired. */}
         <p className="mt-1 flex flex-wrap items-center gap-x-1.5 text-xs font-mono text-slate-500 dark:text-slate-400">
-          {metaFacts.map((fact, index) => (
-            <React.Fragment key={`${fact}-${index}`}>
-              {index > 0 && (
-                <span aria-hidden="true" className="text-slate-300 dark:text-slate-600">
-                  ·
-                </span>
-              )}
-              <span>{fact}</span>
-            </React.Fragment>
-          ))}
+          {metaFacts.map((fact, index) => {
+            const driftLink = fact.driftEventId !== undefined && onDriftEventClick !== undefined;
+            return (
+              <React.Fragment key={`${fact.text}-${index}`}>
+                {index > 0 && (
+                  <span aria-hidden="true" className="text-slate-300 dark:text-slate-600">
+                    ·
+                  </span>
+                )}
+                {driftLink ? (
+                  <button
+                    type="button"
+                    data-testid="proposal-drift-link"
+                    onClick={openDriftEvent}
+                    className="underline decoration-dotted underline-offset-2 transition-colors hover:text-slate-700 dark:hover:text-slate-200"
+                  >
+                    {fact.text}
+                  </button>
+                ) : (
+                  <span>{fact.text}</span>
+                )}
+              </React.Fragment>
+            );
+          })}
         </p>
         {proposal.summary ? (
           <p className="mt-2 text-xs text-slate-600 dark:text-slate-400">{proposal.summary}</p>
