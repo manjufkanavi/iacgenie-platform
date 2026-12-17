@@ -29,6 +29,7 @@ const drift = vi.hoisted(() => ({
   ackEvent: vi.fn(),
   snoozeEvent: vi.fn(),
   resolveEvent: vi.fn(),
+  acceptEvent: vi.fn(),
   triggerScan: vi.fn(),
 }));
 
@@ -44,6 +45,7 @@ vi.mock('../services/driftService', () => ({
     ackEvent: (...args: unknown[]) => drift.ackEvent(...args),
     snoozeEvent: (...args: unknown[]) => drift.snoozeEvent(...args),
     resolveEvent: (...args: unknown[]) => drift.resolveEvent(...args),
+    acceptEvent: (...args: unknown[]) => drift.acceptEvent(...args),
     triggerScan: (...args: unknown[]) => drift.triggerScan(...args),
   },
   default: { listEvents: (...args: unknown[]) => drift.listEvents(...args) },
@@ -243,6 +245,7 @@ beforeEach(() => {
   drift.ackEvent.mockReset();
   drift.snoozeEvent.mockReset();
   drift.resolveEvent.mockReset();
+  drift.acceptEvent.mockReset();
   drift.triggerScan.mockReset();
   remediation.proposeRemediationForDrift.mockReset();
   svc.listProposals.mockReset();
@@ -255,6 +258,9 @@ beforeEach(() => {
   drift.listEvents.mockResolvedValue({ items: [EVENT], total: 1 });
   drift.getEvent.mockResolvedValue(EVENT);
   drift.ackEvent.mockResolvedValue({ ...EVENT, effective_status: 'acknowledged' });
+  drift.acceptEvent.mockResolvedValue({ ...EVENT, effective_status: 'accepted' });
+  drift.snoozeEvent.mockResolvedValue({ ...EVENT, effective_status: 'snoozed' });
+  drift.resolveEvent.mockResolvedValue({ ...EVENT, effective_status: 'resolved' });
   remediation.proposeRemediationForDrift.mockResolvedValue(PROPOSAL);
   svc.listProposals.mockResolvedValue([PROPOSAL]);
   svc.getProposal.mockResolvedValue(PROPOSAL);
@@ -455,6 +461,7 @@ describe('DriftWorkspacePage', () => {
 
     await waitFor(() => expect(screen.getByTestId('ws-row-evt-1')).toBeInTheDocument());
     fireEvent.click(screen.getByTestId('ws-row-evt-1'));
+    fireEvent.click(screen.getByTestId('ws-more-triage'));
     fireEvent.click(screen.getByTestId('ws-ack-button'));
 
     await waitFor(() => expect(drift.ackEvent).toHaveBeenCalledWith('evt-1'));
@@ -569,5 +576,133 @@ describe('DriftWorkspacePage', () => {
     expect(latestLocation).not.toContain('proposal=');
     expect(latestLocation.split('?')[0]).toBe('/drift');
     await waitFor(() => expect(screen.getByTestId('ws-detail-title')).toHaveTextContent('aws_instance.web'));
+  });
+
+  // --- T9: the Decide section (reconciliation-direction chooser) -----------
+
+  it('Decide section offers three consequence-labelled options and keeps the bulk snooze button', async () => {
+    renderPage();
+    await waitFor(() => expect(screen.getByTestId('ws-row-evt-1')).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId('ws-row-evt-1'));
+
+    expect(screen.getByTestId('ws-decide-section')).toBeInTheDocument();
+    expect(screen.getByTestId('ws-decide-section')).toHaveTextContent('Revert to code');
+    expect(screen.getByTestId('ws-decide-section')).toHaveTextContent('Accept into code');
+    expect(screen.getByTestId('ws-decide-section')).toHaveTextContent('Exception');
+    // Consequence copy states what each direction DOES before committing.
+    expect(screen.getByTestId('ws-decide-section')).toHaveTextContent(/reverts the fleet/i);
+    expect(screen.getByTestId('ws-decide-section')).toHaveTextContent(/intentional/i);
+    expect(screen.getByTestId('ws-decide-section')).toHaveTextContent(/auditor/i);
+    // The bulk shortcut stays in the HEADER — demotion applies per-event only.
+    expect(screen.getByTestId('ws-snooze-all-low')).toBeInTheDocument();
+  });
+
+  it('Accept into code calls acceptEvent with the note, toasts the new status, and the event lands in Dismissed', async () => {
+    renderPage();
+    await waitFor(() => expect(screen.getByTestId('ws-row-evt-1')).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId('ws-row-evt-1'));
+
+    fireEvent.change(screen.getByTestId('ws-accept-note'), {
+      target: { value: 'intentional tag change — accepted into code' },
+    });
+    fireEvent.click(screen.getByTestId('ws-accept-button'));
+
+    await waitFor(() =>
+      expect(drift.acceptEvent).toHaveBeenCalledWith(
+        'evt-1',
+        'intentional tag change — accepted into code',
+      ),
+    );
+    // The toast NAMES the new status; the patched row badges it.
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith(expect.stringContaining("'accepted'")),
+    );
+    expect(screen.getByTestId('ws-row-status-evt-1')).toHaveTextContent('accepted');
+    // Triaging the last open event clears the inbox — the event left needs-me.
+    expect(screen.getByTestId('ws-inbox-cleared')).toBeInTheDocument();
+
+    // 'accepted' is Dismissed-stage membership: switching stages re-queries with
+    // the dismissed status list and the row renders there.
+    drift.listEvents.mockResolvedValue({
+      items: [{ ...EVENT, status: 'accepted', effective_status: 'accepted' }],
+      total: 1,
+    });
+    fireEvent.click(screen.getByTestId('ws-stage-dismissed'));
+    await waitFor(() =>
+      expect(drift.listEvents).toHaveBeenLastCalledWith(
+        expect.objectContaining({ status: ['resolved', 'acknowledged', 'snoozed', 'accepted'] }),
+      ),
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId('ws-row-status-evt-1')).toHaveTextContent('accepted'),
+    );
+  });
+
+  it('Accept failure surfaces the server message and leaves the event open', async () => {
+    drift.acceptEvent.mockRejectedValue(new Error('DRIFT_UPDATE_FAILED'));
+    renderPage();
+    await waitFor(() => expect(screen.getByTestId('ws-row-evt-1')).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId('ws-row-evt-1'));
+    fireEvent.click(screen.getByTestId('ws-accept-button'));
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('DRIFT_UPDATE_FAILED'));
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(screen.getByTestId('ws-row-status-evt-1')).toHaveTextContent('open');
+  });
+
+  it('Exception pre-fills an ignore_changes note and resolves with it', async () => {
+    renderPage();
+    await waitFor(() => expect(screen.getByTestId('ws-row-evt-1')).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId('ws-row-evt-1'));
+
+    // The suggestion is pre-filled and names the lever the exception silences.
+    const noteField = screen.getByTestId('ws-exception-note') as HTMLTextAreaElement;
+    expect(noteField.value).toContain('ignore_changes');
+
+    fireEvent.click(screen.getByTestId('ws-exception-button'));
+    await waitFor(() =>
+      expect(drift.resolveEvent).toHaveBeenCalledWith(
+        'evt-1',
+        expect.stringContaining('ignore_changes'),
+      ),
+    );
+  });
+
+  it('More triage menu hides Acknowledge/Snooze until opened; snooze works from it', async () => {
+    renderPage();
+    await waitFor(() => expect(screen.getByTestId('ws-row-evt-1')).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId('ws-row-evt-1'));
+
+    // Demoted: absent until the operator opens the menu.
+    expect(screen.queryByTestId('ws-ack-button')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('ws-snooze-24')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('ws-more-triage'));
+    expect(screen.getByTestId('ws-ack-button')).toBeInTheDocument();
+    expect(screen.getByTestId('ws-snooze-24')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('ws-snooze-24'));
+    await waitFor(() => expect(drift.snoozeEvent).toHaveBeenCalledWith('evt-1', 24));
+    await waitFor(() =>
+      expect(screen.getByTestId('ws-row-status-evt-1')).toHaveTextContent('snoozed'),
+    );
+  });
+
+  it('resolved and accepted events disable the Decide section', async () => {
+    drift.listEvents.mockResolvedValue({
+      items: [{ ...EVENT, status: 'accepted', effective_status: 'accepted' }],
+      total: 1,
+    });
+    renderPage('/drift?stage=dismissed');
+    await waitFor(() => expect(screen.getByTestId('ws-row-evt-1')).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId('ws-row-evt-1'));
+
+    expect(screen.getByTestId('ws-propose-fix')).toBeDisabled();
+    expect(screen.getByTestId('ws-accept-button')).toBeDisabled();
+    expect(screen.getByTestId('ws-exception-button')).toBeDisabled();
+    // The demoted triage actions are closed too (backend 409s after closure).
+    fireEvent.click(screen.getByTestId('ws-more-triage'));
+    expect(screen.getByTestId('ws-ack-button')).toBeDisabled();
+    expect(screen.getByTestId('ws-snooze-24')).toBeDisabled();
   });
 });

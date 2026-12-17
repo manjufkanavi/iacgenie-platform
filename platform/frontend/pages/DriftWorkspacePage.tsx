@@ -26,16 +26,16 @@
  *     that does not report a terminal status the page POLLS the proposal
  *     every 2s for up to 30s, then says so and leaves manual Refresh.
  *
- * Scope notes for THIS card (T6): the Propose CTA commissions the draft and
- * toasts — the full in-place morph into the proposal card lands in T7; there
- * is no Decide section (T9), no safety-confirm (T10), and no LifecycleStepper
- * (T7 owns the lifecycle morphs). Deep links: `/drift?event=<id>` and
- * `/drift?proposal=<id>` auto-open the respective detail.
+ * Scope notes: the Propose CTA morphs in place into the proposal card (T7);
+ * the Decide section (T9) offers the three reconciliation directions, with
+ * Acknowledge/Snooze demoted into a "More triage" menu. Safety-confirm (T10)
+ * and LifecycleStepper remain out of scope. Deep links: `/drift?event=<id>`
+ * and `/drift?proposal=<id>` auto-open the respective detail.
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
-import { BellRing, CalendarClock, ClipboardCheck, Radar, RefreshCw, X } from 'lucide-react';
+import { BellRing, CalendarClock, ChevronDown, ClipboardCheck, Radar, RefreshCw, X } from 'lucide-react';
 
 import Card from '../ui/Card';
 import Button from '../ui/Button';
@@ -912,6 +912,9 @@ const DriftWorkspacePage: React.FC = () => {
   const handleResolve = (event: DriftEvent, note: string) =>
     triage('Resolved', () => driftService.resolveEvent(event.id, note), event.id);
 
+  const handleAccept = (event: DriftEvent, note: string) =>
+    triage('Accepted', () => driftService.acceptEvent(event.id, note), event.id);
+
   /** BULK ACTION: snooze every low-severity unresolved event in ONE gesture. */
   const handleSnoozeAllLow = async () => {
     if (lowUnresolved.length === 0) {
@@ -1352,6 +1355,7 @@ const DriftWorkspacePage: React.FC = () => {
                 onAck={handleAck}
                 onSnooze={handleSnooze}
                 onResolve={handleResolve}
+                onAccept={handleAccept}
                 onProposalCommissioned={focusCommissionedProposal}
               />
               {/* OQ-6: the attached proposal card renders in the SAME column,
@@ -1405,6 +1409,7 @@ const DriftWorkspacePage: React.FC = () => {
           onAck={handleAck}
           onSnooze={handleSnooze}
           onResolve={handleResolve}
+          onAccept={handleAccept}
           onProposalCommissioned={focusCommissionedProposal}
         />
       )}
@@ -1466,6 +1471,156 @@ const DriftWorkspacePage: React.FC = () => {
 // Event detail panel (DriftInboxPage grammar, T6 modifications)
 // ---------------------------------------------------------------------------
 
+/** Pre-filled Exception note — names the lever the exception silences so the
+ *  operator edits a real sentence instead of typing `ignore_changes` blind. */
+const EXCEPTION_NOTE_SUGGESTION =
+  'Intentional change — recorded as an exception. Mark the resource with ignore_changes so the detector stops flagging it.';
+
+interface DecideSectionProps {
+  event: DriftEvent;
+  /** Panel busy key — each direction disables the others while one runs. */
+  busy: string;
+  /** resolved/accepted: every direction is closed (backend 409s after closure). */
+  settled: boolean;
+  canEdit: boolean;
+  proposalDrafted: boolean;
+  /** Revert to code — commissions the guarded AI fix (existing propose flow). */
+  onPropose: () => void;
+  /** Accept into code — closes the event as `accepted`. */
+  onAccept: (note: string) => void;
+  /** Exception — closes the event as `resolved` with the note. */
+  onResolveException: (note: string) => void;
+}
+
+/**
+ * T9 — the reconciliation-direction chooser (§2.3 of the master plan). Every
+ * option states its CONSEQUENCE before the operator commits; the two closure
+ * directions carry their own auditor note (optional / pre-filled), mirroring
+ * the resolve-note UX. Acknowledge/Snooze are NOT here — they live in the
+ * demoted "More triage" menu rendered beside this section.
+ */
+const DecideSection: React.FC<DecideSectionProps> = ({
+  event,
+  busy,
+  settled,
+  canEdit,
+  proposalDrafted,
+  onPropose,
+  onAccept,
+  onResolveException,
+}) => {
+  const [acceptNote, setAcceptNote] = useState<string>('');
+  const [exceptionNote, setExceptionNote] = useState<string>(EXCEPTION_NOTE_SUGGESTION);
+
+  return (
+    <div className="space-y-4" data-testid="ws-decide-section">
+      <h3 className="text-sm font-semibold text-slate-700 dark:text-slate-300">Decide</h3>
+
+      {/* 1 — Revert to code: commission the guarded AI fix. */}
+      <div className="space-y-2 rounded-lg border border-slate-200 dark:border-slate-700 p-3">
+        <p className="text-xs font-semibold text-slate-700 dark:text-slate-300">Revert to code</p>
+        <p className="text-xs text-slate-500 dark:text-slate-400">
+          Commission an AI-drafted fix that reverts the fleet to the code definition.
+        </p>
+        <Button
+          variant="primary"
+          size="sm"
+          data-testid="ws-propose-fix"
+          isLoading={busy === 'propose'}
+          disabled={settled || !event.project_id || !canEdit || proposalDrafted || busy !== ''}
+          title={
+            !event.project_id
+              ? 'This event has no project binding, so a proposal cannot be targeted.'
+              : !canEdit
+                ? 'You need project edit access to commission a proposal.'
+                : undefined
+          }
+          onClick={onPropose}
+        >
+          {proposalDrafted ? 'Drafted ✓' : 'Revert to code'}
+        </Button>
+        {!event.project_id && (
+          <p className="text-xs text-slate-500 dark:text-slate-400" data-testid="ws-propose-blocked">
+            Event lacks a project binding — nothing to target a proposal at.
+          </p>
+        )}
+      </div>
+
+      {/* 2 — Accept into code: the drift is intentional; close as accepted. */}
+      <div className="space-y-2 rounded-lg border border-slate-200 dark:border-slate-700 p-3">
+        <p className="text-xs font-semibold text-slate-700 dark:text-slate-300">Accept into code</p>
+        <p className="text-xs text-slate-500 dark:text-slate-400">
+          The drift is intentional — accept it into code and close the finding as accepted.
+        </p>
+        <div>
+          <label
+            htmlFor="ws-accept-note"
+            className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
+          >
+            Acceptance note (optional)
+          </label>
+          <textarea
+            id="ws-accept-note"
+            data-testid="ws-accept-note"
+            maxLength={2000}
+            rows={2}
+            value={acceptNote}
+            onChange={(mouseEvent) => setAcceptNote(mouseEvent.target.value)}
+            placeholder="Why this is intentional (optional)"
+            className="w-full bg-white border border-slate-300 rounded-md py-2 px-3 text-sm dark:bg-slate-800 dark:border-slate-600"
+          />
+        </div>
+        <Button
+          variant="secondary"
+          size="sm"
+          data-testid="ws-accept-button"
+          isLoading={busy === 'accept'}
+          disabled={settled || busy !== ''}
+          onClick={() => onAccept(acceptNote)}
+        >
+          Accept into code
+        </Button>
+      </div>
+
+      {/* 3 — Exception: keep the running state; resolve with the note. */}
+      <div className="space-y-2 rounded-lg border border-slate-200 dark:border-slate-700 p-3">
+        <p className="text-xs font-semibold text-slate-700 dark:text-slate-300">Exception</p>
+        <p className="text-xs text-slate-500 dark:text-slate-400">
+          Keep the running state and record an exception for the auditor.
+        </p>
+        <div>
+          <label
+            htmlFor="ws-exception-note"
+            className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
+          >
+            Exception note
+          </label>
+          <textarea
+            id="ws-exception-note"
+            data-testid="ws-exception-note"
+            maxLength={2000}
+            rows={2}
+            value={exceptionNote}
+            onChange={(mouseEvent) => setExceptionNote(mouseEvent.target.value)}
+            className="w-full bg-white border border-slate-300 rounded-md py-2 px-3 text-sm dark:bg-slate-800 dark:border-slate-600"
+          />
+        </div>
+        <Button
+          variant="danger"
+          size="sm"
+          data-testid="ws-exception-button"
+          isLoading={busy === 'exception'}
+          disabled={settled || busy !== ''}
+          onClick={() => onResolveException(exceptionNote)}
+        >
+          Record exception
+        </Button>
+      </div>
+    </div>
+  );
+};
+
+
 interface WorkspaceEventDetailPanelProps {
   event: DriftEvent;
   /** 'overlay' = slide-over below xl; 'inline' = master-detail right column. */
@@ -1474,6 +1629,7 @@ interface WorkspaceEventDetailPanelProps {
   onAck: (event: DriftEvent) => Promise<boolean>;
   onSnooze: (event: DriftEvent, hours: number) => Promise<boolean>;
   onResolve: (event: DriftEvent, note: string) => Promise<boolean>;
+  onAccept: (event: DriftEvent, note: string) => Promise<boolean>;
   /** T7 handoff — fires with the commissioned proposal so the PAGE can select
    *  it in place via ?proposal=<id> (the pane morphs to the review card). */
   onProposalCommissioned?: (proposal: RemediationProposal) => void;
@@ -1486,12 +1642,13 @@ const WorkspaceEventDetailPanel: React.FC<WorkspaceEventDetailPanelProps> = ({
   onAck,
   onSnooze,
   onResolve,
+  onAccept,
   onProposalCommissioned,
 }) => {
   const hasProjectEditAccess = useAppStore((state) => state.hasProjectEditAccess);
   const [busy, setBusy] = useState<string>('');
   const [snoozeHours, setSnoozeHours] = useState<number>(24);
-  const [resolutionNote, setResolutionNote] = useState<string>('');
+  const [moreTriageOpen, setMoreTriageOpen] = useState(false);
   const [selectedAttribute, setSelectedAttribute] = useState<string>('');
   const [proposalDrafted, setProposalDrafted] = useState(false);
 
@@ -1503,7 +1660,10 @@ const WorkspaceEventDetailPanel: React.FC<WorkspaceEventDetailPanelProps> = ({
   const active = diffs.find((diff) => diff.attribute === selectedAttribute) ?? diffs[0] ?? null;
 
   const canEdit = event.project_id ? hasProjectEditAccess(event.project_id) : false;
-  const resolved = event.effective_status === 'resolved';
+  // Closure states: the backend 409s every further triage verb once an event is
+  // resolved or accepted — the Decide section AND the demoted menu close with it.
+  const settled =
+    event.effective_status === 'resolved' || event.effective_status === 'accepted';
 
   const run = async (key: string, action: () => Promise<boolean>) => {
     setBusy(key);
@@ -1677,119 +1837,94 @@ const WorkspaceEventDetailPanel: React.FC<WorkspaceEventDetailPanelProps> = ({
           </div>
         )}
 
-        {/* Triage */}
-        <div className="space-y-3" data-testid="ws-detail-triage">
-          <h3 className="text-sm font-semibold text-slate-700 dark:text-slate-300">Triage</h3>
-          <div className="flex flex-wrap gap-2">
-            <Button
-              variant="secondary"
-              size="sm"
-              data-testid="ws-ack-button"
-              disabled={resolved || busy !== '' || event.effective_status === 'acknowledged'}
-              onClick={() => void run('ack', () => onAck(event))}
-            >
-              Acknowledge
-            </Button>
-            {SNOOZE_PRESETS.map((preset) => (
-              <Button
-                key={preset}
-                variant="ghost"
-                size="sm"
-                data-testid={`ws-snooze-${preset}`}
-                disabled={resolved || busy !== ''}
-                onClick={() => {
-                  setSnoozeHours(preset);
-                  void run(`snooze-${preset}`, () => onSnooze(event, preset));
-                }}
-              >
-                Snooze {preset}h
-              </Button>
-            ))}
-            <Button
-              variant="danger"
-              size="sm"
-              data-testid="ws-resolve-button"
-              disabled={resolved || busy !== ''}
-              onClick={() => void run('resolve', () => onResolve(event, resolutionNote))}
-            >
-              Resolve
-            </Button>
-          </div>
+        {/* T9 — Decide: the reconciliation-direction chooser (§2.3). */}
+        <DecideSection
+          event={event}
+          busy={busy}
+          settled={settled}
+          canEdit={canEdit}
+          proposalDrafted={proposalDrafted}
+          onPropose={() => void handlePropose()}
+          onAccept={(note) => void run('accept', () => onAccept(event, note))}
+          onResolveException={(note) => void run('exception', () => onResolve(event, note))}
+        />
 
-          <div className="flex flex-wrap items-end gap-3">
-            <div>
-              <label
-                htmlFor="ws-snooze-hours"
-                className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
-              >
-                Custom snooze (hours)
-              </label>
-              <input
-                id="ws-snooze-hours"
-                data-testid="ws-snooze-hours"
-                type="number"
-                min={MIN_SNOOZE_HOURS}
-                max={MAX_SNOOZE_HOURS}
-                step="0.25"
-                value={snoozeHours}
-                onChange={(mouseEvent) => setSnoozeHours(Number(mouseEvent.target.value))}
-                className="w-32 bg-white border border-slate-300 rounded-md py-1.5 px-2 text-sm dark:bg-slate-800 dark:border-slate-600"
-              />
-            </div>
-            <Button
-              variant="secondary"
-              size="sm"
-              data-testid="ws-snooze-custom"
-              disabled={resolved || busy !== ''}
-              onClick={handleSnoozeSubmit}
-            >
-              Snooze
-            </Button>
-          </div>
-
-          <div>
-            <label
-              htmlFor="ws-resolution-note"
-              className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
-            >
-              Resolution note (for the auditor)
-            </label>
-            <textarea
-              id="ws-resolution-note"
-              data-testid="ws-resolution-note"
-              maxLength={2000}
-              rows={2}
-              value={resolutionNote}
-              onChange={(mouseEvent) => setResolutionNote(mouseEvent.target.value)}
-              placeholder="Why this is fine / how it was handled"
-              className="w-full bg-white border border-slate-300 rounded-md py-2 px-3 text-sm dark:bg-slate-800 dark:border-slate-600"
-            />
-          </div>
-        </div>
-
-        {/* Bridge into the guarded remediation loop (F7.3) */}
-        <div className="pt-2 border-t border-slate-200 dark:border-slate-700" data-testid="ws-propose-area">
-          <Button
-            variant="primary"
-            size="md"
-            data-testid="ws-propose-fix"
-            isLoading={busy === 'propose'}
-            disabled={!event.project_id || !canEdit || proposalDrafted || resolved}
-            title={
-              !event.project_id
-                ? 'This event has no project binding, so a proposal cannot be targeted.'
-                : !canEdit
-                  ? 'You need project edit access to commission a proposal.'
-                  : undefined
-            }
-            onClick={() => void handlePropose()}
+        {/* Demoted triage: Acknowledge/Snooze keep their handlers behind a menu. */}
+        <div className="space-y-2" data-testid="ws-more-triage-wrap">
+          <button
+            type="button"
+            data-testid="ws-more-triage"
+            aria-expanded={moreTriageOpen}
+            onClick={() => setMoreTriageOpen((open) => !open)}
+            className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200"
           >
-            {proposalDrafted ? 'Drafted ✓' : 'Propose AI fix'}
-          </Button>
-          {!event.project_id && (
-            <p className="mt-2 text-xs text-slate-500 dark:text-slate-400" data-testid="ws-propose-blocked">
-              Event lacks a project binding — nothing to target a proposal at.
-            </p>
+            More triage
+            <ChevronDown
+              className={`h-3.5 w-3.5 transition-transform ${moreTriageOpen ? 'rotate-180' : ''}`}
+            />
+          </button>
+          {moreTriageOpen && (
+            <div
+              className="space-y-3 rounded-lg border border-slate-200 dark:border-slate-700 p-3"
+              data-testid="ws-more-triage-menu"
+            >
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  data-testid="ws-ack-button"
+                  disabled={settled || busy !== '' || event.effective_status === 'acknowledged'}
+                  onClick={() => void run('ack', () => onAck(event))}
+                >
+                  Acknowledge
+                </Button>
+                {SNOOZE_PRESETS.map((preset) => (
+                  <Button
+                    key={preset}
+                    variant="ghost"
+                    size="sm"
+                    data-testid={`ws-snooze-${preset}`}
+                    disabled={settled || busy !== ''}
+                    onClick={() => {
+                      setSnoozeHours(preset);
+                      void run(`snooze-${preset}`, () => onSnooze(event, preset));
+                    }}
+                  >
+                    Snooze {preset}h
+                  </Button>
+                ))}
+              </div>
+              <div className="flex flex-wrap items-end gap-3">
+                <div>
+                  <label
+                    htmlFor="ws-snooze-hours"
+                    className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
+                  >
+                    Custom snooze (hours)
+                  </label>
+                  <input
+                    id="ws-snooze-hours"
+                    data-testid="ws-snooze-hours"
+                    type="number"
+                    min={MIN_SNOOZE_HOURS}
+                    max={MAX_SNOOZE_HOURS}
+                    step="0.25"
+                    value={snoozeHours}
+                    onChange={(mouseEvent) => setSnoozeHours(Number(mouseEvent.target.value))}
+                    className="w-32 bg-white border border-slate-300 rounded-md py-1.5 px-2 text-sm dark:bg-slate-800 dark:border-slate-600"
+                  />
+                </div>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  data-testid="ws-snooze-custom"
+                  disabled={settled || busy !== ''}
+                  onClick={handleSnoozeSubmit}
+                >
+                  Snooze
+                </Button>
+              </div>
+            </div>
           )}
         </div>
       </div>
