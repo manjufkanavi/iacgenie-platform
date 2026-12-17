@@ -9,10 +9,13 @@
  *   POST /api/drift/events/<id>/ack               -> the triaged event
  *   POST /api/drift/events/<id>/snooze { hours }  -> the triaged event
  *   POST /api/drift/events/<id>/resolve { note }  -> the triaged event
+ *   POST /api/drift/events/<id>/accept { note }         -> the accepted event (closes like resolve)
  *   POST /api/drift/scans { workspace_id|all }    -> 202 { enqueued, queue }
  *   GET  /api/drift/scans?...                     -> { items, total }
  *   POST /api/drift/shadow-infra/scan             -> 202 { queued, snapshot_id, queue }
  *   GET  /api/drift/shadow-infra/history          -> { snapshots, total }  (NOTE: `snapshots`, not `items`)
+ *   GET  /api/drift/events/summary?...                 -> { total, severity_counts, status_counts, awaiting_approval_count, fixes_applied_this_week }
+ *   GET  /api/drift/workspaces?project_id=             -> { items: [{workspace_id, event_count, last_detected_at}], total }
  *
  * FETCH IDIOM: identical to `services/cmService.ts` — `API_BASE` from `../apiBase`,
  * bearer headers from `./authHeaders`, and a thrown `Error` carrying the server's
@@ -35,12 +38,13 @@
  */
 import { API_BASE } from '../apiBase';
 import { getAuthHeaders } from './authHeaders';
+import type { RemediationProposal } from './remediationService';
 
 export type DriftSeverity = 'low' | 'medium' | 'high' | 'critical';
 
 export type DriftSource = 'tofu' | 'chef' | 'puppet' | 'ansible' | 'cm';
 
-export type DriftStatus = 'open' | 'acknowledged' | 'snoozed' | 'resolved';
+export type DriftStatus = 'open' | 'acknowledged' | 'snoozed' | 'resolved' | 'accepted';
 
 /** One attribute that moved, exactly as the normalizer stored it (strings raw). */
 export interface DriftAttributeDiff {
@@ -105,6 +109,29 @@ export interface DriftEventPage {
   items: DriftEvent[];
   /** Reflects the FILTERS, not the page — paginate without recounting. */
   total: number;
+}
+
+/**
+ * Fleet-wide counts for the CURRENT filter set (GET /events/summary, kanban T3).
+ * Both count maps are 0-FILLED server-side over the closed vocabularies — every
+ * rank/state key is ALWAYS present; never guard a missing key.
+ */
+export interface DriftSummary {
+  total: number;
+  severity_counts: Record<DriftSeverity, number>;
+  status_counts: Record<DriftStatus, number>;
+  /** Proposals sitting in drafted|gated within the same project/org scope. */
+  awaiting_approval_count: number;
+  /** Proposals that reached applied in the last 7 days (server clock). */
+  fixes_applied_this_week: number;
+}
+
+/** One sandbox the fleet has SEEN — evented or merely probed (GET /workspaces, kanban T3). */
+export interface DriftWorkspaceOption {
+  workspace_id: string;
+  event_count: number;
+  /** NULL for a scan-only sandbox — a scan is NOT a detection; render "—", never a date. */
+  last_detected_at: string | null;
 }
 
 export interface TriggerScanRequest {
@@ -248,19 +275,23 @@ const postJson = async <T>(url: string, body: unknown, verb: string): Promise<T>
  * back to the observation that motivated it, and `trigger` labels the cause.
  *
  * Owner/admin gated server-side; a 403 arrives as a thrown Error like any refusal.
+ * The 201's `{"item": …}` envelope is returned — the caller needs the draft's
+ * id/status to close the handoff loop.
  */
 export async function proposeRemediationForDrift(input: {
   project_id: string;
   drift_event_id: string;
   trigger?: string;
   notes?: string;
-}): Promise<void> {
+}): Promise<RemediationProposal> {
   const response = await fetch(`${API_BASE}/api/remediation/proposals`, {
     method: 'POST',
     headers: jsonHeaders(),
     body: JSON.stringify(input),
   });
   if (!response.ok) await failure(response, 'draft a remediation proposal');
+  const payload = (await response.json()) as { item: RemediationProposal };
+  return payload.item;
 }
 
 export const driftService = {
@@ -324,6 +355,18 @@ export const driftService = {
     );
   },
 
+  /**
+   * "Intentional — accepted into code." A CLOSURE like resolve (reuses the
+   * resolved_* columns for who/when/why); every other triage verb then 409s.
+   */
+  async acceptEvent(id: string, note?: string): Promise<DriftEvent> {
+    return postJson<DriftEvent>(
+      `${API_BASE}/api/drift/events/${encodeURIComponent(id)}/accept`,
+      { note: note ?? null },
+      'accept the drift event',
+    );
+  },
+
   /** Ask the fleet to go and look. 202: "somebody WILL look". */
   async triggerScan(payload: TriggerScanRequest): Promise<TriggerScanResult> {
     return postJson<TriggerScanResult>(
@@ -382,6 +425,46 @@ export const driftService = {
     return getJson<ShadowInfraHistoryPage>(
       `${API_BASE}/api/drift/shadow-infra/history${query}`,
       'load the shadow-infra history',
+    );
+  },
+
+  /**
+   * Fleet counts for the SAME filters the inbox pages through (kanban T3).
+   * SERVER-computed over ALL filtered rows — never derived from the loaded page.
+   * Filter grammar is identical to listEvents minus paging (there is no page).
+   */
+  async getSummary(
+    filters: Omit<DriftEventFilters, 'limit' | 'offset'> = {},
+  ): Promise<DriftSummary> {
+    const query = prune({
+      workspace_id: filters.workspace_id,
+      project_id: filters.project_id,
+      source: filters.source,
+      severity: (filters.severity ?? []).join(','),
+      status: (filters.status ?? []).join(','),
+      resource_address: filters.resource_address,
+      since: filters.since,
+      until: filters.until,
+    });
+    return getJson<DriftSummary>(
+      `${API_BASE}/api/drift/events/summary${query}`,
+      'load the drift summary',
+    );
+  },
+
+  /**
+   * Sandboxes the fleet has seen (evented OR merely scanned) — the workspace
+   * picker's source of truth (kanban T3). SPELLING: the drift lane scopes by
+   * `project_id` (unlike the proposals router's `project`). Limit/clamping
+   * stays SERVER-side (default 50, max 200) — house doctrine.
+   */
+  async listWorkspaces(
+    projectId?: string,
+  ): Promise<{ items: DriftWorkspaceOption[]; total: number }> {
+    const query = prune({ project_id: projectId });
+    return getJson<{ items: DriftWorkspaceOption[]; total: number }>(
+      `${API_BASE}/api/drift/workspaces${query}`,
+      'load the drift workspaces',
     );
   },
 };

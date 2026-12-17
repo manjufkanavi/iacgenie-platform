@@ -44,6 +44,8 @@ export interface AppNotification {
   project_id: string | null;
   /** Soft reference into the drift inbox; powers the bell's deep link. */
   drift_event_id: string | null;
+  /** Soft reference into the proposals inbox; powers the bell's proposal deep link. */
+  proposal_id: string | null;
   /** NULL until opened — the badge counts these. */
   read_at: string | null;
   created_at: string;

@@ -14,6 +14,7 @@ import {
   approveProposal,
   listProposals,
   rejectProposal,
+  retryApply,
   rollbackProposal,
 } from '../services/remediationService';
 
@@ -159,5 +160,79 @@ describe('remediationService error honesty', () => {
     await expect(approveProposal('prop-42')).rejects.toThrow(
       "A proposal in status 'applied' cannot be decided.",
     );
+  });
+});
+
+describe('remediationService.listProposals project scoping (kanban T5)', () => {
+  it('sends ?project=p1 when only a project is given', async () => {
+    installResponder(() => respond(200, { items: [PROPOSAL] }));
+
+    const rows = await listProposals(undefined, 'p1');
+
+    expect(rows).toHaveLength(1);
+    const query = new URL(calls[calls.length - 1].url, 'http://x').searchParams;
+    expect(query.get('project')).toBe('p1');
+    expect(query.get('status')).toBeNull();
+  });
+
+  it('combines status and project filters', async () => {
+    installResponder(() => respond(200, { items: [PROPOSAL] }));
+
+    await listProposals('approved', 'p1');
+
+    const query = new URL(calls[calls.length - 1].url, 'http://x').searchParams;
+    expect(query.get('status')).toBe('approved');
+    expect(query.get('project')).toBe('p1');
+  });
+
+  it('sends no query when neither filter is given (regression guard)', async () => {
+    installResponder(() => respond(200, { items: [PROPOSAL] }));
+
+    await listProposals();
+
+    expect(new URL(calls[0].url, 'http://x').search).toBe('');
+  });
+});
+
+describe('remediationService.retryApply (kanban T2 contract)', () => {
+  it('posts {} to /proposals/{id}/apply-retry and returns {item, apply_queued}', async () => {
+    installResponder(() =>
+      respond(200, { item: { ...PROPOSAL, status: 'approved' }, apply_queued: true }),
+    );
+
+    const envelope = await retryApply('prop-42');
+
+    expect(new URL(calls[0].url, 'http://x').pathname).toBe(
+      '/api/remediation/proposals/prop-42/apply-retry',
+    );
+    expect(calls[0].init?.method).toBe('POST');
+    expect(JSON.parse(String(calls[0].init?.body))).toEqual({});
+    expect(envelope.apply_queued).toBe(true);
+    expect(envelope.item.status).toBe('approved');
+  });
+
+  it('discloses a broker fault as apply_queued:false on a 200 (fail-closed, disclosed)', async () => {
+    installResponder(() =>
+      respond(200, { item: { ...PROPOSAL, status: 'approved' }, apply_queued: false }),
+    );
+
+    const envelope = await retryApply('prop-42');
+
+    // 200 is NOT an error — the disclosure IS the answer.
+    expect(envelope.apply_queued).toBe(false);
+  });
+
+  it('throws with the server message when the status refuses re-queue', async () => {
+    installResponder(() =>
+      respond(409, {
+        detail: {
+          error: 'INVALID_STATUS',
+          message:
+            "A proposal in status 'drafted' cannot be re-queued for apply; only approved proposals can.",
+        },
+      }),
+    );
+
+    await expect(retryApply('prop-42')).rejects.toThrow(/only approved proposals can/);
   });
 });

@@ -9,7 +9,7 @@
  * an empty list that would read as "nothing drifted".
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { driftService } from '../services/driftService';
+import { driftService, proposeRemediationForDrift } from '../services/driftService';
 
 interface RecordedCall {
   url: string;
@@ -315,6 +315,196 @@ describe('driftService.triggerShadowScan', () => {
 
     await expect(driftService.triggerShadowScan({ workspace_id: 'ws-alpha' })).rejects.toThrowError(
       /ability drift:scan required/,
+    );
+  });
+});
+
+describe('driftService.proposeRemediationForDrift (F2.8 -> F7.3 bridge)', () => {
+  const PROPOSAL = {
+    id: 'prop-1',
+    project_id: 'proj-alpha',
+    drift_event_id: 'evt-1',
+    status: 'drafted',
+    title: '',
+    summary: '',
+  };
+
+  it('resolves to the commissioned proposal from the 201 {"item":…} envelope', async () => {
+    installResponder(() => respond(201, { item: PROPOSAL }));
+
+    const result = await proposeRemediationForDrift({
+      project_id: 'proj-alpha',
+      drift_event_id: 'evt-1',
+      trigger: 'drift:aws_instance.web',
+    });
+
+    expect(result.id).toBe('prop-1');
+    expect(new URL(calls[0].url, 'http://x').pathname).toBe('/api/remediation/proposals');
+    expect(calls[0].init?.method).toBe('POST');
+    expect(JSON.parse(String(calls[0].init?.body))).toEqual({
+      project_id: 'proj-alpha',
+      drift_event_id: 'evt-1',
+      trigger: 'drift:aws_instance.web',
+    });
+  });
+
+  it('throws with the server-authored message when the draft is refused', async () => {
+    installResponder(() =>
+      respond(403, {
+        detail: {
+          error: 'FORBIDDEN',
+          message: 'Only project owners and admins can commission remediation proposals.',
+        },
+      }),
+    );
+
+    await expect(
+      proposeRemediationForDrift({ project_id: 'proj-alpha', drift_event_id: 'evt-1' }),
+    ).rejects.toThrow(/owners and admins/);
+  });
+});
+
+describe('driftService.acceptEvent', () => {
+  it('posts {note} to /events/{id}/accept and returns the accepted event', async () => {
+    installResponder(() =>
+      respond(200, {
+        ...EVENT,
+        status: 'accepted',
+        effective_status: 'accepted',
+        resolved_by: 'uid-1',
+        resolution_note: 'intentional tag change',
+      }),
+    );
+
+    const event = await driftService.acceptEvent('evt-1', 'intentional tag change');
+
+    expect(new URL(calls[0].url, 'http://x').pathname).toBe('/api/drift/events/evt-1/accept');
+    expect(calls[0].init?.method).toBe('POST');
+    expect(JSON.parse(String(calls[0].init?.body))).toEqual({ note: 'intentional tag change' });
+    expect(event.effective_status).toBe('accepted');
+  });
+
+  it('sends note:null when no explanation is given', async () => {
+    installResponder(() => respond(200, { ...EVENT, effective_status: 'accepted' }));
+
+    await driftService.acceptEvent('evt-1');
+
+    expect(JSON.parse(String(calls[0].init?.body))).toEqual({ note: null });
+  });
+
+  it('surfaces a 409 when the event is already closed', async () => {
+    installResponder(() =>
+      respond(409, {
+        detail: {
+          error: 'DRIFT_EVENT_ALREADY_RESOLVED',
+          message: "Drift event 'evt-1' is already 'resolved'.",
+        },
+      }),
+    );
+
+    await expect(driftService.acceptEvent('evt-1')).rejects.toThrow(/already 'resolved'/);
+  });
+});
+
+describe('driftService.getSummary', () => {
+  const SUMMARY = {
+    total: 57,
+    severity_counts: { critical: 2, high: 9, medium: 21, low: 25 },
+    status_counts: { open: 14, acknowledged: 6, snoozed: 3, resolved: 31, accepted: 3 },
+    awaiting_approval_count: 4,
+    fixes_applied_this_week: 2,
+  };
+
+  it('hits /events/summary with the listEvents filter grammar (arrays comma-joined)', async () => {
+    installResponder(() => respond(200, SUMMARY));
+
+    await driftService.getSummary({
+      project_id: 'proj-alpha',
+      severity: ['high', 'critical'],
+      status: ['open', 'accepted'],
+    });
+
+    expect(new URL(calls[0].url, 'http://x').pathname).toBe('/api/drift/events/summary');
+    const query = lastQuery();
+    expect(query.get('project_id')).toBe('proj-alpha');
+    expect(query.get('severity')).toBe('high,critical');
+    expect(query.get('status')).toBe('open,accepted');
+  });
+
+  it('returns the counts envelope untouched (server-computed, never page-derived)', async () => {
+    installResponder(() => respond(200, SUMMARY));
+
+    const summary = await driftService.getSummary();
+
+    expect(summary.total).toBe(57);
+    expect(summary.severity_counts.critical).toBe(2);
+    expect(summary.status_counts.accepted).toBe(3);
+    expect(summary.awaiting_approval_count).toBe(4);
+    expect(summary.fixes_applied_this_week).toBe(2);
+  });
+
+  it('throws with the server message when the summary fails', async () => {
+    installResponder(() =>
+      respond(500, {
+        detail: {
+          error: 'DRIFT_SUMMARY_QUERY_FAILED',
+          message: 'Could not compute drift summary counts.',
+        },
+      }),
+    );
+
+    await expect(driftService.getSummary()).rejects.toThrow(
+      'Could not compute drift summary counts.',
+    );
+  });
+});
+
+describe('driftService.listWorkspaces', () => {
+  it('scopes with project_id — the DRIFT lane spelling, NOT the proposals `project`', async () => {
+    installResponder(() => respond(200, { items: [], total: 0 }));
+
+    await driftService.listWorkspaces('proj-alpha');
+
+    expect(new URL(calls[0].url, 'http://x').pathname).toBe('/api/drift/workspaces');
+    expect(lastQuery().get('project_id')).toBe('proj-alpha');
+    // Correction #2 trap pin: the drift lane NEVER sends the proposals router's `project`.
+    expect(lastQuery().get('project')).toBeNull();
+  });
+
+  it('sends no query when unscoped', async () => {
+    installResponder(() => respond(200, { items: [], total: 0 }));
+
+    await driftService.listWorkspaces();
+
+    expect(lastQuery().toString()).toBe('');
+  });
+
+  it('passes scan-only sandboxes through with last_detected_at:null', async () => {
+    installResponder(() =>
+      respond(200, {
+        items: [
+          { workspace_id: '0335d2c1da49', event_count: 12, last_detected_at: '2026-12-17T09:00:00+00:00' },
+          { workspace_id: 'aabbccddeeff', event_count: 0, last_detected_at: null },
+        ],
+        total: 2,
+      }),
+    );
+
+    const page = await driftService.listWorkspaces();
+
+    expect(page.total).toBe(2);
+    expect(page.items[1].last_detected_at).toBeNull();
+  });
+
+  it('throws with the server message on failure', async () => {
+    installResponder(() =>
+      respond(500, {
+        detail: { error: 'WORKSPACES_QUERY_FAILED', message: 'Could not read drift workspaces.' },
+      }),
+    );
+
+    await expect(driftService.listWorkspaces()).rejects.toThrow(
+      'Could not read drift workspaces.',
     );
   });
 });

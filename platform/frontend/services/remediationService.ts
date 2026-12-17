@@ -3,10 +3,9 @@
  * Typed client for the guarded-remediation-loop endpoints (EVOLUTION-PLAN §F7,
  * "Backend/API" + "DB").
  *
- * STATUS OF THE CONTRACT: the FastAPI router `remediation.py` is PLANNED
- * (action items F7.3-F7.9) and does not exist in the backend yet. This module is
- * written strictly against the documented contract so the F7.11 UI can be built,
- * exercised and reviewed before the server lands.
+ * STATUS OF THE CONTRACT: the FastAPI routers are LIVE — `routers/remediation.py`
+ * (list/get/create/rollback) and `routers/approvals.py` (approve/reject/
+ * apply-retry). The envelopes below mirror what the shipped backend answers.
  *
  * FETCH IDIOM: identical to services/humanReviewApi.ts — API_BASE from ../apiBase,
  * bearer token lifted from localStorage, and a thrown Error carrying the server's
@@ -15,7 +14,7 @@
  * HONESTY RULE: this client FAILS LOUDLY. On a non-2xx response it throws with
  * the server's `detail.message` when present and a plain fallback otherwise —
  * there is no demo payload, no cached stand-in and no empty-array masquerading
- * as "the backend returned nothing". A 404 from a not-yet-implemented router
+ * as "the backend returned nothing". A 404 from a missing resource
  * surfaces as an error the caller must render as an error.
  */
 import { API_BASE } from '../apiBase';
@@ -116,7 +115,7 @@ const unwrap = async (res: Response, fallbackMessage: string): Promise<any> => {
 };
 
 /**
- * List proposals, optionally narrowed by lifecycle status.
+ * List proposals, optionally narrowed by lifecycle status and/or project.
  *
  * Tolerates BOTH plausible envelope shapes (bare array vs. `{items: [...]}`):
  * the pagination wrapper is a backend implementation detail that has not been
@@ -124,8 +123,16 @@ const unwrap = async (res: Response, fallbackMessage: string): Promise<any> => {
  * an array degrades to `[]` — an EMPTY LIST IS STILL AN ANSWER, unlike a thrown
  * error, because it came back HTTP 200.
  */
-export async function listProposals(status?: ProposalStatus): Promise<RemediationProposal[]> {
-  const query = status ? `?status=${encodeURIComponent(status)}` : '';
+export async function listProposals(
+  status?: ProposalStatus,
+  projectId?: string,
+): Promise<RemediationProposal[]> {
+  const params = new URLSearchParams();
+  if (status) params.set('status', status);
+  // SPELLING TRAP: the proposals router takes `project` (routers/remediation.py
+  // list_proposals) — NOT the drift lane's `project_id`.
+  if (projectId) params.set('project', projectId);
+  const query = params.toString() ? `?${params.toString()}` : '';
   const res = await fetch(`${API_BASE}/api/remediation/proposals${query}`, {
     method: 'GET',
     headers: jsonHeaders(),
@@ -188,4 +195,22 @@ export async function rollbackProposal(id: string): Promise<RollbackProposalResp
     body: JSON.stringify({}),
   });
   return (await unwrap(res, 'Failed to roll back proposal')) as RollbackProposalResponse;
+}
+
+/** Envelope of ``POST /proposals/{id}/apply-retry`` (routers/approvals.py, kanban T2). */
+export interface RetryApplyResponse {
+  item: RemediationProposal;
+  /** false when the broker refused the re-enqueue — fail-closed but DISCLOSED
+   *  (mirrors approve); the row stays 'approved' and remains retryable. */
+  apply_queued: boolean;
+}
+
+/** Re-queue the apply for an ALREADY-approved proposal (manager-gated, kanban T2). */
+export async function retryApply(id: string): Promise<RetryApplyResponse> {
+  const res = await fetch(`${API_BASE}/api/remediation/proposals/${id}/apply-retry`, {
+    method: 'POST',
+    headers: jsonHeaders(),
+    body: JSON.stringify({}),
+  });
+  return (await unwrap(res, 'Failed to retry the proposal apply')) as RetryApplyResponse;
 }
