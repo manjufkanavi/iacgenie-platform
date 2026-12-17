@@ -106,9 +106,11 @@ def test_filename_prefix_matches_its_revision_id() -> None:
     assert FLOOR_FILE.startswith("052_"), "filename prefix must match revision id"
 
 
-def test_graph_still_has_exactly_one_head_at_052() -> None:
+def test_graph_still_has_exactly_one_head() -> None:
+    # Head advanced 052 -> 053 by the T8 E2E hotfix (drift_events TIMESTAMPTZ);
+    # the cadence-floor fence still requires exactly one head, now 053.
     heads = _heads()
-    assert heads == ["052"], f"unexpected heads: {heads}"
+    assert heads == ["053"], f"unexpected heads: {heads}"
 
 
 # ---------------------------------------------------------------------------

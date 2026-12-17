@@ -482,7 +482,7 @@ def test_the_ddl_is_idempotent_and_closes_the_role_vocabulary() -> None:
 #: above it (046 = SCIM provisioning tables, P5.4), so the fence names the tip
 #: instead of assuming 045 stays latest. Bump the constant when a successor
 #: lands - never loosen the check into "somewhere there is a head".
-EXPECTED_HEAD = "052"  # bumped from 051 by kanban T3 (cadence floor ten minutes)
+EXPECTED_HEAD = "053"  # bumped from 052 by T8 E2E hotfix (drift_events TIMESTAMPTZ)
 
 
 def test_graph_still_has_exactly_one_head() -> None:
