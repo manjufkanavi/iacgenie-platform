@@ -1413,3 +1413,350 @@ def test_list_scans_another_org_rows_are_invisible(adapter: FakeDriftAdapter):
 
     assert body["total"] == 1
     assert [item["id"] for item in body["items"]] == ["s-mine"]
+
+
+# ---------------------------------------------------------------------------
+# SQLAlchemy Row shape (kanban T9)
+# ---------------------------------------------------------------------------
+# WHY this section exists: the unit suite above speaks POSITIONAL tuples, so
+# both defects the live dev stack exhibited - every inbox field rendered as its
+# default, and total=0 on a page that carried rows - passed here unnoticed.
+# The LIVE adapter (PostgreSQLAdapter.execute_query) returns plain lists of
+# ``sqlalchemy.engine.Row`` objects (sqlalchemy 2.0.36): not dicts, their
+# ``_mapping`` is a ``RowMapping`` that is NOT a dict subclass, ``Row`` itself
+# has no callable ``keys()``, and it is neither list nor tuple. The fakes below
+# reproduce that shape faithfully so the router's tolerance ladders are proven
+# against the driver opinion that actually ships.
+
+
+class _RowMapping:
+    """Stands in for SQLAlchemy's ``RowMapping`` - a mapping that is NOT a dict.
+
+    In 2.0.36 ``RowMapping`` subclasses ``typing.Mapping`` (an abc.Mapping), so
+    an ``isinstance(mapping, dict)`` gate misses it even though ``.get(col)``
+    reads by name. Only ``.get`` is exposed here: that is exactly the surface
+    the widened mapping branch in the router relies on.
+    """
+
+    def __init__(self, data: Dict[str, Any]) -> None:
+        self._data = dict(data)
+
+    def get(self, key: str, default: Any = None) -> Any:
+        return self._data.get(key, default)
+
+
+class _Row:
+    """Stands in for a ``sqlalchemy.engine.Row``: non-dict ``_mapping``, no
+    callable ``keys()``, neither dict nor list/tuple.
+
+    Faithful to 2.0.36 where the only ``def keys`` in ``sqlalchemy/engine/row.py``
+    belongs to ``RowMapping`` - the absence of ``Row.keys()`` is precisely what
+    makes these tests RED pre-fix. ``__getitem__`` takes int (positional) or str
+    (by key); ``__iter__`` walks the values (Row is a Sequence); ``__str__`` is
+    the tuple-ish ``"(value,)"`` that leaked into UUID binds when the mapping
+    branch was missed.
+    """
+
+    def __init__(self, data: Dict[str, Any]) -> None:
+        self._data = dict(data)
+        self._mapping = _RowMapping(self._data)
+
+    def __getitem__(self, key: Any) -> Any:
+        if isinstance(key, int):
+            return list(self._data.values())[key]
+        return self._data.get(key)
+
+    def __iter__(self):
+        return iter(self._data.values())
+
+    def __str__(self) -> str:
+        values = ", ".join(repr(value) for value in self._data.values())
+        return f"({values},)"
+
+
+class RowShapeAdapter(FakeDriftAdapter):
+    """The tuple-talking fake above, now answering in SHAPE OF THE LIVE DRIVER.
+
+    Every tuple result the parent produces is re-wrapped as a ``_Row`` keyed by
+    the statement's own column list (COUNT results become ``_Row({"count": n})``
+    because the COUNT(*) label varies by driver). Filtering, paging and tenancy
+    logic stay the PARENT's - byte-identical on the default path - and unexpected
+    SQL still fails loudly via the parent's AssertionError.
+    """
+
+    def __init__(self, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        #: Layer-B snapshot rows for GET /shadow-infra/history (kanban T9 case 7).
+        self.snapshots: Dict[str, Dict[str, Any]] = {}
+
+    async def execute_query(self, sql: str, params: Optional[Dict[str, Any]] = None):
+        return self._rowify(sql, params or {})
+
+    async def execute_command(self, sql: str, params: Optional[Dict[str, Any]] = None):
+        return self._rowify(sql, params or {})
+
+    def _rowify(self, sql: str, params: Dict[str, Any]) -> List[Any]:
+        statement = " ".join(sql.split())
+        if "FROM shadow_infra_snapshots" in statement:
+            result = self._snapshots_statement(statement, params)
+        else:
+            result = FakeDriftAdapter._handle(self, sql, params)
+        converted: List[Any] = []
+        for item in result:
+            if not isinstance(item, tuple):
+                # Non-row payloads (DML guards answer []) pass through untouched.
+                converted.append(item)
+            elif statement.startswith("SELECT COUNT(*)"):
+                converted.append(_Row({"count": item[0]}))
+            else:
+                converted.append(_Row(dict(zip(self._columns_of(statement), item))))
+        return converted
+
+    def seed_snapshot(
+        self,
+        *,
+        snapshot_id: str = "snap-1",
+        workspace_id: str = "ws-alpha",
+        project_id: Optional[str] = "proj-alpha",
+        scan_started_at: Optional[datetime] = None,
+        scan_finished_at: Optional[datetime] = None,
+        total_resources: int = 0,
+        matched_resources: int = 0,
+        shadow_resources: int = 0,
+        status: str = "completed",
+        error_detail: Optional[str] = None,
+        org_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Plant a ``shadow_infra_snapshots`` row WITHOUT going through HTTP."""
+        row = {
+            "id": snapshot_id,
+            "workspace_id": workspace_id,
+            "project_id": project_id,
+            "scan_started_at": scan_started_at or BASE_TIME,
+            "scan_finished_at": scan_finished_at,
+            "total_resources": total_resources,
+            "matched_resources": matched_resources,
+            "shadow_resources": shadow_resources,
+            "status": status,
+            "error_detail": error_detail,
+            "created_at": BASE_TIME,
+            "updated_at": BASE_TIME,
+            # Not SELECTed by the router, but honoured by the COALESCE emulation.
+            "org_id": org_id,
+        }
+        self.snapshots[snapshot_id] = row
+        return row
+
+    def _snapshots_statement(
+        self, statement: str, params: Dict[str, Any]
+    ) -> List[Any]:
+        """Answer the history endpoint's two statements from ``self.snapshots``."""
+        rows = [
+            row
+            for row in self.snapshots.values()
+            if self._row_in_caller_org(row, params)
+        ]
+        wanted = params.get("workspace_id")
+        if wanted:
+            rows = [
+                row
+                for row in rows
+                if str(row.get("workspace_id") or "") == str(wanted)
+            ]
+        rows = sorted(
+            rows,
+            key=lambda row: (
+                _as_utc(row.get("scan_started_at")) or BASE_TIME,
+                str(row.get("id")),
+            ),
+            reverse=True,
+        )
+        if statement.startswith("SELECT COUNT(*)"):
+            return [(len(rows),)]
+        columns = self._columns_of(statement)
+        offset = int(params.get("offset") or 0)
+        limit = int(params.get("limit") or 50)
+        return [self._tuple(row, columns) for row in rows[offset : offset + limit]]
+
+
+# -- helper level: the mappers and the counter, fed Row shapes directly -------
+
+
+@pytest.mark.parametrize(
+    "mapper, columns",
+    [
+        (drift._row_as_dict, drift._EVENT_COLUMNS),
+        (drift._row_as_snapshot, drift._SNAPSHOT_COLUMNS),
+        (drift._row_as_scan, drift._SCAN_COLUMNS),
+        (drift._row_as_binding, drift._BINDING_COLUMNS),
+    ],
+    ids=["events", "snapshots", "scans", "bindings"],
+)
+def test_per_table_mappers_read_sqlalchemy_rows_by_name(mapper, columns):
+    """Each mapper extracts REAL values from a fully seeded Row (kanban T9).
+
+    Pre-fix the ladder fell through to its blank record: every field None.
+    """
+    sample = {column: f"value-for-{column}" for column in columns}
+
+    record = mapper(_Row(sample))
+
+    assert record == sample
+
+
+def test_scalar_count_reads_a_row_shape():
+    """A COUNT(*) answered as a Row yields the number, not a silent zero."""
+    assert drift._scalar_count([_Row({"count": 3})]) == 3
+
+
+def test_scalar_count_legacy_shapes_are_preserved():
+    """dict, positional tuple and bare scalar paths keep working unchanged."""
+    assert drift._scalar_count([{"count": 3}]) == 3
+    assert drift._scalar_count([(3,)]) == 3
+    assert drift._scalar_count([3]) == 3
+
+
+# -- endpoint level: the full route stack over Row-shaped answers -------------
+
+
+def test_list_events_row_shape_reports_real_fields_and_total():
+    """The inbox shows stored values and a total matching the page (T9 cases 4)."""
+    adapter = RowShapeAdapter()
+    adapter.seed_event(
+        event_id="evt-row-1",
+        resource_address="aws_instance.web",
+        action="update",
+        severity="critical",
+    )
+    adapter.seed_event(
+        event_id="evt-row-2",
+        resource_address="aws_s3_bucket.logs",
+        action="delete",
+        severity="medium",
+    )
+    client = TestClient(_build_app(adapter))
+
+    body = client.get("/api/drift/events").json()
+
+    assert body["total"] == len(body["items"]) == 2
+    # NOT the blank-record default shape (id:"", address null, invented defaults).
+    by_id = {item["id"]: item for item in body["items"]}
+    assert set(by_id) == {"evt-row-1", "evt-row-2"}
+    assert by_id["evt-row-1"]["resource_address"] == "aws_instance.web"
+    assert by_id["evt-row-1"]["action"] == "update"
+    assert by_id["evt-row-1"]["severity"] == "critical"
+    assert by_id["evt-row-1"]["status"] == "open"
+    assert by_id["evt-row-2"]["resource_address"] == "aws_s3_bucket.logs"
+    assert by_id["evt-row-2"]["action"] == "delete"
+
+
+def test_list_events_severity_filter_keeps_total_consistent():
+    """``total`` reflects the FILTERS: filtered page stays self-consistent."""
+    adapter = RowShapeAdapter()
+    adapter.seed_event(event_id="evt-crit", severity="critical")
+    adapter.seed_event(event_id="evt-med", severity="medium")
+    client = TestClient(_build_app(adapter))
+
+    body = client.get("/api/drift/events", params={"severity": "critical"}).json()
+
+    assert body["total"] == len(body["items"]) == 1
+    assert body["items"][0]["id"] == "evt-crit"
+    assert body["items"][0]["severity"] == "critical"
+
+
+def test_list_scans_row_shape_reports_real_fields_and_total():
+    """The scan ledger survives Row shapes end to end (T9 case 6)."""
+    adapter = RowShapeAdapter()
+    adapter.seed_scan(scan_id="scan-row-1", tool="tofu", status="completed", exit_code=0)
+    adapter.seed_scan(scan_id="scan-row-2", tool="checkov", status="failed", exit_code=1)
+    client = TestClient(_build_app(adapter))
+
+    body = client.get("/api/drift/scans").json()
+
+    assert body["total"] == len(body["items"]) == 2
+    by_id = {item["id"]: item for item in body["items"]}
+    assert by_id["scan-row-2"]["tool"] == "checkov"
+    assert by_id["scan-row-2"]["status"] == "failed"
+    assert by_id["scan-row-2"]["exit_code"] == 1
+    assert by_id["scan-row-1"]["tool"] == "tofu"
+
+
+def test_shadow_history_row_shape_reports_real_snapshots_and_total():
+    """The trend line reads snapshots through the route stack (T9 case 7)."""
+    adapter = RowShapeAdapter()
+    adapter.seed_snapshot(
+        snapshot_id="snap-row-1",
+        workspace_id="ws-alpha",
+        total_resources=10,
+        matched_resources=2,
+        shadow_resources=3,
+        status="completed",
+    )
+    adapter.seed_snapshot(
+        snapshot_id="snap-row-2",
+        workspace_id="ws-beta",
+        total_resources=4,
+        matched_resources=1,
+        shadow_resources=0,
+        status="failed",
+        error_detail="credentials expired",
+    )
+    client = TestClient(_build_app(adapter))
+
+    body = client.get("/api/drift/shadow-infra/history").json()
+
+    assert body["total"] == len(body["snapshots"]) == 2
+    by_id = {item["id"]: item for item in body["snapshots"]}
+    assert by_id["snap-row-1"]["total_resources"] == 10
+    assert by_id["snap-row-1"]["shadow_resources"] == 3
+    assert by_id["snap-row-2"]["status"] == "failed"
+    assert by_id["snap-row-2"]["error_detail"] == "credentials expired"
+
+
+def test_get_event_detail_row_shape_reports_real_fields():
+    """The detail path through ``_load_event`` serves stored values (T9 case 8)."""
+    adapter = RowShapeAdapter()
+    adapter.seed_event(
+        event_id="evt-detail",
+        resource_address="aws_db_instance.main",
+        action="modify",
+        severity="high",
+    )
+    client = TestClient(_build_app(adapter))
+
+    body = client.get("/api/drift/events/evt-detail").json()
+
+    assert body["id"] == "evt-detail"
+    assert body["resource_address"] == "aws_db_instance.main"
+    assert body["action"] == "modify"
+    assert body["severity"] == "high"
+
+
+def test_ack_resolved_event_conflicts_under_row_shape():
+    """The triage guard is RESTORED: blank records defeated it (T9 case 9)."""
+    adapter = RowShapeAdapter()
+    adapter.seed_event(event_id="evt-done", status="resolved")
+    client = TestClient(_build_app(adapter))
+
+    response = client.post("/api/drift/events/evt-done/ack")
+
+    assert response.status_code == 409
+    detail = response.json()["detail"]
+    assert detail["code"] == "DRIFT_EVENT_ALREADY_RESOLVED"
+    assert detail["current_status"] == "resolved"
+
+
+def test_ack_open_event_returns_stored_view_under_row_shape():
+    """``_transition``'s re-SELECT serialises the STORED row, not blanks (case 10)."""
+    adapter = RowShapeAdapter()
+    adapter.seed_event(event_id="evt-ack-row", resource_address="aws_instance.web")
+    client = TestClient(_build_app(adapter))
+
+    response = client.post("/api/drift/events/evt-ack-row/ack")
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["id"] == "evt-ack-row"
+    assert body["status"] == "acknowledged"
+    assert body["effective_status"] == "acknowledged"
+    assert body["resource_address"] == "aws_instance.web"

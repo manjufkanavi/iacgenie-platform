@@ -388,6 +388,45 @@ _EQUALITY_FILTERS: Dict[str, str] = {
 # ---------------------------------------------------------------------------
 
 
+def _map_row(row: Any, columns: Tuple[str, ...]) -> Dict[str, Any]:
+    """One driver row onto ``columns``, whatever shape the driver returned.
+
+    The tolerance ladder lives HERE once - the per-table mappers delegate to it
+    with their own column lists. Accepted shapes, in order: dict; anything with
+    a mapping-like ``_mapping`` (SQLAlchemy ``Row``); a callable ``keys()``
+    (sqlite3 ``Row``-style); positional list/tuple; otherwise the blank record.
+    A short positional row yields ``None`` cells rather than an IndexError.
+
+    WHY the mapping branch accepts more than isinstance(mapping, dict): the
+    live adapter returns SQLAlchemy Rows whose ``_mapping`` is a ``RowMapping``
+    - NOT a dict subclass - so an isinstance(dict) gate misses it and the
+    ladder falls through to a blank record (kanban T9: every inbox field
+    rendered as its default). ANY mapping supporting ``.get`` reads the column
+    BY NAME; same widening as db.tenant_scope.lookup_org_for_project (e815657).
+    """
+    blank = {column: None for column in columns}
+    if row is None:
+        return blank
+    if isinstance(row, dict):
+        return {column: row.get(column) for column in columns}
+    mapping = getattr(row, "_mapping", None)
+    if isinstance(mapping, dict) or callable(getattr(mapping, "get", None)):
+        return {column: mapping.get(column) for column in columns}
+    keys = getattr(row, "keys", None)
+    if callable(keys):
+        try:
+            as_dict = {str(key): row[key] for key in keys()}
+            return {column: as_dict.get(column) for column in columns}
+        except Exception:  # noqa: BLE001 - fall through to positional handling
+            pass
+    if isinstance(row, (list, tuple)):
+        return {
+            column: (row[position] if position < len(row) else None)
+            for position, column in enumerate(columns)
+        }
+    return blank
+
+
 def _row_as_dict(row: Any) -> Dict[str, Any]:
     """Map one driver row onto :data:`_EVENT_COLUMNS`, whatever its shape.
 
@@ -395,27 +434,7 @@ def _row_as_dict(row: Any) -> Dict[str, Any]:
     SQLAlchemy ``Row`` (``_mapping``), sqlite3 ``Row`` (``keys()``) and positional
     tuples. A short row yields ``None`` cells rather than an IndexError.
     """
-    blank = {column: None for column in _EVENT_COLUMNS}
-    if row is None:
-        return blank
-    if isinstance(row, dict):
-        return {column: row.get(column) for column in _EVENT_COLUMNS}
-    mapping = getattr(row, "_mapping", None)
-    if isinstance(mapping, dict):
-        return {column: mapping.get(column) for column in _EVENT_COLUMNS}
-    keys = getattr(row, "keys", None)
-    if callable(keys):
-        try:
-            as_dict = {str(key): row[key] for key in keys()}
-            return {column: as_dict.get(column) for column in _EVENT_COLUMNS}
-        except Exception:  # noqa: BLE001 - fall through to positional handling
-            pass
-    if isinstance(row, (list, tuple)):
-        return {
-            column: (row[position] if position < len(row) else None)
-            for position, column in enumerate(_EVENT_COLUMNS)
-        }
-    return blank
+    return _map_row(row, _EVENT_COLUMNS)
 
 
 def _row_as_snapshot(row: Any) -> Dict[str, Any]:
@@ -425,27 +444,7 @@ def _row_as_snapshot(row: Any) -> Dict[str, Any]:
     snapshots): each table gets the column list IT selects, because a shared
     mapper would have to guess which ordinals meant what.
     """
-    blank = {column: None for column in _SNAPSHOT_COLUMNS}
-    if row is None:
-        return blank
-    if isinstance(row, dict):
-        return {column: row.get(column) for column in _SNAPSHOT_COLUMNS}
-    mapping = getattr(row, "_mapping", None)
-    if isinstance(mapping, dict):
-        return {column: mapping.get(column) for column in _SNAPSHOT_COLUMNS}
-    keys = getattr(row, "keys", None)
-    if callable(keys):
-        try:
-            as_dict = {str(key): row[key] for key in keys()}
-            return {column: as_dict.get(column) for column in _SNAPSHOT_COLUMNS}
-        except Exception:  # noqa: BLE001 - fall through to positional handling
-            pass
-    if isinstance(row, (list, tuple)):
-        return {
-            column: (row[position] if position < len(row) else None)
-            for position, column in enumerate(_SNAPSHOT_COLUMNS)
-        }
-    return blank
+    return _map_row(row, _SNAPSHOT_COLUMNS)
 
 
 def _snapshot_view(row: Any) -> Dict[str, Any]:
@@ -474,27 +473,7 @@ def _snapshot_view(row: Any) -> Dict[str, Any]:
 
 def _row_as_scan(row: Any) -> Dict[str, Any]:
     """Map one scan-ledger row onto :data:`_SCAN_COLUMNS`, whatever its shape."""
-    blank = {column: None for column in _SCAN_COLUMNS}
-    if row is None:
-        return blank
-    if isinstance(row, dict):
-        return {column: row.get(column) for column in _SCAN_COLUMNS}
-    mapping = getattr(row, "_mapping", None)
-    if isinstance(mapping, dict):
-        return {column: mapping.get(column) for column in _SCAN_COLUMNS}
-    keys = getattr(row, "keys", None)
-    if callable(keys):
-        try:
-            as_dict = {str(key): row[key] for key in keys()}
-            return {column: as_dict.get(column) for column in _SCAN_COLUMNS}
-        except Exception:  # noqa: BLE001 - fall through to positional handling
-            pass
-    if isinstance(row, (list, tuple)):
-        return {
-            column: (row[position] if position < len(row) else None)
-            for position, column in enumerate(_SCAN_COLUMNS)
-        }
-    return blank
+    return _map_row(row, _SCAN_COLUMNS)
 
 
 def _scan_view(row: Any) -> Dict[str, Any]:
@@ -530,27 +509,7 @@ def _row_as_binding(row: Any) -> Dict[str, Any]:
     SELECT still has to be readable, and guessing an order would be worse than
     reading the statement's own column list.
     """
-    blank = {column: None for column in _BINDING_COLUMNS}
-    if row is None:
-        return blank
-    if isinstance(row, dict):
-        return {column: row.get(column) for column in _BINDING_COLUMNS}
-    mapping = getattr(row, "_mapping", None)
-    if isinstance(mapping, dict):
-        return {column: mapping.get(column) for column in _BINDING_COLUMNS}
-    keys = getattr(row, "keys", None)
-    if callable(keys):
-        try:
-            as_dict = {str(key): row[key] for key in keys()}
-            return {column: as_dict.get(column) for column in _BINDING_COLUMNS}
-        except Exception:  # noqa: BLE001 - fall through to positional handling
-            pass
-    if isinstance(row, (list, tuple)):
-        return {
-            column: (row[position] if position < len(row) else None)
-            for position, column in enumerate(_BINDING_COLUMNS)
-        }
-    return blank
+    return _map_row(row, _BINDING_COLUMNS)
 
 
 def _iso(value: Any) -> Optional[str]:
@@ -711,7 +670,16 @@ def _optional_int(value: Any) -> Optional[int]:
 
 
 def _scalar_count(rows: List[Any]) -> int:
-    """Read a ``COUNT(*)`` result out of whatever shape the driver returned."""
+    """Read a ``COUNT(*)`` result out of whatever shape the driver returned.
+
+    WHY the extra branches: the live adapter hands back SQLAlchemy ``Row``
+    objects, which are neither dict nor list/tuple; ``int(Row)`` raises, so
+    the old ladder silently reported total=0 on a page that carried rows
+    (kanban T9). A one-cell result is read POSITIONALLY here - unlike the row
+    mappers there is no column name to trust: the COUNT(*) label varies by
+    driver ("count", "COUNT", "count(*)"). ``Row`` is a Sequence in 2.0.36:
+    indexable and iterable over its values.
+    """
     if not rows:
         return 0
     row = rows[0]
@@ -719,6 +687,14 @@ def _scalar_count(rows: List[Any]) -> int:
         return _int_cell(next(iter(row.values()), 0))
     if isinstance(row, (list, tuple)):
         return _int_cell(row[0] if row else 0)
+    try:
+        return _int_cell(row[0])
+    except (TypeError, IndexError, KeyError):
+        pass
+    try:
+        return _int_cell(next(iter(row)))
+    except (TypeError, StopIteration):
+        pass
     return _int_cell(row)
 
 
