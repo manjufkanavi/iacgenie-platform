@@ -49,6 +49,12 @@ RUN pip install --no-cache-dir --upgrade pip && \
 # ---- Stage 3: Production ----
 FROM python:3.11-slim AS production
 
+# wget for compose-level healthchecks that shell out to it (deployed unified
+# stack uses `wget -q http://127.0.0.1:8000/`); curl alone is not enough since
+# the healthcheck runs under /bin/sh with a minimal PATH.
+RUN apt-get update && apt-get install -y --no-install-recommends wget \
+    && rm -rf /var/lib/apt/lists/*
+
 WORKDIR /app
 
 ENV PYTHONUNBUFFERED=1
