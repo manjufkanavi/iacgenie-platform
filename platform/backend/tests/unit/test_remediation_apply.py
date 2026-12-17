@@ -529,3 +529,13 @@ def test_rollback_without_artifact_is_a_named_failure(sandbox: Path, monkeypatch
     assert summary["status"] == "failed"
     assert summary["fault"] == "no_artifact"
     assert adapter.proposal["status"] == "applied", "a refused rollback changes NOTHING"
+
+
+def test_row_map_reads_sqlalchemy_row_shape():
+    """T14 (kanban t_c9685858): live-driver Rows must yield VALUES, not blanks."""
+    from services.remediation.apply_executor import _row_map
+
+    from _row_shape_fakes import _Row
+
+    record = _row_map(_Row({"id": "prop-1", "status": "approved"}), ("id", "status"))
+    assert record == {"id": "prop-1", "status": "approved"}

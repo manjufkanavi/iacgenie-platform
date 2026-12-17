@@ -332,7 +332,7 @@ def _row_as_dict(row: Any) -> Dict[str, Any]:
     if isinstance(row, dict):
         return {column: row.get(column) for column in _PROPOSAL_COLUMNS}
     mapping = getattr(row, "_mapping", None)
-    if isinstance(mapping, dict):
+    if isinstance(mapping, dict) or callable(getattr(mapping, "get", None)):
         return {column: mapping.get(column) for column in _PROPOSAL_COLUMNS}
     keys = getattr(row, "keys", None)
     if callable(keys):

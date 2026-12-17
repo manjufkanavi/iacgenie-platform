@@ -954,7 +954,7 @@ def _row_map(row: Any, columns: Tuple[str, ...]) -> Dict[str, Any]:
     if isinstance(row, dict):
         return {column: row.get(column) for column in columns}
     mapping = getattr(row, "_mapping", None)
-    if isinstance(mapping, dict):
+    if isinstance(mapping, dict) or callable(getattr(mapping, "get", None)):
         return {column: mapping.get(column) for column in columns}
     keys = getattr(row, "keys", None)
     if callable(keys):

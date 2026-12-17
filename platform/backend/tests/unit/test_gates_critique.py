@@ -677,3 +677,34 @@ def test_critique_enqueue_helper_reports_broker_failure(monkeypatch: pytest.Monk
     monkeypatch.setattr(celery_worker.remediation_critique, "delay", queued.append)
     assert celery_worker._queue_remediation_critique("prop-2") is True
     assert queued == ["prop-2"]
+
+def test_named_row_reads_sqlalchemy_row_shape():
+    """T14 (kanban t_c9685858): F7.7 critique must find proposals on live Rows."""
+    from _row_shape_fakes import _Row
+
+    record = critique_module._named_row(_Row({"id": "prop-1", "status": "drafted"}))
+    assert record == {"id": "prop-1", "status": "drafted"}
+
+
+def test_fetch_gate_results_maps_row_shape_rows():
+    """T14 site #13: non-dict Rows must be MAPPED, not dropped into silence."""
+    from _row_shape_fakes import _Row
+    from services.gates import result_store
+
+    class RowShapeResultAdapter:
+        async def execute_query(self, sql, params=None):
+            return [_Row({
+                "id": "gr-1",
+                "proposal_id": "prop-1",
+                "gate": "critic",
+                "verdict": "pass",
+                "reasons_json": '["looks safe"]',
+                "report_json": None,
+                "ran_at": None,
+            })]
+
+    results = asyncio.run(result_store.fetch_gate_results("prop-1", adapter=RowShapeResultAdapter()))
+    assert len(results) == 1, "a Row-shaped verdict was dropped instead of mapped"
+    assert results[0]["gate"] == "critic"
+    assert results[0]["verdict"] == "pass"
+    assert results[0]["reasons"] == ["looks safe"]

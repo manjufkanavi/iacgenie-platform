@@ -256,3 +256,11 @@ def test_battery_collects_EVERY_violation_not_just_the_first():
         eng.REASON_STREAK_BELOW_THRESHOLD,
     }
     assert decision.primary_reason == eng.REASON_LEVEL_BELOW_AUTO
+
+def test_row_map_reads_sqlalchemy_row_shape():
+    """T14 (kanban t_c9685858): auto-approve lane reads settings off live Rows."""
+    from _row_shape_fakes import _Row
+
+    record = eng._row_map(_Row({"autonomy_level": "assisted", "gates_json": "[]"}),
+                          ("autonomy_level", "gates_json"))
+    assert record == {"autonomy_level": "assisted", "gates_json": "[]"}

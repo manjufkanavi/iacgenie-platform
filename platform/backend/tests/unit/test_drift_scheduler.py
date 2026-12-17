@@ -858,3 +858,12 @@ def test_a_raising_notifier_cannot_fail_the_probe(
 
     assert summary["status"] == "completed"
     assert summary["classification"] == "drift_detected"
+
+
+def test_row_mapper_reads_sqlalchemy_row_shape():
+    """T14 (kanban t_c9685858): hardening — the widened gate maps Rows by name."""
+    from _row_shape_fakes import _Row
+
+    read_row = scheduler._row_mapper(("project_id", "cadence_hours", "enabled"))
+    record = read_row(_Row({"project_id": "proj-1", "cadence_hours": 6, "enabled": True}))
+    assert record == {"project_id": "proj-1", "cadence_hours": 6, "enabled": True}

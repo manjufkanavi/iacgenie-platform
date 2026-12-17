@@ -33,6 +33,7 @@ BACKEND_ROOT = Path(__file__).resolve().parents[2]  # platform/backend
 sys.path.insert(0, str(BACKEND_ROOT))
 
 import celery_worker  # noqa: E402
+from _row_shape_fakes import _Row  # noqa: E402 (tests/unit is on sys.path under pytest)
 import routers.approvals as approvals  # noqa: E402
 from middleware.auth_middleware import verify_access_token  # noqa: E402
 
@@ -946,4 +947,61 @@ def test_broker_fault_still_answers_200_with_apply_queued_false(freeze_clock, mo
 
     assert response.status_code == 200
     assert response.json()["apply_queued"] is False
+    assert adapter.proposals["prop-1"]["status"] == "approved"
+
+
+# ---------------------------------------------------------------------------
+# T14 (kanban t_c9685858): Row-shape red/green — sqlalchemy hands back Rows
+# ---------------------------------------------------------------------------
+
+
+class RowShapeFakeApprovalsAdapter(FakeApprovalsAdapter):
+    """The positional-tuple fake above, now answering in SHAPE OF THE LIVE DRIVER.
+
+    WHY: the live 409 ``current_status=''`` was produced by ``sqlalchemy.engine.Row``
+    objects falling through every rung of ``_row_map``'s ladder. Re-wrapping each
+    tuple result as a ``_Row`` keyed by the statement's own column list reproduces
+    that opinion; storage/authorisation logic stays the PARENT's byte-identical.
+    """
+
+    async def execute_query(self, sql: str, params: Optional[Dict[str, Any]] = None):
+        return self._rowify(await FakeApprovalsAdapter.execute_query(self, sql, params), sql)
+
+    async def execute_command(self, sql: str, params: Optional[Dict[str, Any]] = None):
+        return self._rowify(await FakeApprovalsAdapter.execute_command(self, sql, params), sql)
+
+    @staticmethod
+    def _rowify(result: List[Any], sql: str) -> List[Any]:
+        statement = " ".join(sql.split())
+        converted: List[Any] = []
+        for item in result:
+            if isinstance(item, tuple):
+                converted.append(_Row(dict(zip(_columns_of(statement), item))))
+            else:
+                # Non-row payloads (DML guards answer []) pass through untouched.
+                converted.append(item)
+        return converted
+
+
+def test_row_map_reads_status_from_sqlalchemy_row():
+    """A live-driver Row must yield field VALUES, not the all-None blank row."""
+    record = approvals._row_map(
+        _Row({"id": "prop-1", "status": "drafted"}),
+        approvals._APPROVAL_PROPOSAL_COLUMNS,
+    )
+    assert record["status"] == "drafted", (
+        "RowMapping is not a dict; a bare isinstance(mapping, dict) gate drops it"
+    )
+
+
+def test_approve_drafted_proposal_row_shape_proceeds(freeze_clock):
+    """The live 409 regression: drafted + Rows must transition, not INVALID_TRANSITION."""
+    adapter = RowShapeFakeApprovalsAdapter()
+    seed_ready(adapter)
+    client = build_client(adapter, OWNER)
+
+    response = client.post("/api/remediation/proposals/prop-1/approve", json={})
+
+    assert response.status_code != 409, response.json()
+    assert response.status_code == 200, response.json()
     assert adapter.proposals["prop-1"]["status"] == "approved"

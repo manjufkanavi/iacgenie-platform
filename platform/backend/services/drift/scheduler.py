@@ -255,7 +255,7 @@ def _row_mapper(columns: Sequence[str]):
         if isinstance(row, dict):
             return {name: row.get(name) for name in names}
         mapping = getattr(row, "_mapping", None)
-        if isinstance(mapping, dict):
+        if isinstance(mapping, dict) or callable(getattr(mapping, "get", None)):
             return {name: mapping.get(name) for name in names}
         dump = getattr(row, "_asdict", None)
         if callable(dump):

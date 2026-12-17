@@ -561,3 +561,12 @@ def test_partial_update_keeps_a_fractional_cadence(
     body = response.json()
     assert body["cadence_hours"] == 1 / 6
     assert body["enabled"] is False
+
+
+def test_row_as_dict_reads_sqlalchemy_row_shape():
+    """T14 (kanban t_c9685858): monitoring schedule views must read Row-backed rows."""
+    from _row_shape_fakes import _Row
+
+    record = monitoring._row_as_dict(_Row({"id": "sched-1", "cadence_hours": 6}))
+    assert record["id"] == "sched-1"
+    assert record["cadence_hours"] == 6

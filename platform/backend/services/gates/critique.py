@@ -810,7 +810,7 @@ def _named_row(row: Any) -> Optional[Dict[str, Any]]:
         except Exception:  # noqa: BLE001 - fall through to the mapping probe
             pass
     mapping = getattr(row, "_mapping", None)
-    if isinstance(mapping, dict):
+    if isinstance(mapping, dict) or callable(getattr(mapping, "get", None)):
         return dict(mapping)
     return None
 

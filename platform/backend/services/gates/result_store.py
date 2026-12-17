@@ -178,9 +178,17 @@ async def fetch_gate_results(proposal_id: str, *, adapter: Any = None) -> List[D
     rows = result if isinstance(result, (list, tuple)) else []
     out: List[Dict[str, Any]] = []
     for row in rows:
-        if not isinstance(row, dict):
-            continue
-        entry = dict(row)
+        if isinstance(row, dict):
+            entry = dict(row)
+        else:
+            # T14 (kanban t_c9685858): the live adapter hands back sqlalchemy
+            # Rows whose ``_mapping`` is NOT a dict; dropping every non-dict row
+            # made ALL gate verdicts invisible downstream (GATES_PENDING forever).
+            mapping = getattr(row, "_mapping", None)
+            if isinstance(mapping, dict) or callable(getattr(mapping, "get", None)):
+                entry = dict(mapping)
+            else:
+                continue
         for column in ("reasons_json", "report_json"):
             raw = entry.get(column)
             try:

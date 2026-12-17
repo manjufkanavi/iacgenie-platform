@@ -271,7 +271,13 @@ def _cells(row: Any) -> List[Any]:
         return list(row.values())
     if isinstance(row, (list, tuple)):
         return list(row)
-    return [row]
+    try:
+        # T14 (kanban t_c9685858): a sqlalchemy.engine.Row IS a sequence over
+        # VALUES; wrapping it as ONE cell shifted every positional read below
+        # (cells[0], cells[:6], ...). Only true scalars degrade to a single cell.
+        return list(row)
+    except TypeError:  # noqa: BLE001 - non-iterable scalars are the last resort
+        return [row]
 
 
 def _json_loads_lenient(raw: Any) -> Any:

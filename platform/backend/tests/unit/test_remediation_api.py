@@ -713,3 +713,12 @@ def test_rollback_without_database_is_503(delays: List[str]):
     response = client.post("/api/remediation/proposals/whatever/rollback")
     assert response.status_code == 503
     assert response.json()["detail"]["code"] == "DATABASE_UNAVAILABLE"
+
+
+def test_row_as_dict_reads_sqlalchemy_row_shape():
+    """T14 (kanban t_c9685858): proposal list/detail must render Row-backed fields."""
+    from _row_shape_fakes import _Row
+
+    record = remediation._row_as_dict(_Row({"id": "prop-1", "status": "drafted"}))
+    assert record["id"] == "prop-1"
+    assert record["status"] == "drafted"

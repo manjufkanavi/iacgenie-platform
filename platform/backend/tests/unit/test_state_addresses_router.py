@@ -672,3 +672,13 @@ def test_every_route_refuses_without_a_database(method, path, kwargs):
     detail = _detail(response)
     assert detail["error"] == "DATABASE_UNAVAILABLE"
     assert detail["code"] == "DATABASE_UNAVAILABLE"
+
+
+def test_row_as_dict_reads_sqlalchemy_row_shape():
+    """T14 (kanban t_c9685858): inventory reads off live Rows must not go blank."""
+    from _row_shape_fakes import _Row
+
+    record = state_addresses_service._row_as_dict(
+        _Row({"address": "aws_s3_bucket.web", "status": "mapped"}), ("address", "status")
+    )
+    assert record == {"address": "aws_s3_bucket.web", "status": "mapped"}

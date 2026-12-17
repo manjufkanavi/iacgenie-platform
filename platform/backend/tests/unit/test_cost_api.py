@@ -441,3 +441,11 @@ async def test_prime_pricing_seed_populates_the_in_memory_catalogue():
     summary = await cost.prime_pricing_seed()
 
     assert summary.get("prices_as_of") == SEED_PRICES_AS_OF
+
+
+def test_cells_unwraps_sqlalchemy_row_positionally():
+    """T14 (kanban t_c9685858): a Row is a SEQUENCE of values, not ONE cell."""
+    from _row_shape_fakes import _Row
+
+    cells = cost._cells(_Row({"key": "k1", "value": "v1"}))
+    assert cells == ["k1", "v1"], f"positional reads downstream would misalign: {cells!r}"

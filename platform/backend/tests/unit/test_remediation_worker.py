@@ -25,6 +25,7 @@ sys.path.insert(0, str(BACKEND_ROOT))
 import agents.remediation_agent as agent_module  # noqa: E402
 import celery_worker  # noqa: E402
 from agents.remediation_agent import RemediationDraftError  # noqa: E402
+from _row_shape_fakes import _Row  # noqa: E402 (tests/unit is on sys.path under pytest)
 
 PROPOSAL_ID = "prop-worker"
 PROJECT = "proj-worker"
@@ -96,6 +97,7 @@ class WorkerAdapter:
         event_row: Optional[Dict[str, Any]] = None,
         explode_on: str = "",
         positional: bool = False,
+        row_shape: bool = False,
     ) -> None:
         self.row = dict(row) if row is not None else None
         #: The drift_events row ``load_drift_event`` should find (None = vanished).
@@ -103,6 +105,9 @@ class WorkerAdapter:
         self.explode_on = explode_on
         #: Emulate a cursor that returns tuples instead of named rows.
         self.positional = positional
+        #: T14 (kanban t_c9685858): emulate sqlalchemy.engine.Row results —
+        #: non-dict ``_mapping``, no callable ``keys()``, neither list nor tuple.
+        self.row_shape = row_shape
         self.calls: List[Dict[str, Any]] = []
 
     async def execute_query(self, sql: str, params: Optional[Dict[str, Any]] = None):
@@ -119,12 +124,20 @@ class WorkerAdapter:
         if statement.startswith("SELECT * FROM remediation_proposals"):
             if self.row is None:
                 return []
+            if self.row_shape:
+                return [_Row(dict(self.row))]
             return [tuple(self.row[c] for c in self.COLUMN_ORDER)] if self.positional else [dict(self.row)]
-        if statement.startswith("SELECT id, project_id, drift_event_id") and self.positional:
-            return [] if self.row is None else [tuple(self.row[c] for c in self.COLUMN_ORDER)]
+        if statement.startswith("SELECT id, project_id, drift_event_id") and (self.positional or self.row_shape):
+            if self.row is None:
+                return []
+            if self.row_shape:
+                return [_Row({c: self.row[c] for c in self.COLUMN_ORDER})]
+            return [tuple(self.row[c] for c in self.COLUMN_ORDER)]
         if statement.startswith("SELECT id, workspace_id") and "FROM drift_events" in statement:
             # B-2 (kanban t_a741618b): the shared loader's explicit 11-column read.
-            return [] if self.event_row is None else [dict(self.event_row)]
+            if self.event_row is None:
+                return []
+            return [_Row(dict(self.event_row))] if self.row_shape else [dict(self.event_row)]
         if statement.startswith("UPDATE remediation_proposals SET draft_error"):
             if self.row is not None:
                 self.row["draft_error"] = params["draft_error"]
@@ -375,3 +388,37 @@ def test_null_drift_event_id_keeps_the_soft_stub_path(wire):
     assert trigger["proposal_id"] == PROPOSAL_ID
     assert "resource_address" not in trigger, "no event id => no event lookup, ever"
     assert not any("drift_events" in sql for sql in adapter.statements())
+
+
+# ---------------------------------------------------------------------------
+# T14 (kanban t_c9685858): Row-shape red/green — sqlalchemy hands back Rows
+# ---------------------------------------------------------------------------
+
+
+def test_row_shape_drafter_finds_and_fills_proposal(wire):
+    """A live-driver Row must be FOUND and mapped, not 'arrived unnamed'/skipped."""
+    adapter = WorkerAdapter(row=PROPOSAL_ROW, row_shape=True)
+    agent = wire(adapter, StubAgent())
+
+    summary = celery_worker.remediation_draft(PROPOSAL_ID)
+
+    assert summary["status"] == "drafted", summary
+    assert len(agent.seen_contexts) == 1, "the drafter must run exactly once on the found row"
+    assert adapter.row["title"] == "Scope SSH ingress"
+    assert adapter.row["draft_error"] is None
+
+
+def test_row_shape_drafter_reads_real_drift_event(wire):
+    """Row-shaped drift_events rows must yield real trigger fields (site #3 lane)."""
+    row = dict(PROPOSAL_ROW, drift_event_id="evt-42")
+    adapter = WorkerAdapter(row=row, event_row=DRIFT_EVENT_ROW, row_shape=True)
+    agent = wire(adapter, StubAgent())
+
+    summary = celery_worker.remediation_draft(PROPOSAL_ID)
+
+    assert summary["status"] == "drafted", summary
+    trigger = agent.seen_contexts[0]["trigger"]["event"]
+    assert trigger["resource_address"] == "aws_security_group.web"
+    assert trigger["action"] == "update"
+    assert trigger["severity"] == "high"
+    assert trigger["attribute_diff"] == '{"ingress": ["0.0.0.0/0"]}'

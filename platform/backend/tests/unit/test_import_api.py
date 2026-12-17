@@ -1115,3 +1115,12 @@ def test_migration_032_downgrade_drops_in_reverse_order():
     assert body.index("idx_import_inventory_session") < body.index("DROP TABLE IF EXISTS import_inventory")
     assert body.index("DROP TABLE IF EXISTS import_inventory") < body.index("DROP TABLE IF EXISTS import_sessions")
     assert "DROP INDEX IF EXISTS" in body
+
+
+def test_row_map_reads_sqlalchemy_row_shape():
+    """T14 (kanban t_c9685858): credential/inventory reads off live Rows stay live."""
+    from _row_shape_fakes import _Row
+
+    record = svc._row_map(_Row({"account_id": "123456789012", "region": "us-east-1"}),
+                          ("account_id", "region"))
+    assert record == {"account_id": "123456789012", "region": "us-east-1"}

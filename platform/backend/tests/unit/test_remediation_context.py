@@ -546,3 +546,12 @@ def test_rendering_is_deterministic():
 def test_rendering_survives_nonsense_input():
     assert ca.render_context_for_prompt(None) == ""  # type: ignore[arg-type]
     assert ca.render_context_for_prompt({}) != ""
+
+
+def test_row_as_dict_reads_sqlalchemy_row_shape():
+    """T14 (kanban t_c9685858): RowMapping is not a dict; context reads stay live."""
+    from _row_shape_fakes import _Row
+    from services.remediation import context_assembler as ca
+
+    record = ca._row_as_dict(_Row({"key": "value", "other": 2}), ("key", "other"))
+    assert record == {"key": "value", "other": 2}
