@@ -44,6 +44,7 @@ import Button from '../ui/Button';
 import Select from '../ui/Select';
 import Badge from '../ui/Badge';
 import { Skeleton } from '../ui/Skeleton';
+import ConfirmDialog from '../ui/ConfirmDialog';
 // Lazy-loaded: monaco diff editor is heavy; only needed when a drift row is opened.
 const MonacoDiffPreview = React.lazy(() => import('../pipeline/MonacoDiffPreview'));
 import RemediationProposalCard from '../pipeline/RemediationProposalCard';
@@ -56,7 +57,7 @@ import { useAppStore } from '../store/useAppStore';
 import { normalizeRole } from '../constants/roles';
 import type { Role } from '../constants/roles';
 import { driftService, proposeRemediationForDrift } from '../services/driftService';
-import type { DriftAttributeDiff, DriftEvent, DriftEventFilters, DriftSummary } from '../services/driftService';
+import type { DriftAttributeDiff, DriftEvent, DriftEventFilters, DriftSummary, DriftWorkspaceOption, TriggerScanRequest } from '../services/driftService';
 import {
   approveProposal,
   getProposal,
@@ -618,6 +619,17 @@ const DriftWorkspacePage: React.FC = () => {
   // changes: typing must not be overwritten.
   const [workspaceId, setWorkspaceId] = useState<string>('');
 
+  // T12 — picker options from GET /workspaces (T3). Three honest pictures:
+  // loading / error / genuinely-empty — a broken picker query must not masquerade
+  // as "no workspaces", and must never blank the event list.
+  const [workspaceOptions, setWorkspaceOptions] = useState<DriftWorkspaceOption[]>([]);
+  const [workspacesState, setWorkspacesState] = useState<LoadState>('loading');
+  const [workspacesError, setWorkspacesError] = useState<string>('');
+  /** T12 — Run-scan with no selection OFFERS a fleet sweep instead of firing one. */
+  const [sweepOpen, setSweepOpen] = useState(false);
+  /** T12 — manual sandbox entry lives behind this disclosure (default closed). */
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+
   const [events, setEvents] = useState<DriftEvent[]>([]);
   const [proposals, setProposals] = useState<RemediationProposal[]>([]);
   const [total, setTotal] = useState<number>(0);
@@ -674,6 +686,30 @@ const DriftWorkspacePage: React.FC = () => {
     const timer = window.setTimeout(() => setDebouncedAddress(addressTerm.trim()), SEARCH_DEBOUNCE_MS);
     return () => window.clearTimeout(timer);
   }, [addressTerm]);
+
+  // T12 — the picker's source of truth: every sandbox the fleet has SEEN, scoped
+  // to the active project. Refetches on project switch ONLY (house-minimal).
+  useEffect(() => {
+    let cancelled = false;
+    setWorkspacesState('loading');
+    driftService
+      .listWorkspaces(currentProjectId ?? undefined)
+      .then((page) => {
+        if (cancelled) return;
+        setWorkspaceOptions(Array.isArray(page.items) ? page.items : []);
+        setWorkspacesError('');
+        setWorkspacesState('ready');
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        setWorkspaceOptions([]);
+        setWorkspacesError(err instanceof Error ? err.message : 'unknown error');
+        setWorkspacesState('error');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [currentProjectId]);
 
   // NOTE: no `status` here — the STAGE supplies it (STAGE_MEMBERSHIP). Project
   // AND sandbox both reach the server: the backend ANDs the predicates, so a
@@ -1109,15 +1145,13 @@ const DriftWorkspacePage: React.FC = () => {
     }
   };
 
-  const handleRunScan = async () => {
-    const target = workspaceId.trim();
-    if (!target) {
-      toast.error('Enter a Workspace ID first — a scan with no subject is a wasted round trip.');
-      return;
-    }
+  /** T12 — one-click scan: the SELECTED workspace, or an offered fleet sweep.
+   *  Payloads stay EXACT ({workspace_id}) / ({all:true}) — the backend labels
+   *  single scans with project_id but the sweep is fleet-wide by design. */
+  const executeScan = async (payload: TriggerScanRequest) => {
     setScanning(true);
     try {
-      const result = await driftService.triggerScan({ workspace_id: target });
+      const result = await driftService.triggerScan(payload);
       toast.success(`Scan queued (${result.enqueued}) on the '${result.queue}' queue.`);
       window.setTimeout(() => setReloadNonce((nonce) => nonce + 1), 1500);
     } catch (err) {
@@ -1125,6 +1159,20 @@ const DriftWorkspacePage: React.FC = () => {
     } finally {
       setScanning(false);
     }
+  };
+
+  const handleRunScan = () => {
+    const target = workspaceId.trim();
+    if (target) {
+      void executeScan({ workspace_id: target });
+      return;
+    }
+    if (currentProjectId) {
+      // Nothing selected: OFFER the sweep — a fleet-wide probe is never a surprise.
+      setSweepOpen(true);
+      return;
+    }
+    toast.error('Select a workspace to scan — the fleet sweep needs an active project.');
   };
 
   const toggleSeverity = (severity: string) =>
@@ -1342,20 +1390,39 @@ const DriftWorkspacePage: React.FC = () => {
           <div className="p-4 border-b border-slate-200 dark:border-slate-600 space-y-4">
             <div className="flex flex-wrap gap-4 items-end">
               <div className="flex-1 min-w-[200px]">
-                <label
-                  htmlFor="ws-workspace"
-                  className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1.5"
-                >
-                  Workspace ID
-                </label>
-                <input
-                  id="ws-workspace"
-                  data-testid="ws-workspace-input"
+                <Select
+                  id="ws-workspace-select"
+                  label="Workspace"
+                  data-testid="ws-workspace-select"
                   value={workspaceId}
                   onChange={(event) => setWorkspaceId(event.target.value)}
-                  placeholder="sandbox name (e.g. 0335d2c1da49)"
-                  className="w-full bg-white border border-slate-300 rounded-lg py-2 px-3 text-slate-900 dark:text-slate-50 dark:bg-slate-800 dark:border-slate-600 focus:outline-none focus:ring-2 focus:ring-brand-primary sm:text-sm"
-                />
+                  disabled={workspacesState !== 'ready' || workspaceOptions.length === 0}
+                >
+                  <option value="">{workspacesState === 'loading' ? 'Loading workspaces…' : 'All workspaces'}</option>
+                  {/* Honest controlled select: a manual/stale value that matches no option
+                      still shows as selected — marked, never silently dropped. */}
+                  {workspaceId.trim() !== '' &&
+                    !workspaceOptions.some((option) => option.workspace_id === workspaceId.trim()) && (
+                      <option value={workspaceId}>{`${workspaceId.trim()} (manual)`}</option>
+                    )}
+                  {workspaceOptions.map((option) => (
+                    <option key={option.workspace_id} value={option.workspace_id}>
+                      {option.event_count > 0
+                        ? `${option.workspace_id} — ${option.event_count} event${option.event_count === 1 ? '' : 's'}`
+                        : `${option.workspace_id} — scanned`}
+                    </option>
+                  ))}
+                </Select>
+                {workspacesState === 'error' && (
+                  <p className="mt-1 text-xs text-status-failed dark:text-red-400" data-testid="ws-workspaces-error">
+                    Couldn't load workspaces ({workspacesError}) — type a sandbox name under Advanced.
+                  </p>
+                )}
+                {workspacesState === 'ready' && workspaceOptions.length === 0 && (
+                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400" data-testid="ws-workspaces-empty">
+                    No workspaces seen yet — run a scan to populate the fleet.
+                  </p>
+                )}
               </div>
 
               <div className="flex-1 min-w-[200px]">
@@ -1389,6 +1456,39 @@ const DriftWorkspacePage: React.FC = () => {
                   ))}
                 </Select>
               </div>
+            </div>
+
+            {/* T12 — manual entry survives behind a disclosure: the picker is the happy
+                path, the free-text box is the escape hatch (and the error-path fallback). */}
+            <div>
+              <button
+                type="button"
+                data-testid="ws-advanced-toggle"
+                aria-expanded={advancedOpen}
+                onClick={() => setAdvancedOpen((open) => !open)}
+                className="inline-flex items-center gap-1 text-xs font-semibold uppercase tracking-wider text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200"
+              >
+                <ChevronDown className={`h-3.5 w-3.5 transition-transform ${advancedOpen ? 'rotate-180' : ''}`} />
+                Advanced
+              </button>
+              {advancedOpen && (
+                <div className="mt-2">
+                  <label
+                    htmlFor="ws-workspace"
+                    className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                  >
+                    Manual sandbox name
+                  </label>
+                  <input
+                    id="ws-workspace"
+                    data-testid="ws-workspace-input"
+                    value={workspaceId}
+                    onChange={(event) => setWorkspaceId(event.target.value)}
+                    placeholder="sandbox name (e.g. 0335d2c1da49)"
+                    className="w-full bg-white border border-slate-300 rounded-lg py-2 px-3 text-slate-900 dark:text-slate-50 dark:bg-slate-800 dark:border-slate-600 focus:outline-none focus:ring-2 focus:ring-brand-primary sm:text-sm"
+                  />
+                </div>
+              )}
             </div>
 
             {/* Severity chips */}
@@ -1677,6 +1777,22 @@ const DriftWorkspacePage: React.FC = () => {
           onClose={() => setScheduleOpen(false)}
         />
       )}
+
+      {/* T12 — the sweep offer. HONEST COPY: the backend sweep is FLEET-WIDE
+          (drift_scan_all takes no project), so the dialog must not imply scoping. */}
+      <ConfirmDialog
+        isOpen={sweepOpen}
+        onClose={() => setSweepOpen(false)}
+        onConfirm={() => {
+          setSweepOpen(false);
+          void executeScan({ all: true });
+        }}
+        title="Sweep every workspace?"
+        description="No workspace is selected. This queues a probe for EVERY due workspace in the fleet — not just this project's sandboxes."
+        confirmLabel="Sweep all"
+        cancelLabel="Cancel"
+        variant="neutral"
+      />
 
       {/* Keyboard hints — a cheap affordance for a keyboard-first workflow. */}
       <p className="text-xs text-slate-400 dark:text-slate-500" data-testid="ws-keyboard-hint">

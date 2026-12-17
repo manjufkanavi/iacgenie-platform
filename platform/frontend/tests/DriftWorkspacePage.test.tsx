@@ -34,6 +34,7 @@ const drift = vi.hoisted(() => ({
   resolveEvent: vi.fn(),
   acceptEvent: vi.fn(),
   triggerScan: vi.fn(),
+  listWorkspaces: vi.fn(),
 }));
 
 const remediation = vi.hoisted(() => ({ proposeRemediationForDrift: vi.fn() }));
@@ -51,6 +52,7 @@ vi.mock('../services/driftService', () => ({
     resolveEvent: (...args: unknown[]) => drift.resolveEvent(...args),
     acceptEvent: (...args: unknown[]) => drift.acceptEvent(...args),
     triggerScan: (...args: unknown[]) => drift.triggerScan(...args),
+    listWorkspaces: (...args: unknown[]) => drift.listWorkspaces(...args),
   },
   default: { listEvents: (...args: unknown[]) => drift.listEvents(...args) },
 }));
@@ -80,15 +82,20 @@ vi.mock('../pipeline/MonacoDiffPreview', () => ({
   default: () => <div data-testid="monaco-diff-stub" />,
 }));
 
+const channels = vi.hoisted(() => ({ props: null as Record<string, unknown> | null }));
+
 vi.mock('../components/DriftAlertChannelsPanel', () => ({
   __esModule: true,
-  default: ({ onClose }: { onClose: () => void }) => (
-    <div data-testid="channels-panel-stub">
-      <button type="button" onClick={onClose}>
-        close channels
-      </button>
-    </div>
-  ),
+  default: (props: Record<string, unknown>) => {
+    channels.props = props;
+    return (
+      <div data-testid="channels-panel-stub">
+        <button type="button" onClick={() => (props.onClose as () => void)()}>
+          close channels
+        </button>
+      </div>
+    );
+  },
 }));
 
 vi.mock('../components/MonitoringSchedulesPanel', () => ({
@@ -250,6 +257,16 @@ const SUMMARY = {
   fixes_applied_this_week: 2,
 };
 
+// T12 — the fleet's seen sandboxes: one evented, one scan-only (NULL
+// last_detected_at — "a scan is NOT a detection", per the service type).
+const WORKSPACES = {
+  items: [
+    { workspace_id: '0335d2c1da49', event_count: 12, last_detected_at: '2026-12-15T09:00:00Z' },
+    { workspace_id: 'a1b2c3d4e5f6', event_count: 0, last_detected_at: null },
+  ],
+  total: 2,
+};
+
 // Location probe: proves row clicks NEVER navigate (row clicks open in place).
 let latestLocation = '';
 const LocationProbe = () => {
@@ -277,6 +294,7 @@ beforeEach(() => {
   drift.resolveEvent.mockReset();
   drift.acceptEvent.mockReset();
   drift.triggerScan.mockReset();
+  drift.listWorkspaces.mockReset();
   remediation.proposeRemediationForDrift.mockReset();
   svc.listProposals.mockReset();
   svc.getProposal.mockReset();
@@ -300,7 +318,9 @@ beforeEach(() => {
   svc.rejectProposal.mockResolvedValue({ item: PROPOSAL, decision: {} });
   svc.rollbackProposal.mockResolvedValue({ item: PROPOSAL, rollback: {} });
   svc.retryApply.mockResolvedValue({ item: { ...PROPOSAL, status: 'approved' }, apply_queued: true });
+  drift.listWorkspaces.mockResolvedValue(WORKSPACES);
   trends.props = null;
+  channels.props = null;
 });
 
 // T10 deadline cases run on fake timers; never leak them into the real-timer tests.
@@ -517,13 +537,13 @@ describe('DriftWorkspacePage', () => {
     expect(trends.props).toMatchObject({ projectId: 'proj-alpha' });
   });
 
-  it('Run scan queues a probe for the typed sandbox', async () => {
+  it('Advanced free-text still queues a probe for the typed sandbox', async () => {
     drift.triggerScan.mockResolvedValue({ enqueued: 1, queue: 'drift' });
     renderPage();
 
     await waitFor(() => expect(screen.getByTestId('ws-run-scan')).toBeInTheDocument());
-    // The sandbox box starts empty (a scan needs a SANDBOX NAME, not a project
-    // UUID), so the operator must type one before the scan has a subject.
+    // Manual entry lives behind the disclosure now (T12).
+    fireEvent.click(screen.getByTestId('ws-advanced-toggle'));
     fireEvent.change(screen.getByTestId('ws-workspace-input'), {
       target: { value: '0335d2c1da49' },
     });
@@ -996,4 +1016,111 @@ it('a broker refusal on retry is disclosed and leaves the stuck offer standing',
   });
   expect(svc.getProposal.mock.calls.length).toBe(pollsBefore);
 });
+
+  // --- T12: workspace picker + one-click scan ---------------------------------
+
+  it('workspace picker lists the fleet workspaces from the service', async () => {
+    renderPage();
+
+    await waitFor(() => expect(screen.getByTestId('ws-row-evt-1')).toBeInTheDocument());
+    // Scoped to the active project (kanban t_e9c35496 doctrine).
+    expect(drift.listWorkspaces).toHaveBeenCalledWith('proj-alpha');
+    expect(screen.getByRole('option', { name: '0335d2c1da49 \u2014 12 events' })).toBeInTheDocument();
+    // Scan-only sandbox: "a scan is NOT a detection" — labelled, not date-stamped.
+    expect(screen.getByRole('option', { name: 'a1b2c3d4e5f6 \u2014 scanned' })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'All workspaces' })).toHaveValue('');
+  });
+
+  it('selecting a workspace filters events and feeds Run-scan with no typing', async () => {
+    renderPage();
+
+    await waitFor(() => expect(screen.getByTestId('ws-row-evt-1')).toBeInTheDocument());
+    fireEvent.change(screen.getByTestId('ws-workspace-select'), { target: { value: '0335d2c1da49' } });
+    await waitFor(() =>
+      expect(drift.listEvents).toHaveBeenLastCalledWith(expect.objectContaining({ workspace_id: '0335d2c1da49' })),
+    );
+
+    drift.triggerScan.mockResolvedValue({ enqueued: 1, queue: 'drift' });
+    // No typing anywhere: the manual entry stays behind the closed disclosure.
+    expect(screen.queryByTestId('ws-workspace-input')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('ws-run-scan'));
+
+    await waitFor(() =>
+      expect(drift.triggerScan).toHaveBeenCalledWith({ workspace_id: '0335d2c1da49' }),
+    );
+  });
+
+  it('no selection with an active project offers a fleet sweep confirm before triggerScan({all:true})', async () => {
+    drift.triggerScan.mockResolvedValue({ enqueued: 3, queue: 'drift' });
+    renderPage();
+
+    await waitFor(() => expect(screen.getByTestId('ws-row-evt-1')).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId('ws-run-scan'));
+
+    // GATE: nothing is queued without confirmation — the offer comes first.
+    expect(drift.triggerScan).not.toHaveBeenCalled();
+    const dialog = screen.getByRole('dialog');
+    // HONEST COPY: the backend sweep is FLEET-WIDE, not project-scoped.
+    expect(dialog).toHaveTextContent(/EVERY due workspace in the fleet/i);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Sweep all' }));
+    await waitFor(() => expect(drift.triggerScan).toHaveBeenCalledWith({ all: true }));
+    expect(toast.success).toHaveBeenCalled();
+  });
+
+  it('cancelling the sweep offer queues nothing', async () => {
+    renderPage();
+
+    await waitFor(() => expect(screen.getByTestId('ws-row-evt-1')).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId('ws-run-scan'));
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+
+    // Assert the SERVICE, not dialog absence — framer-motion exit animations
+    // can linger in jsdom.
+    expect(drift.triggerScan).not.toHaveBeenCalled();
+    expect(toast.success).not.toHaveBeenCalled();
+  });
+
+  it('an empty workspace list renders the honest no-workspaces state, not a crash', async () => {
+    drift.listWorkspaces.mockResolvedValue({ items: [], total: 0 });
+    renderPage();
+
+    await waitFor(() => expect(screen.getByTestId('ws-workspaces-empty')).toBeInTheDocument());
+    expect(screen.getByTestId('ws-workspaces-empty')).toHaveTextContent(/No workspaces seen yet/i);
+    // The event list is UNAFFECTED by an empty picker source.
+    expect(screen.getByTestId('ws-row-evt-1')).toBeInTheDocument();
+    expect(screen.queryByTestId('ws-error-state')).not.toBeInTheDocument();
+    // Nothing to select while empty — the select honestly disables itself.
+    expect(screen.getByTestId('ws-workspace-select')).toBeDisabled();
+  });
+
+  it('a failed workspace-list load degrades the picker WITHOUT blanking the list', async () => {
+    drift.listWorkspaces.mockRejectedValue(new Error('WORKSPACES_QUERY_FAILED'));
+    renderPage();
+
+    await waitFor(() => expect(screen.getByTestId('ws-row-evt-1')).toBeInTheDocument());
+    expect(screen.getByTestId('ws-workspaces-error')).toHaveTextContent('WORKSPACES_QUERY_FAILED');
+    expect(screen.queryByTestId('ws-error-state')).not.toBeInTheDocument();
+
+    // Escape hatch: manual entry under Advanced still reaches the scan payload.
+    drift.triggerScan.mockResolvedValue({ enqueued: 1, queue: 'drift' });
+    fireEvent.click(screen.getByTestId('ws-advanced-toggle'));
+    fireEvent.change(screen.getByTestId('ws-workspace-input'), {
+      target: { value: 'deadbeefcafe' },
+    });
+    fireEvent.click(screen.getByTestId('ws-run-scan'));
+    await waitFor(() =>
+      expect(drift.triggerScan).toHaveBeenCalledWith({ workspace_id: 'deadbeefcafe' }),
+    );
+  });
+
+  it('the selected workspace scopes the Alert-channels panel', async () => {
+    renderPage();
+
+    await waitFor(() => expect(screen.getByTestId('ws-row-evt-1')).toBeInTheDocument());
+    fireEvent.change(screen.getByTestId('ws-workspace-select'), { target: { value: '0335d2c1da49' } });
+
+    fireEvent.click(screen.getByTestId('ws-alert-channels'));
+    expect(channels.props).toMatchObject({ workspaceId: '0335d2c1da49' });
+  });
 });
