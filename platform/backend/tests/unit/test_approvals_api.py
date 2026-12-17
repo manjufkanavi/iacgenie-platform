@@ -1005,3 +1005,105 @@ def test_approve_drafted_proposal_row_shape_proceeds(freeze_clock):
     assert response.status_code != 409, response.json()
     assert response.status_code == 200, response.json()
     assert adapter.proposals["prop-1"]["status"] == "approved"
+
+
+# ---------------------------------------------------------------------------
+# T2: apply-retry — re-enqueue an approved proposal (no re-decision)
+# ---------------------------------------------------------------------------
+
+
+def test_apply_retry_without_database_is_503():
+    client = build_client(None, OWNER)
+    response = client.post("/api/remediation/proposals/whatever/apply-retry", json={})
+    assert response.status_code == 503
+    assert response.json()["detail"]["code"] == "DATABASE_UNAVAILABLE"
+
+
+def test_apply_retry_missing_proposal_is_404():
+    adapter = FakeApprovalsAdapter()
+    client = build_client(adapter, OWNER)
+    response = client.post("/api/remediation/proposals/nope/apply-retry", json={})
+    assert response.status_code == 404
+    assert response.json()["detail"]["code"] == "PROPOSAL_NOT_FOUND"
+
+
+def test_apply_retry_by_viewer_is_403(apply_enqueues: List[str]):
+    adapter = FakeApprovalsAdapter()
+    adapter.seed_proposal(status="approved")
+    client = build_client(adapter, VIEWER)
+    response = client.post("/api/remediation/proposals/prop-1/apply-retry", json={})
+    assert response.status_code == 403
+    assert response.json()["detail"]["code"] == "REMEDIATION_MANAGER_REQUIRED"
+    assert apply_enqueues == []
+    assert adapter.proposals["prop-1"]["status"] == "approved"  # nothing moved
+
+
+def test_apply_retry_non_manager_gets_403_before_status_disclosure():
+    adapter = FakeApprovalsAdapter()
+    adapter.seed_proposal()  # drafted
+    client = build_client(adapter, VIEWER)
+    response = client.post("/api/remediation/proposals/prop-1/apply-retry", json={})
+    # Authz precedes the status check: a non-manager never sees current_status.
+    assert response.status_code == 403
+    detail = response.json()["detail"]
+    assert detail["code"] == "REMEDIATION_MANAGER_REQUIRED"
+    assert "current_status" not in detail
+
+
+def test_apply_retry_approved_proposal_enqueues_and_returns_item(apply_enqueues: List[str]):
+    adapter = FakeApprovalsAdapter()
+    adapter.seed_proposal(status="approved")
+    client = build_client(adapter, OWNER)
+
+    response = client.post("/api/remediation/proposals/prop-1/apply-retry", json={})
+
+    assert response.status_code == 200
+    body = response.json()
+    assert set(body.keys()) == {"item", "apply_queued"}
+    assert body["apply_queued"] is True
+    assert apply_enqueues == ["prop-1"]
+    assert body["item"]["id"] == "prop-1"
+    assert body["item"]["status"] == "approved"
+    assert "requested_by" in body["item"]
+
+
+def test_apply_retry_drafted_proposal_is_409(apply_enqueues: List[str]):
+    adapter = FakeApprovalsAdapter()
+    adapter.seed_proposal()  # drafted
+    client = build_client(adapter, OWNER)
+    response = client.post("/api/remediation/proposals/prop-1/apply-retry", json={})
+    assert response.status_code == 409
+    detail = response.json()["detail"]
+    assert detail["code"] == "INVALID_STATUS"
+    assert detail["current_status"] == "drafted"
+    assert detail["required_status"] == "approved"
+    assert apply_enqueues == []
+
+
+def test_apply_retry_applied_proposal_is_409(apply_enqueues: List[str]):
+    adapter = FakeApprovalsAdapter()
+    adapter.seed_proposal(status="applied")
+    client = build_client(adapter, OWNER)
+    response = client.post("/api/remediation/proposals/prop-1/apply-retry", json={})
+    assert response.status_code == 409
+    detail = response.json()["detail"]
+    assert detail["code"] == "INVALID_STATUS"
+    assert detail["current_status"] == "applied"
+    assert apply_enqueues == []
+
+
+def test_apply_retry_broker_fault_answers_200_with_apply_queued_false(monkeypatch: pytest.MonkeyPatch):
+    def exploding_delay(proposal_id: str):
+        raise RuntimeError("broker down")
+
+    monkeypatch.setattr(celery_worker.remediation_apply, "delay", exploding_delay)
+    adapter = FakeApprovalsAdapter()
+    adapter.seed_proposal(status="approved")
+    client = build_client(adapter, OWNER)
+
+    response = client.post("/api/remediation/proposals/prop-1/apply-retry", json={})
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["apply_queued"] is False
+    assert body["item"]["id"] == "prop-1"

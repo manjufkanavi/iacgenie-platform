@@ -1271,6 +1271,63 @@ async def approve_proposal(
     }
 
 
+@router.post("/proposals/{proposal_id}/apply-retry")
+async def retry_apply_proposal(
+    proposal_id: str,
+    user: Dict[str, Any] = Depends(verify_access_token),
+    adapter: Optional[Any] = Depends(get_approvals_adapter),
+) -> Dict[str, Any]:
+    """Re-queue the apply for an ALREADY-approved proposal (kanban T2).
+
+    Approve hands the durable decision to the Celery executor best-effort; when
+    that hand-off is missed (broker fault) or the apply stalled, the operator
+    needs to try again WITHOUT re-deciding - 'approved' rows are past the
+    decision door. Standing is therefore the plain manager bar (owner/admin,
+    via _require_manager): this verb re-attempts a queue, it does not judge.
+    Status must be exactly 'approved'; anything else is refused with the
+    current status disclosed. Authz runs BEFORE the status check so a
+    non-manager never learns the row's state. A broker fault answers 200 with
+    ``apply_queued:false`` - fail-closed but DISCLOSED, mirroring approve: the
+    retry's whole job is re-attempting the queue, so a 503 would hide the
+    actionable half. Re-publishing is safe by construction: the executor
+    gates on status=='approved' and skips anything else (no double-apply).
+    """
+    if adapter is None:
+        raise _requires_database()
+    ident = str(proposal_id or "").strip()
+    if not ident:
+        raise _http(404, "PROPOSAL_NOT_FOUND", "A proposal id is required.")
+    rows = _rows(await _query(adapter, _FIND_PROPOSAL_SQL, {"proposal_id": ident}))
+    if not rows:
+        raise _http(404, "PROPOSAL_NOT_FOUND", f"No remediation proposal with id '{ident}'.")
+    record = _row_map(rows[0], _APPROVAL_PROPOSAL_COLUMNS)
+    pid = str(record.get("project_id") or "")
+
+    role = await _caller_effective_role(_user_id(user), _user_email(user), pid, adapter)
+    _require_manager(role)
+
+    status = str(record.get("status") or "")
+    if status != "approved":
+        raise _http(
+            409,
+            "INVALID_STATUS",
+            f"A proposal in status '{status}' cannot be re-queued for apply; "
+            "only approved proposals can.",
+            {"current_status": status, "required_status": "approved"},
+        )
+
+    apply_queued = False
+    try:
+        import celery_worker
+
+        celery_worker.remediation_apply.delay(str(record.get("id") or ""))
+        apply_queued = True
+    except Exception as exc:  # noqa: BLE001 - fail-closed, disclosed (mirrors approve)
+        logger.warning("apply retry not queued for proposal %s: %s", ident, exc)
+
+    return {"item": _proposal_view(record, detail=True), "apply_queued": apply_queued}
+
+
 @router.post("/proposals/{proposal_id}/reject")
 async def reject_proposal(
     proposal_id: str,
