@@ -259,9 +259,16 @@ class FakeDriftAdapter:
             row["status"] = "snoozed"
             row["snoozed_until"] = params.get("until")
         elif "SET status = 'resolved'" in statement:
-            if status == "resolved":
+            if status in ("resolved", "accepted"):
                 return []
             row["status"] = "resolved"
+            row["resolved_by"] = params.get("who")
+            row["resolved_at"] = params.get("now")
+            row["resolution_note"] = params.get("note")
+        elif "SET status = 'accepted'" in statement:
+            if status not in ("open", "acknowledged", "snoozed"):
+                return []
+            row["status"] = "accepted"
             row["resolved_by"] = params.get("who")
             row["resolved_at"] = params.get("now")
             row["resolution_note"] = params.get("note")
@@ -1134,10 +1141,128 @@ def test_resolve_twice_is_a_conflict_not_a_silent_rewrite(
     assert adapter.events["evt-twice"]["resolution_note"] == "first"
 
 
+# ---------------------------------------------------------------------------
+# POST /api/drift/events/{event_id}/accept - intentional drift (terminal)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("origin", ["open", "acknowledged", "snoozed"])
+def test_accept_closes_from_any_live_state_and_keeps_the_reason(
+    adapter: FakeDriftAdapter, client: TestClient, origin: str
+):
+    adapter.seed_event(event_id="evt-accept", status=origin)
+
+    response = client.post(
+        "/api/drift/events/evt-accept/accept", json={"note": "intentional tag change"}
+    )
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["status"] == "accepted"
+    assert body["effective_status"] == "accepted"
+    assert body["resolution_note"] == "intentional tag change"
+    assert body["resolved_by"] == OPERATOR["uid"]
+    assert body["resolved_at"]
+
+
+def test_accept_without_a_note_is_legal(adapter: FakeDriftAdapter, client: TestClient):
+    adapter.seed_event(event_id="evt-quiet-accept")
+
+    body = client.post("/api/drift/events/evt-quiet-accept/accept", json={}).json()
+
+    assert body["status"] == "accepted"
+    assert body["resolution_note"] is None
+
+
+def test_accept_rejects_an_epic_note(adapter: FakeDriftAdapter, client: TestClient):
+    adapter.seed_event(event_id="evt-verbose-accept")
+
+    response = client.post(
+        "/api/drift/events/evt-verbose-accept/accept", json={"note": "x" * 2001}
+    )
+
+    assert response.status_code == 422
+    assert response.json()["detail"]["code"] == "NOTE_TOO_LONG"
+    assert adapter.events["evt-verbose-accept"]["status"] == "open"
+
+
+def test_accept_twice_is_a_conflict_not_a_silent_rewrite(
+    adapter: FakeDriftAdapter, client: TestClient
+):
+    """The first acceptance is a human judgement; it is not editable by clicking."""
+    adapter.seed_event(event_id="evt-accept-twice")
+    assert client.post(
+        "/api/drift/events/evt-accept-twice/accept", json={"note": "first"}).status_code == 200
+
+    response = client.post(
+        "/api/drift/events/evt-accept-twice/accept", json={"note": "second"}
+    )
+
+    assert response.status_code == 409
+    detail = response.json()["detail"]
+    assert detail["code"] == "DRIFT_EVENT_ALREADY_RESOLVED"
+    assert detail["current_status"] == "accepted"
+    assert adapter.events["evt-accept-twice"]["resolution_note"] == "first"
+
+
+def test_resolve_after_accept_is_a_conflict(adapter: FakeDriftAdapter, client: TestClient):
+    """Acceptance IS a closure: the resolve door refuses an accepted event too."""
+    adapter.seed_event(event_id="evt-then-resolve")
+    assert client.post("/api/drift/events/evt-then-resolve/accept", json={}).status_code == 200
+
+    response = client.post("/api/drift/events/evt-then-resolve/resolve", json={"note": "late"})
+
+    assert response.status_code == 409
+    detail = response.json()["detail"]
+    assert detail["code"] == "DRIFT_EVENT_ALREADY_RESOLVED"
+    assert detail["current_status"] == "accepted"
+    assert adapter.events["evt-then-resolve"]["status"] == "accepted"
+    assert adapter.events["evt-then-resolve"]["resolution_note"] is None
+
+
+def test_accept_refuses_a_resolved_event(adapter: FakeDriftAdapter, client: TestClient):
+    adapter.seed_event(event_id="evt-done-accept", status="resolved")
+
+    response = client.post("/api/drift/events/evt-done-accept/accept", json={})
+
+    assert response.status_code == 409
+    detail = response.json()["detail"]
+    assert detail["code"] == "DRIFT_EVENT_ALREADY_RESOLVED"
+    assert detail["current_status"] == "resolved"
+
+
+def test_ack_and_snooze_refuse_an_accepted_event(adapter: FakeDriftAdapter, client: TestClient):
+    """The widened refusal closes the back doors too: no triage reopens acceptance."""
+    adapter.seed_event(event_id="evt-no-reopen")
+    assert client.post("/api/drift/events/evt-no-reopen/accept", json={}).status_code == 200
+
+    assert client.post("/api/drift/events/evt-no-reopen/ack").status_code == 409
+    assert (
+        client.post("/api/drift/events/evt-no-reopen/snooze", json={"hours": 1}).status_code
+        == 409
+    )
+
+
+def test_list_validates_and_filters_accepted(adapter: FakeDriftAdapter, client: TestClient):
+    adapter.seed_event(event_id="evt-acc", status="accepted")
+    adapter.seed_event(event_id="evt-open")
+
+    response = client.get("/api/drift/events?status=accepted")
+
+    assert response.status_code == 200, response.text
+    ids = [row["id"] for row in response.json()["items"]]
+    assert ids == ["evt-acc"]
+
+    exploded = client.get("/api/drift/events?status=exploded")
+    assert exploded.status_code == 422
+    assert exploded.json()["detail"]["code"] == "INVALID_STATUS"
+
+
 def test_mutations_404_on_an_unknown_id(adapter: FakeDriftAdapter, client: TestClient):
     assert client.post("/api/drift/events/nope/ack").status_code == 404
     assert client.post("/api/drift/events/nope/snooze", json={"hours": 1}).status_code == 404
     assert client.post("/api/drift/events/nope/resolve", json={}).status_code == 404
+    assert client.post("/api/drift/events/nope/accept", json={}).status_code == 404
 
 
 def test_a_dead_store_breaks_every_read_route():
@@ -1150,6 +1275,7 @@ def test_a_dead_store_breaks_every_read_route():
     assert client.post("/api/drift/events/x/ack").status_code == 503
     assert client.post("/api/drift/events/x/snooze", json={"hours": 1}).status_code == 503
     assert client.post("/api/drift/events/x/resolve", json={}).status_code == 503
+    assert client.post("/api/drift/events/x/accept", json={}).status_code == 503
 
 
 def test_the_503_names_the_problem_structurally():
@@ -1191,6 +1317,7 @@ def test_router_mounts_under_the_drift_prefix_with_the_expected_paths():
         "/api/drift/events/{event_id}/ack",
         "/api/drift/events/{event_id}/snooze",
         "/api/drift/events/{event_id}/resolve",
+        "/api/drift/events/{event_id}/accept",
         # F2.9 Layer-B shadow-infrastructure detection.
         "/api/drift/shadow-infra/scan",
         "/api/drift/shadow-infra/history",

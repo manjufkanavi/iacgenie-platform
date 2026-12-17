@@ -148,8 +148,11 @@ MAX_SNOOZE_HOURS = 720.0
 #: cannot bloat the ledger, generous enough to explain a decision.
 MAX_NOTE_LENGTH = 2000
 
-#: Terminal state - the only one that refuses further transitions.
+#: Terminal states - they refuse further transitions. Acceptance IS a closure:
+#: the resolved_by/resolved_at/resolution_note columns record WHO accepted and
+#: WHY, exactly as they record a resolution.
 STATUS_RESOLVED = "resolved"
+STATUS_ACCEPTED = "accepted"
 
 
 # ---------------------------------------------------------------------------
@@ -304,7 +307,18 @@ _LIST_ENABLED_CM_BINDINGS_SQL = (
 _RESOLVE_EVENT_SQL = (
     "UPDATE drift_events SET status = 'resolved', resolved_by = %(who)s, "
     "resolved_at = %(now)s, resolution_note = %(note)s, updated_at = %(now)s "
-    "WHERE id = %(event_id)s AND status <> 'resolved' AND " + _EVENT_ORG_SCOPE
+    "WHERE id = %(event_id)s AND status NOT IN ('resolved', 'accepted') AND " + _EVENT_ORG_SCOPE
+)
+
+#: Acceptance closes an event as INTENTIONAL drift: the same resolved_* audit
+#: columns carry who/when/why, and the guard admits only LIVE states - a
+#: settled event (resolved OR accepted) is a 409 at the handler, never an
+#: overwrite raced past by a concurrent writer.
+_ACCEPT_EVENT_SQL = (
+    "UPDATE drift_events SET status = 'accepted', resolved_by = %(who)s, "
+    "resolved_at = %(now)s, resolution_note = %(note)s, updated_at = %(now)s "
+    "WHERE id = %(event_id)s AND status IN ('open', 'acknowledged', 'snoozed') AND "
+    + _EVENT_ORG_SCOPE
 )
 
 #: Every column of ``shadow_infra_snapshots`` (migration 040), in DDL order.
@@ -956,14 +970,14 @@ def _require_ident(event_id: str) -> str:
 
 
 def _refuse_if_resolved(event_id: str, record: Dict[str, Any]) -> None:
-    """409 on the terminal state, carrying the status the caller missed."""
+    """409 on a terminal state, carrying the status the caller missed."""
     stored = str(record.get("status") or "")
-    if stored != STATUS_RESOLVED:
+    if stored not in (STATUS_RESOLVED, STATUS_ACCEPTED):
         return
     raise _http(
         409,
         "DRIFT_EVENT_ALREADY_RESOLVED",
-        f"Drift event '{event_id}' is already 'resolved'.",
+        f"Drift event '{event_id}' is already '{stored}'.",
         {"event_id": event_id, "current_status": stored},
     )
 
@@ -1747,3 +1761,50 @@ async def resolve_event(
         caller_org=caller_org,
     )
 
+
+@router.post(
+    "/events/{event_id}/accept",
+    dependencies=[Depends(require_ability("drift:resolve"))],
+)
+async def accept_event(
+    request: Request,
+    event_id: str,
+    body: ResolveEventRequest,
+    user: Dict[str, Any] = Depends(verify_access_token),
+    adapter: Optional[Any] = Depends(get_drift_adapter),
+) -> Dict[str, Any]:
+    """Record drift as INTENTIONAL, closing it with the resolve audit trail.
+
+    Acceptance is a closure, not an edit: the resolved_* columns carry who
+    accepted and why, and every other triage route treats an accepted event
+    exactly like a resolved one (409). Same ability floor as resolve - the
+    judgement being recorded is identical in weight.
+    """
+    if adapter is None:
+        raise _requires_database()
+    ident = _require_ident(event_id)
+
+    note = body.note
+    if note is not None:
+        note = str(note)
+        if len(note) > MAX_NOTE_LENGTH:
+            raise _rejected(
+                f"'note' must be at most {MAX_NOTE_LENGTH} characters.",
+                "NOTE_TOO_LONG",
+                {"length": len(note), "max_length": MAX_NOTE_LENGTH},
+            )
+
+    caller_org = current_org_id(request)
+    record = await _load_event(adapter, ident, caller_org)
+    _refuse_if_resolved(ident, record)
+
+    who = _user_id(user)
+    return await _transition(
+        adapter,
+        event_id=ident,
+        sql=_ACCEPT_EVENT_SQL,
+        params={"event_id": ident, "who": who, "note": note, "now": _utc_now()},
+        action="accept",
+        who=who,
+        caller_org=caller_org,
+    )
