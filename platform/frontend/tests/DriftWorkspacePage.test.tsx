@@ -13,7 +13,9 @@
  *   4. stages re-query the server and sync `?stage=`; row clicks open detail
  *      IN PLACE — never navigation;
  *   5. a failed load renders the ERROR panel, never an empty list; filters
- *      re-query the SERVER with params.
+ *      re-query the SERVER with params;
+ *   6. the posture strip reads the SERVER summary (clickable segments,
+ *      counters) and degrades independently of the list.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -25,6 +27,7 @@ import type { RemediationProposal } from '../services/remediationService';
 
 const drift = vi.hoisted(() => ({
   listEvents: vi.fn(),
+  getSummary: vi.fn(),
   getEvent: vi.fn(),
   ackEvent: vi.fn(),
   snoozeEvent: vi.fn(),
@@ -41,6 +44,7 @@ vi.mock('../services/driftService', () => ({
   proposeRemediationForDrift: (...args: unknown[]) => remediation.proposeRemediationForDrift(...args),
   driftService: {
     listEvents: (...args: unknown[]) => drift.listEvents(...args),
+    getSummary: (...args: unknown[]) => drift.getSummary(...args),
     getEvent: (...args: unknown[]) => drift.getEvent(...args),
     ackEvent: (...args: unknown[]) => drift.ackEvent(...args),
     snoozeEvent: (...args: unknown[]) => drift.snoozeEvent(...args),
@@ -236,6 +240,16 @@ const DANGEROUS: RemediationProposal = {
   },
 };
 
+// T11 — the AC's mocked summary: critical:2 of total:57, while the loaded page
+// holds ZERO critical rows — widths must come from the SERVER, not the page.
+const SUMMARY = {
+  total: 57,
+  severity_counts: { critical: 2, high: 9, medium: 21, low: 25 },
+  status_counts: { open: 14, acknowledged: 6, snoozed: 3, resolved: 31, accepted: 3 },
+  awaiting_approval_count: 4,
+  fixes_applied_this_week: 2,
+};
+
 // Location probe: proves row clicks NEVER navigate (row clicks open in place).
 let latestLocation = '';
 const LocationProbe = () => {
@@ -256,6 +270,7 @@ beforeEach(() => {
   cleanup();
   latestLocation = '';
   drift.listEvents.mockReset();
+  drift.getSummary.mockReset();
   drift.getEvent.mockReset();
   drift.ackEvent.mockReset();
   drift.snoozeEvent.mockReset();
@@ -272,6 +287,7 @@ beforeEach(() => {
   (toast.success as ReturnType<typeof vi.fn>).mockClear();
   (toast.error as ReturnType<typeof vi.fn>).mockClear();
   drift.listEvents.mockResolvedValue({ items: [EVENT], total: 1 });
+  drift.getSummary.mockResolvedValue(SUMMARY);
   drift.getEvent.mockResolvedValue(EVENT);
   drift.ackEvent.mockResolvedValue({ ...EVENT, effective_status: 'acknowledged' });
   drift.acceptEvent.mockResolvedValue({ ...EVENT, effective_status: 'accepted' });
@@ -373,6 +389,8 @@ describe('DriftWorkspacePage', () => {
     expect(drift.listEvents).not.toHaveBeenCalled();
     // Proposal-only stages have no event set to measure — no heat strip.
     expect(screen.queryByTestId('ws-severity-heat-strip')).not.toBeInTheDocument();
+    // Proposal-only stages have nothing to measure — no summary fetch either.
+    expect(drift.getSummary).not.toHaveBeenCalled();
   });
 
   it('clicking a stage segment syncs ?stage= and re-queries', async () => {
@@ -728,6 +746,92 @@ describe('DriftWorkspacePage', () => {
     expect(screen.getByTestId('ws-snooze-24')).toBeDisabled();
   });
 
+  // --- T11: fleet-wide posture strip ---------------------------------------
+
+  it('posture strip widths and counts come from the SERVER summary, not the loaded rows', async () => {
+    // Loaded page holds ONE high-severity event and ZERO critical rows — if the
+    // strip were client-derived, the critical segment would not exist at all.
+    drift.listEvents.mockResolvedValue({ items: [EVENT], total: 1 });
+    renderPage();
+
+    await waitFor(() => expect(screen.getByTestId('ws-row-evt-1')).toBeInTheDocument());
+
+    // Server-scoped call: active project + the STAGE's status list, no paging.
+    await waitFor(() =>
+      expect(drift.getSummary).toHaveBeenCalledWith(
+        expect.objectContaining({ project_id: 'proj-alpha', status: ['open'] }),
+      ),
+    );
+
+    // Widths derive from summary.total (2/57, 9/57), NOT from the loaded page.
+    const criticalWidth = parseFloat(screen.getByTestId('ws-heat-segment-critical').style.width);
+    expect(criticalWidth).toBeCloseTo((2 / 57) * 100, 1);
+    const highWidth = parseFloat(screen.getByTestId('ws-heat-segment-high').style.width);
+    expect(highWidth).toBeCloseTo((9 / 57) * 100, 1);
+
+    // Legend shows SERVER counts; the critical row was never loaded.
+    expect(screen.getByTestId('ws-heat-legend-critical')).toHaveTextContent('critical: 2');
+    expect(screen.getByTestId('ws-heat-legend-low')).toHaveTextContent('low: 25');
+
+    // Counters match the summary payload verbatim.
+    expect(screen.getByTestId('ws-awaiting-approval-count')).toHaveTextContent('awaiting approval: 4');
+    expect(screen.getByTestId('ws-fixed-this-week-count')).toHaveTextContent('fixed this week: 2');
+  });
+
+  it('clicking the critical heat segment toggles the severity filter and re-queries events AND summary', async () => {
+    renderPage();
+    await waitFor(() => expect(screen.getByTestId('ws-heat-segment-critical')).toBeInTheDocument());
+
+    fireEvent.click(screen.getByTestId('ws-heat-segment-critical'));
+
+    // The filter chip and the segment mirror the same state…
+    await waitFor(() =>
+      expect(screen.getByTestId('ws-severity-critical')).toHaveAttribute('aria-pressed', 'true'),
+    );
+    // …and BOTH queries re-fire with the narrowed severity.
+    await waitFor(() =>
+      expect(drift.listEvents).toHaveBeenLastCalledWith(expect.objectContaining({ severity: ['critical'] })),
+    );
+    await waitFor(() =>
+      expect(drift.getSummary).toHaveBeenLastCalledWith(expect.objectContaining({ severity: ['critical'] })),
+    );
+
+    // Clicking again untoggles.
+    fireEvent.click(screen.getByTestId('ws-heat-segment-critical'));
+    await waitFor(() =>
+      expect(screen.getByTestId('ws-severity-critical')).toHaveAttribute('aria-pressed', 'false'),
+    );
+  });
+
+  it('a failed summary load degrades the strip (hides counts) WITHOUT blanking the list', async () => {
+    drift.getSummary.mockRejectedValue(new Error('DRIFT_SUMMARY_QUERY_FAILED'));
+    renderPage();
+
+    // The LIST is unaffected — rows render, no workspace error panel.
+    await waitFor(() => expect(screen.getByTestId('ws-row-evt-1')).toBeInTheDocument());
+    expect(screen.queryByTestId('ws-error-state')).not.toBeInTheDocument();
+
+    // The strip degrades honestly: no segments, no counts, no fabricated zeros.
+    expect(screen.getByTestId('ws-summary-unavailable')).toBeInTheDocument();
+    expect(screen.queryByTestId('ws-heat-segment-critical')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('ws-awaiting-approval-count')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('ws-heat-legend-critical')).not.toBeInTheDocument();
+  });
+
+  it('triaging an event refreshes the posture strip', async () => {
+    renderPage();
+    await waitFor(() => expect(screen.getByTestId('ws-row-evt-1')).toBeInTheDocument());
+    const callsBefore = drift.getSummary.mock.calls.length;
+
+    fireEvent.click(screen.getByTestId('ws-row-evt-1'));
+    fireEvent.click(screen.getByTestId('ws-more-triage'));
+    fireEvent.click(screen.getByTestId('ws-ack-button'));
+
+    await waitFor(() => expect(drift.ackEvent).toHaveBeenCalledWith('evt-1'));
+    await waitFor(() =>
+      expect(drift.getSummary.mock.calls.length).toBeGreaterThan(callsBefore),
+    );
+  });
 // --- T10: approval safety + the apply state machine -------------------------
 
 it('a dangerous blast radius demands an explicit confirm before approveProposal fires', async () => {

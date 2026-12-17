@@ -29,7 +29,9 @@
  * Scope notes: the Propose CTA morphs in place into the proposal card (T7);
  * the Decide section (T9) offers the three reconciliation directions, with
  * Acknowledge/Snooze demoted into a "More triage" menu. Safety-confirm (T10)
- * and LifecycleStepper remain out of scope. Deep links: `/drift?event=<id>`
+ * and LifecycleStepper remain out of scope; the posture strip (T11) reads
+ * GET /events/summary — server counts, clickable segments, independent failure
+ * degradation. Deep links: `/drift?event=<id>`
  * and `/drift?proposal=<id>` auto-open the respective detail.
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -54,7 +56,7 @@ import { useAppStore } from '../store/useAppStore';
 import { normalizeRole } from '../constants/roles';
 import type { Role } from '../constants/roles';
 import { driftService, proposeRemediationForDrift } from '../services/driftService';
-import type { DriftAttributeDiff, DriftEvent, DriftEventFilters } from '../services/driftService';
+import type { DriftAttributeDiff, DriftEvent, DriftEventFilters, DriftSummary } from '../services/driftService';
 import {
   approveProposal,
   getProposal,
@@ -321,36 +323,73 @@ const StageSegments: React.FC<StageSegmentsProps> = ({ stage, onSelect }) => (
 );
 
 interface WorkspaceHeatStripProps {
-  events: DriftEvent[];
+  /** Server-computed fleet counts for the current filters (T11). NULL until loaded. */
+  summary: DriftSummary | null;
+  /** Independent lifecycle — 'error' degrades the strip WITHOUT touching the list. */
+  summaryState: LoadState;
+  /** Severities active in the filter chips — segments mirror aria-pressed. */
+  activeSeverities: string[];
+  onToggleSeverity: (severity: string) => void;
 }
 
-/** Severity distribution over the LOADED page — instant read of stage health. */
-const WorkspaceHeatStrip: React.FC<WorkspaceHeatStripProps> = ({ events }) => {
-  const severityCounts = useMemo(() => {
-    const counts: Record<string, number> = { critical: 0, high: 0, medium: 0, low: 0 };
-    for (const event of events) {
-      if (Object.prototype.hasOwnProperty.call(counts, event.severity)) {
-        counts[event.severity] += 1;
-      }
-    }
-    return counts;
-  }, [events]);
-
+/**
+ * T11 — fleet posture strip. Widths and legend counts come from the SERVER
+ * summary (GET /events/summary over ALL filtered rows), never the loaded page;
+ * each segment is a button toggling the severity filter (re-querying events AND
+ * summary). A failed summary query hides the counts — honest degradation — while
+ * the list keeps working because the two lifecycles are independent.
+ */
+const WorkspaceHeatStrip: React.FC<WorkspaceHeatStripProps> = ({
+  summary,
+  summaryState,
+  activeSeverities,
+  onToggleSeverity,
+}) => {
+  if (summaryState === 'loading' && !summary) {
+    return (
+      <div className="space-y-2" data-testid="ws-severity-heat-strip" role="status" aria-live="polite">
+        <span className="sr-only">Loading fleet posture</span>
+        <Skeleton className="h-2 w-full rounded-full" />
+        <div className="flex flex-wrap gap-3">
+          {SEVERITIES.map((severity) => (
+            <Skeleton key={severity} className="h-3 w-20" />
+          ))}
+        </div>
+      </div>
+    );
+  }
+  if (summaryState === 'error' || !summary) {
+    return (
+      <div data-testid="ws-severity-heat-strip">
+        <p className="text-xs text-slate-500 dark:text-slate-400" data-testid="ws-summary-unavailable">
+          Fleet counts unavailable — the list below is still authoritative.
+        </p>
+      </div>
+    );
+  }
+  const counts = summary.severity_counts;
+  const denominator = Math.max(1, summary.total);
   return (
     <div className="space-y-1.5" data-testid="ws-severity-heat-strip">
       <div className="flex h-2 w-full rounded-full overflow-hidden bg-slate-200 dark:bg-slate-700">
         {SEVERITIES.map((severity) =>
-          severityCounts[severity] > 0 ? (
-            <div
+          counts[severity] > 0 ? (
+            <button
               key={severity}
+              type="button"
               data-testid={`ws-heat-segment-${severity}`}
-              className={severityColorClass(severity)}
-              style={{ width: `${(severityCounts[severity] / Math.max(1, events.length)) * 100}%` }}
+              aria-pressed={activeSeverities.includes(severity)}
+              aria-label={`Filter by ${severity} severity — ${counts[severity]} event(s)`}
+              onClick={() => onToggleSeverity(severity)}
+              className={`${severityColorClass(severity)} cursor-pointer transition-opacity hover:opacity-80 ${
+                activeSeverities.includes(severity) ? 'ring-2 ring-inset ring-white/80' : ''
+              }`}
+              style={{ width: `${(counts[severity] / denominator) * 100}%` }}
             />
           ) : null,
         )}
       </div>
-      <div className="flex flex-wrap gap-3">
+      <div className="flex flex-wrap items-center gap-3">
         {SEVERITIES.map((severity) => (
           <span
             key={severity}
@@ -358,9 +397,21 @@ const WorkspaceHeatStrip: React.FC<WorkspaceHeatStripProps> = ({ events }) => {
             className="inline-flex items-center gap-1.5 text-xs capitalize text-slate-500 dark:text-slate-400"
           >
             <span aria-hidden="true" className={`h-2 w-2 rounded-full ${severityColorClass(severity)}`} />
-            {severity}: {severityCounts[severity]}
+            {severity}: {counts[severity]}
           </span>
         ))}
+        <span
+          data-testid="ws-awaiting-approval-count"
+          className="ml-auto text-xs font-semibold text-slate-600 dark:text-slate-300"
+        >
+          awaiting approval: {summary.awaiting_approval_count}
+        </span>
+        <span
+          data-testid="ws-fixed-this-week-count"
+          className="text-xs font-semibold text-slate-600 dark:text-slate-300"
+        >
+          fixed this week: {summary.fixes_applied_this_week}
+        </span>
       </div>
     </div>
   );
@@ -574,6 +625,10 @@ const DriftWorkspacePage: React.FC = () => {
   const [loadError, setLoadError] = useState<string>('');
   const [reloadNonce, setReloadNonce] = useState(0);
 
+  // --- T11: fleet posture summary (server-computed; replaces the client-side memo) ---
+  const [summary, setSummary] = useState<DriftSummary | null>(null);
+  const [summaryState, setSummaryState] = useState<LoadState>('loading');
+
   // --- selection: one row at a time, either kind ---
   const [selectedKind, setSelectedKind] = useState<'event' | 'proposal' | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -637,6 +692,32 @@ const DriftWorkspacePage: React.FC = () => {
   );
 
   /**
+   * T11 — fleet summary for the CURRENT filter set + stage. Failures degrade the
+   * STRIP ALONE (summaryState='error'): a broken counts query must never
+   * masquerade as a broken workspace (honesty rule). Proposal-only stages have
+   * no event set to measure — no fetch. Stale-while-revalidate: prior counts
+   * stay on screen until the fresh ones land.
+   */
+  const refreshSummary = useCallback(async () => {
+    if (!membership.eventStatuses) return;
+    try {
+      const value = await driftService.getSummary({
+        project_id: filters.project_id,
+        workspace_id: filters.workspace_id,
+        source: filters.source,
+        severity: filters.severity,
+        resource_address: filters.resource_address,
+        status: membership.eventStatuses,
+      });
+      setSummary(value);
+      setSummaryState('ready');
+    } catch {
+      setSummary(null);
+      setSummaryState('error');
+    }
+  }, [filters, membership]);
+
+  /**
    * One load per stage/filter change: events (when the stage has an event set,
    * filtered by the stage's statuses) + ALL proposals for the active project
    * (single unfiltered fetch, bucketed client-side by buildRows). Either failure
@@ -645,6 +726,7 @@ const DriftWorkspacePage: React.FC = () => {
   const loadWorkspace = useCallback(async () => {
     setLoadState('loading');
     setLoadError('');
+    void refreshSummary();
     try {
       const [eventPage, proposalRows] = await Promise.all([
         membership.eventStatuses
@@ -664,7 +746,7 @@ const DriftWorkspacePage: React.FC = () => {
       setTotal(0);
       setLoadState('error');
     }
-  }, [filters, membership, currentProjectId]);
+  }, [filters, membership, currentProjectId, refreshSummary]);
 
   useEffect(() => {
     void loadWorkspace();
@@ -729,6 +811,7 @@ const DriftWorkspacePage: React.FC = () => {
     next.set('proposal', proposal.id);
     next.delete('event');
     setSearchParams(next, { replace: true });
+    void refreshSummary(); // a fresh drafted proposal moves the awaiting-approval count.
   };
 
   // Deep link (?event=<id>) — the bell's arrival point. The announced event may
@@ -968,6 +1051,7 @@ const DriftWorkspacePage: React.FC = () => {
       toast.success(`${label} — event ${eventId.slice(0, 8)} is now '${updated.effective_status}'.`);
       // AUTO-ADVANCE: the triaged event is settled; move the operator onward.
       advanceAfterTriage(eventId);
+      void refreshSummary(); // T11 — status counts moved.
       return true;
     } catch (err) {
       const message = err instanceof Error ? err.message : 'unknown error';
@@ -1018,6 +1102,7 @@ const DriftWorkspacePage: React.FC = () => {
     setBulkSnoozing(false);
     if (succeeded > 0) {
       toast.success(`Snoozed ${succeeded} low-severity event(s) for ${SNOOZE_PRESETS[1]}h.`);
+      void refreshSummary();
     }
     if (failed > 0) {
       toast.error(`${failed} event(s) could not be snoozed.`);
@@ -1076,6 +1161,7 @@ const DriftWorkspacePage: React.FC = () => {
       } else {
         // Apply runs through Celery: watch the lifecycle until it lands or times out.
         startLifecyclePolling(target);
+        void refreshSummary(); // awaiting-approval drops once the draft leaves drafted|gated.
       }
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Could not approve the proposal.');
@@ -1225,9 +1311,17 @@ const DriftWorkspacePage: React.FC = () => {
       {/* STAGE SEGMENTS — the lifecycle slice; ?stage= is the single source of truth. */}
       <StageSegments stage={stage} onSelect={setStage} />
 
-      {/* SEVERITY HEAT STRIP — only when the stage HAS an event set to measure;
-          proposal-only stages have none, and T11 replaces this with the summary. */}
-      {membership.eventStatuses !== null && <WorkspaceHeatStrip events={events} />}
+      {/* T11 — POSTURE STRIP: server-computed fleet counts (GET /events/summary) ride the
+          current filters + stage; segments toggle the severity filter. Only when the stage
+          HAS an event set to measure — proposal-only stages have none. */}
+      {membership.eventStatuses !== null && (
+        <WorkspaceHeatStrip
+          summary={summary}
+          summaryState={summaryState}
+          activeSeverities={severities}
+          onToggleSeverity={toggleSeverity}
+        />
+      )}
 
       {/* The honest 'all clear' after triage exhausts the open queue. */}
       {inboxCleared && (
