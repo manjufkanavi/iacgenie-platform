@@ -427,6 +427,18 @@ async def lookup_org_for_project(db: Any, project_id: Any) -> str | None:
                     value = row[0] if row else None
                 else:
                     value = row
+        # The real PostgreSQLAdapter can hand the column back wrapped in
+        # residual list/tuple nesting (observed live: rows[0] == [(UUID(...),)]),
+        # whereas the fake adapters in unit tests return a clean scalar — which
+        # is why this only ever bit in production. str() of a still-nested value
+        # yields "(UUID('...'),)", which asyncpg then rejects as an invalid UUID
+        # and the drift ledger row is lost (kanban T8 E2E). Drill through any
+        # nesting to the first scalar so the org id is ALWAYS a bare value.
+        while isinstance(value, (list, tuple)):
+            if not value:
+                value = None
+                break
+            value = value[0]
         return str(value) if value is not None else None
     except Exception:
         logger.debug("tenant_scope: adapter project lookup unavailable", exc_info=True)

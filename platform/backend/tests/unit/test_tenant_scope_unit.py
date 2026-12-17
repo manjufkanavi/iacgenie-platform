@@ -22,6 +22,7 @@ import pytest
 from db.tenant_scope import (
     CURRENT_ORG_SETTING,
     OrgScopeError,
+    lookup_org_for_project,
     normalize_org_id,
     org_scope,
     org_scope_sync,
@@ -199,3 +200,59 @@ def test_resolve_helpers_short_circuit_without_input(monkeypatch):
     monkeypatch.setattr("db.tenant_scope._shared_engine", lambda async_pref=False: None)
     assert resolve_org_for_user("someone") is None
     assert resolve_org_for_project("proj-1") is None
+
+
+# ---------------------------------------------------------------------------
+# lookup_org_for_project — adapter result unwrapping (kanban T8 E2E regression)
+# ---------------------------------------------------------------------------
+
+
+class _NestedListAdapter:
+    """Reproduces the REAL PostgreSQLAdapter shape that bit live on the dev stack.
+
+    ``execute_query`` hands the column back wrapped in residual list/tuple
+    nesting (``rows[0] == [(UUID(...),)]``). A naive ``str()`` of the extracted
+    value then yields ``"(UUID('...'),)"`` — which asyncpg rejects as an invalid
+    UUID, so the drift ledger row is silently lost. The fake adapters used by
+    the other tests return a clean scalar, which is exactly why this only ever
+    surfaced in production.
+    """
+
+    def __init__(self, org):
+        self._org = org
+
+    def execute_query(self, sql, params=None):
+        return [[(self._org,)]]
+
+
+class _CleanListAdapter:
+    """The well-behaved shape: one dict row keyed by column name."""
+
+    def __init__(self, org):
+        self._org = org
+
+    def execute_query(self, sql, params=None):
+        return [{"org_id": self._org}]
+
+
+async def test_lookup_org_for_project_unwraps_nested_adapter_results():
+    org = uuid.UUID("22222222-2222-2222-2222-222222222222")
+    result = await lookup_org_for_project(_NestedListAdapter(org), "proj-1")
+    # Must be the BARE uuid string — never str() of a wrapped collection.
+    assert result == str(org)
+    assert result and not result.startswith("("), f"stringified tuple leaked: {result!r}"
+
+
+async def test_lookup_org_for_project_clean_shape_still_works():
+    org = uuid.UUID("33333333-3333-3333-3333-333333333333")
+    result = await lookup_org_for_project(_CleanListAdapter(org), "proj-1")
+    assert result == str(org)
+
+
+async def test_lookup_org_for_project_missing_row_is_none():
+    class _Empty:
+        def execute_query(self, sql, params=None):
+            return []
+
+    assert await lookup_org_for_project(_Empty(), "proj-1") is None
+    assert await lookup_org_for_project(None, "proj-1") is None
