@@ -1,0 +1,506 @@
+// SPDX-License-Identifier: MPL-2.0
+/**
+ * T6 — Drift Workspace page behaviour.
+ *
+ * Services are hoisted doubles (no fetch, no network) and Monaco is mocked out
+ * (a heavyweight editor with its own suite), so every assertion is about
+ * BEHAVIOUR a user can observe:
+ *
+ *   1. the default `needs-me` stage shows OPEN events plus drafted/gated
+ *      proposals, sorted severity×age with orphan proposals trailing;
+ *   2. event rows carry an attached-proposal chip with gates + approval wording;
+ *   3. deep links (?event=<id>, ?proposal=<id>) fetch-by-id and open the detail;
+ *   4. stages re-query the server and sync `?stage=`; row clicks open detail
+ *      IN PLACE — never navigation;
+ *   5. a failed load renders the ERROR panel, never an empty list; filters
+ *      re-query the SERVER with params.
+ */
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter, useLocation } from 'react-router-dom';
+import toast from 'react-hot-toast';
+
+import DriftWorkspacePage from '../pages/DriftWorkspacePage';
+import type { RemediationProposal } from '../services/remediationService';
+
+const drift = vi.hoisted(() => ({
+  listEvents: vi.fn(),
+  getEvent: vi.fn(),
+  ackEvent: vi.fn(),
+  snoozeEvent: vi.fn(),
+  resolveEvent: vi.fn(),
+  triggerScan: vi.fn(),
+}));
+
+const remediation = vi.hoisted(() => ({ proposeRemediationForDrift: vi.fn() }));
+
+vi.mock('../services/driftService', () => ({
+  __esModule: true,
+  // Named export the page imports for the Propose-AI-Fix CTA.
+  proposeRemediationForDrift: (...args: unknown[]) => remediation.proposeRemediationForDrift(...args),
+  driftService: {
+    listEvents: (...args: unknown[]) => drift.listEvents(...args),
+    getEvent: (...args: unknown[]) => drift.getEvent(...args),
+    ackEvent: (...args: unknown[]) => drift.ackEvent(...args),
+    snoozeEvent: (...args: unknown[]) => drift.snoozeEvent(...args),
+    resolveEvent: (...args: unknown[]) => drift.resolveEvent(...args),
+    triggerScan: (...args: unknown[]) => drift.triggerScan(...args),
+  },
+  default: { listEvents: (...args: unknown[]) => drift.listEvents(...args) },
+}));
+
+const svc = vi.hoisted(() => ({
+  listProposals: vi.fn(),
+  getProposal: vi.fn(),
+  approveProposal: vi.fn(),
+  rejectProposal: vi.fn(),
+  rollbackProposal: vi.fn(),
+}));
+
+vi.mock('../services/remediationService', () => ({
+  __esModule: true,
+  listProposals: (...args: unknown[]) => svc.listProposals(...args),
+  getProposal: (...args: unknown[]) => svc.getProposal(...args),
+  approveProposal: (...args: unknown[]) => svc.approveProposal(...args),
+  rejectProposal: (...args: unknown[]) => svc.rejectProposal(...args),
+  rollbackProposal: (...args: unknown[]) => svc.rollbackProposal(...args),
+}));
+
+// Monaco is a real editor with its own tests; here it only has to EXIST.
+vi.mock('../pipeline/MonacoDiffPreview', () => ({
+  __esModule: true,
+  default: () => <div data-testid="monaco-diff-stub" />,
+}));
+
+vi.mock('../components/DriftAlertChannelsPanel', () => ({
+  __esModule: true,
+  default: ({ onClose }: { onClose: () => void }) => (
+    <div data-testid="channels-panel-stub">
+      <button type="button" onClick={onClose}>
+        close channels
+      </button>
+    </div>
+  ),
+}));
+
+vi.mock('../components/MonitoringSchedulesPanel', () => ({
+  __esModule: true,
+  default: ({ onClose }: { onClose: () => void }) => (
+    <div data-testid="monitoring-panel-stub">
+      <button type="button" onClick={onClose}>
+        close monitoring
+      </button>
+    </div>
+  ),
+}));
+
+vi.mock('../components/ShadowInfraSection', () => ({
+  __esModule: true,
+  default: () => <div data-testid="shadow-infra-stub" />,
+}));
+
+// Captured so a test can assert the page still feeds the trends section the
+// ACTIVE PROJECT (kanban t_e9c35496 regression guard).
+const trends = vi.hoisted(() => ({ props: null as Record<string, unknown> | null }));
+
+vi.mock('../components/DriftTrendsSection', () => ({
+  __esModule: true,
+  default: (props: Record<string, unknown>) => {
+    trends.props = props;
+    return <div data-testid="drift-trends-stub" />;
+  },
+}));
+
+// The toast must be CALLABLE (poll-timeout notice) and carry success/error.
+vi.mock('react-hot-toast', () => {
+  const fn = Object.assign((message: string) => message, {
+    success: vi.fn(),
+    error: vi.fn(),
+  });
+  return { __esModule: true, default: fn };
+});
+
+vi.mock('../store/useProjectStore', () => {
+  const STATE = { currentProjectId: 'proj-alpha' };
+  const useProjectStore = Object.assign(
+    (selector: (state: typeof STATE) => unknown) => selector(STATE),
+    { getState: () => STATE },
+  );
+  return { __esModule: true, useProjectStore };
+});
+
+// MERGE of both source suites' shapes — the page reads role (card wiring) AND
+// edit-access (the triage panel's CTA gate).
+vi.mock('../store/useAppStore', () => ({
+  __esModule: true,
+  useAppStore: (selector: (state: Record<string, unknown>) => unknown) =>
+    selector({
+      user: { roles: { global: 'admin', projects: {} } },
+      hasProjectEditAccess: () => true,
+    }),
+}));
+
+// The abilities probe hits the network in production; the card owns that suite.
+vi.mock('../hooks/useAbilities', () => ({
+  __esModule: true,
+  useAbilities: () => ({
+    can: () => true,
+    isDestructive: () => false,
+    role: 'admin',
+    source: 'server',
+    overrides: [],
+    loading: false,
+    error: null,
+    refresh: async () => undefined,
+  }),
+}));
+
+const EVENT = {
+  id: 'evt-1',
+  workspace_id: 'ws-alpha',
+  project_id: 'proj-alpha',
+  source: 'tofu',
+  scan_id: 'scan-1',
+  resource_address: 'aws_instance.web',
+  action: 'update',
+  attribute_diff: [{ attribute: 'instance_type', before: 't3.small', after: 't3.medium' }],
+  severity: 'high',
+  status: 'open',
+  effective_status: 'open',
+  detected_at: '2026-03-01T12:00:00+00:00',
+  created_at: '2026-03-01T12:00:00+00:00',
+  updated_at: '2026-03-01T12:00:00+00:00',
+  advisory_only: false,
+};
+
+const EVENT_CRITICAL = {
+  ...EVENT,
+  id: 'evt-c',
+  severity: 'critical',
+  detected_at: '2026-03-02T12:00:00+00:00',
+};
+
+const AGGREGATE = { ...EVENT, id: 'evt-agg', resource_address: null, attribute_diff: null };
+
+const ALL_GATES = (['g1', 'g2', 'g3', 'g4', 'critique'] as const).map((gate) => ({
+  gate,
+  verdict: 'pass' as const,
+  reasons: [],
+  ran_at: '2026-03-01T11:00:00+00:00',
+}));
+
+const PROPOSAL: RemediationProposal = {
+  id: 'prop-42',
+  project_id: 'proj-alpha',
+  drift_event_id: 'evt-1',
+  status: 'drafted',
+  title: 'Converge SG ingress to code',
+  summary: 'Restores tagged SSH ingress from the repo definition.',
+  diff_files: [],
+  impacted_resources: [],
+  gates: [...ALL_GATES],
+  blast_radius: null,
+  rollback_plan: null,
+  change_windows: null,
+  emergency_roles: ['owner'],
+  created_by_agent: 'remediation-agent',
+  created_at: '2026-03-01T12:00:00+00:00',
+  approved_by: null,
+  approved_at: null,
+  window_ok: null,
+};
+
+const ORPHAN: RemediationProposal = { ...PROPOSAL, id: 'prop-orphan', drift_event_id: null };
+
+const APPROVED: RemediationProposal = {
+  ...PROPOSAL,
+  id: 'prop-approved',
+  status: 'approved',
+  drift_event_id: null,
+};
+
+// Location probe: proves row clicks NEVER navigate (row clicks open in place).
+let latestLocation = '';
+const LocationProbe = () => {
+  const location = useLocation();
+  latestLocation = `${location.pathname}${location.search}`;
+  return null;
+};
+
+const renderPage = (initialPath = '/drift') =>
+  render(
+    <MemoryRouter initialEntries={[initialPath]}>
+      <LocationProbe />
+      <DriftWorkspacePage />
+    </MemoryRouter>,
+  );
+
+beforeEach(() => {
+  cleanup();
+  latestLocation = '';
+  drift.listEvents.mockReset();
+  drift.getEvent.mockReset();
+  drift.ackEvent.mockReset();
+  drift.snoozeEvent.mockReset();
+  drift.resolveEvent.mockReset();
+  drift.triggerScan.mockReset();
+  remediation.proposeRemediationForDrift.mockReset();
+  svc.listProposals.mockReset();
+  svc.getProposal.mockReset();
+  svc.approveProposal.mockReset();
+  svc.rejectProposal.mockReset();
+  svc.rollbackProposal.mockReset();
+  (toast.success as ReturnType<typeof vi.fn>).mockClear();
+  (toast.error as ReturnType<typeof vi.fn>).mockClear();
+  drift.listEvents.mockResolvedValue({ items: [EVENT], total: 1 });
+  drift.getEvent.mockResolvedValue(EVENT);
+  drift.ackEvent.mockResolvedValue({ ...EVENT, effective_status: 'acknowledged' });
+  remediation.proposeRemediationForDrift.mockResolvedValue(PROPOSAL);
+  svc.listProposals.mockResolvedValue([PROPOSAL]);
+  svc.getProposal.mockResolvedValue(PROPOSAL);
+  svc.approveProposal.mockResolvedValue({ item: PROPOSAL, apply_queued: false, decision: {} });
+  svc.rejectProposal.mockResolvedValue({ item: PROPOSAL, decision: {} });
+  svc.rollbackProposal.mockResolvedValue({ item: PROPOSAL, rollback: {} });
+  trends.props = null;
+});
+
+describe('DriftWorkspacePage', () => {
+  it('needs-me default fetches open events and drafted/gated proposals scoped to the project', async () => {
+    drift.listEvents.mockResolvedValue({ items: [EVENT_CRITICAL, EVENT, AGGREGATE], total: 3 });
+    svc.listProposals.mockResolvedValue([PROPOSAL, ORPHAN]);
+    const { container } = renderPage();
+
+    await waitFor(() => expect(screen.getByTestId('ws-row-evt-1')).toBeInTheDocument());
+
+    // The STAGE supplies `status`; the active project scopes BOTH queries.
+    await waitFor(() =>
+      expect(drift.listEvents).toHaveBeenCalledWith(
+        expect.objectContaining({
+          status: ['open'],
+          project_id: 'proj-alpha',
+          workspace_id: undefined,
+        }),
+      ),
+    );
+    expect(svc.listProposals).toHaveBeenCalledWith(undefined, 'proj-alpha');
+
+    // needs-me order: severity DESC (critical first), oldest detection first
+    // within a severity; orphan proposals trail, ordered by created_at.
+    const rowTestids = Array.from(
+      container.querySelectorAll('button[data-testid^="ws-row-"]'),
+    ).map((node) => node.getAttribute('data-testid'));
+    // The aggregate ties evt-1 on severity AND detected_at — stable sort keeps
+    // the server order, so it follows evt-1 before the orphan proposal.
+    expect(rowTestids).toEqual([
+      'ws-row-evt-c',
+      'ws-row-evt-1',
+      'ws-row-evt-agg',
+      'ws-row-prop-orphan',
+    ]);
+  });
+
+  it('event row carries the attached-proposal chip with gates and approval wording', async () => {
+    renderPage();
+
+    await waitFor(() => expect(screen.getByTestId('ws-row-chip-evt-1')).toBeInTheDocument());
+    expect(screen.getByTestId('ws-row-chip-evt-1')).toHaveTextContent(
+      'AI fix proposed — gates 5/5 — awaiting your approval',
+    );
+  });
+
+  it('orphan proposals render as standalone rows with a status pill', async () => {
+    svc.listProposals.mockResolvedValue([ORPHAN]);
+    renderPage();
+
+    await waitFor(() => expect(screen.getByTestId('ws-row-prop-orphan')).toBeInTheDocument());
+    expect(screen.getByTestId('ws-row-status-prop-orphan')).toHaveTextContent('drafted');
+    expect(screen.getByTestId('ws-row-title-prop-orphan')).toHaveTextContent(
+      'Converge SG ingress to code',
+    );
+  });
+
+  it('deep link ?event=<id> fetches by id when absent from the page and opens the detail', async () => {
+    drift.listEvents.mockResolvedValue({ items: [], total: 0 });
+    renderPage('/drift?event=evt-1');
+
+    await waitFor(() => expect(drift.getEvent).toHaveBeenCalledWith('evt-1'));
+    await waitFor(() => expect(screen.getByTestId('ws-detail-title')).toHaveTextContent('aws_instance.web'));
+  });
+
+  it('deep link ?proposal=<id> opens the proposal detail (real card mounted)', async () => {
+    svc.listProposals.mockResolvedValue([]);
+    renderPage('/drift?proposal=prop-42');
+
+    await waitFor(() => expect(svc.getProposal).toHaveBeenCalledWith('prop-42'));
+    await waitFor(() =>
+      expect(screen.getByTestId('ws-proposal-detail')).toHaveTextContent('Converge SG ingress to code'),
+    );
+  });
+
+  it('?stage=fixing shows approved proposals and skips the events fetch', async () => {
+    svc.listProposals.mockResolvedValue([APPROVED]);
+    renderPage('/drift?stage=fixing');
+
+    await waitFor(() => expect(screen.getByTestId('ws-row-prop-approved')).toBeInTheDocument());
+    expect(drift.listEvents).not.toHaveBeenCalled();
+    // Proposal-only stages have no event set to measure — no heat strip.
+    expect(screen.queryByTestId('ws-severity-heat-strip')).not.toBeInTheDocument();
+  });
+
+  it('clicking a stage segment syncs ?stage= and re-queries', async () => {
+    renderPage();
+
+    await waitFor(() => expect(screen.getByTestId('ws-row-evt-1')).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId('ws-stage-fixing'));
+
+    await waitFor(() => expect(latestLocation.endsWith('stage=fixing')).toBe(true));
+    await waitFor(() => expect(svc.listProposals.mock.calls.length).toBeGreaterThanOrEqual(2));
+    expect(screen.getByTestId('ws-stage-fixing')).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('row click opens the detail IN PLACE — no navigation', async () => {
+    renderPage();
+
+    await waitFor(() => expect(screen.getByTestId('ws-row-evt-1')).toBeInTheDocument());
+    expect(latestLocation).toBe('/drift');
+
+    fireEvent.click(screen.getByTestId('ws-row-evt-1'));
+
+    expect(screen.getByTestId('ws-detail-panel')).toBeInTheDocument();
+    expect(screen.getByTestId('ws-detail-title')).toHaveTextContent('aws_instance.web');
+    expect(latestLocation).toBe('/drift');
+  });
+
+  it('a failed load renders the ERROR panel, never an empty list; retry re-queries', async () => {
+    let failLoad: ((err: Error) => void) | undefined;
+    drift.listEvents.mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          failLoad = reject;
+        }),
+    );
+    renderPage();
+
+    // LOADING is its own picture — not an empty inbox.
+    expect(screen.getByTestId('ws-loading-state')).toBeInTheDocument();
+
+    failLoad?.(new Error('DRIFT_QUERY_FAILED'));
+    await waitFor(() => expect(screen.getByTestId('ws-error-state')).toBeInTheDocument());
+    expect(screen.getByTestId('ws-error-state')).toHaveTextContent('DRIFT_QUERY_FAILED');
+    expect(screen.queryByTestId('ws-empty-state')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('ws-retry-button'));
+    await waitFor(() => expect(drift.listEvents).toHaveBeenCalledTimes(2));
+  });
+
+  it('filter changes re-query the SERVER with params', async () => {
+    renderPage();
+
+    await waitFor(() => expect(screen.getByTestId('ws-row-evt-1')).toBeInTheDocument());
+    fireEvent.change(screen.getByTestId('ws-address-input'), {
+      target: { value: 'aws_instance' },
+    });
+    fireEvent.click(screen.getByTestId('ws-severity-high'));
+
+    await waitFor(() =>
+      expect(drift.listEvents).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          resource_address: 'aws_instance',
+          severity: ['high'],
+          // The STAGE, not a chip, supplies the status filter.
+          status: ['open'],
+        }),
+      ),
+    );
+  });
+
+  it('Propose AI fix commissions the proposal and toasts WITHOUT navigating', async () => {
+    renderPage();
+
+    await waitFor(() => expect(screen.getByTestId('ws-row-evt-1')).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId('ws-row-evt-1'));
+    fireEvent.click(screen.getByTestId('ws-propose-fix'));
+
+    await waitFor(() =>
+      expect(remediation.proposeRemediationForDrift).toHaveBeenCalledWith({
+        project_id: 'proj-alpha',
+        drift_event_id: 'evt-1',
+        trigger: 'drift:aws_instance.web',
+      }),
+    );
+    expect(toast.success).toHaveBeenCalled();
+    expect(latestLocation).toBe('/drift');
+    await waitFor(() => expect(screen.getByTestId('ws-propose-fix')).toHaveTextContent('Drafted'));
+
+    // Failure variant: the SERVER'S words surface, never a fabricated success.
+    cleanup();
+    (toast.success as ReturnType<typeof vi.fn>).mockClear();
+    remediation.proposeRemediationForDrift.mockRejectedValue(new Error('REMEDIATION_DRAFT_FAILED'));
+    renderPage();
+    await waitFor(() => expect(screen.getByTestId('ws-row-evt-1')).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId('ws-row-evt-1'));
+    fireEvent.click(screen.getByTestId('ws-propose-fix'));
+
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith('REMEDIATION_DRAFT_FAILED'),
+    );
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(latestLocation).toBe('/drift');
+  });
+
+  it('acknowledging patches the row from effective_status', async () => {
+    renderPage();
+
+    await waitFor(() => expect(screen.getByTestId('ws-row-evt-1')).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId('ws-row-evt-1'));
+    fireEvent.click(screen.getByTestId('ws-ack-button'));
+
+    await waitFor(() => expect(drift.ackEvent).toHaveBeenCalledWith('evt-1'));
+    await waitFor(() =>
+      expect(screen.getByTestId('ws-row-status-evt-1')).toHaveTextContent('acknowledged'),
+    );
+  });
+
+  it('feeds the trends section the active project', async () => {
+    renderPage();
+
+    await waitFor(() => expect(screen.getByTestId('drift-trends-stub')).toBeInTheDocument());
+    expect(trends.props).toMatchObject({ projectId: 'proj-alpha' });
+  });
+
+  it('Run scan queues a probe for the typed sandbox', async () => {
+    drift.triggerScan.mockResolvedValue({ enqueued: 1, queue: 'drift' });
+    renderPage();
+
+    await waitFor(() => expect(screen.getByTestId('ws-run-scan')).toBeInTheDocument());
+    // The sandbox box starts empty (a scan needs a SANDBOX NAME, not a project
+    // UUID), so the operator must type one before the scan has a subject.
+    fireEvent.change(screen.getByTestId('ws-workspace-input'), {
+      target: { value: '0335d2c1da49' },
+    });
+    fireEvent.click(screen.getByTestId('ws-run-scan'));
+
+    await waitFor(() =>
+      expect(drift.triggerScan).toHaveBeenCalledWith({ workspace_id: '0335d2c1da49' }),
+    );
+  });
+
+  it('Alert-channels and Monitoring-schedule buttons mount their panels', async () => {
+    renderPage();
+
+    await waitFor(() => expect(screen.getByTestId('ws-alert-channels')).toBeInTheDocument());
+    // The trends + shadow sections are mounted below the grid from the start.
+    expect(screen.getByTestId('drift-trends-stub')).toBeInTheDocument();
+    expect(screen.getByTestId('shadow-infra-stub')).toBeInTheDocument();
+    expect(screen.queryByTestId('monitoring-panel-stub')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('ws-alert-channels'));
+    expect(screen.getByTestId('channels-panel-stub')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('ws-monitoring-schedule'));
+    expect(screen.getByTestId('monitoring-panel-stub')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText('close monitoring'));
+    expect(screen.queryByTestId('monitoring-panel-stub')).not.toBeInTheDocument();
+  });
+});
