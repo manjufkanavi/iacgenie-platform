@@ -3762,6 +3762,9 @@ async def _remediation_draft(adapter: Any, proposal_id: str, row: Dict[str, Any]
         drift_event=drift_event,
         adapter=adapter,
         now=datetime.now(timezone.utc),
+        # T16 (kanban t_d5116232): sandboxes are keyed by WORKSPACE id; never
+        # invent one - stub/vanished-event paths yield None -> project-id fallback.
+        workspace_id=drift_event.get("workspace_id"),
     )
 
     try:

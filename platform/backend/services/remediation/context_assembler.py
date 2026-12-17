@@ -298,12 +298,20 @@ def _section_trigger(project_id: str, drift_event: Any) -> _Outcome:
 # ---------------------------------------------------------------------------
 
 
-def _resolve_repo_root(project_id: str, explicit: Any) -> Path:
-    """Repository location: explicit kwarg, then env, then the sandbox default."""
+def _resolve_repo_root(project_id: str, explicit: Any, workspace_id: Any = None) -> Path:
+    """Repository location: explicit kwarg, then env, then the workspace sandbox,
+    then the project-id guess.
+
+    WHY workspace before project: IaC sandboxes are keyed by WORKSPACE id (the
+    drift scheduler probes ``$WORKSPACE_ROOT/<workspace_id>``); a project-id
+    directory usually does not exist, so guessing it leaves the agent drafting
+    blind. The project-id rung is kept ONLY for callers that have no workspace.
+    """
     candidate = str(explicit or os.getenv(REPO_DIR_ENV, "") or "").strip()
     if not candidate:
         base = os.getenv(WORKSPACE_ROOT_ENV, "").strip() or DEFAULT_WORKSPACE_ROOT
-        candidate = str(Path(base) / str(project_id))
+        ws = str(workspace_id or "").strip()
+        candidate = str(Path(base) / (ws or str(project_id)))
     return Path(candidate).expanduser()
 
 
@@ -384,7 +392,7 @@ def _git(root: Path, argv: Sequence[str]) -> Optional[str]:
     return (completed.stdout or "").strip()
 
 
-def _section_repo_head(project_id: str, explicit_dir: Any) -> _Outcome:
+def _section_repo_head(project_id: str, explicit_dir: Any, workspace_id: Any = None) -> _Outcome:
     """Desired state as CODE: the files at HEAD, plus recent commit subjects.
 
     Blocking I/O is acceptable here (bounded by :data:`MAX_IAC_FILES` and
@@ -392,7 +400,7 @@ def _section_repo_head(project_id: str, explicit_dir: Any) -> _Outcome:
     thread hop per section, buys latency nobody measures at the cost of a subtle
     cancellation story.
     """
-    root = _resolve_repo_root(project_id, explicit_dir)
+    root = _resolve_repo_root(project_id, explicit_dir, workspace_id)
     if not root.is_dir():
         return _gap(
             f"No repository directory at {root} (set {REPO_DIR_ENV} or mount the project "
@@ -746,6 +754,7 @@ async def assemble_context(
     now: Optional[datetime] = None,
     repo_dir: Optional[str] = None,
     live_attrs_provider: Optional[Any] = None,
+    workspace_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Assemble every section the drafter is allowed to know about.
 
@@ -754,12 +763,18 @@ async def assemble_context(
     table and a missing credential all arrive as labelled gaps, because a
     proposal assembled from half the evidence is still worth reviewing provided
     everybody - human and model alike - can see which half is missing.
+
+    ``workspace_id`` opts into the workspace-keyed sandbox layout
+    (``WORKSPACE_ROOT/<workspace_id>``) for repo-head resolution; omitting it
+    preserves the legacy project-id guess.
     """
     pid = str(project_id or "").strip()
 
     outcomes: Dict[str, _Outcome] = {}
     outcomes["trigger"] = await _guarded("trigger", _section_trigger(pid, drift_event))
-    outcomes["repo_head"] = await _guarded("repo_head", _section_repo_head(pid, repo_dir))
+    outcomes["repo_head"] = await _guarded(
+        "repo_head", _section_repo_head(pid, repo_dir, workspace_id)
+    )
     outcomes["state_summary"] = await _guarded("state_summary", _section_state_summary())
     outcomes["live_attributes"] = await _guarded(
         "live_attributes", _section_live_attributes(pid, live_attrs_provider)

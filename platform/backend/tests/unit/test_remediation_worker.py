@@ -422,3 +422,76 @@ def test_row_shape_drafter_reads_real_drift_event(wire):
     assert trigger["action"] == "update"
     assert trigger["severity"] == "high"
     assert trigger["attribute_diff"] == '{"ingress": ["0.0.0.0/0"]}'
+
+
+
+# ---------------------------------------------------------------------------
+# T16 (kanban t_d5116232): thread workspace_id into context assembly
+# ---------------------------------------------------------------------------
+
+
+def _spy_assemble_context(monkeypatch: pytest.MonkeyPatch) -> List[Dict[str, Any]]:
+    """Record every ``assemble_context`` call, then delegate to the REAL one.
+
+    WHY patch the module attribute: ``_remediation_draft`` imports
+    ``assemble_context`` function-locally, so ``services.remediation.context_assembler``
+    is the only interception point (an attribute on ``celery_worker`` does not
+    exist until call time). Delegation keeps the existing draft assertions intact.
+    """
+    from services.remediation import context_assembler as assembler_module
+
+    real = assembler_module.assemble_context
+    calls: List[Dict[str, Any]] = []
+
+    async def spy(*args: Any, **kwargs: Any) -> Dict[str, Any]:
+        calls.append(kwargs)
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(assembler_module, "assemble_context", spy)
+    return calls
+
+
+def test_draft_threads_workspace_id_from_the_drift_event(wire, monkeypatch: pytest.MonkeyPatch):
+    """The loaded drift event's workspace_id must reach the assembler verbatim."""
+    calls = _spy_assemble_context(monkeypatch)
+    row = dict(PROPOSAL_ROW, drift_event_id="evt-42")
+    adapter = WorkerAdapter(row=row, event_row=DRIFT_EVENT_ROW)
+    wire(adapter, StubAgent())
+
+    summary = celery_worker.remediation_draft(PROPOSAL_ID)
+
+    assert summary["status"] == "drafted", summary
+    assert len(calls) == 1
+    assert "workspace_id" in calls[0], "the worker must opt in explicitly"
+    assert calls[0]["workspace_id"] == "ws-42"
+
+
+def test_vanished_event_threads_no_workspace_id(wire, monkeypatch: pytest.MonkeyPatch):
+    """A vanished event row degrades to the stub; NEVER invent a workspace id."""
+    calls = _spy_assemble_context(monkeypatch)
+    row = dict(PROPOSAL_ROW, drift_event_id="evt-gone")
+    adapter = WorkerAdapter(row=row)  # no event_row -> loader returns None
+    wire(adapter, StubAgent())
+
+    summary = celery_worker.remediation_draft(PROPOSAL_ID)
+
+    assert summary["status"] == "drafted", summary
+    assert len(calls) == 1
+    assert "workspace_id" in calls[0]
+    assert calls[0]["workspace_id"] is None
+
+
+def test_null_drift_event_id_threads_no_workspace_id(wire, monkeypatch: pytest.MonkeyPatch):
+    """A manual proposal (no event) keeps the soft-stub path untouched."""
+    calls = _spy_assemble_context(monkeypatch)
+    row = dict(PROPOSAL_ROW, drift_event_id=None)
+    adapter = WorkerAdapter(row=row, event_row=DRIFT_EVENT_ROW)
+    wire(adapter, StubAgent())
+
+    summary = celery_worker.remediation_draft(PROPOSAL_ID)
+
+    assert summary["status"] == "drafted", summary
+    assert len(calls) == 1
+    assert "workspace_id" in calls[0]
+    assert calls[0]["workspace_id"] is None
+    assert not any("drift_events" in sql for sql in adapter.statements())

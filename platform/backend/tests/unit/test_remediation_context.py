@@ -254,6 +254,94 @@ def test_repo_file_read_is_bounded(tmp_path: Path):
     assert "truncation" in section
 
 
+
+
+# ---------------------------------------------------------------------------
+# T16 (kanban t_d5116232): workspace-keyed sandbox resolution
+# ---------------------------------------------------------------------------
+
+
+def _sandbox_pair(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]:
+    """Build BOTH ``<root>/<workspace>/main.tf`` and ``<root>/<PROJECT>/main.tf``
+    with distinct marker content, so a winner is unambiguous."""
+    root = tmp_path / "sandboxes"
+    dirs = {"workspace": root / "ws-1", "project": root / PROJECT}
+    for label, directory in dirs.items():
+        directory.mkdir(parents=True)
+        (directory / "main.tf").write_text(
+            f'resource "null_resource" "{label}" {{}}\n', encoding="utf-8"
+        )
+    monkeypatch.setenv(ca.WORKSPACE_ROOT_ENV, str(root))
+    return dirs["workspace"], dirs["project"]
+
+
+def test_repo_head_prefers_the_workspace_sandbox_over_the_project_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """IaC sandboxes are keyed by WORKSPACE id; that rung wins even when a
+    project-id directory also exists (strict precedence, per mission spec)."""
+    workspace_dir, _ = _sandbox_pair(tmp_path, monkeypatch)
+
+    context = _assemble(workspace_id="ws-1")
+
+    section = context["repo_head"]
+    assert section["available"] is True
+    assert section["root"] == workspace_dir.as_posix()
+    assert section["files"]["main.tf"].startswith('resource "null_resource" "workspace"')
+
+
+def test_explicit_repo_dir_beats_workspace_id(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    _sandbox_pair(tmp_path, monkeypatch)
+    explicit = tmp_path / "explicit"
+    explicit.mkdir()
+    (explicit / "main.tf").write_text('# explicit wins\n', encoding="utf-8")
+
+    context = _assemble(repo_dir=str(explicit), workspace_id="ws-1")
+
+    assert context["repo_head"]["available"] is True
+    assert context["repo_head"]["root"] == explicit.as_posix()
+
+
+def test_repo_dir_env_beats_workspace_id(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    _, project_dir = _sandbox_pair(tmp_path, monkeypatch)
+    monkeypatch.setenv(ca.REPO_DIR_ENV, str(project_dir))
+
+    context = _assemble(workspace_id="ws-1")
+
+    assert context["repo_head"]["available"] is True
+    assert context["repo_head"]["root"] == project_dir.as_posix()
+
+
+@pytest.mark.parametrize("workspace_id", [None, ""])
+def test_missing_workspace_id_falls_back_to_the_project_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, workspace_id: Optional[str]
+):
+    """No workspace => today's behaviour: guess ``<root>/<project_id>``."""
+    root = tmp_path / "sandboxes"
+    monkeypatch.setenv(ca.WORKSPACE_ROOT_ENV, str(root))
+
+    context = _assemble(workspace_id=workspace_id)
+
+    section = context["repo_head"]
+    assert section["available"] is False
+    assert (root / PROJECT).as_posix() in section["reason"]
+
+
+def test_gap_label_when_no_candidate_directory_exists(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """A supplied-but-absent workspace dir is an honest gap naming THAT path."""
+    monkeypatch.setenv(ca.WORKSPACE_ROOT_ENV, str(tmp_path / "sandboxes"))
+
+    context = _assemble(workspace_id="ws-gone")
+
+    section = context["repo_head"]
+    assert section["available"] is False
+    assert "ws-gone" in section["reason"]
+    assert PROJECT not in section["reason"]
+
 # ---------------------------------------------------------------------------
 # change_history / past_resolutions
 # ---------------------------------------------------------------------------
