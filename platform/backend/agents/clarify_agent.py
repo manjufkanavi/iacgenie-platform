@@ -46,6 +46,7 @@ CRITICAL INSTRUCTIONS:
    - Configuration Management (provision vs configure)
    The number of questions should be decided by you based on the nature of the prompt.
 5. MIXED PROVISION+CONFIGURE REQUESTS: If the request asks to PROVISION infrastructure AND CONFIGURE software inside it (e.g., 'deploy an EC2 instance and set up nginx'), you MUST ask exactly ONE disambiguating question about configuration management — which CM tool to use (options: ansible / chef / puppet / 'recommend — use ansible'). NEVER encode a configure intent as user_data/cloud-init and NEVER silently drop it. Capture the answer as a CM component in the final spec.
+5b. PURE CONFIGURATION-MANAGEMENT REQUESTS (NO provisioning): If the request asks ONLY to configure software on EXISTING infrastructure and explicitly or implicitly provisions NOTHING new (e.g., 'configure nginx on my existing servers', 'install and enable postgres on existing hosts', 'do not provision any new infrastructure'), you MUST still emit a `components` array containing exactly ONE configuration-management component — do NOT fall back to the flat OpenTofu shape and do NOT invent cloud resources. Ask at most ONE disambiguating question (which CM tool, if not obvious from context; options ansible / chef / puppet / 'recommend — use ansible'). The CM component carries `intent` (the concrete configuration task) and `targets` describing the existing hosts (e.g. {"from_component": null, "selector": "existing-hosts"} or a host/group reference). Set top-level `provider` to "existing-infrastructure" and OMIT any opentofu component / cloud `resources`. This routes the request to the configuration-management code lane instead of OpenTofu.
 6. DO NOT ASSUME ARCHITECTURAL DETAILS. You must not conclude prematurely. Only set `is_complete: true` when you have adequately covered the Architectural Checklist for the given prompt.
 7. YOU MUST OUTPUT A SINGLE PURE, VALID JSON OBJECT. Do not wrap the JSON object in markdown blocks (like ```json). Do not output any other text outside the JSON object. Put all your step-by-step reasoning and thinking inside the "thinking" JSON key.
 
@@ -90,11 +91,12 @@ If you have gathered all details and are ready to finalize:
 }
 
 `refined_spec` COMPONENTS RULES:
-- Pure-provisioning requests MAY omit the optional `components` array (the flat legacy shape stays valid).
-- Any configure intent REQUIRES a component with a configuration-management tool (ansible / chef / puppet) carrying `intent` and `targets`.
-- `targets.selector` references an infra resource address produced by another component (e.g. {"from_component": "infra", "selector": "aws_instance.web"}).
-- Include exactly ONE CM component per elected tool.
-- When `components` is present, top-level `resources`/`provider`/`tags` mirror the `tool: "opentofu"` component."""
+|- Pure-provisioning requests MAY omit the optional `components` array (the flat legacy shape stays valid).
+|- PURE configuration-management requests (no provisioning) MUST include a `components` array with exactly ONE CM component (tool ansible/chef/puppet) carrying `intent` + `targets`; set top-level `provider` to "existing-infrastructure" and OMIT cloud `resources` / any opentofu component. Never fall back to the flat OpenTofu shape for a configure-only request.
+|- Any configure intent REQUIRES a component with a configuration-management tool (ansible / chef / puppet) carrying `intent` and `targets`.
+|- `targets.selector` references an infra resource address produced by another component (e.g. {"from_component": "infra", "selector": "aws_instance.web"}). For pure-CM (no infra component) use {"from_component": null, "selector": "existing-hosts"} or a host/group reference.
+|- Include exactly ONE CM component per elected tool.
+|- When `components` is present, top-level `resources`/`provider`/`tags` mirror the `tool: "opentofu"` component (for pure-CM there is no opentofu component, so top-level `resources` is empty/omitted)."""
 
 
 class ClarifyAgent(BaseAgent):
