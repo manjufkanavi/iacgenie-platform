@@ -10,6 +10,13 @@ export interface PipelineRailProps {
   phases: PipelinePhase[];
   currentPhase: PipelinePhase | null;
   phaseStates: Record<string, RailPhaseState>;
+  /**
+   * P2.2 (opt-in): dual-track lanes for composite runs. When present AND the
+   * pipeline actually carries `configure`/`verify`, the rail splits into two
+   * labelled lanes (Provisioning / Configuration). Absent prop OR no CM phases
+   * → today's single-lane DOM, untouched.
+   */
+  tracks?: { provisioningLabel: string; configurationLabel: string };
 }
 
 interface GroupedStage {
@@ -41,6 +48,7 @@ const PipelineRail: React.FC<PipelineRailProps> = ({
   phases: incomingPhases,
   currentPhase,
   phaseStates: incomingPhaseStates,
+  tracks,
 }) => {
   // Defensive: callers may hand over undefined collections while a session's store
   // slices are still hydrating — fall back to empties instead of throwing.
@@ -102,24 +110,12 @@ const PipelineRail: React.FC<PipelineRailProps> = ({
       ? (activeIndex / (visibleStages.length - 1)) * 100
       : 0;
 
-  return (
-    <div className="w-full max-w-4xl mx-auto py-8">
-      <ol aria-label="Pipeline stages" className="relative flex justify-between items-start w-full">
-        {/* Background Track — aligned with the node row (nodes are h-8). */}
-        <li aria-hidden="true" className="absolute top-4 left-0 w-full h-1 -translate-y-1/2 bg-slate-200 dark:bg-slate-800 rounded-full overflow-hidden list-none" />
-
-        {/* Active Progress Track */}
-        <motion.li
-          aria-hidden="true"
-          className="absolute top-4 left-0 h-1 -translate-y-1/2 bg-[#f97316] rounded-full list-none"
-          initial={{ width: 0 }}
-          animate={{ width: `${progressPercentage}%` }}
-          transition={{ duration: 0.5, ease: "easeInOut" }}
-        />
-
-        {visibleStages.map((stage, idx) => {
-          const isPast = idx < activeIndex;
-          const isCurrent = idx === activeIndex;
+  // One stage node — markup shared verbatim between the single-lane and the
+  // dual-lane renders so per-group icons/colors/labels never drift.
+  type VisibleStage = (typeof visibleStages)[number];
+  const renderStageNode = (stage: VisibleStage, idx: number, laneActiveIndex: number) => {
+          const isPast = idx < laneActiveIndex;
+          const isCurrent = idx === laneActiveIndex;
 
           let Icon = Circle;
           let iconClass = 'text-slate-300 dark:text-slate-600';
@@ -174,7 +170,82 @@ const PipelineRail: React.FC<PipelineRailProps> = ({
               </span>
             </li>
           );
-        })}
+  };
+
+  // P2.2 dual-track split: only when tracks were supplied AND the pipeline
+  // really entered a CM phase; otherwise the single-lane path below is exact.
+  const hasCmPhases = phases.includes('configure') || phases.includes('verify');
+  const dualTrack = Boolean(tracks) && hasCmPhases;
+
+  if (dualTrack && tracks) {
+    const laneStages = (stages: VisibleStage[]) => {
+      const laneActive = stages.reduce((acc, stage, idx) => {
+        if (stage.state !== 'pending') return idx;
+        return acc;
+      }, -1);
+      const laneProgress =
+        laneActive >= 0 && stages.length > 1 ? (laneActive / (stages.length - 1)) * 100 : 0;
+      return { laneActive, laneProgress };
+    };
+
+    const provStages = visibleStages.filter((stage) => !stage.optional);
+    const cfgStages = visibleStages.filter((stage) => stage.optional);
+    const prov = laneStages(provStages);
+    const cfg = laneStages(cfgStages);
+
+    const renderLane = (
+      laneKey: 'provisioning' | 'configuration',
+      label: string,
+      stages: VisibleStage[],
+      metrics: { laneActive: number; laneProgress: number }
+    ) => (
+      <section aria-label={label} className="w-full">
+        <p
+          data-testid={`rail-track-${laneKey}`}
+          className="text-xs font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400 mb-2 text-center"
+        >
+          {label}
+        </p>
+        <ol aria-label={`Pipeline stages — ${label}`} className="relative flex justify-between items-start w-full">
+          {/* Background Track — aligned with the node row (nodes are h-8). */}
+          <li aria-hidden="true" className="absolute top-4 left-0 w-full h-1 -translate-y-1/2 bg-slate-200 dark:bg-slate-800 rounded-full overflow-hidden list-none" />
+          {/* Active Progress Track */}
+          <motion.li
+            aria-hidden="true"
+            className="absolute top-4 left-0 h-1 -translate-y-1/2 bg-[#f97316] rounded-full list-none"
+            initial={{ width: 0 }}
+            animate={{ width: `${metrics.laneProgress}%` }}
+            transition={{ duration: 0.5, ease: "easeInOut" }}
+          />
+          {stages.map((stage, idx) => renderStageNode(stage, idx, metrics.laneActive))}
+        </ol>
+      </section>
+    );
+
+    return (
+      <div className="w-full max-w-4xl mx-auto py-8 space-y-10">
+        {renderLane('provisioning', tracks.provisioningLabel, provStages, prov)}
+        {cfgStages.length > 0 && renderLane('configuration', tracks.configurationLabel, cfgStages, cfg)}
+      </div>
+    );
+  }
+
+  return (
+    <div className="w-full max-w-4xl mx-auto py-8">
+      <ol aria-label="Pipeline stages" className="relative flex justify-between items-start w-full">
+        {/* Background Track — aligned with the node row (nodes are h-8). */}
+        <li aria-hidden="true" className="absolute top-4 left-0 w-full h-1 -translate-y-1/2 bg-slate-200 dark:bg-slate-800 rounded-full overflow-hidden list-none" />
+
+        {/* Active Progress Track */}
+        <motion.li
+          aria-hidden="true"
+          className="absolute top-4 left-0 h-1 -translate-y-1/2 bg-[#f97316] rounded-full list-none"
+          initial={{ width: 0 }}
+          animate={{ width: `${progressPercentage}%` }}
+          transition={{ duration: 0.5, ease: "easeInOut" }}
+        />
+
+        {visibleStages.map((stage, idx) => renderStageNode(stage, idx, activeIndex))}
       </ol>
     </div>
   );

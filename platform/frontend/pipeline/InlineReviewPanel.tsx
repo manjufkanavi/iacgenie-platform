@@ -4,6 +4,8 @@ import { motion } from 'framer-motion';
 import Card from '../ui/Card';
 import Button from '../ui/Button';
 import Spinner from '../ui/Spinner';
+import CompositeSpecCards from './CompositeSpecCards';
+import { parseSpecPayload, isCompositeSpec } from './compositeSpec';
 import { ShieldCheck, CheckCircle2, XCircle, Loader2, ArrowUp } from 'lucide-react';
 
 export interface InlineReviewPanelProps {
@@ -186,26 +188,6 @@ const SpecSummary: React.FC<{ spec: Record<string, unknown>; rawText: string }> 
   );
 };
 
-/** Parse `refinedSpec` (string-or-object) defensively; null means "cannot summarize". */
-const parseSpec = (input: unknown): { parsed: Record<string, unknown> | null; rawText: string } => {
-  try {
-    if (typeof input === 'string') {
-      const trimmed = input.trim();
-      if (!trimmed) return { parsed: null, rawText: input };
-      const parsedJson = JSON.parse(trimmed);
-      return isPlainObject(parsedJson)
-        ? { parsed: parsedJson, rawText: JSON.stringify(parsedJson, null, 2) }
-        : { parsed: null, rawText: trimmed };
-    }
-    if (isPlainObject(input)) {
-      return { parsed: input, rawText: JSON.stringify(input, null, 2) };
-    }
-    return { parsed: null, rawText: String(input ?? '') };
-  } catch {
-    return { parsed: null, rawText: typeof input === 'string' ? input : JSON.stringify(input, null, 2) };
-  }
-};
-
 const InlineReviewPanel: React.FC<InlineReviewPanelProps> = ({
   onApprove,
   onAbort,
@@ -213,7 +195,7 @@ const InlineReviewPanel: React.FC<InlineReviewPanelProps> = ({
   refinedSpec,
 }) => {
   const [confirmingAbort, setConfirmingAbort] = useState(false);
-  const { parsed, rawText } = useMemo(() => parseSpec(refinedSpec), [refinedSpec]);
+  const { parsed, rawText } = useMemo(() => parseSpecPayload(refinedSpec), [refinedSpec]);
 
   return (
     <motion.div
@@ -249,6 +231,10 @@ const InlineReviewPanel: React.FC<InlineReviewPanelProps> = ({
                   Specification is still loading…
                 </span>
               </div>
+            ) : parsed && isCompositeSpec(parsed) ? (
+              // P2.2: composite sessions get the two labeled cards instead of
+              // the generic key/value dump. Legacy flat specs NEVER land here.
+              <CompositeSpecCards spec={parsed} />
             ) : parsed ? (
               <SpecSummary spec={parsed} rawText={rawText} />
             ) : (

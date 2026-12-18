@@ -82,6 +82,43 @@ export interface PlanApproval {
   approved_at?: string | null;
 }
 
+/** Honest non-preview statuses (services/config_preview.py `_honest_status`). */
+export type ConfigPreviewStatus = 'no_playbook' | 'sim_disabled' | 'error';
+
+/**
+ * Honest status document — NO `ok`/`output_tail`/`fidelity` keys. The panel must
+ * render it as informational, never dress it up as a dry-run result.
+ */
+export interface ConfigPreviewHonest {
+  status: ConfigPreviewStatus | string;
+  detail: string;
+  tool?: string | null;
+  namespace?: string | null;
+  sha256?: string | null;
+  [extra: string]: unknown;
+}
+
+/** Successful CM dry-run preview document (services/config_preview.py doc shape). */
+export interface ConfigPreviewDoc {
+  session_id: string;
+  tool: string;
+  mode: 'verify';
+  argv: string[];
+  exit_code: number | null;
+  timed_out: boolean;
+  ok: boolean;
+  output_tail: string;
+  targets: string[];
+  profile: string;
+  node_topology: string;
+  fidelity: 'SIMULATED';
+  inputs_digest: string;
+  generated_at: string;
+  sha256: string;
+}
+
+export type ConfigPreview = ConfigPreviewDoc | ConfigPreviewHonest | null;
+
 export interface TofuPlanResponse {
   session_id: string;
   plan: PlanDocument | null;
@@ -93,6 +130,13 @@ export interface TofuPlanResponse {
     plan_minio_key?: string | null;
     tfplan_minio_key?: string | null;
   };
+  /**
+   * P2.2: present ONLY on composite envelopes (`review_mode === 'composite'`).
+   * Legacy bodies never carry these keys — the normaliser below conditionally
+   * spreads them so legacy consumers see today's shape exactly.
+   */
+  review_mode?: 'composite';
+  config_preview?: ConfigPreview;
 }
 
 export interface ApprovePlanResult {
@@ -100,6 +144,9 @@ export interface ApprovePlanResult {
   approved: boolean;
   plan_sha256: string | null;
   approval: PlanApproval | null;
+  /** P2.2: true when one POST stamped BOTH halves of a composite session. */
+  composite?: boolean;
+  config_preview_sha256?: string | null;
 }
 
 export interface RevokePlanResult {
@@ -115,11 +162,21 @@ export interface RevokePlanResult {
 /** Error carrying the HTTP status so callers can phrase 404/409 precisely. */
 export class TofuPlanError extends Error {
   readonly status: number;
+  /** Structured server error code (e.g. 'CONFIG_PREVIEW_REQUIRED'), when given. */
+  readonly errorCode?: string;
+  /** Server-authored reason line (composite 409s quote the preview state here). */
+  readonly reason?: string;
 
-  constructor(message: string, status: number) {
+  constructor(
+    message: string,
+    status: number,
+    extra?: { errorCode?: string; reason?: string }
+  ) {
     super(message);
     this.name = 'TofuPlanError';
     this.status = status;
+    if (extra?.errorCode) this.errorCode = extra.errorCode;
+    if (extra?.reason) this.reason = extra.reason;
   }
 }
 
@@ -155,32 +212,64 @@ const authorize = async (url: string, init: RequestInit): Promise<Response> => {
   });
 };
 
-const detailFromBody = async (res: Response): Promise<string> => {
+interface ErrorBody {
+  message: string;
+  errorCode?: string;
+  reason?: string;
+}
+
+/**
+ * Read an error body into a structured shape. String details behave exactly as
+ * before; OBJECT details (composite 409 `{error_code, message, reason, ...}`,
+ * routers/tofu.py) are unwrapped instead of degrading to raw JSON text.
+ */
+const readErrorBody = async (res: Response): Promise<ErrorBody> => {
   try {
     const text = await res.text();
-    if (!text) return '';
+    if (!text) return { message: '' };
     try {
       const parsed = JSON.parse(text) as { detail?: unknown; message?: unknown; error?: unknown };
       if (parsed && typeof parsed === 'object') {
-        if (typeof parsed.detail === 'string') return parsed.detail;
-        if (typeof parsed.message === 'string') return parsed.message;
-        if (typeof parsed.error === 'string') return parsed.error;
+        if (typeof parsed.detail === 'string') return { message: parsed.detail };
+        if (parsed.detail && typeof parsed.detail === 'object') {
+          const detail = parsed.detail as Record<string, unknown>;
+          const message =
+            typeof detail.message === 'string'
+              ? detail.message
+              : typeof detail.error === 'string'
+              ? detail.error
+              : '';
+          return {
+            message,
+            ...(typeof detail.error_code === 'string' ? { errorCode: detail.error_code } : {}),
+            ...(typeof detail.reason === 'string' ? { reason: detail.reason } : {}),
+          };
+        }
+        if (typeof parsed.message === 'string') return { message: parsed.message };
+        if (typeof parsed.error === 'string') return { message: parsed.error };
       }
     } catch {
       // Non-JSON body: fall through to the bounded raw text below.
     }
-    return text.slice(0, 300);
+    return { message: text.slice(0, 300) };
   } catch (err) {
     console.debug('[tofu-plan] unreadable error body:', err);
-    return '';
+    return { message: '' };
   }
 };
 
+const detailFromBody = async (res: Response): Promise<string> =>
+  (await readErrorBody(res)).message;
+
 const ensureOk = async (res: Response, subject: string): Promise<void> => {
   if (res.ok) return;
-  const detail = await detailFromBody(res);
-  const reason = detail || res.statusText || `HTTP ${res.status}`;
-  throw new TofuPlanError(`${subject} failed (HTTP ${res.status}): ${reason}`, res.status);
+  const body = await readErrorBody(res);
+  const reason = body.message || res.statusText || `HTTP ${res.status}`;
+  throw new TofuPlanError(
+    `${subject} failed (HTTP ${res.status}): ${reason}`,
+    res.status,
+    { ...(body.errorCode ? { errorCode: body.errorCode } : {}), ...(body.reason ? { reason: body.reason } : {}) }
+  );
 };
 
 // ---------------------------------------------------------------------------
@@ -283,6 +372,47 @@ const normalisePlan = (value: unknown): PlanDocument | null => {
 };
 
 // ---------------------------------------------------------------------------
+// Config-preview normaliser (P2.2) — keep honest `status`/`detail` VERBATIM;
+// coerce the success doc's numbers/arrays through the shared helpers.
+// ---------------------------------------------------------------------------
+
+const HONEST_STATUSES: readonly string[] = ['no_playbook', 'sim_disabled', 'error'];
+
+const normaliseConfigPreview = (value: unknown): ConfigPreview => {
+  if (!value || typeof value !== 'object') return null;
+  const obj = value as Record<string, unknown>;
+  if (typeof obj.status === 'string') {
+    const honest: ConfigPreviewHonest = {
+      status: HONEST_STATUSES.includes(obj.status) ? (obj.status as ConfigPreviewStatus) : obj.status,
+      detail: typeof obj.detail === 'string' ? obj.detail : '',
+      sha256: asStringOrNull(obj.sha256),
+    };
+    if (asStringOrNull(obj.tool) !== null) honest.tool = asStringOrNull(obj.tool);
+    if (asStringOrNull(obj.namespace) !== null) honest.namespace = asStringOrNull(obj.namespace);
+    return honest;
+  }
+  // Success document (backend guarantees `ok`; tolerate drift defensively).
+  const exitCode = obj.exit_code;
+  return {
+    session_id: typeof obj.session_id === 'string' ? obj.session_id : '',
+    tool: typeof obj.tool === 'string' ? obj.tool : '',
+    mode: 'verify',
+    argv: asStringArray(obj.argv),
+    exit_code: typeof exitCode === 'number' && Number.isFinite(exitCode) ? exitCode : null,
+    timed_out: obj.timed_out === true,
+    ok: obj.ok === true,
+    output_tail: typeof obj.output_tail === 'string' ? obj.output_tail : '',
+    targets: asStringArray(obj.targets),
+    profile: typeof obj.profile === 'string' ? obj.profile : '',
+    node_topology: typeof obj.node_topology === 'string' ? obj.node_topology : '',
+    fidelity: 'SIMULATED',
+    inputs_digest: typeof obj.inputs_digest === 'string' ? obj.inputs_digest : '',
+    generated_at: typeof obj.generated_at === 'string' ? obj.generated_at : '',
+    sha256: typeof obj.sha256 === 'string' ? obj.sha256 : '',
+  };
+};
+
+// ---------------------------------------------------------------------------
 // Readers
 // ---------------------------------------------------------------------------
 
@@ -293,8 +423,12 @@ const normalisePlan = (value: unknown): PlanDocument | null => {
  * `status === 404` so callers can distinguish "run the plan stage first" from a
  * genuine failure. Any other non-2xx throws with the server's own detail.
  */
-export async function getTofuPlan(sessionId: string): Promise<TofuPlanResponse> {
-  const res = await authorize(`${baseUrl(sessionId)}/plan`, { method: 'GET' });
+export async function getTofuPlan(
+  sessionId: string,
+  opts?: { force?: boolean }
+): Promise<TofuPlanResponse> {
+  const url = opts?.force ? `${baseUrl(sessionId)}/plan?force=1` : `${baseUrl(sessionId)}/plan`;
+  const res = await authorize(url, { method: 'GET' });
   if (res.status === 404) {
     const detail = await detailFromBody(res);
     throw new TofuPlanError(
@@ -310,6 +444,43 @@ export async function getTofuPlan(sessionId: string): Promise<TofuPlanResponse> 
     console.debug('[tofu-plan] unparsable plan body:', err);
   }
   const parsed = body && typeof body === 'object' ? (body as Record<string, unknown>) : {};
+
+  // P2.2: composite envelopes carry the legacy per-key shape under `infra_plan`
+  // plus `config_preview`; `approved` is the BOTH-halves bool at top level.
+  // Legacy bodies never take this path and never gain the new keys.
+  if (parsed.review_mode === 'composite') {
+    const infra =
+      parsed.infra_plan && typeof parsed.infra_plan === 'object'
+        ? (parsed.infra_plan as Record<string, unknown>)
+        : {};
+    const plan = normalisePlan(infra.plan);
+    const summaryRaw = infra.resource_summary;
+    return {
+      session_id: typeof parsed.session_id === 'string' ? parsed.session_id : sessionId,
+      review_mode: 'composite',
+      plan,
+      resource_summary:
+        summaryRaw && typeof summaryRaw === 'object'
+          ? normaliseSummary(summaryRaw)
+          : plan
+          ? plan.resource_summary
+          : null,
+      plan_sha256: asStringOrNull(infra.plan_sha256),
+      approved: parsed.approved === true,
+      approval:
+        infra.approval && typeof infra.approval === 'object'
+          ? (infra.approval as PlanApproval)
+          : null,
+      artifacts:
+        parsed.artifacts && typeof parsed.artifacts === 'object'
+          ? (parsed.artifacts as TofuPlanResponse['artifacts'])
+          : infra.artifacts && typeof infra.artifacts === 'object'
+          ? (infra.artifacts as TofuPlanResponse['artifacts'])
+          : {},
+      config_preview: normaliseConfigPreview(parsed.config_preview),
+    };
+  }
+
   const plan = normalisePlan(parsed.plan);
   const summaryRaw = parsed.resource_summary;
   return {
@@ -358,7 +529,7 @@ export async function approveTofuPlan(
   } catch (err) {
     console.debug('[tofu-plan] unparsable approve body:', err);
   }
-  return {
+  const result: ApprovePlanResult = {
     session_id: typeof parsed.session_id === 'string' ? parsed.session_id : sessionId,
     approved: parsed.approved === true,
     plan_sha256: asStringOrNull(parsed.plan_sha256),
@@ -367,6 +538,12 @@ export async function approveTofuPlan(
         ? (parsed.approval as PlanApproval)
         : null,
   };
+  // P2.2: composite approvals stamp both halves — additive fields only.
+  if (parsed.composite === true) result.composite = true;
+  if ('config_preview_sha256' in parsed) {
+    result.config_preview_sha256 = asStringOrNull(parsed.config_preview_sha256);
+  }
+  return result;
 }
 
 /** Withdraw a previously granted plan approval (apply returns to 409). */

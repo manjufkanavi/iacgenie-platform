@@ -591,6 +591,19 @@ const PipelineDetailView: React.FC = () => {
             safePhaseHistory.some((entry) => entry.phase === phase),
           ),
         ]}
+        // P2.2 dual-track parity: the detail view has no refined_spec and no
+        // cm_tool knowledge, so it must NOT claim a tool it cannot verify -
+        // the generic Configuration label is used here (honesty rule).
+        tracks={
+          CM_PIPELINE_PHASES.some((phase) =>
+            safePhaseHistory.some((entry) => entry.phase === phase),
+          )
+            ? {
+                provisioningLabel: 'Provisioning · OpenTofu',
+                configurationLabel: 'Configuration management',
+              }
+            : undefined
+        }
         currentPhase={activePipeline?.phase || null}
         phaseStates={
           phases.reduce((acc, p) => {

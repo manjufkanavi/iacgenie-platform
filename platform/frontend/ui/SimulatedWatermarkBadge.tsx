@@ -30,6 +30,12 @@ export interface SimulatedWatermarkBadgeProps {
   className?: string;
   /** Hover explanation; defaults to the honest Floci sentence. */
   title?: string;
+  /**
+   * Explicit label override (P2.2). Defaults to the canonical tokens so every
+   * existing surface stays byte-identical; only surfaces whose execution
+   * reality differs (e.g. the container-native CM dry-run) pass their own.
+   */
+  label?: string;
 }
 
 /**
@@ -39,6 +45,7 @@ export const SimulatedWatermarkBadge: React.FC<SimulatedWatermarkBadgeProps> = (
   compact = false,
   className = '',
   title,
+  label,
 }) => {
   const classes = ['inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs',
     'font-bold bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/40'];
@@ -46,7 +53,7 @@ export const SimulatedWatermarkBadge: React.FC<SimulatedWatermarkBadgeProps> = (
   return (
     <span data-testid="sim-watermark-badge" title={title ?? DEFAULT_TITLE} className={classes.join(' ')}>
       <FlaskConical size={10} aria-hidden="true" />
-      {compact ? SIM_WATERMARK_SHORT : SIM_WATERMARK_TOKEN}
+      {label ?? (compact ? SIM_WATERMARK_SHORT : SIM_WATERMARK_TOKEN)}
     </span>
   );
 };

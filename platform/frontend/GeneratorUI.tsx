@@ -17,6 +17,7 @@ import AiChatPromptBar from './ui/AiChatPromptBar';
 import PipelineRail, { RailPhaseState } from './pipeline/PipelineRail';
 import ConversationalClarifyAgent from './pipeline/ConversationalClarifyAgent';
 import InlineReviewPanel from './pipeline/InlineReviewPanel';
+import { parseSpecPayload, isCompositeSpec, primaryCmTool } from './pipeline/compositeSpec';
 import DesignReviewPanel from './pipeline/DesignReviewPanel';
 import UnifiedAgentLog from './pipeline/UnifiedAgentLog';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -1126,10 +1127,27 @@ const GeneratorUI: React.FC = () => {
     );
   }
 
-  const pipelinePhaseOrder: PipelinePhase[] = [
-    'clarify', 'generate', 'format', 'static_analysis', 'init', 'validate',
-    'plan_review', 'plan', 'apply_review', 'apply', 'escalate', 'complete',
-  ];
+  // P2.2: composite runs may enter the optional CM phases; they join the rail
+  // order ONLY once actually observed (same membership pattern as the detail
+  // view), so legacy rails are byte-identical.
+  const pipelinePhaseOrder: PipelinePhase[] = React.useMemo(() => {
+    const order: PipelinePhase[] = [
+      'clarify', 'generate', 'format', 'static_analysis', 'init', 'validate',
+      'plan_review', 'plan', 'apply_review', 'apply', 'escalate', 'complete',
+    ];
+    if (phaseHistory.some((entry) => entry.phase === 'configure')) order.push('configure');
+    if (phaseHistory.some((entry) => entry.phase === 'verify')) order.push('verify');
+    return order;
+  }, [phaseHistory]);
+
+  // Composite detection for the dual-track rail labels (P2.2). Legacy flat or
+  // opentofu-only specs leave `composite` false -> tracks stays undefined.
+  const parsedRefinedSpec = React.useMemo(
+    () => parseSpecPayload(refinedSpec).parsed,
+    [refinedSpec]
+  );
+  const isCompositeRun = isCompositeSpec(parsedRefinedSpec);
+  const cmTool = primaryCmTool(parsedRefinedSpec);
 
   const railPhaseStates = React.useMemo(() => {
     const states: Record<string, RailPhaseState> = {};
@@ -1605,6 +1623,14 @@ const GeneratorUI: React.FC = () => {
               phases={pipelinePhaseOrder}
               currentPhase={currentPhase}
               phaseStates={railPhaseStates}
+              tracks={
+                isCompositeRun && cmTool
+                  ? {
+                      provisioningLabel: 'Provisioning · OpenTofu',
+                      configurationLabel: `Configuration · ${cmTool}`,
+                    }
+                  : undefined
+              }
             />
           </motion.div>
         )}

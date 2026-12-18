@@ -29,6 +29,7 @@ import { getTofuStatus, getSnapshotFiles, readTofuFile, revertSnapshot } from '.
 import { classifyTofuHttpFailure, useTofuStages } from '../hooks/useTofuStages';
 import type { TofuUiStageId, PlanApprovalState } from '../hooks/useTofuStages';
 import TofuPlanOutput from '../pipeline/TofuPlanOutput';
+import ConfigPreviewPanel from '../pipeline/ConfigPreviewPanel';
 import {
   getTofuPlan,
   approveTofuPlan,
@@ -361,8 +362,9 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
     }
   };
 
-  /** (Re)read the reviewable plan for the connected session. */
-  const loadPlan = useCallback(async (): Promise<void> => {
+  /** (Re)read the reviewable plan for the connected session. `force` regenerates
+   *  the CM dry-run preview server-side (P2.2 composite Re-run affordance). */
+  const loadPlan = useCallback(async (force = false): Promise<void> => {
     const sid = workspaceId;
     if (!sid) {
       setPlanResp(null);
@@ -373,7 +375,7 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
     setPlanStatus('loading');
     setPlanError(null);
     try {
-      const resp = await getTofuPlan(sid);
+      const resp = await getTofuPlan(sid, force ? { force: true } : undefined);
       setPlanResp(resp);
       setPlanStatus(resp.plan ? 'loaded' : 'none');
       if (resp.plan && planAutoOpenedRef.current !== sid) {
@@ -468,12 +470,22 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
         toast.success('Plan approved — Apply unlocked.');
         await loadPlan();
       } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
+        // P2.2: composite 409s carry an OBJECT detail ({error_code, message,
+        // reason}) — surface the server's own reason verbatim instead of raw JSON.
+        const previewRequired =
+          err instanceof TofuPlanError && err.errorCode === 'CONFIG_PREVIEW_REQUIRED';
+        const baseMessage = err instanceof Error ? err.message : String(err);
+        const message =
+          previewRequired && err instanceof TofuPlanError && err.reason
+            ? `${baseMessage} — ${err.reason}`
+            : baseMessage;
         toast.error(message);
         if (err instanceof TofuPlanError && (err.status === 403 || err.status === 409)) {
-          // 409 here means "no plan to approve" — the server reason is verbatim.
+          // 409 here means "no plan to approve" (or, composite: "preview
+          // required") — the server reason is verbatim.
           setSessionNotice({ status: err.status, message });
         }
+        // Reload also gives composite sessions a fresh preview attempt.
         await loadPlan().catch(() => undefined);
       } finally {
         setApprovalPending(false);
@@ -1253,8 +1265,17 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
                     <div className="flex flex-wrap items-center gap-2 mb-3 px-3 py-2 rounded-lg border border-amber-300 dark:border-amber-700/50 bg-amber-50 dark:bg-amber-950/20">
                       <ShieldCheck size={14} className="text-amber-600 dark:text-amber-400 shrink-0" />
                       <span className="text-xs font-semibold text-amber-700 dark:text-amber-300 flex-1">
-                        Approve this plan and unlock Apply? The approval binds to the plan&apos;s
-                        current sha256.
+                        {planResp.review_mode === 'composite' ? (
+                          <>
+                            Approve the infrastructure plan AND the configuration dry-run? One
+                            approval stamps both.
+                          </>
+                        ) : (
+                          <>
+                            Approve this plan and unlock Apply? The approval binds to the plan&apos;s
+                            current sha256.
+                          </>
+                        )}
                       </span>
                       <button
                         type="button"
@@ -1276,6 +1297,14 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
                       </button>
                     </div>
                   )}
+                  {planResp.review_mode === 'composite' && (
+                    <div
+                      data-testid="combined-review-strip"
+                      className="mb-3 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/40 text-xs font-bold text-slate-700 dark:text-slate-300"
+                    >
+                      Combined review — infrastructure plan + configuration dry-run
+                    </div>
+                  )}
                   <TofuPlanOutput
                     output=""
                     planData={planResp.plan}
@@ -1293,6 +1322,20 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
                     approvalPending={approvalPending}
                     onResourceClick={(address) => toast.success(`Resource: ${address}`)}
                   />
+                  {/* P2.2: the CM half of the combined review. Legacy sessions
+                      never carry `review_mode === 'composite'` — nothing here
+                      renders for them. TofuPlanOutput's banner Approve button
+                      stays the SINGLE approve control (one POST stamps both). */}
+                  {planResp.review_mode === 'composite' && (
+                    <ConfigPreviewPanel
+                      preview={planResp.config_preview ?? null}
+                      onRegenerate={() => {
+                        // force=1 regenerates the preview server-side; the whole
+                        // drawer body unmounts while planStatus flips to loading.
+                        void loadPlan(true);
+                      }}
+                    />
+                  )}
                 </>
               )}
             </div>

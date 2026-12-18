@@ -267,6 +267,11 @@ export function usePipelineWebSocket(
           VALIDATING: 'validate',
           PLAN_REVIEW: 'plan_review',
           PLANNING: 'plan',
+          // P2.2: composite runs emit these CM-leg states; without entries they
+          // mis-route to 'generate'. Purely additive — legacy sessions never
+          // emit them, so their behaviour is unchanged.
+          CONFIGURING: 'configure',
+          VERIFYING: 'verify',
           APPLY_REVIEW: 'apply_review',
           APPLYING: 'apply',
           GIT_PUSH: 'complete',
