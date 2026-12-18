@@ -33,9 +33,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import os
 import re
-import shutil
 import subprocess
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
@@ -223,30 +221,63 @@ def _as_mapping_row(row: Any) -> Optional[Dict[str, Any]]:
 
 
 async def _fetch_project_row(adapter: Any, project_id: str) -> Optional[Dict[str, Any]]:
-    """Read the projects row through whichever verb the adapter exposes."""
+    """Read the projects row through whichever verb the adapter exposes.
+
+    ORDER MATTERS. The simulation policy is per-PROJECT operator intent (what
+    the owner elected in settings), NOT per-user data, so it must never be
+    filtered by a caller identity. The production adapter's ``get_project``
+    therefore requires ``(user_id, project_id)`` - a signature this resolver
+    cannot satisfy (and should not try to). The raw-SQL ``execute_query`` path
+    is the correct primary: it selects the policy columns by project id alone.
+
+    ``get_project(project_id)`` is kept ONLY as a fallback for adapters (and
+    test doubles) that expose a single-argument getter; a signature mismatch
+    there degrades to ``None`` rather than raising, so the fail-closed default
+    still applies.
+    """
     if adapter is None:
         return None
-    getter = getattr(adapter, "get_project", None)
-    if callable(getter):
-        result = getter(project_id)
-        if hasattr(result, "__await__"):
-            result = await result
-        return _as_mapping_row(result)
+
+    # Preferred: raw SQL by project id - no user scoping, works on the real
+    # asyncpg-backed adapter.
     query = getattr(adapter, "execute_query", None)
     if callable(query):
-        sql = (
-            "SELECT id, cm_tool, cm_sim_enabled, cm_sim_profile "
-            "FROM projects WHERE id = %(project_id)s"
-        )
-        result = query(sql, {"project_id": project_id})
-        if hasattr(result, "__await__"):
-            result = await result
-        rows: Any = result
-        fetch_all = getattr(result, "fetchall", None)
-        if callable(fetch_all):
-            rows = fetch_all()
-        if isinstance(rows, (list, tuple)) and rows:
-            return _as_mapping_row(rows[0])
+        try:
+            sql = (
+                "SELECT id, cm_tool, cm_sim_enabled, cm_sim_profile "
+                "FROM projects WHERE id = %(project_id)s"
+            )
+            result = query(sql, {"project_id": project_id})
+            if hasattr(result, "__await__"):
+                result = await result
+            rows: Any = result
+            fetch_all = getattr(result, "fetchall", None)
+            if callable(fetch_all):
+                rows = fetch_all()
+            if isinstance(rows, (list, tuple)):
+                return _as_mapping_row(rows[0]) if rows else None
+            if rows is not None:
+                return _as_mapping_row(rows)
+        except Exception:  # noqa: BLE001 - degrade to the fallback below
+            logger.warning(
+                "cm sim policy raw-SQL lookup failed for %s; trying get_project",
+                project_id,
+                exc_info=True,
+            )
+
+    # Fallback: single-argument get_project (test doubles / simple adapters).
+    getter = getattr(adapter, "get_project", None)
+    if callable(getter):
+        try:
+            result = getter(project_id)
+            if hasattr(result, "__await__"):
+                result = await result
+            return _as_mapping_row(result)
+        except TypeError:
+            # Signature mismatch (e.g. get_project(user_id, project_id)): the
+            # caller identity is unknown here, so treat the row as absent and
+            # let the fail-closed default apply.
+            return None
     return None
 
 
@@ -536,7 +567,12 @@ def apply_guard(session_id: str, policy: CmSimPolicy, operation: str) -> None:
 
 
 def _docker_binary() -> Optional[str]:
-    return shutil.which(os.getenv("DOCKER_BIN", "docker") or "docker")
+    # Delegate to the runner's resolver so BOTH hosts (spawn/teardown) agree on
+    # the same binary - including the bridge-shim fallback. Lazy import avoids
+    # an import cycle (cm_runner imports this module lazily, never at top level).
+    from services.cm_runner import docker_binary  # noqa: PLC0415
+
+    return docker_binary()
 
 
 async def teardown_targets(session_id: str) -> int:

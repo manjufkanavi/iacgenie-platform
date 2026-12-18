@@ -138,6 +138,71 @@ def test_resolve_policy_reads_enabled_row(monkeypatch):
     assert policy.image == m.PUPPET_SSH_IMAGE
 
 
+class RowLike:
+    """Mimics a SQLAlchemy Row: column access via getattr, NOT a dict."""
+
+    def __init__(self, **cols):
+        self._cols = cols
+
+    def __getattr__(self, name):
+        try:
+            return self._cols[name]
+        except KeyError:
+            raise AttributeError(name)
+
+
+class SqlFakeAdapter:
+    """Real-driver shape: exposes ``execute_query`` (raw SQL), like the
+    production asyncpg adapter. The policy lookup MUST go through this path -
+    ``get_project`` on the real adapter needs ``(user_id, project_id)`` and is
+    not usable for a user-agnostic policy read."""
+
+    def __init__(self, row: Optional[Dict[str, Any]]) -> None:
+        self.row = row
+        self.sql_calls: List[str] = []
+
+    async def execute_query(self, sql: str, params: Dict[str, Any]):
+        self.sql_calls.append(sql)
+        if self.row is None:
+            return []
+        return [RowLike(**self.row)]
+
+    # Present but WRONG signature on purpose - proves the resolver prefers the
+    # raw-SQL path and never trips over the two-argument production getter.
+    async def get_project(self, user_id, project_id):  # pragma: no cover
+        raise AssertionError("resolver must not call get_project when execute_query works")
+
+
+def test_resolve_policy_uses_raw_sql_path_like_production_adapter(monkeypatch):
+    """Regression: the real adapter's get_project(user_id, project_id) cannot be
+    called by a user-agnostic policy read; the resolver must use execute_query."""
+    adapter = SqlFakeAdapter(
+        {"id": "proj-live", "cm_tool": "ansible", "cm_sim_enabled": True,
+         "cm_sim_profile": "container-native"}
+    )
+    install_fake_db(monkeypatch, adapter)
+
+    policy = asyncio.run(m.resolve_policy("proj-live"))
+
+    assert policy.enabled is True
+    assert policy.cm_tool == "ansible"
+    assert policy.profile == "container-native"
+    assert any("SELECT" in s and "cm_sim_enabled" in s for s in adapter.sql_calls)
+
+
+def test_resolve_policy_wrong_signature_get_project_fails_closed(monkeypatch):
+    """An adapter whose only getter has the production two-arg signature must
+    degrade to disabled (fail closed), never raise."""
+
+    class TwoArgOnlyAdapter:
+        async def get_project(self, user_id, project_id):  # pragma: no cover
+            return {}
+
+    install_fake_db(monkeypatch, TwoArgOnlyAdapter())
+    policy = asyncio.run(m.resolve_policy("proj-any"))
+    assert policy.enabled is False
+
+
 def test_resolve_policy_rejects_invalid_profile(monkeypatch):
     adapter = FakeAdapter(
         {
@@ -339,7 +404,7 @@ def test_teardown_removes_labelled_containers(monkeypatch):
         "rm": SimpleNamespace(returncode=0, stdout="cid1\ncid2\n", stderr=""),
     }
     run, calls = _fake_run(responses)
-    monkeypatch.setattr(m.shutil, "which", lambda _name: "/usr/bin/docker")
+    monkeypatch.setattr(m, "_docker_binary", lambda: "/usr/bin/docker")
     monkeypatch.setattr(m.subprocess, "run", run)
 
     removed = asyncio.run(m.teardown_targets("sess-t"))
@@ -355,7 +420,7 @@ def test_teardown_no_matches_returns_zero(monkeypatch):
     run, _ = _fake_run(
         {"ps": SimpleNamespace(returncode=0, stdout="", stderr=""), "rm": SimpleNamespace(returncode=0, stdout="", stderr="")}
     )
-    monkeypatch.setattr(m.shutil, "which", lambda _name: "/usr/bin/docker")
+    monkeypatch.setattr(m, "_docker_binary", lambda: "/usr/bin/docker")
     monkeypatch.setattr(m.subprocess, "run", run)
     assert asyncio.run(m.teardown_targets("sess-empty")) == 0
 
@@ -364,13 +429,13 @@ def test_teardown_swallows_faults(monkeypatch):
     def boom(*_args, **_kwargs):
         raise OSError("docker daemon gone")
 
-    monkeypatch.setattr(m.shutil, "which", lambda _name: "/usr/bin/docker")
+    monkeypatch.setattr(m, "_docker_binary", lambda: "/usr/bin/docker")
     monkeypatch.setattr(m.subprocess, "run", boom)
     assert asyncio.run(m.teardown_targets("sess-f")) == 0
 
 
 def test_teardown_missing_docker_binary(monkeypatch):
-    monkeypatch.setattr(m.shutil, "which", lambda _name: None)
+    monkeypatch.setattr(m, "_docker_binary", lambda: None)
     assert asyncio.run(m.teardown_targets("sess-nod")) == 0
 
 

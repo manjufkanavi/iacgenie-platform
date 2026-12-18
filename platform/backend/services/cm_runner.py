@@ -1240,9 +1240,44 @@ def _tool_for_image(image: str) -> Optional[str]:
 # ---------------------------------------------------------------------------
 
 
+def _bridge_shim_path() -> Optional[Path]:
+    """Path to the bundled docker-CLI bridge shim, or ``None`` when absent.
+
+    The shim (``utils/docker_bridge_shim.py``) lets the CM sandbox drive a
+    remote docker-exec bridge sidecar on hosts where the backend container has
+    no local docker CLI (non-root, no socket). It is SELF-GATING: only an
+    environment that deliberately deployed the shim gets bridge mode; every
+    other host keeps the historical ``None`` -> "docker CLI not found" path.
+    """
+    candidate = Path(__file__).resolve().parent.parent / "utils" / "docker_bridge_shim.py"
+    return candidate if candidate.exists() else None
+
+
 def docker_binary() -> Optional[str]:
-    """Absolute path to the docker CLI honoured by ``DOCKER_BIN`` (or ``None``)."""
-    return shutil.which(os.getenv("DOCKER_BIN", "docker") or "docker")
+    """Absolute path to the docker CLI honoured by ``DOCKER_BIN`` (or ``None``).
+
+    Resolution order:
+      1. An explicit ``DOCKER_BIN`` when it resolves (on PATH or an executable
+         file). An explicit value that points nowhere is treated as "no
+         preference" and falls through - a stale/placeholder ``DOCKER_BIN``
+         must not mask a working local CLI or bridge.
+      2. A local ``docker`` on PATH.
+      3. The bundled bridge shim, when present (remote docker-exec bridge).
+    """
+    explicit = os.getenv("DOCKER_BIN", "").strip()
+    if explicit:
+        found = shutil.which(explicit)
+        if found:
+            return found
+        if os.path.isfile(explicit) and os.access(explicit, os.X_OK):
+            return explicit
+    local = shutil.which("docker")
+    if local:
+        return local
+    shim = _bridge_shim_path()
+    if shim is not None and shim.exists() and os.access(shim, os.X_OK):
+        return str(shim)
+    return None
 
 
 def _preflight_image(binary: str, image: str) -> None:

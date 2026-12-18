@@ -2004,12 +2004,20 @@ async def sandbox_deploy(
     except (CmRuntimeError, CmBindingRejected) as exc:
         raise _http(500, "SANDBOX_SETUP_FAILED", str(exc)) from exc
 
-    image = policy.image or cm_sim_profiles.DEFAULT_IMAGE_BY_TOOL.get(policy.cm_tool, "")
+    # converge/verify execute INSIDE the pinned RUNNER image (which bundles the
+    # tool CLI); policy.image / DEFAULT_IMAGE_BY_TOOL is the NODE image used by
+    # spawn_node_containers - conflating the two runs ansible-playbook in a bare
+    # ubuntu container that has no such executable.
+    runner_image = cm_runner.resolve_image(policy.cm_tool)
     converge_argv = cm_runner.sandbox_argv(policy.cm_tool, "converge")
     verify_argv = cm_runner.sandbox_argv(policy.cm_tool, "verify")
 
-    converge_result = cm_runner.run_stream(image, converge_argv, workspace, timeout_seconds=300)
-    verify_result = cm_runner.run_stream(image, verify_argv, workspace, timeout_seconds=300)
+    converge_result = await asyncio.to_thread(
+        cm_runner.run_stream, runner_image, converge_argv, workspace, timeout_seconds=300
+    )
+    verify_result = await asyncio.to_thread(
+        cm_runner.run_stream, runner_image, verify_argv, workspace, timeout_seconds=300
+    )
 
     report = cm_sim_profiles.build_sim_report(policy, [
         {"stage": "converge", **{k: converge_result.get(k) for k in ("exit_code", "timed_out")}},
