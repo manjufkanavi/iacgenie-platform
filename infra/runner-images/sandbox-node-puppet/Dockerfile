@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: MPL-2.0
+# =============================================================================
+# IaCGenie sandbox NODE image — cm-puppet + OFFLINE nginx apt-cache
+# (converge-in-node topology, card t_a24f8311)
+# =============================================================================
+# Same mechanism as sandbox-node-ansible: BUILD-time internet caches the nginx
+# .deb closure (--download-only); RUNTIME (air-gapped) `apt-get install -y
+# nginx` as root installs genuinely from /var/cache/apt/archives + the cached
+# /var/lib/apt/lists. The cached lists are deliberately NOT cleaned.
+#
+# Built FROM the PINNED runner image (never modifying it) so the node bundles
+# the exact puppet/bolt the platform pins. Colima/macOS: build --platform
+# linux/arm64.
+# =============================================================================
+ARG RUNNER_IMAGE=iacgenie-runner-cm-puppet:1.0.0
+FROM ${RUNNER_IMAGE}
+
+# Convergence installs packages and starts a service: must run as root.
+USER root
+
+# Cache the nginx closure for offline install (debs only, not installed).
+RUN apt-get update -qq \
+    && apt-get install -y --download-only nginx
+
+# Sanity: the cache must be populated, or the offline runtime install is a lie.
+RUN test -d /var/cache/apt/archives \
+    && ls /var/cache/apt/archives/*.deb >/dev/null 2>&1
