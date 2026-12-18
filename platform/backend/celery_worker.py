@@ -2977,6 +2977,32 @@ def drift_scan_all() -> Dict[str, Any]:
             len(results),
             window_seconds,
         )
+
+    # Layer B (kanban t_e3af9830): CM drift verify runs ride ALONGSIDE the
+    # Layer A sweep on the same beat. Guarded by the master kill switch
+    # (IACGENIE_DRIFT_LAYER_B) and wrapped so a broken Layer B lane can NEVER
+    # colour the Layer A results above (doctrine 2): the summary is logged,
+    # the returned shape - a CONTRACT asserted by tests - stays untouched.
+    # Per-project eligibility (projects.cm_drift_enabled, migration 057) and
+    # the pre-migration degradation live inside schedule_layer_b_scans.
+    try:
+        from services.drift.scheduler import (
+            _complete,
+            layer_b_master_enabled,
+            schedule_layer_b_scans,
+        )
+
+        if layer_b_master_enabled():
+            layer_b_summary = _complete(schedule_layer_b_scans(adapter))
+            logger.info(
+                "layer B drift sweep: scanned=%s enqueued=%s skipped=%s",
+                layer_b_summary.get("scanned"),
+                layer_b_summary.get("enqueued"),
+                layer_b_summary.get("skipped"),
+            )
+    except Exception as exc:  # noqa: BLE001 - Layer A already reported; Layer B is a guest
+        logger.warning("layer B drift sweep failed (Layer A unaffected): %s", exc)
+
     return results
 
 

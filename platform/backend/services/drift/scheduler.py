@@ -9,7 +9,20 @@ signatures here are CONTRACT, not suggestion):
 :func:`calculate_stagger_delay`                 Where in that budget a scan starts (pure).
 :func:`enumerate_due_workspaces`                Due workspaces + their timings (sync, quiet).
 :func:`scan_one_workspace`                      Probe ONE sandbox, summarize, ledger it.
+:func:`layer_b_master_enabled`                  Layer B kill switch (env, pure).
+:func:`schedule_layer_b_scans`                   Layer B: due CM projects -> verify runs.
 ==============================================  ==========================================
+
+LAYER B (CONFIGURATION-MANAGEMENT DRIFT) IS GATED TWICE, DELIBERATELY. The
+fleet-wide master switch is :func:`layer_b_master_enabled` (env
+``IACGENIE_DRIFT_LAYER_B``, default ON); the gate an operator actually lives
+by is per-project ``projects.cm_drift_enabled`` (migration 057), consulted
+by :func:`schedule_layer_b_scans`. A due, opted-in project becomes an
+ORDINARY queued ``verify`` run stamped ``created_by='drift-scheduler'`` -
+the drift events the run produces are the product; the run row is the audit
+trail. Both lanes share one ledger (:func:`_persist_scan` writes ``layer``
+and ``tool``), so cadence arithmetic stays derived-from-history, never
+stored-as-a-deadline, for Layer B exactly as it is for Layer A.
 
 THREE DOCTRINES THIS MODULE REFUSES TO BREAK
 --------------------------------------------
@@ -80,15 +93,61 @@ MIN_STAGGER_WINDOW_SECONDS = 60.0
 #: short enough that the last scan still finishes inside the sweep period.
 MAX_STAGGER_WINDOW_SECONDS = 1800.0
 
+#: Fleet-wide fallback cadence for Layer B, in MINUTES, when a project's
+#: ``cm_drift_interval_minutes`` is NULL or junk. Mirrors migration 057's
+#: column DEFAULT (one day) so the scheduler and the database never disagree.
+DEFAULT_CM_DRIFT_INTERVAL_MINUTES = 1440
+
+#: ``created_by`` stamp for runs the SCHEDULER launches with no human request.
+#: The house convention for system actors is a short slug (cf. ``cm-drift`` in
+#: ``celery_worker.CM_DRIFT_INSERT_RUN_SQL``); this one names the lane that
+#: fired so an operator can tell scheduled verifies from button-pushes.
+LAYER_B_RUN_ACTOR = "drift-scheduler"
+
 #: Layers/vocabulary a schedule may enable. Layer A is the refresh-only tofu
 #: probe implemented here; Layer B is the configuration-management lane whose
-#: ADAPTERS live in :mod:`services.drift.cm_events` (F2.7) and which is
-#: therefore defaulted OFF rather than absent.
-_DEFAULT_LAYERS_ENABLED: Dict[str, bool] = {
-    "layer_a": True,
-    "layer_b": False,
-    "cm": False,
-}
+#: ADAPTERS live in :mod:`services.drift.cm_events` (F2.7).
+#:
+#: Layer B's DEFAULT is the master kill switch below - NOT a frozen ``False``.
+#: The kill switch is the FLEET-WIDE breaker; the gate operators actually live
+#: by is per-project ``projects.cm_drift_enabled`` (migration 057), consulted
+#: by :func:`schedule_layer_b_scans`. ``IACGENIE_DRIFT_LAYER_B=false`` silences
+#: Layer B everywhere regardless of what any project row says.
+LAYER_B_MASTER_ENV = "IACGENIE_DRIFT_LAYER_B"
+
+#: Spellings that turn the kill switch OFF - the repo's usual env-boolean
+#: vocabulary (cf. ``celery_worker._cm_drift_truthy``). Anything else,
+#: INCLUDING UNSET, leaves Layer B enabled: drift detection is the product's
+#: premise, and an operator who wants it off says so explicitly.
+_FALSY_ENV_VALUES = frozenset({"0", "false", "no", "off"})
+
+
+def layer_b_master_enabled() -> bool:
+    """Is the Layer B lane allowed to run AT ALL? (fleet-wide kill switch).
+
+    Reads :data:`LAYER_B_MASTER_ENV` at CALL TIME, not import time, so an
+    operator toggle survives without a reload and tests can flip it with
+    monkeypatch. Default ON when unset; explicit ``0``/``false``/``no``/``off``
+    (any case, whitespace tolerated) switches the whole lane off. This is the
+    MASTER switch only - WHO gets scanned is decided per project by
+    ``projects.cm_drift_enabled`` inside :func:`schedule_layer_b_scans`.
+    """
+    raw = os.environ.get(LAYER_B_MASTER_ENV)
+    text = str(raw if raw is not None else "").strip().lower()
+    if not text:
+        return True
+    return text not in _FALSY_ENV_VALUES
+
+
+def _default_layers() -> Dict[str, bool]:
+    """The default layer posture, RECOMPUTED per call (kill-switch aware)."""
+    return {"layer_a": True, "layer_b": layer_b_master_enabled(), "cm": False}
+
+
+#: Import-time snapshot, kept for any caller that imported the old constant.
+#: Live readers (:func:`_as_mapping`) call :func:`_default_layers` instead, so
+#: an environment toggle takes effect without a process reload.
+_DEFAULT_LAYERS_ENABLED: Dict[str, bool] = _default_layers()
 
 #: Traversal defence for sandbox names - the SAME grammar
 #: :mod:`services.tofu_runner` applies to session ids, so a name that survives
@@ -143,6 +202,58 @@ _INSERT_SCAN_SQL = (
     "classification, exit_code, started_at, finished_at, org_id) VALUES (%(id)s, "
     "%(workspace_id)s, %(project_id)s, %(layer)s, %(tool)s, %(status)s, "
     "%(classification)s, %(exit_code)s, %(started_at)s, %(finished_at)s, %(org_id)s)"
+)
+
+# ---------------------------------------------------------------------------
+# Layer B statements (kanban t_e3af9830 - CM drift gated by project opt-in)
+# ---------------------------------------------------------------------------
+
+#: Eligible projects: opted in via ``cm_drift_enabled`` (migration 057) AND
+#: carrying a tool the CM runner can actually execute. ``cm_tool IS NULL`` or
+#: ``'none'`` projects can never produce a verify run, so they are excluded
+#: here rather than discovered and refused per-project downstream.
+_LAYER_B_PROJECTS_SQL = (
+    "SELECT id, cm_tool, cm_drift_interval_minutes FROM projects "
+    "WHERE cm_drift_enabled = TRUE "
+    "AND cm_tool IN ('ansible', 'chef', 'puppet')"
+)
+
+#: Newest Layer-B verdict for ONE project. NOTE the column: ``drift_scans``
+#: (migrations 021/050) has NO ``created_at`` - its clock columns are
+#: ``started_at``/``finished_at``, and ``started_at`` is the one
+#: :func:`_persist_scan` ALWAYS writes (``finished_at`` can be NULL for a run
+#: that never completed). MAX() over it is the same ledger-derived cadence
+#: arithmetic Layer A uses (:data:`_LAST_SCANS_SQL`) - never a stored deadline.
+_LAYER_B_LAST_SCAN_SQL = (
+    "SELECT MAX(started_at) AS last_started FROM drift_scans "
+    "WHERE layer = 'b' AND project_id = %(project_id)s"
+)
+
+#: First ENABLED binding of a project - the same resolution
+#: :func:`routers.cm._sandbox_resolve_binding` performs. A verify run cannot
+#: exist without a binding row (``cm_runs.binding_id`` is NOT NULL), so this
+#: read decides whether the project is schedulable AT ALL.
+_LAYER_B_FIRST_BINDING_SQL = (
+    "SELECT id FROM cm_bindings "
+    "WHERE project_id = %(project_id)s AND enabled = TRUE"
+)
+
+#: The audit row, written BEFORE the dispatch (same ordering as
+#: :func:`routers.cm._launch_run`): a broker outage then costs a visible
+#: ``queued`` row plus a log line, never an invisible run. ``mechanism`` stays
+#: NULL on purpose - these are ORDINARY verify runs; the drift events they
+#: produce are the product, and ``mechanism`` labels sandbox flavours, not
+#: provenance. ``created_by`` carries the provenance instead.
+_LAYER_B_INSERT_RUN_SQL = (
+    "INSERT INTO cm_runs (id, project_id, binding_id, kind, mechanism, status, "
+    "celery_task_id, created_by) VALUES (%(id)s, %(project_id)s, %(binding_id)s, "
+    "'verify', NULL, 'queued', NULL, %(created_by)s)"
+)
+
+#: Best-effort bookkeeping after a successful dispatch (mirrors
+#: ``routers/cm._SET_TASK_ID_SQL``): a failure here must NEVER undo a dispatch.
+_LAYER_B_SET_TASK_ID_SQL = (
+    "UPDATE cm_runs SET celery_task_id = %(celery_task_id)s WHERE id = %(run_id)s"
 )
 
 
@@ -359,13 +470,14 @@ def _as_mapping(value: Any) -> Dict[str, bool]:
     """Parse a JSON column that may arrive as text or already-decoded mapping.
 
     Drivers differ, and a corrupt cell must not take the sweep down: unparsable
-    content falls back to the DEFAULT layers (Layer A on), which is the posture
-    every unscheduled project effectively has anyway.
+    content falls back to :func:`_default_layers` (Layer A on; Layer B follows
+    the master kill switch), which is the posture every unscheduled project
+    effectively has anyway.
     """
     if isinstance(value, dict):
         return {str(k): bool(v) for k, v in value.items()}
     if value in (None, ""):
-        return dict(_DEFAULT_LAYERS_ENABLED)
+        return _default_layers()
     if isinstance(value, (bytes, bytearray)):
         value = value.decode("utf-8", "replace")
     if isinstance(value, str):
@@ -373,10 +485,10 @@ def _as_mapping(value: Any) -> Dict[str, bool]:
             decoded = json.loads(value)
         except (TypeError, ValueError):
             logger.warning("layers_enabled cell is not valid JSON; assuming defaults")
-            return dict(_DEFAULT_LAYERS_ENABLED)
+            return _default_layers()
         if isinstance(decoded, dict):
             return {str(k): bool(v) for k, v in decoded.items()}
-    return dict(_DEFAULT_LAYERS_ENABLED)
+    return _default_layers()
 
 
 def _positive_float(value: Any, fallback: float) -> float:
@@ -897,4 +1009,258 @@ async def scan_one_workspace(
                     "drift alert dispatch failed for %s (scan %s): %s", wid, scan_id, exc
                 )
 
+    return summary
+
+
+# ---------------------------------------------------------------------------
+# Layer B: configuration-management drift (kanban t_e3af9830)
+#
+# WHO is scanned is decided PER PROJECT by ``projects.cm_drift_enabled``
+# (migration 057); WHETHER the lane runs at all is decided fleet-wide by
+# :func:`layer_b_master_enabled`. A due project becomes an ordinary queued
+# ``verify`` run stamped ``created_by='drift-scheduler'`` - the existing
+# ``cm_verify`` machinery (runner, ledger, event normalizer, notifier) does
+# the rest, exactly as it does for a human-pushed verify.
+# ---------------------------------------------------------------------------
+
+
+async def _async_select(
+    adapter: Any, sql: str, params: Optional[Dict[str, Any]] = None
+) -> List[Any]:
+    """Read through the adapter from ASYNC code (awaits the verb when needed).
+
+    The async twin of :func:`_select`: inside a running event loop, hopping to
+    a scratch thread (what :func:`_complete` does for sync callers) would be
+    pointless overhead, so this simply awaits the coroutine when the driver
+    hands one back - and accepts a plain list when it does not.
+    """
+    runner = getattr(adapter, "execute_query", None) or getattr(adapter, "execute_command", None)
+    if runner is None:
+        raise RuntimeError("adapter exposes neither execute_query nor execute_command")
+    result = runner(sql, params or {})
+    if hasattr(result, "__await__"):
+        result = await result
+    return _rows(result)
+
+
+#: One-shot latch for the pre-migration warning: a database without migration
+#: 057 fails EVERY sweep, and a warning every five minutes trains operators to
+#: ignore the channel that matters (doctrine 2). Tests reset it via monkeypatch.
+_layer_b_schema_warned = False
+
+
+async def _get_layer_b_projects(adapter: Any) -> List[Dict[str, Any]]:
+    """Projects with CM drift opted in, as ``{project_id, cm_tool, interval_minutes}``.
+
+    Eligibility is the pair of gates migration 057 was written for:
+    ``cm_drift_enabled = TRUE`` AND a ``cm_tool`` the runner can execute.
+    Projects whose tool is NULL/'none' can never produce a verify run, so the
+    SQL excludes them rather than discovering-and-refusing them per tick.
+
+    PRE-MIGRATION DATABASES DEGRADE QUIETLY: if the query fails (columns
+    absent because 057 was never applied, unreachable store, ...), log ONCE
+    and return ``[]`` - Layer B stays silently off until the migration lands,
+    the same discipline :func:`routers.pipeline._resolve_project_cm_tool`
+    applies to a missing ``cm_tool`` column. NEVER raises.
+    """
+    global _layer_b_schema_warned
+    if adapter is None:
+        return []
+    try:
+        rows = await _async_select(adapter, _LAYER_B_PROJECTS_SQL, {})
+    except Exception as exc:  # noqa: BLE001 - e.g. column missing pre-migration
+        if not _layer_b_schema_warned:
+            _layer_b_schema_warned = True
+            logger.warning(
+                "layer B drift disabled until migration 057 is applied "
+                "(projects query failed): %s",
+                exc,
+            )
+        else:
+            logger.debug("layer B project lookup still failing: %s", exc)
+        return []
+
+    read_row = _row_mapper(("id", "cm_tool", "cm_drift_interval_minutes"))
+    projects: List[Dict[str, Any]] = []
+    for row in rows:
+        record = read_row(row)
+        project_id = str(record.get("id") or "").strip()
+        if not project_id:
+            continue
+        projects.append(
+            {
+                "project_id": project_id,
+                "cm_tool": str(record.get("cm_tool") or "").strip().lower(),
+                "interval_minutes": _bounded_int(
+                    record.get("cm_drift_interval_minutes"),
+                    DEFAULT_CM_DRIFT_INTERVAL_MINUTES,
+                    minimum=1,
+                ),
+            }
+        )
+    return projects
+
+
+async def _last_layer_b_scan(adapter: Any, project_id: str) -> Optional[datetime]:
+    """Newest Layer-B ledger stamp for ONE project, or ``None`` (never probed).
+
+    ``drift_scans`` has no ``created_at`` (migrations 021/050): its clock is
+    ``started_at``/``finished_at``, and :func:`_persist_scan` ALWAYS writes
+    ``started_at``. MAX() over it is the ledger-derived cadence arithmetic
+    Layer A already uses - never a stored deadline.
+    """
+    rows = await _async_select(
+        adapter, _LAYER_B_LAST_SCAN_SQL, {"project_id": project_id}
+    )
+    if not rows:
+        return None
+    record = _row_mapper(("last_started",))(rows[0])
+    return _as_utc(record.get("last_started"))
+
+
+async def _first_enabled_binding(adapter: Any, project_id: str) -> str:
+    """First ENABLED binding id of the project, or ``""``.
+
+    Mirrors :func:`routers.cm._sandbox_resolve_binding`: a verify run cannot
+    exist without a binding row (``cm_runs.binding_id`` is NOT NULL), so a
+    project with no enabled binding is UNSCHEDULABLE, not an error.
+    """
+    rows = await _async_select(
+        adapter, _LAYER_B_FIRST_BINDING_SQL, {"project_id": project_id}
+    )
+    if not rows:
+        return ""
+    record = _row_mapper(("id",))(rows[0])
+    return str(record.get("id") or "").strip()
+
+
+def _dispatch_cm_verify(run_id: str) -> str:
+    """Hand a queued verify run to the ``cm`` queue; return the Celery task id.
+
+    The lazy import mirrors :func:`routers.cm.dispatch_cm` (importing this
+    module must not drag the Celery app into read-only processes). Faults
+    PROPAGATE to the caller, which degrades them into a ``dispatch-failed``
+    detail: a dead broker empties one sweep, it never kills the beat.
+    """
+    from celery_worker import celery_app  # noqa: PLC0415 - lazy by design
+
+    task = celery_app.tasks["celery_worker.cm_verify"]
+    result = task.delay(run_id=run_id)
+    return str(getattr(result, "id", "") or "")
+
+
+async def schedule_layer_b_scans(
+    adapter: Any, *, now: Optional[datetime] = None
+) -> Dict[str, Any]:
+    """Enqueue CM verify runs for every DUE, OPTED-IN project. Layer B's beat.
+
+    Per project the cadence is derived from the LEDGER, never stored: due
+    means ``now >= last Layer-B scan + cm_drift_interval_minutes`` (a project
+    that has never been probed is due immediately). Due projects are turned
+    into ordinary queued ``verify`` runs through the existing machinery -
+    audit row FIRST (``created_by='drift-scheduler'``, ``mechanism`` NULL),
+    then dispatch, then best-effort task-id bookkeeping, the same ordering
+    :func:`routers.cm._launch_run` uses.
+
+    Summary::
+
+        {"scanned": n,        # eligible projects inspected
+         "enqueued": m,       # verify runs handed to the cm queue
+         "skipped": k,        # not-due + no-binding + dispatch-failed + error
+         "details": [...]}    # per-project {project_id, cm_tool, status, ...}
+
+    FAIL-SOFT THROUGHOUT: the master kill switch (:data:`LAYER_B_MASTER_ENV`)
+    or a missing adapter yields the zero summary; a per-project fault is
+    recorded in ``details`` and the loop continues. NEVER raises - this rides
+    the same beat as Layer A and must never colour it.
+    """
+    summary: Dict[str, Any] = {"scanned": 0, "enqueued": 0, "skipped": 0, "details": []}
+    if adapter is None or not layer_b_master_enabled():
+        return summary
+
+    moment = _as_utc(now) or datetime.now(timezone.utc)
+    projects = await _get_layer_b_projects(adapter)
+    summary["scanned"] = len(projects)
+
+    for project in projects:
+        project_id = project["project_id"]
+        detail: Dict[str, Any] = {"project_id": project_id, "cm_tool": project["cm_tool"]}
+        try:
+            last = await _last_layer_b_scan(adapter, project_id)
+            if last is not None:
+                next_due = last + timedelta(minutes=project["interval_minutes"])
+                if moment < next_due:
+                    detail["status"] = "not-due"
+                    detail["next_due"] = next_due.isoformat()
+                    summary["skipped"] += 1
+                    summary["details"].append(detail)
+                    continue
+
+            binding_id = await _first_enabled_binding(adapter, project_id)
+            if not binding_id:
+                # Schedulable-looking project with no runnable binding: SKIP
+                # and COUNT it, never fail the sweep over one half-configured
+                # project (a binding can be deleted between ticks).
+                detail["status"] = "no-binding"
+                summary["skipped"] += 1
+                summary["details"].append(detail)
+                continue
+
+            run_id = uuid.uuid4().hex
+            await _execute_write(
+                adapter,
+                _LAYER_B_INSERT_RUN_SQL,
+                {
+                    "id": run_id,
+                    "project_id": project_id,
+                    "binding_id": binding_id,
+                    "created_by": LAYER_B_RUN_ACTOR,
+                },
+            )
+            try:
+                task_id = _dispatch_cm_verify(run_id)
+            except Exception as exc:  # noqa: BLE001 - broker down is survivable
+                # The queued row stands (audit-first ordering), so the NEXT
+                # tick reconsiders the project - same recovery as the F2.7
+                # binding sweep's ``_enqueue_cm_probe``.
+                logger.warning(
+                    "layer B verify dispatch failed for run %s: %s", run_id, exc
+                )
+                detail["status"] = "dispatch-failed"
+                detail["run_id"] = run_id
+                summary["skipped"] += 1
+                summary["details"].append(detail)
+                continue
+
+            try:
+                await _execute_write(
+                    adapter,
+                    _LAYER_B_SET_TASK_ID_SQL,
+                    {"run_id": run_id, "celery_task_id": task_id or None},
+                )
+            except Exception as exc:  # noqa: BLE001 - bookkeeping never undoes a dispatch
+                logger.debug(
+                    "could not record celery task id for layer B run %s: %s", run_id, exc
+                )
+
+            detail["status"] = "enqueued"
+            detail["run_id"] = run_id
+            summary["enqueued"] += 1
+            summary["details"].append(detail)
+        except Exception as exc:  # noqa: BLE001 - one sick project, one detail
+            logger.warning(
+                "layer B scheduling failed for project %s: %s", project_id, exc
+            )
+            detail["status"] = "error"
+            detail["error"] = str(exc)
+            summary["skipped"] += 1
+            summary["details"].append(detail)
+
+    if summary["enqueued"]:
+        logger.info(
+            "layer B drift sweep: %s project(s) inspected, %s verify run(s) enqueued, %s skipped",
+            summary["scanned"],
+            summary["enqueued"],
+            summary["skipped"],
+        )
     return summary
