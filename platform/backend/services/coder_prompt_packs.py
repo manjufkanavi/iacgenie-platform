@@ -168,6 +168,29 @@ PUPPET_SYSTEM_PROMPT = (
     + _SECRETS_POINTERS_RULE
 )
 
+# ---------------------------------------------------------------------------
+# Card P3.1 — named-outputs convention (ADDITIVE, golden pin preserved).
+# OPENTOFU_SYSTEM_PROMPT bytes are frozen (verbatim golden test); this rule
+# is appended ONLY via get_system_prompt(..., require_named_outputs=True) on
+# composite dispatches whose spec carries ≥1 CM component with a selector.
+# ---------------------------------------------------------------------------
+
+NAMED_OUTPUTS_CONVENTION_RULE = (
+    "NAMED OUTPUTS CONTRACT (configuration management targets present):\n"
+    "This stack includes configuration-management components that target the "
+    "infrastructure below. After apply, the platform builds its CM host "
+    "inventory ONLY from this stack's OpenTofu `output` blocks (tfstate "
+    "outputs -> cm_inventory). You MUST therefore export every targeted "
+    "resource's addresses through named outputs:\n"
+    "- Name outputs after what they publish, plural nouns: `web_public_ips`, "
+    "`instance_ids`, `db_endpoints`.\n"
+    "- Reference the targeted resource directly in the value, e.g.\n"
+    "  `output \"web_public_ips\" { value = aws_instance.web[*].public_ip }`.\n"
+    "- A targeted resource with no matching output FAILS the pipeline's "
+    "contract gate before plan; the platform never invents addresses."
+)
+
+
 #: Single dispatcher table consumed by the direct coder executor.
 SYSTEM_PROMPTS_BY_TOOL = {
     "opentofu": OPENTOFU_SYSTEM_PROMPT,
@@ -188,16 +211,25 @@ LANGUAGE_BY_EXT = {
 }
 
 
-def get_system_prompt(tool: str) -> str:
+def get_system_prompt(tool: str, *, require_named_outputs: bool = False) -> str:
     """Return the coder system prompt pack for ``tool``.
+
+    Card P3.1: ``require_named_outputs=True`` appends
+    :data:`NAMED_OUTPUTS_CONVENTION_RULE` to the OpenTofu pack ONLY (CM packs
+    ignore the flag). The default path returns the SAME pack object — the
+    golden identity/verbatim pins stay green and legacy prompts are
+    byte-identical.
 
     Raises ``ValueError`` on unknown tools — the dispatcher must fail loud;
     ``normalize_spec`` already drops unknown tools upstream.
     """
     try:
-        return SYSTEM_PROMPTS_BY_TOOL[tool]
+        pack = SYSTEM_PROMPTS_BY_TOOL[tool]
     except (KeyError, TypeError):
         raise ValueError(f"unknown coder prompt-pack tool: {tool!r}") from None
+    if require_named_outputs and tool == "opentofu":
+        return pack + "\n\n" + NAMED_OUTPUTS_CONVENTION_RULE
+    return pack
 
 
 def build_component_user_prompt(

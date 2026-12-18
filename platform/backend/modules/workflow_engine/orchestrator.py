@@ -80,6 +80,11 @@ _STATE_TO_NODE: Dict[SessionState, str] = {
 MAX_STAGE_ATTEMPTS = 3  # runs allowed per tofu stage before escalation
 MAX_SESSION_REPAIRS = 6  # total LLM repairs allowed per session
 VERIFY_SEQUENCE = ("fmt", "init", "validate")
+# P3.1: final pseudo-stage of the validating node — cross-artifact tfstate→inventory
+# contract gate (services.output_contract). Appended ONLY when ≥1 CM component
+# declares a non-empty targets.selector; flat/opentofu-only specs keep seq
+# byte-identical (legacy zero-diff).
+CONTRACT_OUTPUTS_STAGE = "contract:outputs"
 STDERR_FALLBACK_BYTES = 4096
 IMPLICATED_FILE_BYTES = 4096  # per-file trim for repair prompt
 IMPLICATED_TOTAL_BYTES = 12288  # total injected file content cap
@@ -1041,6 +1046,10 @@ class WorkflowOrchestrator:
             # same deterministic-by-position algorithm the coder run uses, so
             # the mapping matches byte-for-byte (parity pinned in tests).
             cm_components: Dict[str, Dict[str, Any]] = {}
+            # P3.1: declared output contracts (CM components whose targets carry a
+            # non-empty selector). Non-empty ⇒ final pseudo-stage appended after
+            # the per-component checks; empty ⇒ legacy sequence stays byte-identical.
+            contract_targets: List[Dict[str, Any]] = []
             if node_name == "validating":
                 try:
                     from services.coder_prompt_packs import component_namespace
@@ -1061,14 +1070,30 @@ class WorkflowOrchestrator:
                                         "component": _comp,
                                         "namespace": _ns,
                                     }
+                                    # P3.1: collect declared selectors — the tfstate→
+                                    # inventory contract this node enforces last.
+                                    _tgts = _comp.get("targets")
+                                    _sel = (
+                                        _tgts.get("selector")
+                                        if isinstance(_tgts, dict) else None
+                                    )
+                                    if isinstance(_sel, str) and _sel.strip():
+                                        contract_targets.append({
+                                            "id": _cid,
+                                            "tool": _comp.get("tool"),
+                                            "selector": _sel.strip(),
+                                        })
                         if cm_components:
                             seq.extend(cm_components.keys())
+                        if contract_targets:
+                            seq.append(CONTRACT_OUTPUTS_STAGE)
                 except Exception as e:  # noqa: BLE001 - never break the legacy lane
                     logger.warning(
                         "%s: CM stage extension failed for session %s: %s",
                         node_name, session_id, e,
                     )
                     cm_components = {}
+                    contract_targets = []
             start = 0
             if cursor.get("node") == node_name and cursor.get("stage") in seq:
                 start = seq.index(cursor["stage"])
@@ -1195,7 +1220,84 @@ class WorkflowOrchestrator:
                 sr: Optional[StageResult] = None
                 infra_error = ""
                 cm_entry = cm_components.get(stage)
-                if cm_entry is not None:
+                contract_mode = stage == CONTRACT_OUTPUTS_STAGE and bool(contract_targets)
+                if contract_mode:
+                    # P3.1: cross-artifact output-contract gate — NO TofuRunner.
+                    # Resolves every declared CM selector against `output "..."`
+                    # blocks in the generated .tf sources (root + tofu/ layouts).
+                    # A fail synthesizes a StageResult and falls through to the
+                    # SAME shared failure machinery as cm:<id>: classification,
+                    # attempt budget, identical-hash escalation, repair request
+                    # and cursor. The repair_request deliberately carries NO
+                    # "component" key ⇒ _build_repair_prompt keeps the legacy
+                    # OpenTofu template (golden-pinned) for this stage.
+                    import asyncio as _asyncio
+
+                    from services.output_contract import check_output_contract
+
+                    ws_dir = _session_workspace_dir(session_id)
+                    try:
+                        ccheck = await _asyncio.to_thread(
+                            check_output_contract, Path(ws_dir), contract_targets
+                        )
+                    except Exception as e:  # noqa: BLE001 - checker never raises by contract
+                        logger.exception("Output contract checker raised for stage %s", stage)
+                        _close_repair_metric(meta, stage, resolved=False)
+                        return _escalate(f"output contract check crashed for '{stage}': {e}")
+
+                    self._broadcast.broadcast_stage_finished(
+                        session_id, stage, ccheck.verdict in ("pass", "skip"),
+                        ccheck.duration_ms,
+                        0 if ccheck.verdict in ("pass", "skip") else 1,
+                    )
+                    _c_diags = ccheck.diagnostics()
+                    if _c_diags:
+                        self._broadcast.broadcast_diagnostics(
+                            session_id, stage, len(_c_diags), _c_diags[:20]
+                        )
+                    # Persisted record (UI/attribution parity with cm:<id> stages).
+                    _c_rec = ccheck.records()
+                    _c_rec["stage"] = stage
+                    _c_rec["attempt"] = attempt_no
+                    validation_results[stage] = _c_rec
+                    if ccheck.verdict == "pass":
+                        # VFY-4.2 parity: a repaired contract stage that now passes
+                        # concludes its repair loop as resolved.
+                        _close_repair_metric(meta, stage, resolved=True)
+                        continue
+                    if ccheck.verdict == "skip":
+                        logger.warning(
+                            "stage %s: output contract check skipped for session %s: %s",
+                            stage, session_id, ccheck.warning,
+                        )
+                        _close_repair_metric(meta, stage, resolved=True)
+                        continue
+                    if ccheck.verdict == "error":
+                        # Inconclusive I/O fault — escalated to human_review,
+                        # NEVER routed to LLM repair (component_validator doctrine).
+                        _close_repair_metric(meta, stage, resolved=False)
+                        return _escalate(
+                            f"output contract check inconclusive for '{stage}': "
+                            f"{(ccheck.warning or '')[:300]}"
+                        )
+                    # verdict == "fail": synthesize a StageResult and fall through
+                    # to the EXISTING failure machinery unchanged.
+                    sr = StageResult(
+                        stage=stage,
+                        attempt=attempt_no,
+                        exit_code=1,
+                        ok=False,
+                        stdout_tail="",
+                        stderr_tail=ccheck.summary_message(),
+                        duration_ms=ccheck.duration_ms,
+                        diagnostics=_c_diags,
+                        artifacts={
+                            "violations": [v.to_dict() for v in ccheck.violations],
+                            "outputs_found": list(ccheck.outputs_found),
+                        },
+                        log_ref=None,
+                    )
+                elif cm_entry is not None:
                     # P1.2: per-component static validation — NO TofuRunner.
                     # DEVIATION note: `asyncio` is imported locally per this
                     # file's established pattern (module scope stays lean).
@@ -1646,6 +1748,20 @@ class WorkflowOrchestrator:
                     repair_context["system_prompt"] = get_system_prompt(_comp_req["tool"])
                 except ValueError:
                     pass  # unknown tool — the user-prompt pack embed already covers routing
+            # P3.1 (additive): the output-contract stage repair carries the
+            # named-outputs convention ON TOP of the legacy OpenTofu pack, so
+            # the coder knows WHY the outputs are missing. Scoped to the
+            # contract stage ONLY — every other repair keeps its exact legacy
+            # context key set.
+            if stage == CONTRACT_OUTPUTS_STAGE and "system_prompt" not in repair_context:
+                try:
+                    from services.coder_prompt_packs import get_system_prompt
+
+                    repair_context["system_prompt"] = get_system_prompt(
+                        "opentofu", require_named_outputs=True
+                    )
+                except ValueError:  # pragma: no cover - "opentofu" always resolves
+                    pass
             try:
                 result = await self._agent_executor.run_agent_task(
                     agent_type=AgentType.CODER,

@@ -649,7 +649,7 @@ def _make_direct_executor():
         # opentofu}] -> composite_mode False -> the historical single-invocation
         # path below runs byte-identically. Repair rounds are tofu-specific and
         # always take the legacy path (coder_spec_text projects CM out).
-        from services.spec_components import normalize_spec
+        from services.spec_components import CM_TOOLS, normalize_spec
 
         _norm = normalize_spec(context.get("refined_spec"))
         _comps = _norm.get("components") if isinstance(_norm, dict) else None
@@ -664,11 +664,27 @@ def _make_direct_executor():
             files: List[Dict[str, Any]] = []
             truncated = False
             _ns_seen: Dict[str, int] = {}
+            # P3.1: when any CM component declares a targets.selector, the
+            # OpenTofu invocation additionally carries the named-outputs
+            # convention (tfstate → cm_inventory contract gate fires before
+            # plan). CM packs ignore the flag; legacy paths never pass it.
+            _require_named_outputs = any(
+                isinstance(_c, dict)
+                and _c.get("tool") in CM_TOOLS
+                and isinstance(_c.get("targets"), dict)
+                and str(_c["targets"].get("selector") or "").strip()
+                for _c in (_comps or [])
+            )
             for _comp in _comps:
                 _comp_id = _comp.get("id")
                 _tool = _comp.get("tool")
                 try:
-                    _sys_pack = get_system_prompt(_tool)
+                    _sys_pack = get_system_prompt(
+                        _tool,
+                        require_named_outputs=(
+                            _tool == "opentofu" and _require_named_outputs
+                        ),
+                    )
                     _usr = build_component_user_prompt(
                         context.get("prompt", ""),
                         _comp,

@@ -242,3 +242,48 @@ class TestBuildComponentUserPrompt:
         with_diagram = build_component_user_prompt("R", comp, "DIAG-BLOCK")
         assert with_diagram == base + render_coder_diagram_section("DIAG-BLOCK")
         assert "DIAG-BLOCK" in with_diagram
+
+
+# ============================================================================
+# Card P3.1 — additive named-outputs flag (golden pin stays UNMODIFIED above)
+# ============================================================================
+
+
+def test_named_outputs_rule_constant_content() -> None:
+    from services.coder_prompt_packs import NAMED_OUTPUTS_CONVENTION_RULE
+
+    rule = NAMED_OUTPUTS_CONVENTION_RULE
+    assert rule.startswith("NAMED OUTPUTS CONTRACT")
+    assert "web_public_ips" in rule and "instance_ids" in rule
+    assert "cm_inventory" in rule
+
+
+def test_require_named_outputs_appends_rule_to_opentofu_only() -> None:
+    from services.coder_prompt_packs import NAMED_OUTPUTS_CONVENTION_RULE
+
+    rule = NAMED_OUTPUTS_CONVENTION_RULE
+    packed = get_system_prompt("opentofu", require_named_outputs=True)
+    assert packed == OPENTOFU_SYSTEM_PROMPT + "\n\n" + rule
+    assert packed.count(rule) == 1  # appended exactly once
+    # Default path returns the SAME object — identity golden pin stays green.
+    assert get_system_prompt("opentofu") is OPENTOFU_SYSTEM_PROMPT
+    assert get_system_prompt("opentofu", require_named_outputs=False) is OPENTOFU_SYSTEM_PROMPT
+
+
+@pytest.mark.parametrize(
+    "tool,base",
+    [
+        ("ansible", ANSIBLE_SYSTEM_PROMPT),
+        ("chef", CHEF_SYSTEM_PROMPT),
+        ("puppet", PUPPET_SYSTEM_PROMPT),
+    ],
+)
+def test_cm_tools_ignore_named_outputs_flag(tool: str, base: str) -> None:
+    assert get_system_prompt(tool, require_named_outputs=True) is base
+
+
+def test_unknown_tool_still_raises_with_flag() -> None:
+    with pytest.raises(ValueError):
+        get_system_prompt("terraform", require_named_outputs=True)
+    with pytest.raises(ValueError):
+        get_system_prompt(None, require_named_outputs=True)

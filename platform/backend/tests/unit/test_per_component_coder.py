@@ -488,3 +488,70 @@ class TestBuildRepairPrompt:
         assert "ansible" not in prompt
         # Legacy projection survived: the opentofu resources still project.
         assert "aws_vpc" in prompt
+
+
+# ============================================================================
+# 7. Card P3.1 — named-outputs prompt gating on composite dispatch
+# ============================================================================
+
+
+SELECTOR_SPEC = {
+    "provider": "aws",
+    "components": [
+        {"id": "infra", "tool": "opentofu",
+         "resources": [{"type": "aws_instance", "name": "web"}]},
+        {"id": "webcfg", "tool": "ansible", "intent": "install & enable nginx",
+         "targets": {"from_component": "infra", "selector": "aws_instance.web"}},
+    ],
+}
+
+
+class TestNamedOutputsGating:
+    def test_selector_present_opentofu_pack_carries_rule(
+        self, tmp_path, monkeypatch
+    ) -> None:
+        from services.coder_prompt_packs import (
+            ANSIBLE_SYSTEM_PROMPT,
+            NAMED_OUTPUTS_CONVENTION_RULE,
+            OPENTOFU_SYSTEM_PROMPT,
+        )
+
+        _run(tmp_path, monkeypatch, {"refined_spec": SELECTOR_SPEC},
+             [HCL_BODY, YAML_BODY])
+        calls = _ScriptedHttpClient.calls
+        assert len(calls) == 2
+        # OpenTofu invocation carries the additive rule...
+        assert _system_message(calls[0]) == (
+            OPENTOFU_SYSTEM_PROMPT + "\n\n" + NAMED_OUTPUTS_CONVENTION_RULE
+        )
+        # ...CM invocations stay byte-identical to their base packs.
+        assert _system_message(calls[1]) == ANSIBLE_SYSTEM_PROMPT
+
+    def test_no_selector_all_packs_byte_identical(self, tmp_path, monkeypatch) -> None:
+        from services.coder_prompt_packs import (
+            ANSIBLE_SYSTEM_PROMPT,
+            OPENTOFU_SYSTEM_PROMPT,
+        )
+
+        # COMPOSITE_SPEC's webcfg component declares targets WITHOUT selector.
+        _run(tmp_path, monkeypatch, {"refined_spec": COMPOSITE_SPEC},
+             [HCL_BODY, YAML_BODY])
+        calls = _ScriptedHttpClient.calls
+        assert len(calls) == 2
+        assert _system_message(calls[0]) == OPENTOFU_SYSTEM_PROMPT
+        assert _system_message(calls[1]) == ANSIBLE_SYSTEM_PROMPT
+
+    def test_blank_selector_does_not_trigger_rule(self, tmp_path, monkeypatch) -> None:
+        from services.coder_prompt_packs import OPENTOFU_SYSTEM_PROMPT
+
+        spec = {
+            "components": [
+                {"id": "infra", "tool": "opentofu",
+                 "resources": [{"type": "aws_instance", "name": "web"}]},
+                {"id": "webcfg", "tool": "ansible", "intent": "cfg",
+                 "targets": {"selector": "   "}},
+            ]
+        }
+        _run(tmp_path, monkeypatch, {"refined_spec": spec}, [HCL_BODY, YAML_BODY])
+        calls = _ScriptedHttpClient.calls
+        assert _system_message(calls[0]) == OPENTOFU_SYSTEM_PROMPT
