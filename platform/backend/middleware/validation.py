@@ -49,6 +49,13 @@ CmToolValue = Literal["none", "ansible", "chef", "puppet"]
 DeploymentModeValue = Literal["aws", "localstack", "offline"]
 
 
+#: CM deployment-sandbox strategies a project may elect (migration 057). Values mirror
+#: the DB CHECK constraint projects_cm_sim_profile_allowed; a value outside this literal
+#: is a 422 at deserialization, before any handler runs. services/cm_sim_profiles.py
+#: (when it lands) must keep the same vocabulary.
+CmSimProfileValue = Literal["container-native", "tfstate-mirror", "plan-only"]
+
+
 class ProjectCreate(BaseRequest):
     name: str = Field(..., min_length=1, max_length=100, description="Project name")
     description: Optional[str] = Field(
@@ -68,6 +75,39 @@ class ProjectCreate(BaseRequest):
         None,
         description=(
             "Where this project's IaC is applied; 'aws' when omitted (the default)."
+        ),
+    )
+    cm_sim_enabled: bool = Field(
+        False,
+        description=(
+            "Run configuration-manager converges in a sandbox before real deploys "
+            "(migration 057)."
+        ),
+    )
+    cm_sim_profile: Optional[CmSimProfileValue] = Field(
+        None,
+        description=(
+            "Sandbox strategy for this project; omitting the field lets the DB "
+            "default ('container-native') apply."
+        ),
+    )
+    cm_drift_enabled: bool = Field(
+        False,
+        description="Keep checking this project for configuration drift on a schedule.",
+    )
+    cm_drift_interval_minutes: Optional[int] = Field(
+        None,
+        ge=1,
+        description=(
+            "Drift-check cadence in minutes; must be greater than 0 when set. "
+            "Omitting the field lets the DB default (1440 = daily) apply."
+        ),
+    )
+    cm_drift_channels: Optional[List[str]] = Field(
+        None,
+        description=(
+            "Where drift alerts route (e.g. 'in-app', 'email', 'slack'). Omitting "
+            "the field lets the DB default (['in-app']) apply."
         ),
     )
 
@@ -101,6 +141,42 @@ class ProjectUpdate(BaseRequest):
         description=(
             "Switch the deployment target for this project; omitting the field "
             "leaves the current choice untouched."
+        ),
+    )
+    cm_sim_enabled: Optional[bool] = Field(
+        None,
+        description=(
+            "Toggle the CM deployment sandbox; omitting the field leaves the "
+            "current choice untouched."
+        ),
+    )
+    cm_sim_profile: Optional[CmSimProfileValue] = Field(
+        None,
+        description=(
+            "Switch the sandbox strategy; omitting the field leaves the current "
+            "choice untouched."
+        ),
+    )
+    cm_drift_enabled: Optional[bool] = Field(
+        None,
+        description=(
+            "Toggle scheduled drift checks; omitting the field leaves the current "
+            "choice untouched."
+        ),
+    )
+    cm_drift_interval_minutes: Optional[int] = Field(
+        None,
+        ge=1,
+        description=(
+            "Drift-check cadence in minutes; must be greater than 0 when set. "
+            "Omitting the field leaves the current cadence untouched."
+        ),
+    )
+    cm_drift_channels: Optional[List[str]] = Field(
+        None,
+        description=(
+            "Replace the drift-alert channel set; omitting the field leaves the "
+            "current channels untouched."
         ),
     )
 

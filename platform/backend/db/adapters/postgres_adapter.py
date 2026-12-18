@@ -297,6 +297,18 @@ class PostgreSQLAdapter:
             # is applied. 'aws' = the production default every project carried
             # implicitly (browser-local) before this column existed.
             Column("deployment_mode", String, default=DEFAULT_DEPLOYMENT_MODE),
+            # CM deployment sandbox (migration 057, CM platform design features 1-2):
+            # whether converges run in a sandbox first, and which strategy. NULL
+            # profile means "not chosen yet"; the DB CHECK
+            # (projects_cm_sim_profile_allowed) pins the vocabulary at write time.
+            Column("cm_sim_enabled", Boolean, default=False),
+            Column("cm_sim_profile", String),
+            # Scheduled CM drift checks (migration 057): opt-in flag, cadence in
+            # minutes (default one day), and the alert-channel bag (JSON, matching
+            # the JSONB column; default is the honest minimum ["in-app"]).
+            Column("cm_drift_enabled", Boolean, default=False),
+            Column("cm_drift_interval_minutes", Integer, default=1440),
+            Column("cm_drift_channels", JSON, default=lambda: ["in-app"]),
             Column("created_at", DateTime, default=datetime.utcnow),
             Column(
                 "updated_at",
