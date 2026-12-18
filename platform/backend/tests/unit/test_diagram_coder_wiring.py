@@ -450,3 +450,123 @@ class TestPoolWhitelistSecretHygiene:
         # Secret-hygiene pin: model_config (may carry api_key) must NOT ride
         # along into the Redis-published task_data.
         assert "model_config" not in ctx
+
+
+# ============================================================================
+# (b2) Card P0.2 — composite-component awareness in the coder diagram block
+# ============================================================================
+
+
+import json as _json
+
+P02_RESOURCES = [
+    {"type": "aws_vpc", "name": "main", "count": 1, "settings": {"cidr": "10.0.0.0/16"}}
+]
+P02_LEGACY_SPEC = {
+    "provider": "aws",
+    "resources": P02_RESOURCES,
+    "tags": {"ManagedBy": "agentic-loop"},
+}
+P02_COMPOSITE_SPEC = {
+    "provider": "aws",
+    "resources": P02_RESOURCES,
+    "tags": {"ManagedBy": "agentic-loop"},
+    "components": [
+        {"id": "infra", "tool": "opentofu", "resources": P02_RESOURCES},
+        {
+            "id": "webcfg",
+            "tool": "ansible",
+            "intent": "install & enable nginx serving /var/www/index.html",
+            "targets": {"from_component": "infra", "selector": "aws_instance.web"},
+        },
+    ],
+}
+
+
+class TestCompositeCoderContext:
+    async def test_metadata_composite_spec_appends_component_plan(self) -> None:
+        with stubbed_loader_deps(None) as deps:
+            block = await diagram_context.load_approved_diagram_context(
+                SID,
+                metadata={
+                    "approved_diagram_key": ARTIFACT_KEY,
+                    "refined_spec": P02_COMPOSITE_SPEC,
+                },
+            )
+        assert block is not None
+        assert "### Approved architecture summary" in block
+        assert "### Component plan (provisioning + configuration)" in block
+        # both components described: infra resource type + ansible intent
+        assert "aws_vpc.main" in block
+        assert "install & enable nginx serving /var/www/index.html" in block
+        assert "targets: from_component=infra selector=aws_instance.web" in block
+        # fast path stays DB-free even with the extra spec key
+        deps.provider.get_generation_job.assert_not_awaited()
+
+    async def test_legacy_spec_block_byte_identical(self) -> None:
+        expected = diagram_context.format_diagram_block(FIXTURE_XML)
+        with stubbed_loader_deps(None):
+            block = await diagram_context.load_approved_diagram_context(
+                SID,
+                metadata={
+                    "approved_diagram_key": ARTIFACT_KEY,
+                    "refined_spec": P02_LEGACY_SPEC,
+                },
+            )
+        assert block == expected
+
+    async def test_json_string_spec_parsed_and_plan_appended(self) -> None:
+        with stubbed_loader_deps(None):
+            block = await diagram_context.load_approved_diagram_context(
+                SID,
+                metadata={
+                    "approved_diagram_key": ARTIFACT_KEY,
+                    "refined_spec": _json.dumps(P02_COMPOSITE_SPEC),
+                },
+            )
+        assert block is not None
+        assert "### Component plan (provisioning + configuration)" in block
+        assert "aws_vpc.main" in block
+
+    async def test_job_row_refined_spec_column_consulted(self) -> None:
+        job = {
+            "metadata": {"approved_diagram_key": ARTIFACT_KEY},
+            "refined_spec": _json.dumps(P02_COMPOSITE_SPEC),
+        }
+        with stubbed_loader_deps(job) as deps:
+            block = await diagram_context.load_approved_diagram_context(SID)
+        assert block is not None
+        assert "### Component plan (provisioning + configuration)" in block
+        assert "nginx" in block
+        deps.provider.get_generation_job.assert_awaited_once_with(SID)
+
+    async def test_job_row_metadata_refined_spec_fallback(self) -> None:
+        job = {
+            "metadata": {
+                "approved_diagram_key": ARTIFACT_KEY,
+                "refined_spec": P02_COMPOSITE_SPEC,
+            }
+        }
+        with stubbed_loader_deps(job):
+            block = await diagram_context.load_approved_diagram_context(SID)
+        assert block is not None
+        assert "### Component plan (provisioning + configuration)" in block
+
+    async def test_composite_without_diagram_key_still_none(self) -> None:
+        job = {"metadata": {}, "refined_spec": P02_COMPOSITE_SPEC}
+        with stubbed_loader_deps(job) as deps:
+            assert await diagram_context.load_approved_diagram_context(SID) is None
+            assert await diagram_context.load_approved_diagram_context(
+                SID, metadata={"refined_spec": P02_COMPOSITE_SPEC}
+            ) is None
+        deps.minio.download_artifact.assert_not_awaited()
+
+    async def test_junk_spec_in_metadata_degrades_to_plain_block(self) -> None:
+        expected = diagram_context.format_diagram_block(FIXTURE_XML)
+        for junk in ("not json at all", 42, ["x"], b"\xff\xfe broken"):
+            with stubbed_loader_deps(None):
+                block = await diagram_context.load_approved_diagram_context(
+                    SID,
+                    metadata={"approved_diagram_key": ARTIFACT_KEY, "refined_spec": junk},
+                )
+            assert block == expected

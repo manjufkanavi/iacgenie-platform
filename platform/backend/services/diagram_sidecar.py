@@ -25,6 +25,9 @@ import re
 import uuid
 from typing import Any, Optional
 
+# Sibling pure module (stdlib-only deps; no cycle) — card P0.2.
+from services.spec_components import CM_TOOLS, has_cm_component
+
 logger = logging.getLogger(__name__)
 
 #: Compose-default in-network address of the diagrammer sidecar; overridden by
@@ -42,6 +45,92 @@ def diagrammer_url() -> str:
     """Resolve the diagrammer base URL (env override, compose default)."""
     raw = str(os.getenv("DIAGRAMMER_URL") or "").strip()
     return (raw or DEFAULT_DIAGRAMMER_URL).rstrip("/")
+
+
+#: Cap on enumerated components inside the CM-layer prompt block so the
+#: wrapper headroom stays bounded regardless of spec size.
+_CM_PROMPT_COMPONENT_CAP = 6
+
+
+def _cm_layer_instructions(spec: Any) -> str:
+    """CM-layer rendering guidance for composite specs (card P0.2).
+
+    Returns ``""`` unless ``spec`` declares at least one configuration-
+    management component (:func:`services.spec_components.has_cm_component`),
+    which keeps legacy prompts byte-identical. Pure/never-raises.
+    """
+    cm_components = has_cm_component(spec)
+    if not cm_components:
+        return ""
+    raw_components: list = []
+    if isinstance(spec, dict):
+        components = spec.get("components")
+        if isinstance(components, list):
+            raw_components = [c for c in components if isinstance(c, dict)]
+    lines = [
+        "CONFIGURATION-MANAGEMENT LAYER (mandatory \u2014 this stack is provisioned AND "
+        "configured):",
+        "The specification declares configuration-management component(s) alongside "
+        "the infrastructure. These are software stacks converged ON the provisioned "
+        "nodes after provisioning \u2014 NEVER draw them as AWS service icons.",
+        "- Annotate each targeted host/host group with a small dashed rectangle "
+        "(rounded=1;dashed=1;dotted=1;fillColor=#dae8fc;strokeColor=#6c8ebf;) "
+        'labelled "<tool>: <short intent>" (<= 40 chars, abbreviate), attached to '
+        "the target instance icon by a dotted edge (endArrow=none;dashed=1;dotted=1).",
+        "- Component plan:",
+    ]
+    listed = 0
+    total = len(raw_components)
+    for comp in raw_components:
+        tool = comp.get("tool")
+        comp_id = comp.get("id")
+        cid = comp_id if isinstance(comp_id, str) and comp_id.strip() else "comp"
+        ctool = tool if isinstance(tool, str) and tool else "unknown"
+        if tool == "opentofu":
+            names: list[str] = []
+            resources = comp.get("resources")
+            if isinstance(resources, list):
+                for entry in resources:
+                    if not isinstance(entry, dict):
+                        continue
+                    rtype = entry.get("type")
+                    if not isinstance(rtype, str) or not rtype:
+                        continue
+                    name = entry.get("name")
+                    names.append(
+                        f"{rtype}.{name}" if isinstance(name, str) and name else rtype
+                    )
+            cap = _CM_PROMPT_COMPONENT_CAP
+            summary = ", ".join(names[:cap])
+            if len(names) > cap:
+                summary += f" (+{len(names) - cap} more)"
+            lines.append(f"  - {cid} [{ctool}]: {summary or '(no resources declared)'}")
+        elif tool in CM_TOOLS:
+            intent = comp.get("intent")
+            text = " ".join(str(intent).split()) if isinstance(intent, str) else ""
+            if len(text) > 120:
+                text = text[:117].rstrip() + "..."
+            line = f"  - {cid} [{ctool}]: {text or '(no intent stated)'}"
+            targets = comp.get("targets")
+            if isinstance(targets, dict):
+                bits: list[str] = []
+                selector = targets.get("selector")
+                if isinstance(selector, str) and selector:
+                    bits.append(selector)
+                origin = targets.get("from_component")
+                if isinstance(origin, str) and origin:
+                    bits.append(f"(from {origin})")
+                if bits:
+                    line += " -> targets: " + " ".join(bits)
+            lines.append(line)
+        else:
+            continue
+        listed += 1
+        if listed >= _CM_PROMPT_COMPONENT_CAP:
+            break
+    if total > listed:
+        lines.append(f"  (+{total - listed} more)")
+    return "\n".join(lines) + "\n\n"
 
 
 def build_diagram_prompt(refined_spec: Any) -> str:
@@ -129,7 +218,8 @@ def build_diagram_prompt(refined_spec: Any) -> str:
         "ONE parenthetical of <= 25 characters, maximum 2 lines (at most one "
         "<br>). Never put instance counts, sizes, retention periods, or "
         "version details in labels.\n\n"
-        f"Infrastructure specification:\n{spec_text}\n"
+        + _cm_layer_instructions(refined_spec)
+        + f"Infrastructure specification:\n{spec_text}\n"
     )
 
 

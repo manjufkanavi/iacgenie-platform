@@ -297,3 +297,80 @@ class TestValidateResponseComponents:
     def test_opentofu_component_needs_no_intent(self):
         spec = {"components": [{"id": "a", "tool": "opentofu", "resources": RESOURCES}]}
         assert self.agent._validate_response(_complete(spec)) is None
+
+
+# ============================================================================
+# component_plan_text - card P0.2 pure renderer
+# ============================================================================
+
+
+from services.spec_components import _PLAN_TRUNCATION_MARKER, component_plan_text
+
+
+class TestComponentPlanText:
+    def test_composite_lists_both_components(self):
+        text = component_plan_text(COMPOSITE_SPEC)
+        assert "### Component plan (provisioning + configuration)" in text
+        # infra component: resource type.name summary line
+        assert "- infra [opentofu]: aws_vpc.main" in text
+        # CM component: intent line + targets line
+        assert "- webcfg [ansible]: install & enable nginx serving /var/www/index.html" in text
+        assert "targets: from_component=infra selector=aws_instance.web" in text
+        assert "spans 2 components" in text
+
+    @pytest.mark.parametrize(
+        "spec",
+        [None, 42, "VPC + 2 subnets", ["a"], LEGACY_SPEC, {"foo": 1}],
+    )
+    def test_non_composite_returns_empty(self, spec):
+        assert component_plan_text(spec) == ""
+
+    def test_components_not_a_list_returns_empty(self):
+        assert component_plan_text({"components": "webcfg"}) == ""
+
+    def test_all_junk_components_returns_empty(self):
+        assert component_plan_text({"components": [None, "x", 7]}) == ""
+
+    def test_oversized_intent_clamped(self):
+        spec = {
+            "components": [
+                {"id": "infra", "tool": "opentofu", "resources": RESOURCES},
+                {"id": "big", "tool": "chef", "intent": "x" * 5_000, "targets": {}},
+            ]
+        }
+        text = component_plan_text(spec, max_intent_chars=240)
+        assert "..." in text
+        for line in text.splitlines():
+            if line.startswith("- big [chef]:"):
+                assert len(line) <= 240 + len("- big [chef]: ") + 1
+
+    def test_many_components_capped_with_more_marker(self):
+        comps = [{"id": f"c{i}", "tool": "ansible", "intent": f"i{i}"} for i in range(20)]
+        text = component_plan_text({"components": comps}, max_components=8)
+        assert "(+12 more)" in text
+        assert "- c7 [ansible]" in text
+        assert "- c8 [ansible]" not in text
+
+    def test_hard_char_cap_truncates(self):
+        comps = [{"id": f"c{i}", "tool": "puppet", "intent": "y" * 200} for i in range(8)]
+        text = component_plan_text({"components": comps}, max_chars=300)
+        assert len(text) <= 300 + len(_PLAN_TRUNCATION_MARKER) + 1
+        assert _PLAN_TRUNCATION_MARKER in text
+
+    def test_deterministic_and_idempotent(self):
+        once = component_plan_text(COMPOSITE_SPEC)
+        twice = component_plan_text(COMPOSITE_SPEC)
+        assert once == twice
+        # Re-rendering from the same spec never mutates input or drifts.
+        assert component_plan_text(COMPOSITE_SPEC) == once
+
+    def test_resource_junk_entries_skipped(self):
+        spec = {
+            "components": [
+                {"id": "infra", "tool": "opentofu",
+                 "resources": ["junk", None, {"name": "no_type"},
+                             {"type": "aws_vpc", "name": "main"}]}
+            ]
+        }
+        text = component_plan_text(spec)
+        assert "aws_vpc.main" in text

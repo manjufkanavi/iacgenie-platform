@@ -117,3 +117,103 @@ class TestCountDiagramConnections:
     def test_unparseable_input_raises_value_error(self):
         with pytest.raises(ValueError):
             diagram_render.count_diagram_connections("<mxfile><root>")
+
+
+# ============================================================================
+# Card P0.2 — composite-component awareness in build_diagram_prompt
+# ============================================================================
+
+
+from pathlib import Path
+
+from services.diagram_sidecar import PROMPT_MAX_CHARS, build_diagram_prompt
+
+_P02_RESOURCES = [
+    {"type": "aws_vpc", "name": "main", "count": 1, "settings": {"cidr": "10.0.0.0/16"}}
+]
+_P02_LEGACY_SPEC = {
+    "provider": "aws",
+    "resources": _P02_RESOURCES,
+    "tags": {"ManagedBy": "agentic-loop"},
+}
+_P02_COMPOSITE_SPEC = {
+    "provider": "aws",
+    "resources": _P02_RESOURCES,
+    "tags": {"ManagedBy": "agentic-loop"},
+    "architecture_pattern": "vpc-plus-instance",
+    "components": [
+        {"id": "infra", "tool": "opentofu", "resources": _P02_RESOURCES},
+        {
+            "id": "webcfg",
+            "tool": "ansible",
+            "intent": "install & enable nginx serving /var/www/index.html",
+            "targets": {"from_component": "infra", "selector": "aws_instance.web"},
+        },
+    ],
+}
+
+_GOLDEN_PATH = (
+    Path(__file__).resolve().parents[1] / "fixtures" / "diagram" /
+    "legacy_prompt_golden.txt"
+)
+
+
+class TestCompositePromptGuidance:
+    def test_composite_gets_cm_layer_block(self):
+        prompt = build_diagram_prompt(_P02_COMPOSITE_SPEC)
+        assert "CONFIGURATION-MANAGEMENT LAYER" in prompt
+        assert "ansible" in prompt
+        assert "install & enable nginx serving /var/www/index.html" in prompt
+        assert "Component plan" in prompt
+        assert "aws_instance.web" in prompt  # target selector visible
+        assert "(from infra)" in prompt
+        # legacy wrapper tail still present with the full serialized spec
+        assert "Infrastructure specification:" in prompt
+        assert '"architecture_pattern": "vpc-plus-instance"' in prompt
+        # CM block sits BETWEEN rule 8 and the spec tail
+        assert prompt.index("LABELS MUST BE SHORT") < prompt.index(
+            "CONFIGURATION-MANAGEMENT LAYER"
+        ) < prompt.index("Infrastructure specification:")
+
+    def test_legacy_prompt_byte_identical_to_golden(self):
+        """Byte-identity pin for the supervisor's hard constraint.
+
+        Golden fixture generated from PRE-P0.2 code via:
+            cd platform/backend && .venv/bin/python -c \\
+              "from pathlib import Path; from services.diagram_sidecar import \\
+              build_diagram_prompt; ..."
+        Any intentional wrapper change requires regenerating
+        tests/fixtures/diagram/legacy_prompt_golden.txt.
+        """
+        golden = _GOLDEN_PATH.read_text(encoding="utf-8")
+        assert build_diagram_prompt(_P02_LEGACY_SPEC) == golden
+
+    def test_string_spec_has_no_cm_block(self):
+        prompt = build_diagram_prompt("VPC + 2 subnets")
+        assert "CONFIGURATION-MANAGEMENT LAYER" not in prompt
+
+    def test_opentofu_only_composite_has_no_cm_block(self):
+        spec = dict(_P02_LEGACY_SPEC)
+        spec["components"] = [{"id": "infra", "tool": "opentofu", "resources": []}]
+        prompt = build_diagram_prompt(spec)
+        assert "CONFIGURATION-MANAGEMENT LAYER" not in prompt
+
+    def test_junk_dict_no_crash_no_cm_block(self):
+        prompt = build_diagram_prompt({"foo": 1})
+        assert "CONFIGURATION-MANAGEMENT LAYER" not in prompt
+        assert "Infrastructure specification:" in prompt
+
+    def test_oversized_composite_still_bounded(self):
+        huge = {
+            "resources": [{"type": f"aws_resource_{i}", "name": f"r{i}"} for i in range(500)],
+            "components": [
+                {"id": "infra", "tool": "opentofu",
+                 "resources": [{"type": f"aws_resource_{i}", "name": f"r{i}"} for i in range(500)]},
+                {"id": "webcfg", "tool": "ansible", "intent": "z" * 5_000,
+                 "targets": {"selector": "aws_instance.web"}},
+            ],
+        }
+        prompt = build_diagram_prompt(huge)
+        assert len(prompt) < PROMPT_MAX_CHARS + 6_000
+        assert "[truncated]" in prompt
+        assert "CONFIGURATION-MANAGEMENT LAYER" in prompt

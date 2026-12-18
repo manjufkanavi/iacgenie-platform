@@ -4,7 +4,9 @@
 After the user approves the architecture diagram, the approve route stamps
 ``approved_diagram_key`` onto the generation-job row and re-enqueues coding.
 This module turns that artifact into a bounded prompt block so the generated
-Terraform matches the reviewed design.
+Terraform matches the reviewed design. For composite specs (card P0.2) the
+block also carries a ``### Component plan`` section describing both the
+provisioning and configuration-management components.
 
 Failure mode is hard-bounded: no key / any download or parse problem -> the
 coder runs spec-only exactly as before; coding must never break. Module
@@ -24,6 +26,8 @@ from typing import Any, Dict, Optional
 # Sibling reuse: _Cell/_sanitize_label model drawio cells identically here,
 # so the summary can never drift from the SVG renderer's label handling.
 from services.diagram_render import _Cell, _sanitize_label
+# Sibling pure module (card P0.2): composite-spec awareness, never raises.
+from services.spec_components import component_plan_text, has_cm_component
 
 logger = logging.getLogger(__name__)
 
@@ -193,6 +197,31 @@ def _coerce_metadata_map(raw_metadata: Any) -> Dict[str, Any]:
     return {}
 
 
+def _coerce_spec(raw: Any) -> Optional[Dict[str, Any]]:
+    """Tolerant spec coercion: dict -> as-is; str/bytes -> json.loads; else None.
+
+    Mirrors the tolerant parse pattern used elsewhere (never raises); returns
+    ``None`` for junk or non-dict JSON so callers can fall back.
+    """
+    if isinstance(raw, dict):
+        return raw
+    if isinstance(raw, (bytes, bytearray)):
+        try:
+            raw = bytes(raw).decode("utf-8", "replace")
+        except Exception:
+            return None
+    if isinstance(raw, str):
+        text = raw.strip()
+        if not text:
+            return None
+        try:
+            parsed = json.loads(text)
+        except Exception:
+            return None
+        return parsed if isinstance(parsed, dict) else None
+    return None
+
+
 async def load_approved_diagram_context(
     session_id: str, metadata: Optional[Dict[str, Any]] = None
 ) -> Optional[str]:
@@ -204,6 +233,7 @@ async def load_approved_diagram_context(
     ``metadata`` kwarg is a caller-driven fast path.
     """
     try:
+        spec = _coerce_spec((metadata or {}).get("refined_spec"))
         key = (metadata or {}).get("approved_diagram_key")
         if not key:
             try:
@@ -212,6 +242,13 @@ async def load_approved_diagram_context(
                 job = await db_provider.get_generation_job(session_id)
                 meta = _coerce_metadata_map((job or {}).get("metadata"))
                 key = meta.get("approved_diagram_key")
+                # Card P0.2: piggyback ONLY on this already-happening read —
+                # the metadata fast path must stay DB-free (pinned by
+                # test_metadata_fast_path_skips_db).
+                if spec is None:
+                    spec = _coerce_spec((job or {}).get("refined_spec"))
+                    if spec is None:
+                        spec = _coerce_spec(meta.get("refined_spec"))
             except Exception as e:
                 logger.info(
                     "approved diagram: job-row lookup failed for session %s: %s",
@@ -267,7 +304,12 @@ async def load_approved_diagram_context(
             key,
             len(data),
         )
-        return format_diagram_block(xml)
+        block = format_diagram_block(xml)
+        if block and has_cm_component(spec):
+            plan = component_plan_text(spec)
+            if plan:
+                block = f"{block}\n\n{plan}"
+        return block
     except Exception as e:
         logger.info(
             "approved diagram: unexpected error for session %s: %s", session_id, e

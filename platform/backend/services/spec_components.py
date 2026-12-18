@@ -25,6 +25,10 @@ Zero-behavior-change guarantee: top-level ``provider`` / ``resources`` /
 ``tool == "opentofu"`` component when one exists, otherwise the original
 top-level values. Existing consumers that read ``spec.get("provider")`` or
 iterate ``resources`` therefore see byte-identical values.
+
+Card P0.2 adds :func:`component_plan_text` — a pure renderer for a
+bounded plain-text plan of every component (provisioning +
+configuration), consumed by the diagram/coder gates.
 """
 
 import json
@@ -185,3 +189,103 @@ def coder_spec_text(spec: Any) -> str:
     if isinstance(spec, dict):
         return json.dumps(legacy_projection(spec), indent=2)
     return str(spec)
+
+
+#: Mirrors ``services/diagram_sidecar._TRUNCATION_MARKER`` (repo convention).
+_PLAN_TRUNCATION_MARKER = "\n...[truncated]...\n"
+
+#: Cap on ``type.name`` entries per opentofu component in the plan rendering.
+_PLAN_RESOURCE_CAP = 12
+
+
+def _clamp_single_line(text: str, limit: int) -> str:
+    """Collapse whitespace and hard-cap at ``limit`` chars with an ellipsis."""
+    collapsed = " ".join(str(text).split())
+    if len(collapsed) <= limit:
+        return collapsed
+    return collapsed[: max(0, limit - 3)].rstrip() + "..."
+
+
+def _resource_summary(resources: Any, cap: int = _PLAN_RESOURCE_CAP) -> str:
+    """Comma-joined ``type.name`` list for an opentofu component's resources.
+
+    Tolerant of junk entries (skipped); appends ``(+N more)`` past ``cap``.
+    """
+    names: list[str] = []
+    if isinstance(resources, list):
+        for entry in resources:
+            if not isinstance(entry, dict):
+                continue
+            rtype = entry.get("type")
+            if not rtype or not isinstance(rtype, str):
+                continue
+            name = entry.get("name")
+            names.append(f"{rtype}.{name}" if isinstance(name, str) and name else rtype)
+    total = len(names)
+    shown = ", ".join(names[:cap])
+    if total > cap:
+        shown += f" (+{total - cap} more)"
+    return shown or "(no resources declared)"
+
+
+def component_plan_text(
+    spec: Any,
+    max_components: int = 8,
+    max_intent_chars: int = 240,
+    max_chars: int = 4000,
+) -> str:
+    """Render a bounded plain-text plan listing EVERY component (card P0.2).
+
+    Returns ``""`` for non-dict specs, dicts without a ``components`` list,
+    or payloads with no usable component entries — callers gate on
+    :func:`has_cm_component`. Pure/never-raises; deterministic and idempotent.
+    """
+    if not isinstance(spec, dict):
+        return ""
+    components = spec.get("components")
+    if not isinstance(components, list):
+        return ""
+    usable = [c for c in components if isinstance(c, dict)]
+    if not usable:
+        return ""
+
+    total = len(usable)
+    lines = [
+        "### Component plan (provisioning + configuration)",
+        f"This generation spans {total} components. OpenTofu provisions the "
+        "infrastructure;",
+        "configuration-management components are converged by the platform "
+        "AFTER apply",
+        "(their playbooks/cookbooks are NOT generated in this coding pass).",
+        "",
+    ]
+    for comp in usable[:max_components]:
+        raw_id = comp.get("id")
+        comp_id = raw_id if isinstance(raw_id, str) and raw_id.strip() else "comp"
+        tool = comp.get("tool")
+        ctool = tool if isinstance(tool, str) and tool else "unknown"
+        if tool == "opentofu":
+            lines.append(
+                f"- {comp_id} [{ctool}]: {_resource_summary(comp.get('resources'))}"
+            )
+            continue
+        intent = comp.get("intent")
+        summary = (
+            _clamp_single_line(intent, max_intent_chars)
+            if isinstance(intent, str) and intent.strip()
+            else "(no intent stated)"
+        )
+        lines.append(f"- {comp_id} [{ctool}]: {summary}")
+        targets = comp.get("targets")
+        if isinstance(targets, dict) and targets:
+            rendered = " ".join(f"{k}={targets[k]}" for k in sorted(targets))
+            lines.append(f"  targets: {rendered}")
+    if total > max_components:
+        lines.append(f"(+{total - max_components} more)")
+    text = "\n".join(lines)
+    if len(text) > max_chars:
+        cut = text.rfind("\n", 0, max_chars)
+        if cut <= 0:
+            cut = max_chars
+        text = text[:cut].rstrip() + _PLAN_TRUNCATION_MARKER
+    return text
