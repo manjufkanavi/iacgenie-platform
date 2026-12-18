@@ -61,7 +61,7 @@ Extend `CmSettingsPanel.tsx` with two new sections below the existing tool picke
 └─────────────────────────────────────────────────────────────┘
 ```
 
-**New DB columns** (migration 056):
+**New DB columns** (migration 057; numbered 057 because 056 was taken by notifications_proposal_id before this card landed):
 ```sql
 ALTER TABLE projects ADD COLUMN IF NOT EXISTS cm_sim_enabled BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE projects ADD COLUMN IF NOT EXISTS cm_sim_profile VARCHAR DEFAULT 'container-native';

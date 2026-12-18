@@ -151,10 +151,11 @@ def test_filename_prefix_matches_its_revision_id() -> None:
 def test_graph_still_has_exactly_one_head() -> None:
     # Head advanced 054 -> 055 by T15 (remaining drift/remediation-lane
     # timestamps TIMESTAMPTZ), then 055 -> 056 by T4 (notifications.proposal_id
-    # link); the graph must stay single-head - never two
+    # link), then 056 -> 057 by t_5f0211bb (projects CM sandbox + drift
+    # columns); the graph must stay single-head - never two
     # tips, always one chain.
     heads = _heads()
-    assert heads == ["056"], f"unexpected heads: {heads}"
+    assert heads == ["057"], f"unexpected heads: {heads}"
 
 
 def test_fence_map_equals_the_migrations_own_map() -> None:

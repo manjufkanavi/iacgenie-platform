@@ -86,7 +86,8 @@ def test_graph_still_has_exactly_one_head_at_052() -> None:
         if down:
             parents.add(down)
     heads = sorted(set(revisions) - parents)
-    assert heads == ["056"], f"unexpected heads: {heads}"
+    # Last bump: 056 -> 057 by t_5f0211bb (projects CM sandbox + drift columns).
+    assert heads == ["057"], f"unexpected heads: {heads}"
 
 
 # ---------------------------------------------------------------------------

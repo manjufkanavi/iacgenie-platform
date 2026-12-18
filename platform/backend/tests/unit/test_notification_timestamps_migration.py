@@ -127,12 +127,13 @@ def test_filename_prefix_matches_its_revision_id() -> None:
 def test_graph_still_has_exactly_one_head() -> None:
     # Head advanced 053 -> 054 by T13 (notification timestamps TIMESTAMPTZ),
     # then 054 -> 055 by T15 (remaining drift/remediation-lane timestamps
-    # TIMESTAMPTZ), then 055 -> 056 by T4 (notifications.proposal_id link);
+    # TIMESTAMPTZ), then 055 -> 056 by T4 (notifications.proposal_id link),
+    # then 056 -> 057 by t_5f0211bb (projects CM sandbox + drift columns);
     # the graph must stay single-head - never two tips, always
     # one chain. (The revision/down asserts above pin 054's OWN identity and
     # deliberately do NOT move.)
     heads = _heads()
-    assert heads == ["056"], f"unexpected heads: {heads}"
+    assert heads == ["057"], f"unexpected heads: {heads}"
 
 
 # ---------------------------------------------------------------------------

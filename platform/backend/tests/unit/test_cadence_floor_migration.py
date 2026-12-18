@@ -110,10 +110,11 @@ def test_graph_still_has_exactly_one_head() -> None:
     # Head advanced 052 -> 053 by the T8 E2E hotfix (drift_events TIMESTAMPTZ),
     # -> 054 by T13 (notification timestamps TIMESTAMPTZ), -> 055 by T15
     # (remaining drift/remediation-lane timestamps TIMESTAMPTZ), -> 056 by T4
-    # (notifications.proposal_id link); the cadence-floor fence still requires
-    # exactly one head, now 056.
+    # (notifications.proposal_id link), -> 057 by t_5f0211bb (projects CM
+    # sandbox + drift columns); the cadence-floor fence still requires exactly
+    # one head, now 057.
     heads = _heads()
-    assert heads == ["056"], f"unexpected heads: {heads}"
+    assert heads == ["057"], f"unexpected heads: {heads}"
 
 
 # ---------------------------------------------------------------------------
