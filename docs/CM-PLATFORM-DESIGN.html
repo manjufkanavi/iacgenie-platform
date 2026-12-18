@@ -1,0 +1,640 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>IaCGenie CM Platform Design — Settings, Sandbox & Drift</title>
+<style>
+:root { --bg:#0d1117; --panel:#161b22; --border:#30363d; --text:#e6edf3; --muted:#8b949e; --accent:#58a6ff; --accent2:#3fb950; --warn:#d29922; --red:#f85149; }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--bg); color:var(--text); font:16px/1.65 -apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif; }
+.wrap { max-width:920px; margin:0 auto; padding:48px 24px 96px; }
+h1 { font-size:1.8em; line-height:1.25; background:linear-gradient(90deg,#58a6ff,#3fb950); -webkit-background-clip:text; background-clip:text; color:transparent; margin:0 0 8px; }
+h2 { font-size:1.3em; margin:2.2em 0 0.6em; padding-bottom:6px; border-bottom:1px solid var(--border); color:var(--accent); }
+h3 { font-size:1.05em; margin:1.5em 0 0.5em; color:var(--text); }
+h4 { font-size:0.95em; margin:1.2em 0 0.4em; color:var(--muted); text-transform:uppercase; letter-spacing:0.5px; }
+p, li { color:var(--text); }
+strong { color:#fff; }
+code { background:var(--panel); border:1px solid var(--border); border-radius:4px; padding:1px 5px; font:0.85em/1.5 ui-monospace,SFMono-Regular,Menlo,monospace; color:#79c0ff; }
+pre { background:var(--panel); border:1px solid var(--border); border-radius:8px; padding:14px; overflow-x:auto; }
+pre code { border:none; padding:0; background:none; }
+table { border-collapse:collapse; width:100%; margin:14px 0; font-size:0.9em; }
+th, td { border:1px solid var(--border); padding:8px 10px; text-align:left; vertical-align:top; }
+th { background:var(--panel); color:var(--accent); }
+tr:nth-child(even) td { background:rgba(22,27,34,0.5); }
+blockquote { border-left:3px solid var(--accent2); margin:1em 0; padding:0.4em 1em; color:var(--muted); }
+hr { border:none; border-top:1px solid var(--border); margin:2.5em 0; }
+a { color:var(--accent); }
+.meta { color:var(--muted); font-size:0.85em; margin-bottom:2em; }
+.toc { background:var(--panel); border:1px solid var(--border); border-radius:8px; padding:16px 20px; margin:1.5em 0; }
+.toc ul { list-style:none; padding-left:1em; margin:0.3em 0; }
+.toc > ul { padding-left:0; }
+.toc li { margin:0.2em 0; }
+.toc a { color:var(--accent); text-decoration:none; }
+.toc a:hover { text-decoration:underline; }
+</style></head>
+<body><div class="wrap">
+<h1 id="iacgenie-cm-platform-design-settings-deployment-sandbox-drift-management">IaCGenie CM Platform Design: Settings, Deployment Sandbox &amp; Drift Management</h1>
+<p><strong>Date:</strong> 2026-12-18 · <strong>Author:</strong> Platform architect review · <strong>Status:</strong> Design document</p>
+<hr />
+<h2 id="executive-summary">Executive Summary</h2>
+<p>Three features are requested for IaCGenie's configuration management (CM) leg. Two already have partial foundations in the codebase; the third (deployment sandbox) needs new architecture. This document specifies the complete design for each.</p>
+<table>
+<thead>
+<tr>
+<th>Feature</th>
+<th>Current State</th>
+<th>Work Required</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>1. CM tool selection in settings</strong></td>
+<td>✅ DONE — <code>CmSettingsPanel.tsx</code> (713 lines), migration 019, <code>projects.cm_tool</code> column, binding CRUD in <code>routers/cm.py</code></td>
+<td>Minor: wire sandbox/drift toggles into the same panel</td>
+</tr>
+<tr>
+<td><strong>2. Deployment sandbox (all 3 tools)</strong></td>
+<td>⚠️ PARTIAL — <code>cm_runner.py</code> spawns containers with real inventory; <code>sim_profiles.py</code> handles Floci for tofu only; no CM-specific simulation profile exists</td>
+<td>New: <code>cm_sim_profiles.py</code>, container-as-node lifecycle, verify endpoints, UI sandbox panel</td>
+</tr>
+<tr>
+<td><strong>3. Drift management (all 3 tools)</strong></td>
+<td>⚠️ PARTIAL — Layer B adapters exist (<code>drift/cm_events.py</code>: ansible/chef/puppet classifiers, fact snapshots, <code>advisory_only</code> flag); drift scheduler has <code>layer_b: False</code> hardcoded; no UI for CM drift inbox</td>
+<td>New: enable scheduler Layer B, build drift inbox UI, remediation workflow</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="feature-1-cm-tool-selection-in-settings">Feature 1: CM Tool Selection in Settings</h2>
+<h3 id="what-already-exists">What Already Exists</h3>
+<p><strong>Backend:</strong>
+- <code>projects.cm_tool VARCHAR NOT NULL DEFAULT 'none'</code> with CHECK constraint (<code>migration 019</code>)
+- <code>routers/pipeline.py::_resolve_project_cm_tool()</code> reads it at pipeline start
+- <code>routers/cm.py</code> — full binding CRUD: <code>POST/GET/PUT /{project_id}/bindings</code>, runs, verify, dry-run, preview-specs, preview
+- <code>services/cm_runner.py</code> — pinned images per tool, argv tables, workspace rendering, inventory from tfstate outputs</p>
+<p><strong>Frontend:</strong>
+- <code>settings/CmSettingsPanel.tsx</code> — tool picker cards (none/ansible/chef/puppet), binding form, save/cancel flow
+- <code>projectService.updateProject(id, { cm_tool })</code> persists the election
+- Binding auto-created on tool save with <code>cm_type: tool</code></p>
+<p><strong>What's missing:</strong> No sandbox toggle, no drift toggle, no "simulate before deploy" option in the same settings panel. The tofu side has <code>sim_target</code> / <code>sim_profile_id</code> on <code>generation_jobs</code>; the CM side has nothing equivalent.</p>
+<h3 id="design-addition">Design Addition</h3>
+<p>Extend <code>CmSettingsPanel.tsx</code> with two new sections below the existing tool picker:</p>
+<pre><code>┌─────────────────────────────────────────────────────────┐
+│ Configuration Tool                                       │
+│  [None] [Ansible] [Chef] [Puppet]   ← existing         │
+│                                                          │
+│ Tool Details (syntax, agent, best-for) ← existing       │
+│                                                          │
+│ ─── Deployment Mode ─────────────────────────────────── │
+│  ○ Real infrastructure (default)                        │
+│  ● Simulated sandbox (containers as nodes)              │
+│    Profile: [floci-native] [transform] [plan-only]      │
+│    ← NEW: mirrors tofu sim_policy pattern               │
+│                                                          │
+│ ─── Drift Detection ─────────────────────────────────── │
+│  ☑ Enable scheduled drift scans                         │
+│    Interval: [Daily ▾]  Time: [03:00]                   │
+│    Mechanism: [auto-select by tool]                     │
+│    Alert channels: ☑ In-app  ☐ Email  ☐ Slack          │
+│  ← NEW: wires to drift scheduler layer_b               │
+│                                                          │
+│ [Save] [Cancel]                                         │
+└─────────────────────────────────────────────────────────────┘
+</code></pre>
+<p><strong>New DB columns</strong> (migration 056):</p>
+<pre><code class="language-sql">ALTER TABLE projects ADD COLUMN IF NOT EXISTS cm_sim_enabled BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS cm_sim_profile VARCHAR DEFAULT 'container-native';
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS cm_drift_enabled BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS cm_drift_interval_minutes INTEGER DEFAULT 1440;
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS cm_drift_channels JSONB DEFAULT '[&quot;in-app&quot;]';
+</code></pre>
+<p><strong>API changes:</strong>
+- <code>PUT /api/projects/{id}</code> accepts the new fields (already uses partial update pattern)
+- <code>GET /api/cm/{project_id}/sandbox-status</code> — returns current sim profile + last sandbox run
+- <code>POST /api/cm/{project_id}/sandbox-deploy</code> — triggers a simulated converge+verify cycle</p>
+<hr />
+<h2 id="feature-2-deployment-sandbox-for-ansible-chef-puppet">Feature 2: Deployment Sandbox for Ansible, Chef, Puppet</h2>
+<h3 id="architecture-principle">Architecture Principle</h3>
+<p><strong>Containers ARE the nodes.</strong> For tofu, Floci emulates cloud APIs. For CM tools, there is no cloud API to emulate — the "infrastructure" IS the set of machines running the playbooks/cookbooks/manifests. So the sandbox replaces real hosts with Docker containers that stand in for managed nodes.</p>
+<p>This is exactly what the existing <code>cm_runner.py</code> already does (it runs <code>docker run --rm -v &lt;workspace&gt;:/workspace &lt;image&gt; &lt;argv&gt;</code>), but today it converges against whatever inventory is rendered from tfstate — which may point at real EC2 instances. The sandbox mode changes the inventory to point at ephemeral containers instead.</p>
+<h3 id="simulation-profiles-for-cm-mirrors-tofus-3-profile-strategy">Simulation Profiles for CM (mirrors tofu's 3-profile strategy)</h3>
+<table>
+<thead>
+<tr>
+<th>Profile</th>
+<th>What it does</th>
+<th>Fidelity</th>
+<th>When to use</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>container-native</code></td>
+<td>Spins up N Docker containers (configurable image, e.g. <code>ubuntu:24.04</code>, <code>amazonlinux:2023</code>) as targets; renders inventory/attributes/inventory.json pointing at them; converges; verifies; destroys</td>
+<td>HIGH — real convergence against real OS</td>
+<td>Default for simulator/workshop flows</td>
+</tr>
+<tr>
+<td><code>tfstate-mirror</code></td>
+<td>Uses the ACTUAL tfstate outputs (real IPs/hostnames) but in <code>--check</code>/<code>--noop</code>/<code>--why-run</code> mode only</td>
+<td>MEDIUM — reads real state, never mutates</td>
+<td>Pre-deploy validation against staging</td>
+</tr>
+<tr>
+<td><code>plan-only</code></td>
+<td>Lint + syntax-check + dependency install only; no convergence</td>
+<td>LOW — structural validation only</td>
+<td>CI gate, fast feedback</td>
+</tr>
+</tbody>
+</table>
+<h3 id="container-as-node-lifecycle-per-tool">Container-as-Node Lifecycle (per tool)</h3>
+<h4 id="ansible-molecule-inspired">Ansible (Molecule-inspired)</h4>
+<pre><code>create → converge → verify → destroy
+
+create:
+  docker run -d --name iacgenie-node-{session}-{idx} \
+    --label iacgenie-session={session_id} \
+    ubuntu:24.04 sleep infinity
+
+  Render inventory.ini:
+    [managed]
+    iacgenie-node-{session}-0 ansible_connection=docker
+    iacgenie-node-{session}-1 ansible_connection=docker
+
+converge:
+  ansible-playbook site.yml -i inventory.ini
+
+verify:
+  ansible-playbook verify.yml -i inventory.ini
+  (or: testinfra / inspec against docker:// containers)
+
+destroy:
+  docker rm -f iacgenie-node-{session}-*
+</code></pre>
+<h4 id="chef-test-kitchen-dokken-inspired">Chef (Test Kitchen Dokken-inspired)</h4>
+<pre><code>setup → converge → verify → destroy
+
+setup:
+  docker create --name iacgenie-chef-node-{session} chef/chef:latest sh
+  docker start iacgenie-chef-node-{session}
+
+  Render attributes.json + knife.rb pointing at container
+
+converge:
+  docker exec iacgenie-chef-node-{session} chef-client --once \
+    --json-attributes /workspace/attributes.json
+
+verify:
+  docker exec iacgenie-chef-node-{session} chef-client --why-run \
+    --json-attributes /workspace/attributes.json
+  (Note: inspec not in pinned image — use why-run as advisory proxy)
+
+destroy:
+  docker rm -f iacgenie-chef-node-{session}
+</code></pre>
+<h4 id="puppet-bolt-targets-inspired">Puppet (Bolt targets-inspired)</h4>
+<pre><code>create → converge → verify → destroy
+
+create:
+  docker run -d --name iacgenie-puppet-node-{session} \
+    -p 2000:22 petems/stsshd:latest  (or custom SSH-enabled image)
+
+  Render inventory.yaml (Bolt format):
+    groups:
+      - name: sandbox
+        targets:
+          - uri: localhost:2000
+            name: iacgenie-puppet-node-{session}
+        config:
+          transport: ssh
+          ssh: { user: root, password: root, host-key-check: false }
+
+converge:
+  bolt plan run iacgenie_configure --targets sandbox --inventory-file inventory.yaml
+
+verify:
+  bolt plan show --noop --targets sandbox --inventory-file inventory.yaml
+  (or: puppet apply --noop site.pp inside container)
+
+destroy:
+  docker rm -f iacgenie-puppet-node-{session}
+</code></pre>
+<h3 id="backend-implementation">Backend Implementation</h3>
+<p><strong>New module: <code>services/cm_sim_profiles.py</code></strong> (mirrors <code>sim_profiles.py</code> structure):</p>
+<pre><code class="language-python"># Public surface
+PROFILES = {&quot;container-native&quot;, &quot;tfstate-mirror&quot;, &quot;plan-only&quot;}
+TEMPLATES = { ... }  # curated nginx/webserver templates per tool
+
+def resolve_policy(project_id) -&gt; CmSimPolicy: ...
+def materialize_targets(session_id, profile, count=1) -&gt; List[TargetSpec]: ...
+def render_inventory(profile, targets, tool) -&gt; str: ...
+def apply_guard(session_id, profile) -&gt; None: ...  # refuses unless sim enabled
+def teardown_targets(session_id) -&gt; None: ...
+def verify_targets(session_id, tool) -&gt; VerifyResult: ...
+</code></pre>
+<p><strong>New runner modes in <code>cm_runner.py</code>:</strong>
+- <code>run_stream(..., sandbox=True)</code> — overrides inventory with container targets
+- <code>spawn_node_containers(session_id, tool, count, image)</code> — creates labeled containers
+- <code>teardown_node_containers(session_id)</code> — removes by label</p>
+<p><strong>New API endpoints</strong> (extend <code>routers/cm.py</code>):
+- <code>POST /{project_id}/sandbox/deploy</code> — materialize targets → converge → verify → return results
+- <code>GET /{project_id}/sandbox/status</code> — active containers, last run status
+- <code>DELETE /{project_id}/sandbox</code> — teardown all sandbox containers for project
+- <code>GET /{project_id}/sandbox/logs/{run_id}</code> — streamed output from last sandbox run</p>
+<p><strong>WebSocket streaming:</strong> Reuse existing WS pattern from tofu router — stream container stdout/stderr line-by-line during sandbox converge/verify.</p>
+<h3 id="frontend-sandbox-panel">Frontend: Sandbox Panel</h3>
+<p>Add to project detail page (or as a tab within CmSettingsPanel):</p>
+<pre><code>┌─────────────────────────────────────────────────────────┐
+│ Deployment Sandbox                              [● LIVE] │
+│                                                          │
+│ Profile: [container-native ▾]                           │
+│ Nodes:   [2 ▾]    Image: [ubuntu:24.04 ▾]             │
+│                                                          │
+│ [▶ Deploy &amp; Verify]    [⬛ Teardown All]                │
+│                                                          │
+│ ─── Last Run ─────────────────────────────────────────── │
+│ Status: ✅ SUCCEEDED    Duration: 14s                   │
+│ Converge: 12 tasks, 3 changed                           │
+│ Verify:   4 controls passed, 0 failed                   │
+│ [View Full Log]                                         │
+│                                                          │
+│ ─── Active Containers ───────────────────────────────── │
+│ iacgenie-sandbox-abc123-0  ubuntu:24.04  RUNNING  2m   │
+│ iacgenie-sandbox-abc123-1  ubuntu:24.04  RUNNING  2m   │
+│                                              [Teardown] │
+└─────────────────────────────────────────────────────────────┘
+</code></pre>
+<h3 id="verification-strategy">Verification Strategy</h3>
+<p>After sandbox converge completes, run tool-specific verification:</p>
+<table>
+<thead>
+<tr>
+<th>Tool</th>
+<th>Verify Command</th>
+<th>Output Parsing</th>
+<th>Pass Criteria</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Ansible</td>
+<td><code>ansible-playbook verify.yml -i inventory.ini</code> or inline testinfra</td>
+<td>JSON callback stats</td>
+<td><code>failures=0, unreachable=0</code></td>
+</tr>
+<tr>
+<td>Chef</td>
+<td><code>chef-client --why-run</code> (advisory) OR InSpec if BYO-mounted</td>
+<td>Why-run log / JSON report</td>
+<td>Exit 0 + no unexpected changes</td>
+</tr>
+<tr>
+<td>Puppet</td>
+<td><code>bolt plan show --noop</code> or <code>puppet apply --noop</code></td>
+<td>JSON report (<code>--format json</code>)</td>
+<td><code>status: no-changes</code> or <code>noop =&gt; true</code></td>
+</tr>
+</tbody>
+</table>
+<p>Results feed into the same <code>drift_events</code> table as Layer B (with <code>source='sandbox'</code> tag) so the drift inbox shows sandbox-vs-real divergence too.</p>
+<hr />
+<h2 id="feature-3-drift-management-for-all-3-tools">Feature 3: Drift Management for All 3 Tools</h2>
+<h3 id="what-already-exists_1">What Already Exists</h3>
+<p><strong>Layer B adapters (<code>services/drift/cm_events.py</code>):</strong>
+- <code>classify_ansible(check_diff_output)</code> → normalized events with file-path addresses
+- <code>classify_chef(inspec_json_or_whyrun_log)</code> → events with <code>control:&lt;id&gt;</code> or resource addresses; <code>advisory_only=True</code> for why-run
+- <code>classify_puppet(bolt_noop_or_facts)</code> → events with <code>Type[Title]</code> addresses; facts as <code>fact:&lt;dotted.name&gt;</code>
+- <code>compute_fact_delta(old_facts, new_facts)</code> → fact-change events
+- <code>record_events_for_cm_run(adapter, run_row)</code> → writes to <code>drift_events</code> table
+- <code>normalize_completed_verify_run(adapter, run_row)</code> → the hook called by <code>cm_runner._normalize_verify_drift()</code>
+- <code>maybe_track_facts()</code> / <code>latest_fact_snapshot()</code> → opt-in fact memory</p>
+<p><strong>Schema (migrations 034, 038):</strong>
+- <code>drift_events.source</code> ∈ <code>{tofu_sandbox, ansible, chef, puppet}</code>
+- <code>drift_events.advisory_only BOOLEAN NOT NULL DEFAULT FALSE</code>
+- <code>drift_scans.layer</code> ∈ <code>{a, b}</code>, <code>drift_scans.tool</code> ∈ <code>{ansible, chef, puppet}</code>
+- <code>cm_fact_snapshots</code> table for baseline comparison
+- Index <code>idx_drift_events_source</code> for efficient filtering</p>
+<p><strong>Drift notifier (<code>services/drift/notifier.py</code>):</strong>
+- Fans events out to: in-app notifications, email (SMTP2GO), webhook, Slack (Block Kit), Teams (MessageCard)
+- Severity flooring + cooldown gate shared across all channels</p>
+<p><strong>Drift scheduler (<code>services/drift/scheduler.py</code>):</strong>
+- Has <code>SCAN_LAYER_B = "b"</code> constant and Layer B scan path
+- BUT: <code>"layer_b": False</code> is hardcoded — <strong>Layer B is disabled</strong></p>
+<h3 id="whats-missing">What's Missing</h3>
+<ol>
+<li><strong>Enable Layer B in the scheduler</strong> — flip the flag, wire it to read <code>projects.cm_drift_enabled</code></li>
+<li><strong>Scheduled CM verify runs</strong> — the scheduler must trigger <code>POST /api/cm/{project_id}/verify</code> on interval for projects with drift enabled</li>
+<li><strong>CM drift inbox UI</strong> — frontend page showing Layer B events filtered by source/tool</li>
+<li><strong>Remediation workflow</strong> — "re-converge this node" button that triggers a targeted CM run</li>
+<li><strong>Fact snapshot scheduling</strong> — periodic fact collection for delta detection (puppet/facter, ohai, ansible gathered_facts)</li>
+</ol>
+<h3 id="design-enabled-layer-b-pipeline">Design: Enabled Layer B Pipeline</h3>
+<pre><code>                    ┌──────────────────────┐
+                    │  Drift Scheduler     │
+                    │  (Celery Beat)       │
+                    │                      │
+                    │  Every N minutes:    │
+                    │  SELECT projects     │
+                    │  WHERE cm_drift_     │
+                    │  enabled = TRUE      │
+                    └──────────┬───────────┘
+                               │
+                    ┌──────────▼───────────┐
+                    │  For each project:   │
+                    │  Trigger CM verify   │
+                    │  run (kind='verify') │
+                    │  via cm_runner       │
+                    └──────────┬───────────┘
+                               │
+                    ┌──────────▼───────────┐
+                    │  cm_runner executes: │
+                    │  ansible --check     │
+                    │  chef --why-run      │
+                    │  puppet --noop       │
+                    └──────────┬───────────┘
+                               │
+                    ┌──────────▼───────────┐
+                    │  _normalize_verify_  │
+                    │  drift() hook fires   │
+                    │  → cm_events          │
+                    │    classify_*()       │
+                    │  → record_events_     │
+                    │    for_cm_run()       │
+                    └──────────┬───────────┘
+                               │
+                    ┌──────────▼───────────┐
+                    │  drift_events rows   │
+                    │  written with:       │
+                    │  source=tool_name    │
+                    │  layer=b             │
+                    │  advisory_only=T/F   │
+                    └──────────┬───────────┘
+                               │
+                    ┌──────────▼───────────┐
+                    │  Drift Notifier      │
+                    │  dispatch_drift_     │
+                    │  alerts()            │
+                    │  → in-app / email /  │
+                    │    slack / teams     │
+                    └──────────────────────┘
+</code></pre>
+<h3 id="scheduler-changes">Scheduler Changes</h3>
+<p>In <code>services/drift/scheduler.py</code>:</p>
+<pre><code class="language-python"># Change from:
+LAYER_CONFIG = {
+    &quot;layer_a&quot;: True,
+    &quot;layer_b&quot;: False,  # ← currently disabled
+}
+
+# To:
+async def _get_layer_b_projects():
+    &quot;&quot;&quot;Projects with CM drift enabled.&quot;&quot;&quot;
+    sql = &quot;&quot;&quot;
+        SELECT id, cm_tool, cm_drift_interval_minutes 
+        FROM projects 
+        WHERE cm_drift_enabled = TRUE 
+          AND cm_tool != 'none'
+    &quot;&quot;&quot;
+    return await adapter.execute_query(sql)
+
+async def schedule_layer_b_scans():
+    &quot;&quot;&quot;Trigger verify runs for all CM-drift-enabled projects.&quot;&quot;&quot;
+    projects = await _get_layer_b_projects()
+    for proj in projects:
+        # Respect per-project interval
+        # Enqueue Celery task: run_cm_verify(project_id=proj.id)
+        ...
+</code></pre>
+<h3 id="cm-drift-inbox-ui">CM Drift Inbox UI</h3>
+<p>New page: <code>/projects/:id/drift</code> or a tab within the project dashboard.</p>
+<pre><code>┌─────────────────────────────────────────────────────────┐
+│ Configuration Drift                          [⟳ Refresh] │
+│                                                          │
+│ Tool: Ansible · Last scan: 2026-12-18 03:00 UTC        │
+│ Status: ⚠️ 3 hosts drifted                              │
+│                                                          │
+│ ─── Findings ─────────────────────────────────────────── │
+│                                                          │
+│ 🔴 HIGH  /etc/nginx/nginx.conf                          │
+│   Host: web01.example.com                               │
+│   Detected: 2026-12-18 03:00                            │
+│   Diff: worker_processes changed from 4 to auto         │
+│   [Re-converge] [Accept] [Ignore]                       │
+│                                                          │
+│ 🟡 MEDIUM  package[htop]                                │
+│   Host: web02.example.com                               │
+│   Detected: 2026-12-18 03:00                            │
+│   Detail: version 2.0.2 → 2.1.0 available               │
+│   [Re-converge] [Accept] [Ignore]                       │
+│                                                          │
+│ ℹ️ ADVISORY  fact:os.version                             │
+│   Host: web03.example.com                               │
+│   Detail: Ubuntu 22.04 → 24.04 (kernel upgrade)         │
+│   [Acknowledge]                                         │
+│                                                          │
+│ ─── Trend ────────────────────────────────────────────── │
+│ [Sparkline: drift count over last 30 days]              │
+│                                                          │
+│ ─── Scan History ─────────────────────────────────────── │
+│ 2026-12-18 03:00  3 drifts  [View Report]               │
+│ 2026-12-17 03:00  1 drift   [View Report]               │
+│ 2026-12-16 03:00  0 drifts  [View Report]               │
+└─────────────────────────────────────────────────────────────┘
+</code></pre>
+<h3 id="remediation-workflow">Remediation Workflow</h3>
+<p>Each finding offers three actions:</p>
+<table>
+<thead>
+<tr>
+<th>Action</th>
+<th>What happens</th>
+<th>Backend call</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Re-converge</strong></td>
+<td>Triggers a targeted CM run for just that host/resource</td>
+<td><code>POST /api/cm/{project_id}/runs</code> with <code>{"kind":"converge", "limit_host":"web01.example.com"}</code></td>
+</tr>
+<tr>
+<td><strong>Accept</strong></td>
+<td>Marks the drift as acknowledged/waived; stores waiver with expiry</td>
+<td><code>PATCH /api/drift/events/{event_id}</code> with <code>{"status":"waived", "waiver_expiry":"..."}</code></td>
+</tr>
+<tr>
+<td><strong>Ignore</strong></td>
+<td>Dismisses without waiver (no re-alert for this event)</td>
+<td><code>PATCH /api/drift/events/{event_id}</code> with <code>{"status":"dismissed"}</code></td>
+</tr>
+</tbody>
+</table>
+<p>Waivers follow the Chef InSpec pattern: justification text + expiry date. Expired waivers re-surface as new findings.</p>
+<h3 id="fact-snapshot-scheduling">Fact Snapshot Scheduling</h3>
+<p>For tools that expose system facts (puppet/facter, ohai, ansible gathered_facts):</p>
+<ul>
+<li>After each verify run, <code>maybe_track_facts()</code> stores a snapshot in <code>cm_fact_snapshots</code></li>
+<li>Next scan compares against latest snapshot via <code>compute_fact_delta()</code></li>
+<li>Fact changes produce events with address <code>fact:&lt;dotted.name&gt;</code> and severity based on change magnitude</li>
+<li>Opt-in per project (checkbox in settings: "Track system fact changes")</li>
+</ul>
+<h3 id="per-tool-drift-mechanism-summary">Per-Tool Drift Mechanism Summary</h3>
+<table>
+<thead>
+<tr>
+<th>Tool</th>
+<th>Drift Probe</th>
+<th>Evidence Quality</th>
+<th>Address Format</th>
+<th>Fact Source</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Ansible</td>
+<td><code>ansible-playbook --check --diff</code></td>
+<td>PROVEN (compares live state)</td>
+<td>File paths (<code>/etc/nginx/nginx.conf</code>), host aggregates (<code>host:web01</code>)</td>
+<td><code>gathered_facts</code> via setup module</td>
+</tr>
+<tr>
+<td>Chef (InSpec)</td>
+<td><code>inspec exec profiles</code></td>
+<td>PROVEN (assertions against live)</td>
+<td><code>control:&lt;control-id&gt;</code></td>
+<td>Ohai via chef-client</td>
+</tr>
+<tr>
+<td>Chef (why-run)</td>
+<td><code>chef-client --why-run</code></td>
+<td>ADVISORY (announces intent, measures nothing)</td>
+<td>Resource strings (<code>package[htop]</code>)</td>
+<td>Ohai</td>
+</tr>
+<tr>
+<td>Puppet (Bolt noop)</td>
+<td><code>bolt plan show --noop</code></td>
+<td>PROVEN (catalog compile vs live)</td>
+<td><code>Type[Title]</code> (<code>File[/etc/motd]</code>)</td>
+<td>Facter via Bolt</td>
+</tr>
+<tr>
+<td>Puppet (facts)</td>
+<td><code>fetch_puppetdb_facts()</code></td>
+<td>PROVEN (PuppetDB query)</td>
+<td><code>fact:&lt;dotted.name&gt;</code></td>
+<td>PuppetDB</td>
+</tr>
+</tbody>
+</table>
+<p>The <code>advisory_only</code> flag ensures the UI ranks proven divergence above predictions — exactly as <code>cm_events.py</code> already implements.</p>
+<hr />
+<h2 id="deployment-plan">Deployment Plan</h2>
+<h3 id="phase-1-settings-extension-week-1">Phase 1: Settings Extension (Week 1)</h3>
+<ul>
+<li>Migration 056: add <code>cm_sim_enabled</code>, <code>cm_sim_profile</code>, <code>cm_drift_enabled</code>, <code>cm_drift_interval_minutes</code>, <code>cm_drift_channels</code> to <code>projects</code></li>
+<li>Extend <code>CmSettingsPanel.tsx</code> with sandbox + drift sections</li>
+<li>Extend <code>PUT /api/projects/{id}</code> to accept new fields</li>
+<li>Tests: unit test for new columns, integration test for settings round-trip</li>
+</ul>
+<h3 id="phase-2-cm-sandbox-core-weeks-2-3">Phase 2: CM Sandbox Core (Weeks 2-3)</h3>
+<ul>
+<li>New <code>services/cm_sim_profiles.py</code> with 3 profiles</li>
+<li>Extend <code>cm_runner.py</code> with <code>spawn_node_containers()</code> / <code>teardown_node_containers()</code></li>
+<li>New API endpoints under <code>routers/cm.py</code>: sandbox deploy/status/teardown</li>
+<li>Container images: pre-build <code>iacgenie-sandbox-target</code> (Ubuntu 24.04 + Python + SSH for Bolt)</li>
+<li>Tests: E2E sandbox lifecycle per tool (create → converge → verify → destroy)</li>
+</ul>
+<h3 id="phase-3-sandbox-ui-week-3-4">Phase 3: Sandbox UI (Week 3-4)</h3>
+<ul>
+<li>Sandbox panel component in project detail</li>
+<li>WebSocket log streaming (reuse tofu WS pattern)</li>
+<li>Active container list with teardown buttons</li>
+<li>Last-run summary card</li>
+</ul>
+<h3 id="phase-4-drift-layer-b-enablement-week-4-5">Phase 4: Drift Layer B Enablement (Week 4-5)</h3>
+<ul>
+<li>Flip <code>layer_b: True</code> in scheduler config (gated by <code>cm_drift_enabled</code>)</li>
+<li>Wire scheduler to enqueue per-project verify runs at configured intervals</li>
+<li>Add <code>POST /api/cm/{project_id}/verify</code> batch trigger for scheduler</li>
+<li>Tests: scheduler fires verify for enabled projects, skips disabled ones</li>
+</ul>
+<h3 id="phase-5-drift-inbox-ui-remediation-week-5-6">Phase 5: Drift Inbox UI + Remediation (Week 5-6)</h3>
+<ul>
+<li>Drift events page filtered by <code>source IN ('ansible','chef','puppet')</code></li>
+<li>Finding cards with severity badges + advisory/proven distinction</li>
+<li>Re-converge / Accept / Ignore actions</li>
+<li>Waiver model + expiry re-surfacing</li>
+<li>Trend sparkline (drift count over time)</li>
+</ul>
+<h3 id="phase-6-integration-polish-week-6-7">Phase 6: Integration + Polish (Week 6-7)</h3>
+<ul>
+<li>Cross-link: sandbox results appear in drift inbox as <code>source='sandbox'</code></li>
+<li>Notification routing: CM drift alerts respect per-project channel config</li>
+<li>Documentation: user guide for each tool's sandbox + drift behavior</li>
+<li>Performance: ensure scheduler doesn't block on slow CM runs (Celery async)</li>
+</ul>
+<hr />
+<h2 id="risk-register">Risk Register</h2>
+<table>
+<thead>
+<tr>
+<th>Risk</th>
+<th>Mitigation</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Chef pinned image lacks InSpec → can't do proven drift</td>
+<td>Use why-run as advisory proxy; document limitation; offer BYO-mount path</td>
+</tr>
+<tr>
+<td>Container-as-node doesn't match real EC2 behavior</td>
+<td>Honest labeling: "SIMULATED" watermark; tfstate-mirror profile for real-state reading</td>
+</tr>
+<tr>
+<td>Drift scan on large fleets times out</td>
+<td>Per-project timeout + pagination; skip-and-log on timeout (never lose a verdict)</td>
+</tr>
+<tr>
+<td>Fact snapshots grow unbounded</td>
+<td>TTL-based GC (retain 90 days); configurable per project</td>
+</tr>
+<tr>
+<td>Sandbox containers leak</td>
+<td>Label-based teardown + cron sweeper for orphaned <code>iacgenie-sandbox-*</code> containers</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="key-architectural-decisions">Key Architectural Decisions</h2>
+<ol>
+<li>
+<p><strong>Containers ARE the nodes</strong> — not another emulator layer. CM tools converge against real OS; we just make the OS ephemeral. This gives HIGH fidelity without needing Floci-class emulation.</p>
+</li>
+<li>
+<p><strong>Reuse existing Layer B infrastructure</strong> — <code>cm_events.py</code> adapters, <code>drift_events</code> schema, notifier fan-out are already built. The gap is purely operational (enable scheduler + build UI).</p>
+</li>
+<li>
+<p><strong>Advisory vs proven distinction is non-negotiable</strong> — Chef why-run gets <code>advisory_only=True</code>; ansible check and puppet noop get <code>False</code>. The UI must visually separate them. This was designed into migration 038 and must be respected.</p>
+</li>
+<li>
+<p><strong>Per-project election, not global</strong> — Each project independently chooses its CM tool, sandbox mode, and drift settings. No cross-project coupling.</p>
+</li>
+<li>
+<p><strong>No LLM in the deploy path</strong> — Tool selection, sandbox profiles, and drift mechanisms are all deterministic. The LLM generates HCL and repairs errors; it never decides infrastructure topology or drift policy.</p>
+</li>
+</ol>
+<hr />
+<h2 id="references">References</h2>
+<ul>
+<li>Existing source: <code>cm_runner.py</code>, <code>cm_events.py</code>, <code>cm_stage_agent.py</code>, <code>sim_profiles.py</code>, <code>drift/scheduler.py</code>, <code>drift/notifier.py</code>, <code>CmSettingsPanel.tsx</code></li>
+<li>Molecule workflow: docs.ansible.com/projects/molecule/workflow (create/converge/verify/destroy sequence)</li>
+<li>Kitchen Dokken: kitchen.ci/docs/drivers/dokken (Docker-based Chef converge/verify)</li>
+<li>Bolt targets: help.puppet.com/bolt/current/topics/getting_started_with_bolt.htm (Docker containers as targets)</li>
+<li>Ansible drift detection: runbook.academy/courses/ansible/lessons/ansible-drift-detection-with-check-mode (--check --diff as drift detector, recap parsing, exit code caveat)</li>
+<li>Chef InSpec compliance: docs.chef.io/solutions/compliance (audit→correct→confirm→repeat cycle, waiver model)</li>
+<li>Existing IaCGenie docs: TOFU_VERIFY_LOOP_PLAN.md §6, GENERATOR_TOFU_FLOW_SPEC.md, FIX-CM-CHEF-CLI-GAP-REPORT.md</li>
+</ul>
+<hr><p class="meta">Generated 2026-12-18 · IaCGenie platform design document · Based on source analysis of iacgenie-platform main branch + deep research</p>
+</div></body></html>
