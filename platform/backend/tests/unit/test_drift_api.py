@@ -314,6 +314,24 @@ class FakeDriftAdapter:
             row["resolved_by"] = params.get("who")
             row["resolved_at"] = params.get("now")
             row["resolution_note"] = params.get("note")
+        elif "SET status = 'waived'" in statement:
+            # Kanban 4.2 (migration 058): same guard as the SQL's own status IN
+            # list; a waiver may be RE-set from 'waived' (extend/replace).
+            if status not in ("open", "acknowledged", "snoozed", "waived"):
+                return []
+            row["status"] = "waived"
+            row["resolved_by"] = params.get("who")
+            row["resolved_at"] = params.get("now")
+            row["resolution_note"] = params.get("note")
+            row["waiver_expires_at"] = params.get("expiry")
+        elif "SET status = 'dismissed'" in statement:
+            if status not in ("open", "acknowledged", "snoozed", "waived"):
+                return []
+            row["status"] = "dismissed"
+            row["resolved_by"] = params.get("who")
+            row["resolved_at"] = params.get("now")
+            row["resolution_note"] = params.get("note")
+            row["waiver_expires_at"] = None
         else:  # pragma: no cover - an unknown transition must fail loudly
             raise AssertionError(f"unrecognized UPDATE: {statement}")
 
@@ -356,6 +374,7 @@ class FakeDriftAdapter:
         detected_at: Optional[datetime] = None,
         snoozed_until: Optional[datetime] = None,
         advisory_only: bool = False,
+        waiver_expires_at: Optional[datetime] = None,
     ) -> Dict[str, Any]:
         """Plant a row WITHOUT going through HTTP (JSON stays TEXT)."""
         row = {
@@ -380,6 +399,8 @@ class FakeDriftAdapter:
             "resolution_note": None,
             # Migration 038. Seeded FALSE because every Layer-A row is EVIDENCE.
             "advisory_only": advisory_only,
+            # Migration 058. NULL = waiver without expiry (or not waived).
+            "waiver_expires_at": waiver_expires_at,
         }
         self.events[event_id] = row
         return row
@@ -835,6 +856,7 @@ def test_item_shape_is_the_contract_the_ui_consumes(adapter: FakeDriftAdapter, c
         "resolved_at",
         "resolution_note",
         "advisory_only",
+        "waiver_expires_at",
     }
     # F2.7: EVIDENCE versus SIMULATION. A tofu plan is a measurement.
     assert item["advisory_only"] is False
@@ -1418,6 +1440,8 @@ def test_summary_empty_fleet_answers_zero_filled_vocabularies(client: TestClient
             "snoozed": 0,
             "resolved": 0,
             "accepted": 0,
+            "waived": 0,
+            "dismissed": 0,
         },
         "awaiting_approval_count": 0,
         "fixes_applied_this_week": 0,
@@ -1430,6 +1454,8 @@ def test_summary_empty_fleet_answers_zero_filled_vocabularies(client: TestClient
         "snoozed",
         "resolved",
         "accepted",
+        "waived",
+        "dismissed",
     ]
 
 
@@ -1474,6 +1500,8 @@ def test_summary_counts_follow_the_filters(adapter: FakeDriftAdapter, client: Te
         "snoozed": 0,
         "resolved": 1,
         "accepted": 0,
+        "waived": 0,
+        "dismissed": 0,
     }
 
     critical_only = client.get("/api/drift/events/summary?severity=critical").json()
@@ -1485,6 +1513,8 @@ def test_summary_counts_follow_the_filters(adapter: FakeDriftAdapter, client: Te
         "snoozed": 0,
         "resolved": 0,
         "accepted": 0,
+        "waived": 0,
+        "dismissed": 0,
     }
 
     open_resolved = client.get("/api/drift/events/summary?status=open,resolved").json()
@@ -1495,6 +1525,8 @@ def test_summary_counts_follow_the_filters(adapter: FakeDriftAdapter, client: Te
         "snoozed": 0,
         "resolved": 1,
         "accepted": 0,
+        "waived": 0,
+        "dismissed": 0,
     }
 
 
@@ -1595,6 +1627,8 @@ def test_summary_null_caller_org_reads_zero_everywhere(adapter: FakeDriftAdapter
             "snoozed": 0,
             "resolved": 0,
             "accepted": 0,
+            "waived": 0,
+            "dismissed": 0,
         },
         "awaiting_approval_count": 0,
         "fixes_applied_this_week": 0,
@@ -1923,7 +1957,7 @@ def test_every_column_the_router_selects_exists_in_the_migration():
     widened = set()
     alter = re.compile(
         r"ALTER TABLE drift_events ADD COLUMN IF NOT EXISTS (\w+) "
-        r"(?:VARCHAR|CHAR|TEXT|TIMESTAMP|DATE|INTEGER|BIGINT|BOOLEAN|JSON|JSONB)",
+        r"(?:VARCHAR|CHAR|TEXT|TIMESTAMPTZ|TIMESTAMP|DATE|INTEGER|BIGINT|BOOLEAN|JSON|JSONB)",
         re.IGNORECASE,
     )
     for path in sorted(versions.glob("[0-9]*.py")):

@@ -114,7 +114,7 @@ def test_graph_still_has_exactly_one_head() -> None:
     # sandbox + drift columns); the cadence-floor fence still requires exactly
     # one head, now 057.
     heads = _heads()
-    assert heads == ["057"], f"unexpected heads: {heads}"
+    assert heads == ["058"], f"unexpected heads: {heads}"
 
 
 # ---------------------------------------------------------------------------

@@ -74,6 +74,7 @@ routers/drift.py (prefix /api/drift)
     POST   /events/{event_id}/ack     -> drift:acknowledge   member
     POST   /events/{event_id}/snooze  -> drift:snooze        member
     POST   /events/{event_id}/resolve -> drift:resolve       member
+    PATCH  /events/{event_id}          -> drift:resolve       member  (waive/dismiss act)
 
 routers/gates.py (prefix /api/gates)
     POST   /run /g3 /g4 /critique     -> gate:run            member

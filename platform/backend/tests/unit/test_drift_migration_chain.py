@@ -94,7 +94,7 @@ CHAT_COLUMNS = (
 _ALTER_ADD_COLUMN_RE = re.compile(
     r"ALTER\s+TABLE\s+drift_events\s+ADD\s+COLUMN\s+"
     r"(?:IF\s+NOT\s+EXISTS\s+)?(?P<column>\w+)\s+"
-    r"(?P<type>VARCHAR|CHAR|TEXT|TIMESTAMP|DATE|INTEGER|BIGINT|BOOLEAN|JSON|JSONB)\b",
+    r"(?P<type>VARCHAR|CHAR|TEXT|TIMESTAMPTZ|TIMESTAMP|DATE|INTEGER|BIGINT|BOOLEAN|JSON|JSONB)\b",
     re.IGNORECASE,
 )
 
@@ -432,10 +432,12 @@ def test_service_vocabulary_matches_the_router_and_the_migration():
 
     text = _migration_text()
 
-    #: Statuses introduced AFTER revision 034. The column carries no CHECK
-    #: constraint (034 declares plain VARCHAR DEFAULT 'open'), so vocabulary
-    #: added at the API edge legitimately never appears in 034's text.
-    post_034 = {"accepted"}
+    #: Statuses introduced AFTER revision 034 ('accepted' pre-dates kanban
+    #: 4.2; 'waived'/'dismissed' arrived with migration 058). The column
+    #: carries no CHECK constraint (034 declares plain VARCHAR DEFAULT
+    #: 'open'), so vocabulary added at the API edge legitimately never
+    #: appears in 034's text.
+    post_034 = {"accepted", "waived", "dismissed"}
 
     for status in events.EVENT_STATUSES:
         if status in post_034:

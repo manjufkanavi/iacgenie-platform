@@ -508,6 +508,27 @@ def normalize_hosts(inventory: Any) -> List[Dict[str, Any]]:
     return hosts
 
 
+def filter_inventory_for_target(
+    inventory: Any, target_host: str
+) -> List[Dict[str, Any]]:
+    """Hosts whose hostname OR address equals ``target_host`` (normalized order).
+
+    Empty/blank ``target_host`` returns the FULL normalized inventory - the
+    caller decides whether that is acceptable; this function never refuses.
+    Equality is CASE-SENSITIVE on purpose: an operator naming one host means
+    THAT host, and a fuzzy match would converge a neighbour nobody asked about.
+    """
+    wanted = str(target_host or "").strip()
+    kept: List[Dict[str, Any]] = []
+    for host in normalize_hosts(inventory):
+        if not wanted:
+            kept.append(host)
+            continue
+        if wanted == str(host.get("hostname") or "") or wanted == str(host.get("address") or ""):
+            kept.append(host)
+    return kept
+
+
 def _render_ini(hosts: Sequence[Mapping[str, Any]]) -> str:
     """Ansible INI inventory (hostvars inline, then one stanza per group)."""
     lines: List[str] = ["[all]"]
@@ -1544,6 +1565,11 @@ _RUN_ROW_COLUMNS = (
     "repo_branch",
     "repo_subdir",
     "inventory_mode",
+    # Kanban 4.2 targeted remediation (migration 058). Appended LAST for the
+    # same ordinal-honesty reason: a driver row (or test double) from before
+    # these columns simply reports them as absent (row_to_dict yields None).
+    "target_host",
+    "source_event_id",
 )
 
 
@@ -1585,7 +1611,8 @@ _SELECT_RUN_SQL = (
     "SELECT r.id, r.project_id, r.binding_id, r.kind, r.status, r.image, r.argv, "
     "r.exit_code, r.summary, r.error, r.created_at, r.started_at, r.finished_at, "
     "b.cm_type, b.enabled, b.inventory, b.config, b.secret_ref, "
-    "b.repo_url, b.repo_branch, b.repo_subdir, b.inventory_mode "
+    "b.repo_url, b.repo_branch, b.repo_subdir, b.inventory_mode, "
+    "r.target_host, r.source_event_id "
     "FROM cm_runs r JOIN cm_bindings b ON b.id = r.binding_id WHERE r.id = %(run_id)s"
 )
 
@@ -1843,6 +1870,17 @@ async def execute_cm_run(
         "repo_subdir": record.get("repo_subdir"),
         "inventory_mode": record.get("inventory_mode") or DEFAULT_INVENTORY_MODE,
     }
+
+    # Targeted remediation (kanban 4.2): a run carrying target_host converges ONLY
+    # that host. An empty match FAILS LOUDLY - converging zero hosts while reporting
+    # success would be the polite lie this lane refuses.
+    target_host = str(record.get("target_host") or "").strip()
+    if target_host:
+        kept = filter_inventory_for_target(binding.get("inventory"), target_host)
+        if not kept:
+            logger.warning("cm run %s target host '%s' not in inventory", rid, target_host)
+            return await _fail("target_host_not_found", started=started)
+        binding["inventory"] = {"hosts": kept}
 
     try:
         image = resolve_image(cm_type)

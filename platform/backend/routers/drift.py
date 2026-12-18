@@ -13,6 +13,7 @@
 ``POST /api/drift/events/{event_id}/ack``                                    "Seen, working on it."
 ``POST /api/drift/events/{event_id}/snooze``                                 "Not for N hours."
 ``POST /api/drift/events/{event_id}/resolve``                                "Handled.", with a note.
+``PATCH /api/drift/events/{event_id}``                                       Waive or dismiss.
 ``GET  /api/drift/events/summary``                                           Fleet counts for the filters.
 ``GET  /api/drift/workspaces``                                               Sandboxes the fleet has seen.
 =========================================================================  ===========================
@@ -260,6 +261,9 @@ _EVENT_COLUMNS: Tuple[str, ...] = (
     # announcement). Listed LAST because ALTER TABLE ... ADD COLUMN appends, and
     # positional driver rows are mapped by ordinal.
     "advisory_only",
+    # Migration 058: when a WAIVER stops protecting its event (NULL = waiver
+    # without expiry). Appended LAST for the same ordinal-honesty reason.
+    "waiver_expires_at",
 )
 
 _SELECT_EVENT_COLUMNS_SQL = "SELECT " + ", ".join(_EVENT_COLUMNS) + " FROM drift_events"
@@ -364,6 +368,27 @@ _ACCEPT_EVENT_SQL = (
     "UPDATE drift_events SET status = 'accepted', resolved_by = %(who)s, "
     "resolved_at = %(now)s, resolution_note = %(note)s, updated_at = %(now)s "
     "WHERE id = %(event_id)s AND status IN ('open', 'acknowledged', 'snoozed') AND "
+    + _EVENT_ORG_SCOPE
+)
+
+#: Waiver/dismiss reuse the resolved_* audit columns (WHO acted, WHEN, WHY =
+#: justification) exactly like acceptance does. A waiver may be RE-SET from the
+#: 'waived' state (extend or replace the expiry/justification); 'dismissed' is
+#: terminal for further waive/dismiss acts - and does NOT block the pre-existing
+#: resolve route, because a dismissed-then-handled event is a legitimate history.
+_WAIVE_EVENT_SQL = (
+    "UPDATE drift_events SET status = 'waived', resolved_by = %(who)s, "
+    "resolved_at = %(now)s, resolution_note = %(note)s, "
+    "waiver_expires_at = %(expiry)s, updated_at = %(now)s "
+    "WHERE id = %(event_id)s AND status IN ('open', 'acknowledged', 'snoozed', 'waived') AND "
+    + _EVENT_ORG_SCOPE
+)
+
+_DISMISS_EVENT_SQL = (
+    "UPDATE drift_events SET status = 'dismissed', resolved_by = %(who)s, "
+    "resolved_at = %(now)s, resolution_note = %(note)s, "
+    "waiver_expires_at = NULL, updated_at = %(now)s "
+    "WHERE id = %(event_id)s AND status IN ('open', 'acknowledged', 'snoozed', 'waived') AND "
     + _EVENT_ORG_SCOPE
 )
 
@@ -627,6 +652,8 @@ def _event_view(row: Any, *, now: Optional[datetime] = None) -> Dict[str, Any]:
         # Cast, never trusted: a pre-038 row (or a driver handing back the
         # string "0") must read as FALSE rather than as truthy nonsense.
         "advisory_only": bool(record.get("advisory_only")),
+        # Migration 058: waiver expiry, None = waived without expiry.
+        "waiver_expires_at": _iso(record.get("waiver_expires_at")),
     }
     view["effective_status"] = _effective_status(view, now or _utc_now())
     return view
@@ -640,6 +667,15 @@ def _effective_status(event: Dict[str, Any], now: datetime) -> str:
     the worker - the expiry is a fact about the clock, not an action anybody took.
     """
     stored = str(event.get("status") or "")
+    if stored == "waived":
+        # A waiver expires by ARITHMETIC exactly like a snooze does (migration
+        # 058): NULL expiry is a deliberate indefinite mute; an elapsed expiry
+        # resurfaces the event as open at READ time, stored row untouched.
+        expiry = _as_utc(event.get("waiver_expires_at"))
+        if expiry is None:
+            return stored
+        aware_now = now if now.tzinfo is not None else now.replace(tzinfo=timezone.utc)
+        return "open" if aware_now >= expiry else stored
     if stored != "snoozed":
         return stored or "open"
     until = _as_utc(event.get("snoozed_until"))
@@ -983,6 +1019,18 @@ class ResolveEventRequest(BaseModel):
 
     note: Optional[str] = Field(
         default=None, description=f"Free-text justification (<= {MAX_NOTE_LENGTH} characters)."
+    )
+
+
+class DriftEventActionRequest(BaseModel):
+    """Waive or dismiss one finding (kanban 4.2)."""
+
+    status: str = Field(..., description="Exactly 'waived' or 'dismissed'.")
+    waiver_expiry: Optional[str] = Field(
+        default=None, description="ISO-8601 expiry for a waiver; ignored for dismissals."
+    )
+    justification: Optional[str] = Field(
+        default=None, description=f"Free text (<= {MAX_NOTE_LENGTH} characters)."
     )
 
 
@@ -2055,6 +2103,123 @@ async def accept_event(
         sql=_ACCEPT_EVENT_SQL,
         params={"event_id": ident, "who": who, "note": note, "now": _utc_now()},
         action="accept",
+        who=who,
+        caller_org=caller_org,
+    )
+
+
+@router.patch(
+    "/events/{event_id}",
+    dependencies=[Depends(require_ability("drift:resolve"))],
+)
+async def act_on_event(
+    request: Request,
+    event_id: str,
+    body: DriftEventActionRequest,
+    user: Dict[str, Any] = Depends(verify_access_token),
+    adapter: Optional[Any] = Depends(get_drift_adapter),
+) -> Dict[str, Any]:
+    """Waive or dismiss one finding (kanban 4.2).
+
+    A waiver mutes the event, optionally until ``waiver_expiry`` (NULL = an
+    indefinite mute that never resurfaces); an expired waiver resurfaces as
+    ``open`` by read-time arithmetic, same doctrine as the snooze branch.
+    Dismissal is terminal for further waive/dismiss acts but deliberately does
+    NOT block the pre-existing resolve route - a dismissed-then-handled event is
+    legitimate history. ``waiver_expiry`` is IGNORED for dismissals (the SQL
+    nulls the column): a dismissal has no clock to expire against.
+    """
+    if adapter is None:
+        raise _requires_database()
+    ident = _require_ident(event_id)
+
+    token = str(body.status or "").strip()
+    if token not in ("waived", "dismissed"):
+        raise _rejected(
+            f"'{token}' is not a drift event action.",
+            "INVALID_EVENT_STATUS",
+            {"value": token, "known_values": ["waived", "dismissed"]},
+        )
+
+    justification = body.justification
+    if justification is not None:
+        justification = str(justification)
+        if len(justification) > MAX_NOTE_LENGTH:
+            raise _rejected(
+                f"'justification' must be at most {MAX_NOTE_LENGTH} characters.",
+                "NOTE_TOO_LONG",
+                {"length": len(justification), "max_length": MAX_NOTE_LENGTH},
+            )
+
+    caller_org = current_org_id(request)
+    record = await _load_event(adapter, ident, caller_org)
+    _refuse_if_resolved(ident, record)
+    if str(record.get("status") or "") == "dismissed":
+        # Terminal for THIS pair of verbs: re-opening a dismissal silently would
+        # make 'dismissed' mean nothing more than 'muted'. Resolve remains open.
+        raise _http(
+            409,
+            "DRIFT_EVENT_ALREADY_DISMISSED",
+            f"Drift event '{ident}' is already 'dismissed'.",
+            {"event_id": ident, "current_status": "dismissed"},
+        )
+
+    expiry: Optional[datetime] = None
+    if token == "waived":
+        raw = str(body.waiver_expiry or "").strip()
+        if raw:
+            moment = _as_utc(raw)
+            if moment is None:
+                raise _rejected(
+                    f"'{raw}' is not an ISO-8601 timestamp.",
+                    "INVALID_WAIVER_EXPIRY",
+                    {"waiver_expiry": raw},
+                )
+            if moment <= _utc_now():
+                raise _rejected(
+                    "Waiver expiry must be in the future - an already-expired "
+                    "waiver protects nothing.",
+                    "WAIVER_EXPIRY_IN_PAST",
+                    {"waiver_expiry": moment.isoformat()},
+                )
+            expiry = moment
+
+    who = _user_id(user)
+    # Best-effort audit trail: the DECISION is recorded even if the store
+    # hiccups later, so the entry is written BEFORE the UPDATE.
+    try:
+        from services.audit import log_admin_action
+
+        log_admin_action(
+            actor=who,
+            org_id=caller_org,
+            action=f"drift.event.{token}",
+            resource_type="drift_event",
+            resource_id=ident,
+            details={
+                "event_id": ident,
+                "project_id": record.get("project_id"),
+                "status": token,
+                "justification": justification,
+                "waiver_expiry": expiry.isoformat() if expiry else None,
+                "previous_status": record.get("status"),
+            },
+        )
+    except Exception:  # noqa: BLE001 - the audit sink must never sink the mutation
+        logger.warning("drift audit entry for %s %s failed to record", token, ident)
+
+    return await _transition(
+        adapter,
+        event_id=ident,
+        sql=_WAIVE_EVENT_SQL if token == "waived" else _DISMISS_EVENT_SQL,
+        params={
+            "event_id": ident,
+            "who": who,
+            "note": justification,
+            "now": _utc_now(),
+            "expiry": expiry,
+        },
+        action=token,
         who=who,
         caller_org=caller_org,
     )

@@ -155,7 +155,7 @@ def test_graph_still_has_exactly_one_head() -> None:
     # columns); the graph must stay single-head - never two
     # tips, always one chain.
     heads = _heads()
-    assert heads == ["057"], f"unexpected heads: {heads}"
+    assert heads == ["058"], f"unexpected heads: {heads}"
 
 
 def test_fence_map_equals_the_migrations_own_map() -> None:

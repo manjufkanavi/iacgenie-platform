@@ -133,7 +133,7 @@ def test_graph_still_has_exactly_one_head() -> None:
     # one chain. (The revision/down asserts above pin 054's OWN identity and
     # deliberately do NOT move.)
     heads = _heads()
-    assert heads == ["057"], f"unexpected heads: {heads}"
+    assert heads == ["058"], f"unexpected heads: {heads}"
 
 
 # ---------------------------------------------------------------------------

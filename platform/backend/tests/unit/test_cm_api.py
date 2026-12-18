@@ -343,7 +343,8 @@ class FakeCmAdapter:
         if statement.startswith(
             "SELECT id, project_id, binding_id, kind, mechanism, status, image, "
             "exit_code, summary, celery_task_id, error, created_by, started_at, "
-            "finished_at, created_at FROM cm_runs WHERE id ="
+            "finished_at, created_at, target_host, source_event_id "
+            "FROM cm_runs WHERE id ="
         ):
             run = self.runs.get(params["run_id"])
             if run is None or run["project_id"] != params["project_id"]:
@@ -353,7 +354,8 @@ class FakeCmAdapter:
         if statement.startswith(
             "SELECT id, project_id, binding_id, kind, mechanism, status, image, "
             "exit_code, summary, celery_task_id, error, created_by, started_at, "
-            "finished_at, created_at FROM cm_runs WHERE project_id ="
+            "finished_at, created_at, target_host, source_event_id "
+            "FROM cm_runs WHERE project_id ="
         ):
             rows = [
                 run

@@ -60,16 +60,18 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import time
 import uuid
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Literal, Optional, Tuple
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from middleware.auth_middleware import verify_access_token
+from middleware.org_context import current_org_id
 from services import cm_runner
 from services import cm_sim_profiles
 from services import preview as preview_service
@@ -348,15 +350,22 @@ _RUN_COLUMNS = (
     "started_at",
     "finished_at",
     "created_at",
+    # Kanban 4.2 targeted remediation (migration 058). Appended LAST so a
+    # positional driver row from a pre-058 database maps unchanged and simply
+    # reports these two as absent.
+    "target_host",
+    "source_event_id",
 )
 
 _INSERT_RUN_SQL = (
     "INSERT INTO cm_runs (id, project_id, binding_id, kind, mechanism, status, "
-    "celery_task_id, created_by) VALUES (%(id)s, %(project_id)s, %(binding_id)s, "
-    "%(kind)s, %(mechanism)s, %(status)s, %(celery_task_id)s, %(created_by)s) "
+    "celery_task_id, created_by, target_host, source_event_id) "
+    "VALUES (%(id)s, %(project_id)s, %(binding_id)s, "
+    "%(kind)s, %(mechanism)s, %(status)s, %(celery_task_id)s, %(created_by)s, "
+    "%(target_host)s, %(source_event_id)s) "
     "RETURNING id, project_id, binding_id, kind, mechanism, status, image, "
     "exit_code, summary, celery_task_id, error, created_by, started_at, "
-    "finished_at, created_at"
+    "finished_at, created_at, target_host, source_event_id"
 )
 
 _SET_TASK_ID_SQL = (
@@ -365,13 +374,15 @@ _SET_TASK_ID_SQL = (
 
 _GET_RUN_SQL = (
     "SELECT id, project_id, binding_id, kind, mechanism, status, image, exit_code, "
-    "summary, celery_task_id, error, created_by, started_at, finished_at, created_at "
+    "summary, celery_task_id, error, created_by, started_at, finished_at, created_at, "
+    "target_host, source_event_id "
     "FROM cm_runs WHERE id = %(run_id)s AND project_id = %(project_id)s"
 )
 
 _LIST_RUNS_SQL = (
     "SELECT id, project_id, binding_id, kind, mechanism, status, image, exit_code, "
-    "summary, celery_task_id, error, created_by, started_at, finished_at, created_at "
+    "summary, celery_task_id, error, created_by, started_at, finished_at, created_at, "
+    "target_host, source_event_id "
     "FROM cm_runs WHERE project_id = %(project_id)s"
 )
 
@@ -384,6 +395,30 @@ _LIST_INVENTORY_SQL = (
 #: GET /preview-specs so the matrix can fall back to the project's declared
 #: tool when no enabled binding exists yet.
 _GET_PROJECT_CM_TOOL_SQL = "SELECT cm_tool FROM projects WHERE id = %(project_id)s"
+
+#: Kanban 4.2 targeted remediation. A host identifier is letters/digits with
+#: dots, dashes and underscores - anything else ('web; rm -rf /') is refused
+#: BEFORE it can ride a run row toward a shell-adjacent argv.
+_TARGET_HOST_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$")
+
+#: One drift event, scoped to the project AND the caller org (same COALESCE tenancy
+#: shape routers/drift.py uses; a cross-tenant id surfaces as the same 404).
+_FIND_EVENT_FOR_REMEDIATE_SQL = (
+    "SELECT id, project_id, source, status, workspace_id FROM drift_events "
+    "WHERE id = %(event_id)s AND project_id = %(project_id)s "
+    "AND COALESCE(drift_events.org_id, (SELECT pj.org_id FROM projects pj "
+    "WHERE pj.id = drift_events.project_id)) = %(caller_org)s"
+)
+
+
+class RemediateRequest(BaseModel):
+    """Re-converge in response to ONE drift finding (kanban 4.2)."""
+
+    event_id: str = Field(min_length=1, description="Drift event to remediate.")
+    limit_host: Optional[str] = Field(
+        default=None,
+        description="Restrict the converge to this single host (hostname or address).",
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -536,6 +571,10 @@ def _run_view(row: Any) -> Dict[str, Any]:
         "started_at": _json_safe(record.get("started_at")),
         "finished_at": _json_safe(record.get("finished_at")),
         "created_at": _json_safe(record.get("created_at")),
+        # Kanban 4.2: which host a targeted converge limited itself to, and
+        # which drift event sent it. None on every hand-pushed run.
+        "target_host": record.get("target_host"),
+        "source_event_id": record.get("source_event_id"),
     }
 
 
@@ -729,6 +768,8 @@ async def _insert_run(
     celery_task_id: Optional[str],
     created_by: str,
     mechanism: Optional[str] = None,
+    source_event_id: Optional[str] = None,
+    target_host: Optional[str] = None,
 ) -> Dict[str, Any]:
     run_id = uuid.uuid4().hex
     inserted = _rows(
@@ -744,6 +785,8 @@ async def _insert_run(
                 "status": status,
                 "celery_task_id": celery_task_id,
                 "created_by": created_by,
+                "target_host": target_host,
+                "source_event_id": source_event_id,
             },
             write=True,
         )
@@ -767,6 +810,8 @@ async def _insert_run(
         "started_at": None,
         "finished_at": None,
         "created_at": None,
+        "target_host": target_host,
+        "source_event_id": source_event_id,
     }
 
 
@@ -778,6 +823,9 @@ async def _launch_run(
     kind: str,
     task_name: str,
     user: Dict[str, Any],
+    mechanism: Optional[str] = None,
+    source_event_id: Optional[str] = None,
+    target_host: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Persist a ``queued`` run, then enqueue it on the ``cm`` queue.
 
@@ -793,6 +841,9 @@ async def _launch_run(
         status=cm_runner.STATUS_QUEUED,
         celery_task_id=None,
         created_by=_user_id(user),
+        mechanism=mechanism,
+        source_event_id=source_event_id,
+        target_host=target_host,
     )
     try:
         task_id = dispatch_cm(task_name, run["id"])
@@ -1094,6 +1145,127 @@ async def launch_verify(
         user=user or {},
     )
     return {"run": run, "accepted": True}
+
+
+@router.post("/{project_id}/remediate", status_code=202)
+async def remediate(
+    project_id: str,
+    body: RemediateRequest,
+    request: Request,
+    user: Dict[str, Any] = Depends(verify_access_token),
+    adapter: Optional[Any] = Depends(get_cm_adapter),
+) -> Dict[str, Any]:
+    """Targeted re-converge for ONE drift finding (kanban 4.2).
+
+    MUTATES the targets - same warning class as ``/runs``: this enqueues a real
+    converge, not a preview. 202 because the run executes on the ``cm`` queue;
+    the row is persisted BEFORE the dispatch, so a broker outage still leaves a
+    visible ``queued`` run behind.
+    """
+    pid = _clean_project_id(project_id)
+    if adapter is None:
+        raise _requires_database()
+    await _require_cm_manager(pid, user or {}, adapter)
+
+    caller_org = current_org_id(request)
+    event_id = str(body.event_id or "").strip()
+
+    rows = _rows(
+        await _query(
+            adapter,
+            _FIND_EVENT_FOR_REMEDIATE_SQL,
+            {"event_id": event_id, "project_id": pid, "caller_org": caller_org},
+        )
+    )
+    if not rows:
+        # Unknown id AND another project's (or another tenant's) id answer the
+        # SAME 404 - no existence leak across either boundary.
+        raise _http(
+            404,
+            "DRIFT_EVENT_NOT_FOUND",
+            f"No drift event '{event_id}' in project '{pid}'.",
+        )
+    event = row_to_dict(rows[0], ("id", "project_id", "source", "status", "workspace_id"))
+
+    binding_rows = _rows(await _query(adapter, _LIST_INVENTORY_SQL, {"project_id": pid}))
+    if not binding_rows:
+        raise _rejected(
+            f"No enabled CM bindings for project '{pid}'.",
+            "CM_NO_ENABLED_BINDINGS",
+            {"project_id": pid},
+        )
+    bindings = [
+        row_to_dict(row, ("id", "name", "cm_type", "inventory")) for row in binding_rows
+    ]
+
+    # Bindings are selected from the LIST rows, not re-fetched via
+    # _fetch_binding: _insert_run only reads binding["id"], and every column
+    # the selection logic itself needs (cm_type, name, inventory) is already
+    # projected by _LIST_INVENTORY_SQL - a second query would be ceremony.
+    source = str(event.get("source") or "").strip().lower()
+    typed = [b for b in bindings if str(b.get("cm_type") or "").lower() == source]
+    if len(typed) == 1:
+        binding = typed[0]
+    elif len(bindings) == 1:
+        # Single-tool projects: no type match needed, the choice is obvious.
+        binding = bindings[0]
+    else:
+        raise _rejected(
+            "Cannot resolve which binding to remediate: several are enabled and "
+            f"none matches source '{source}'.",
+            "REMEDIATE_BINDING_UNRESOLVED",
+            {
+                "candidates": [
+                    {"id": b.get("id"), "name": b.get("name"), "cm_type": b.get("cm_type")}
+                    for b in bindings
+                ]
+            },
+        )
+
+    raw = str(body.limit_host or "").strip()
+    if raw and not _TARGET_HOST_RE.fullmatch(raw):
+        raise _rejected(
+            f"'{raw}' is not a usable host identifier.",
+            "UNSAFE_TARGET_HOST",
+            {"limit_host": raw},
+        )
+    limit_host = raw or None
+
+    run = await _launch_run(
+        adapter,
+        project_id=pid,
+        binding=binding,
+        kind="converge",
+        task_name="cm_converge",
+        user=user or {},
+        mechanism="drift_remediate",
+        source_event_id=event_id,
+        target_host=limit_host,
+    )
+
+    # Best effort, same pattern as routers/drift.py: the audit sink must never
+    # sink the mutation it describes.
+    try:
+        from services.audit import log_admin_action
+
+        log_admin_action(
+            actor=_user_id(user),
+            org_id=caller_org,
+            action="cm.remediate",
+            resource_type="cm_run",
+            resource_id=run["id"],
+            details={
+                "event_id": event_id,
+                "binding_id": binding.get("id"),
+                "limit_host": limit_host,
+                "project_id": pid,
+            },
+        )
+    except Exception:  # noqa: BLE001 - the audit sink must never sink the mutation
+        logger.warning("cm remediate audit entry for run %s failed to record", run["id"])
+
+    logger.info("cm remediate run %s queued for event %s by %s", run["id"], event_id, _user_id(user))
+    return {"run": run, "accepted": True, "event_id": event_id}
 
 
 @router.get("/{project_id}/runs")

@@ -97,8 +97,19 @@ SEVERITY_LEVELS: Sequence[str] = ("low", "medium", "high", "critical")
 #: Operator-triage states, in lifecycle order. Mirrors the router's transition
 #: guards and the frontend badge colours. ``accepted`` is a TERMINAL closure
 #: sibling of ``resolved``: the drift was intentional, and the judgement is
-#: recorded in the resolved_* audit columns rather than fixed.
-EVENT_STATUSES: Sequence[str] = ("open", "acknowledged", "snoozed", "resolved", "accepted")
+#: recorded in the resolved_* audit columns rather than fixed. ``waived`` mutes
+#: an event (optionally until ``waiver_expires_at``) and ``dismissed`` throws it
+#: away - both reuse the resolved_* audit columns like ``accepted`` does, and
+#: neither needs a schema CHECK: ``status`` has carried no constraint since 034.
+EVENT_STATUSES: Sequence[str] = (
+    "open",
+    "acknowledged",
+    "snoozed",
+    "resolved",
+    "accepted",
+    "waived",
+    "dismissed",
+)
 
 #: Neutral rank for an event whose action is unknown or absent (the aggregate
 #: fallback). Medium is the honest middle: louder than routine, quieter than
