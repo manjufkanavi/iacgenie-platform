@@ -557,9 +557,12 @@ def _make_direct_executor():
             "`receive_message_wait_time_seconds` argument; do not invent other "
             "arguments — if unsure, omit them."
         )
+        from services.spec_components import coder_spec_text as _coder_spec_text
+
+        _raw_spec = context.get("refined_spec")
         user_prompt = (
             f"Original Request: {context.get('prompt', '')}\n\n"
-            f"Refined Specification:\n{context.get('refined_spec') or ''}"
+            f"Refined Specification:\n{_coder_spec_text(_raw_spec) if _raw_spec else ''}"
         )
         # T5: append the approved-diagram section (lazy import).
         from services.diagram_context import render_coder_diagram_section

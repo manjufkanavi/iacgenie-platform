@@ -1206,6 +1206,82 @@ class DiagramReexportRequest(BaseModel):
     xml: str = Field(..., description="mxGraphModel XML to store as the session diagram")
 
 
+async def _enforce_cm_tool_gate(session_id: str, job: Dict[str, Any]) -> None:
+    """Fail-loud gate for mixed provision+configure specs (card P0.1 §3).
+
+    When the refined spec carries a configuration-management component but the
+    project elected ``cm_tool='none'``, the platform must NOT silently degrade
+    a mixed deploy to provisioning-only. Raises HTTP 409 ``CM_TOOL_REQUIRED``
+    BEFORE any state transition or Celery dispatch, so the session stays in
+    human review. The CM-tool election itself is resolved by reusing
+    ``routers.pipeline._resolve_project_cm_tool`` (it already raises 422
+    ``UNSUPPORTED_CM_TOOL`` for invalid elections and degrades to 'none' when
+    the election cannot be read).
+    """
+    from services.spec_components import has_cm_component
+
+    spec = job.get("refined_spec")
+    if isinstance(spec, str):
+        try:
+            spec = json.loads(spec)
+        except (ValueError, TypeError):
+            spec = None
+    if spec is None:
+        from db.adapters.postgres_adapter import coerce_metadata_dict
+
+        metadata = coerce_metadata_dict(job.get("metadata")) or {}
+        spec = metadata.get("refined_spec")
+        if isinstance(spec, str):
+            try:
+                spec = json.loads(spec)
+            except (ValueError, TypeError):
+                spec = None
+
+    cm_components = has_cm_component(spec)
+    if not cm_components:
+        return
+
+    from routers.pipeline import CM_TOOL_NONE, _resolve_project_cm_tool
+
+    cm_tool = await _resolve_project_cm_tool(job.get("project_id"))
+    if cm_tool == CM_TOOL_NONE:
+        described = ", ".join(
+            f"{comp.get('tool')}: {comp.get('id')}" for comp in cm_components
+        )
+        message = (
+            f"This request includes configuration-management components "
+            f"({described}) but project '{job.get('project_id')}' has elected "
+            f"cm_tool='none'. Choose ansible, chef, or puppet in project "
+            "settings and approve again — or revise the request to remove "
+            "the configure intent. The platform will not silently degrade a "
+            "mixed deploy to provisioning-only."
+        )
+        raise HTTPException(
+            status_code=409,
+            detail=error_handler.create_error_response(
+                message=message,
+                error_code="CM_TOOL_REQUIRED",
+                status_code=409,
+                details={
+                    "cm_components": cm_components,
+                    "project_id": job.get("project_id"),
+                },
+            ),
+        )
+
+    mismatched = [c for c in cm_components if c.get("tool") != cm_tool]
+    if mismatched:
+        # Supervisor decision Q1: allow + log. Phase 2 derives the execution
+        # tool from the spec; the project election is the fallback.
+        logger.info(
+            "Session %s: CM component tool(s) %s differ from project election "
+            "cm_tool='%s' — proceeding (election acts as fallback).",
+            session_id,
+            sorted({str(c.get("tool")) for c in mismatched}),
+            cm_tool,
+        )
+
+
 @router.post(
     "/{session_id}/human-review/approve",
     response_model=dict,
@@ -1230,16 +1306,23 @@ async def approve_review(
                     status_code=403,
                 ),
             )
+        # Kick off celery task to resume execution
+        from app_factory import db_provider
+
+        job = await db_provider.get_generation_job(session_id)
+
+        # Fail-loud CM gate (card P0.1 §3) MUST run before the session leaves
+        # human review: on rejection the session stays parked at HUMAN_REVIEW
+        # and no Celery task is dispatched.
+        if job:
+            await _enforce_cm_tool_gate(session_id, job)
+
         session = await session_manager.transition_session(
             session_id=session_id,
             to_state=SessionState.CODING,
             reason=f"Approved: {body.comment or 'no comment'}",
         )
 
-        # Kick off celery task to resume execution
-        from app_factory import db_provider
-
-        job = await db_provider.get_generation_job(session_id)
         if job:
             # ------------------------------------------------------------------
             # Persist the human decision ON the generation job (QA VFY-1.7e,

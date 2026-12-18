@@ -339,8 +339,11 @@ def _execute_coder_task(task_data: Dict[str, Any], tools: Dict[str, Any]) -> Any
         "If you do not prefix each file with 'FILE: <filename>\\n', the system will fail to parse your output."
     )
 
+    from services.spec_components import coder_spec_text
+
     user_prompt = (
-        f"Original Request: {prompt}\n\nRefined Specification:\n{refined_spec}"
+        f"Original Request: {prompt}\n\n"
+        f"Refined Specification:\n{coder_spec_text(refined_spec) if refined_spec else ''}"
     )
 
     # T5: append the approved-diagram section when one was carried through

@@ -89,6 +89,7 @@ class GeneratorAgent(BaseAgent):
         """Generate HCL code from the refined specification."""
         try:
             from services.ai_service import ai_service
+            from services.spec_components import coder_spec_text
             import json
 
             # Parse the refined spec
@@ -101,7 +102,7 @@ class GeneratorAgent(BaseAgent):
             provider = refined_spec.get("provider", "aws")
 
             prompt = self.state.user_request or ""
-            spec_str = json.dumps(refined_spec, indent=2)
+            spec_str = coder_spec_text(refined_spec)
             prompt += f"\n\nHere are the established architectural decisions:\n```json\n{spec_str}\n```\n\nPlease strictly follow these preferences."
 
             model_name = "default"

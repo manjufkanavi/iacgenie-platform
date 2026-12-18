@@ -9,6 +9,12 @@ from models.error_classes import ErrorClass
 from models.iac_state import IaCState
 from models.pipeline_phases import PipelinePhase
 from services.model_residency import check_model_residency
+from services.spec_components import (
+    CM_TOOLS,
+    COMPONENT_TOOLS,
+    has_cm_component,
+    normalize_spec,
+)
 from utils.gateway_host import effective_base_url, gateway_host_override
 
 from .base_agent import BaseAgent
@@ -37,9 +43,11 @@ CRITICAL INSTRUCTIONS:
    - Storage & State
    - Security & IAM
    - High Availability & Scaling
+   - Configuration Management (provision vs configure)
    The number of questions should be decided by you based on the nature of the prompt.
-5. DO NOT ASSUME ARCHITECTURAL DETAILS. You must not conclude prematurely. Only set `is_complete: true` when you have adequately covered the Architectural Checklist for the given prompt.
-6. YOU MUST OUTPUT A SINGLE PURE, VALID JSON OBJECT. Do not wrap the JSON object in markdown blocks (like ```json). Do not output any other text outside the JSON object. Put all your step-by-step reasoning and thinking inside the "thinking" JSON key.
+5. MIXED PROVISION+CONFIGURE REQUESTS: If the request asks to PROVISION infrastructure AND CONFIGURE software inside it (e.g., 'deploy an EC2 instance and set up nginx'), you MUST ask exactly ONE disambiguating question about configuration management — which CM tool to use (options: ansible / chef / puppet / 'recommend — use ansible'). NEVER encode a configure intent as user_data/cloud-init and NEVER silently drop it. Capture the answer as a CM component in the final spec.
+6. DO NOT ASSUME ARCHITECTURAL DETAILS. You must not conclude prematurely. Only set `is_complete: true` when you have adequately covered the Architectural Checklist for the given prompt.
+7. YOU MUST OUTPUT A SINGLE PURE, VALID JSON OBJECT. Do not wrap the JSON object in markdown blocks (like ```json). Do not output any other text outside the JSON object. Put all your step-by-step reasoning and thinking inside the "thinking" JSON key.
 
 RESPONSE FORMAT:
 {
@@ -68,12 +76,25 @@ If you have gathered all details and are ready to finalize:
   "is_complete": true,
   "refined_spec": {
     "provider": "aws",
+    "components": [
+      {"id": "infra", "tool": "opentofu", "resources": [...existing resource schema...]},
+      {"id": "webcfg", "tool": "ansible",
+       "intent": "install & enable nginx serving /var/www/index.html",
+       "targets": {"from_component": "infra", "selector": "aws_instance.web"}}
+    ],
     "architecture_pattern": "...",
     "resources": [...],
     "tags": {...},
     "outputs": [...]
   }
-}"""
+}
+
+`refined_spec` COMPONENTS RULES:
+- Pure-provisioning requests MAY omit the optional `components` array (the flat legacy shape stays valid).
+- Any configure intent REQUIRES a component with a configuration-management tool (ansible / chef / puppet) carrying `intent` and `targets`.
+- `targets.selector` references an infra resource address produced by another component (e.g. {"from_component": "infra", "selector": "aws_instance.web"}).
+- Include exactly ONE CM component per elected tool.
+- When `components` is present, top-level `resources`/`provider`/`tags` mirror the `tool: "opentofu"` component."""
 
 
 class ClarifyAgent(BaseAgent):
@@ -164,6 +185,30 @@ class ClarifyAgent(BaseAgent):
                 )
             if not isinstance(result["refined_spec"], dict):
                 return "'refined_spec' must be a JSON object."
+            if "components" in result["refined_spec"]:
+                components = result["refined_spec"].get("components")
+                if not isinstance(components, list):
+                    return "'refined_spec.components' must be a JSON array."
+                for idx, comp in enumerate(components):
+                    if not isinstance(comp, dict):
+                        return f"Component at index {idx} must be a JSON object."
+                    if not isinstance(comp.get("id"), str) or not comp.get("id"):
+                        return (
+                            f"Component at index {idx} must contain a non-empty 'id' string."
+                        )
+                    if comp.get("tool") not in COMPONENT_TOOLS:
+                        return (
+                            f"Component at index {idx} has unsupported tool "
+                            f"{comp.get('tool')!r}. Allowed tools: "
+                            f"{', '.join(COMPONENT_TOOLS)}."
+                        )
+                    if comp.get("tool") in CM_TOOLS and not (
+                        comp.get("intent") or comp.get("targets")
+                    ):
+                        return (
+                            f"Configuration-management component at index {idx} "
+                            "must carry 'intent' or 'targets'."
+                        )
         else:
             # Check message
             message = result.get("message")
@@ -636,7 +681,14 @@ class ClarifyAgent(BaseAgent):
                     "SNS/Lambda, CloudWatch alarms, autoscaling, ECR, VPC endpoints, etc.). "
                     "Keep each settings object CONCISE (only the concrete agreed values) so "
                     "the whole JSON stays compact — do NOT paste long policy documents or "
-                    "prose. The resources array MUST be non-empty."
+                    "prose. The resources array MUST be non-empty. "
+                    "If the conversation established a CONFIGURE intent (software installed "
+                    "or configured inside the provisioned infrastructure), ALSO include an "
+                    "optional \"components\" array: [{\"id\": \"infra\", \"tool\": \"opentofu\", "
+                    "\"resources\": [ ... ]}, {\"id\": \"webcfg\", \"tool\": \"ansible\", "
+                    "\"intent\": \"<what to configure>\", \"targets\": {\"from_component\": "
+                    "\"infra\", \"selector\": \"<resource address>\"}}] — never encode a configure "
+                    "intent as user_data/cloud-init and never silently drop it."
                 ),
             }
         ]
@@ -671,6 +723,36 @@ class ClarifyAgent(BaseAgent):
         except Exception as e:  # noqa: BLE001 - degrade to caller's stub
             self.log_message(f"Final spec extraction failed: {e}", "warning")
             return None
+
+    def _warn_if_missing_cm_component(
+        self,
+        messages: list[dict[str, str]] | None,
+        refined_spec: Any,
+    ) -> None:
+        """Budget-exhaustion loss guard (card P0.1, supervisor decision Q4).
+
+        When the conversation established configuration-management answers but
+        the forced-final spec carries no CM component, the fail-loud approval
+        gate cannot catch it (no CM component -> passes). Log a WARNING here;
+        hard enforcement is deferred to the Phase 1 per-component coders.
+        """
+        try:
+            if not messages or has_cm_component(refined_spec):
+                return
+            cm_words = ("ansible", "chef", "puppet")
+            mentioned = any(
+                any(word in str(turn.get("content", "")).lower() for word in cm_words)
+                for turn in messages
+                if isinstance(turn, dict)
+            )
+            if mentioned:
+                logger.warning(
+                    "Budget-exhausted final spec may have lost a "
+                    "configuration-management intent: transcript mentions CM "
+                    "tooling but the spec contains no CM component."
+                )
+        except Exception as exc:  # noqa: BLE001 - a log guard must never raise
+            logger.debug("CM-loss warning check failed: %s", exc)
 
     async def _process_clarification_result(
         self,
@@ -809,6 +891,8 @@ class ClarifyAgent(BaseAgent):
                         "resources": [],
                         "tags": {"ManagedBy": "agentic-loop"},
                     }
+                refined_spec = normalize_spec(refined_spec)
+                self._warn_if_missing_cm_component(messages, refined_spec)
                 if self.state is not None:
                     self.state.refined_spec = json.dumps(refined_spec)
                 return {
@@ -835,7 +919,7 @@ class ClarifyAgent(BaseAgent):
                 "message": message,
             }
         else:
-            refined_spec = result.get("refined_spec", {})
+            refined_spec = normalize_spec(result.get("refined_spec", {}))
             if self.state is not None:
                 self.state.refined_spec = json.dumps(refined_spec)
             self.log_message("Clarification completed successfully with refined spec")
