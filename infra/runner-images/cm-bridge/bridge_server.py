@@ -14,7 +14,8 @@ Contract (mirrors the tofu-runner sidecar hardening):
          "labels": {...}, "name": ..., "detach": bool, "command": [...]}
         -> docker run [--rm|-d --name ...] [-v ws:/workspace] image command
       - {"op": "rm", "names": [...]}  -> docker rm -f each name
-      - {"op": "ps", "filters": [...]} -> docker ps --filter ... --format json-ish
+      - {"op": "ps", "filters": [...], "all": bool}
+        -> docker ps [-a] --filter ... --format json-ish
       - {"op": "exec", "name": ..., "argv": [...], "user": ...}
         -> docker exec [-u USER] NAME argv... (argv-only; the target MUST carry
         the iacgenie-session label - exec into arbitrary containers is refused;
@@ -276,7 +277,12 @@ class Handler(BaseHTTPRequestHandler):
         return self._spawn(command, req.get("timeout_seconds", RUN_TIMEOUT))
 
     def _op_ps(self, req: dict) -> dict:
-        command = ["docker", "ps", "--format", "{{json .}}"]
+        command = ["docker", "ps"]
+        if bool(req.get("all")):
+            # -a: include EXITED containers so a crash-leaked node is still
+            # enumerable (and removable) - teardown honesty over cosmetics.
+            command.append("-a")
+        command += ["--format", "{{json .}}"]
         for flt in req.get("filters", []):
             command += ["--filter", str(flt)]
         proc = subprocess.run(command, capture_output=True, text=True, timeout=30)  # noqa: S603

@@ -297,3 +297,76 @@ def test_logs_unknown_run_is_404(client) -> None:
     http, _adapter, _state, _calls, _streams = client
     resp = http.get("/api/cm/p1/sandbox/logs/nope")
     assert resp.status_code == 404
+
+
+# --- node enumeration (status / teardown sweep) --------------------------------
+# Deploy mints a RANDOM session suffix per call (sandbox-<pid>-<hex8>), so an
+# exact iacgenie-session label filter can never match - status and the
+# teardown sweep enumerate role-labelled nodes and match the project's NAME
+# pattern client-side (card t_a24f8311 follow-up fix).
+
+_MATCHING_ROW = "iacgenie-sandbox-sandbox-p1-aabbccdd-0\timg:1\tUp 2 seconds"
+_OTHER_PROJECT_ROW = "iacgenie-sandbox-sandbox-p2-aabbccdd-0\timg:2\tUp 1 second"
+_BAD_SUFFIX_ROW = "iacgenie-sandbox-sandbox-p1-zzzzzzzz-0\timg:3\tUp"
+_FOREIGN_ROW = "some-other-container\timg:4\tUp"
+
+
+def _fake_docker_run(stdout_lines: list, removed: list):
+    """subprocess.run double: 'ps' returns the rows, 'rm -f' records names."""
+
+    def fake_run(command, **kwargs):
+        args = [str(c) for c in command]
+        if len(args) >= 2 and args[1] == "ps":
+            assert "-a" in args, "enumeration must include exited nodes"
+            return types.SimpleNamespace(stdout="\n".join(stdout_lines) + "\n", returncode=0)
+        if len(args) >= 3 and args[1] == "rm":
+            removed.extend(a for a in args[2:] if not a.startswith("-"))
+            return types.SimpleNamespace(stdout="", returncode=0)
+        raise AssertionError(f"unexpected docker argv: {args}")
+
+    return fake_run
+
+
+def test_status_lists_only_this_project_nodes(client, monkeypatch) -> None:
+    http, _adapter, _state, _calls, _streams = client
+    monkeypatch.setattr(cm_runner, "docker_binary", lambda: "/fake/docker")
+    monkeypatch.setattr(
+        "subprocess.run",
+        _fake_docker_run([_MATCHING_ROW, _OTHER_PROJECT_ROW, _BAD_SUFFIX_ROW, _FOREIGN_ROW], []),
+    )
+    resp = http.get("/api/cm/p1/sandbox/status")
+    assert resp.status_code == 200
+    containers = resp.json()["containers"]
+    assert containers == [{
+        "name": "iacgenie-sandbox-sandbox-p1-aabbccdd-0",
+        "image": "img:1",
+        "status": "Up 2 seconds",
+    }]
+
+
+def test_teardown_sweep_removes_only_this_project_nodes(client, monkeypatch) -> None:
+    http, _adapter, _state, _calls, _streams = client
+    removed: list = []
+    monkeypatch.setattr(cm_runner, "docker_binary", lambda: "/fake/docker")
+    monkeypatch.setattr(
+        "subprocess.run",
+        _fake_docker_run([_MATCHING_ROW, _OTHER_PROJECT_ROW, _BAD_SUFFIX_ROW, _FOREIGN_ROW], removed),
+    )
+    resp = http.delete("/api/cm/p1/sandbox")
+    assert resp.status_code == 200
+    assert resp.json()["removed"] == 1
+    assert removed == ["iacgenie-sandbox-sandbox-p1-aabbccdd-0"]
+
+
+def test_node_name_pattern_is_exact_and_injection_safe() -> None:
+    pattern = cm_mod._sandbox_node_name_pattern("p1")  # noqa: SLF001 - contract under test
+    assert pattern.match("iacgenie-sandbox-sandbox-p1-aabbccdd-0")
+    assert pattern.match("iacgenie-sandbox-sandbox-p1-deadbeef-9")
+    # other projects, wrong suffix shapes, and regex-metachar pids never leak
+    assert not pattern.match("iacgenie-sandbox-sandbox-p2-aabbccdd-0")
+    assert not pattern.match("iacgenie-sandbox-sandbox-p1-aabbccdd")  # no index
+    assert not pattern.match("iacgenie-sandbox-sandbox-p1-AABBCCDD-0")  # non-lowercase hex
+    assert not pattern.match("iacgenie-sandbox-sandbox-p11-aabbccdd-0")  # pid prefix collision
+    evil = cm_mod._sandbox_node_name_pattern(".*")  # noqa: SLF001
+    assert evil.match("iacgenie-sandbox-sandbox-.*-aabbccdd-0")  # literal dots only
+    assert not evil.match("iacgenie-sandbox-sandbox-Xaabbccdd-0")

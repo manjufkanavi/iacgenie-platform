@@ -1942,6 +1942,58 @@ async def _sandbox_resolve_binding(adapter: Any, project_id: str) -> Dict[str, A
     return _binding_view(rows[0])
 
 
+def _sandbox_node_name_pattern(project_id: str) -> "re.Pattern[str]":
+    """Regex pinning THIS project's sandbox NODE container names.
+
+    Deploy mints ``sandbox-<pid>-<uuid4hex[:8]>`` per call (the random suffix
+    is what allows parallel sessions), so neither status nor teardown can know
+    the exact session label up front - and docker's label filters are
+    exact-match only. Node names ARE deterministic per target
+    (``iacgenie-sandbox-<session>-<idx>``, see cm_sim_profiles.TARGET_NAME_PREFIX),
+    so the project-scoped match happens HERE, in Python, against an escaped
+    pid plus the strict suffix shape: any pid shape either matches exactly or
+    not at all (fail closed, and no regex injection into docker filters).
+    """
+    return re.compile(
+        r"^"
+        + re.escape(
+            cm_sim_profiles.TARGET_NAME_PREFIX
+            + f"{_SANDBOX_SESSION_PREFIX}{project_id}"
+        )
+        + r"-[0-9a-f]{8}-\d+$"
+    )
+
+
+def _sandbox_node_rows(binary: str, project_id: str) -> List[Dict[str, str]]:
+    """Enumerate this project's sandbox nodes (argv-only, read-only).
+
+    Returns ``[{"name", "image", "status"}]`` for every container - INCLUDING
+    EXITED ones, because a crash-leaked node must stay enumerable and
+    removable - that carries the platform's node role label AND whose name
+    matches this project's session pattern (:func:`_sandbox_node_name_pattern`).
+    Degrades to ``[]`` on any docker fault: an inspection hiccup must never
+    sink status or teardown.
+    """
+    import subprocess as _sp  # argv-only, read-only inspection
+
+    pattern = _sandbox_node_name_pattern(project_id)
+    try:
+        proc = _sp.run(
+            [binary, "ps", "-a", "--filter", "label=iacgenie-role=node",
+             "--format", "{{.Names}}\t{{.Image}}\t{{.Status}}"],
+            capture_output=True, text=True, timeout=10,
+        )
+    except Exception as exc:  # noqa: BLE001 - docker absence degrades to empty list
+        logger.debug("sandbox node enumeration failed: %s", exc)
+        return []
+    rows: List[Dict[str, str]] = []
+    for line in (proc.stdout or "").splitlines():
+        parts = line.split("\t")
+        if len(parts) >= 3 and pattern.match(parts[0].strip()):
+            rows.append({"name": parts[0], "image": parts[1], "status": parts[2]})
+    return rows
+
+
 @router.post("/{project_id}/sandbox/deploy", status_code=202)
 async def sandbox_deploy(
     project_id: str,
@@ -2126,21 +2178,10 @@ async def sandbox_status(
     containers: List[Dict[str, Any]] = []
     binary = cm_runner.docker_binary()
     if binary is not None:
-        try:
-            import subprocess as _sp  # argv-only, read-only inspection
-
-            proc = _sp.run(
-                [binary, "ps", "--filter", "label=iacgenie-role=node",
-                 "--filter", f"label=iacgenie-session={_SANDBOX_SESSION_PREFIX}{pid}",
-                 "--format", "{{.Names}}\t{{.Image}}\t{{.Status}}"],
-                capture_output=True, text=True, timeout=10,
-            )
-            for line in (proc.stdout or "").splitlines():
-                parts = line.split("\t")
-                if len(parts) >= 3:
-                    containers.append({"name": parts[0], "image": parts[1], "status": parts[2]})
-        except Exception as exc:  # noqa: BLE001 - docker absence degrades to empty list
-            logger.debug("sandbox status container listing failed: %s", exc)
+        # Project-scoped match happens client-side (deploy mints a RANDOM
+        # session suffix per call, so an exact session-label filter could
+        # never match) - see _sandbox_node_rows for the why.
+        containers = _sandbox_node_rows(binary, pid)
 
     last_run: Optional[Dict[str, Any]] = None
     if adapter is not None:
@@ -2177,8 +2218,9 @@ async def sandbox_teardown(
     user: Dict[str, Any] = Depends(verify_access_token),
     adapter: Optional[Any] = Depends(get_cm_adapter),
 ) -> Dict[str, Any]:
-    """Remove throwaway sandbox containers by label. Idempotent: zero removed
-    is a success, not an error."""
+    """Remove throwaway sandbox containers (role-labelled nodes whose names
+    match this project's session pattern; exited ones included). Idempotent:
+    zero removed is a success, not an error."""
     pid = _clean_project_id(project_id)
     targets = [str(session_id).strip()] if session_id else None
     removed = 0
@@ -2186,27 +2228,25 @@ async def sandbox_teardown(
         for sid in targets:
             removed += await cm_runner.teardown_sandbox_nodes(sid)
     else:
-        # All sessions: enumerate by the project's session-label prefix. The
-        # runner teardown filters on exact session id, so sweep via docker
-        # directly for the prefix case (argv-only).
+        # All sessions: deploy mints a RANDOM session suffix per call, so the
+        # exact session label is unknowable here - enumerate the role-labelled
+        # nodes (including exited ones, so a crash-leaked node is still
+        # removable) and match this project's name pattern client-side (see
+        # _sandbox_node_rows), then remove by name.
         binary = cm_runner.docker_binary()
         if binary is not None:
-            try:
-                import subprocess as _sp
+            import subprocess as _sp  # argv-only removal
 
-                proc = _sp.run(
-                    [binary, "ps", "--filter", "label=iacgenie-role=node",
-                     "--filter", f"label=iacgenie-session={_SANDBOX_SESSION_PREFIX}{pid}",
-                     "--format", "{{.Names}}"],
-                    capture_output=True, text=True, timeout=10,
-                )
-                names = [n for n in (proc.stdout or "").splitlines() if n.strip()]
-                for name in names:
+            for row in _sandbox_node_rows(binary, pid):
+                name = str(row.get("name") or "").strip()
+                if not name or any(c in name for c in " \n\t"):
+                    continue
+                try:
                     rm = _sp.run([binary, "rm", "-f", name], capture_output=True, text=True, timeout=15)
                     if rm.returncode == 0:
                         removed += 1
-            except Exception as exc:  # noqa: BLE001
-                logger.warning("sandbox sweep failed for %s: %s", pid, exc)
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning("sandbox sweep: rm failed for %s: %s", name, exc)
     return {"removed": removed, "sim": True, "watermark": SANDBOX_WATERMARK}
 
 

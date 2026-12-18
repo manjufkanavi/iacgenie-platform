@@ -13,7 +13,9 @@ exactly the commands the sandbox issues:
     docker run -d --name N --label k=v IMAGE CMD...  -> op=run      (detach)
     docker run --rm [-e KEY] -v WS:/workspace IMAGE CMD...
                                                      -> op=run      (workspace mount)
-    docker ps -aq --filter label=K=V                 -> op=ps       (ids, one/line)
+    docker ps [-aq] [--filter K=V] [--format FMT]  -> op=ps
+        (no --format: ids one/line; --format: {{.ID}}/{{.Names}}/
+         {{.Image}}/{{.Status}} substitution; -a/--all -> bridge all=true)
     docker rm -f ID [ID...]                          -> op=rm       (one/line out)
     docker exec [-u USER] NAME CMD...                -> op=exec     (converge-in-node)
 
@@ -131,18 +133,39 @@ def main() -> int:
             stream.write(tail)
         return int(result.get("exit_code", 1))
 
-    # docker ps [-aq] [--filter K=V]...  -> container ids, one per line
+    # docker ps [-a] [--filter K=V]... [--format FMT]
+    #   no --format   -> container ids, one per line (the historical face)
+    #   --format FMT  -> faithful substitution for the placeholder subset the
+    #                    platform emits: {{.ID}}, {{.Names}}, {{.Image}},
+    #                    {{.Status}}; unknown placeholders pass through
+    #                    verbatim. Label maps are NOT substituted (docker's
+    #                    JSON serialises them as an ambiguous comma-joined
+    #                    string - callers match on NAMES instead).
     if sub == "ps":
         filters = [args[i + 1] for i, t in enumerate(args) if t == "--filter" and i + 1 < len(args)]
+        show_all = any(t in ("-a", "--all") for t in args[1:])
+        fmt = ""
+        for i, t in enumerate(args):
+            if t == "--format" and i + 1 < len(args):
+                fmt = args[i + 1]
+                break
         try:
-            result = _rpc({"op": "ps", "filters": filters})
+            result = _rpc({"op": "ps", "filters": filters, "all": show_all})
         except Exception as exc:  # noqa: BLE001
             print(f"docker-bridge-shim: ps failed: {exc}", file=sys.stderr)
             return 1
         for row in result.get("containers", []):
             cid = str(row.get("ID", "") or row.get("Id", ""))
-            if cid:
-                print(cid[:12])
+            if not fmt:
+                if cid:
+                    print(cid[:12])
+                continue
+            line = fmt
+            line = line.replace("{{.ID}}", cid)
+            line = line.replace("{{.Names}}", str(row.get("Names", "")))
+            line = line.replace("{{.Image}}", str(row.get("Image", "")))
+            line = line.replace("{{.Status}}", str(row.get("Status", "")))
+            print(line)
         return 0
 
     # docker rm [-f] NAME|ID...  -> one line per removed container
