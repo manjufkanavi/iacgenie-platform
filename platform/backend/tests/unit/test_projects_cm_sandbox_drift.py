@@ -21,7 +21,6 @@ from typing import Any
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from pydantic import ValidationError
 
 import routers.projects as projects_mod
 from middleware.validation import ProjectCreate, ProjectUpdate
@@ -108,11 +107,19 @@ def test_project_models_accept_the_three_sandbox_profiles() -> None:
         assert ProjectUpdate(cm_sim_profile=profile).cm_sim_profile == profile
 
 
-def test_invalid_profile_is_rejected_by_both_models() -> None:
-    with pytest.raises(ValidationError):
-        ProjectCreate(name="x", cm_sim_profile="container_native")
-    with pytest.raises(ValidationError):
-        ProjectUpdate(cm_sim_profile="container_native")
+def test_invalid_profile_rejected_at_router_with_house_422(client) -> None:
+    # The schema layer is deliberately permissive (no Literal pins): rejection
+    # happens in routers.projects.validate_cm_settings so the API emits the
+    # house-shaped structured 422 ({error, message, code}) instead of a bare
+    # pydantic error body. Underscore spelling is NOT normalised away - only
+    # case and surrounding whitespace are.
+    http, _db = client
+    resp = http.put("/api/projects/p1", json={"cm_sim_profile": "container_native"})
+    assert resp.status_code == 422
+    detail = resp.json()["detail"]
+    assert detail["code"] == "UNSUPPORTED_CM_SIM_PROFILE"
+    assert detail["error"] == "VALIDATION_ERROR"
+    assert "container-native" in detail["message"]
 
 
 def test_create_defaults() -> None:
@@ -124,12 +131,22 @@ def test_create_defaults() -> None:
     assert body.cm_drift_channels is None
 
 
-def test_interval_guard_on_both_models() -> None:
-    for bad in (0, -5):
-        with pytest.raises(ValidationError):
-            ProjectCreate(name="x", cm_drift_interval_minutes=bad)
-        with pytest.raises(ValidationError):
-            ProjectUpdate(cm_drift_interval_minutes=bad)
+def test_interval_guard_at_router_with_house_422(client) -> None:
+    # Cadence bounds are enforced structurally in the router (structured 422),
+    # not by pydantic ge/le pins: 0, negatives and anything above the 7-day
+    # ceiling (10080) are rejected. NOTE: a JSON boolean cannot reach the
+    # validator as a bool - pydantic v2 coerces true/false to 1/0 at the schema
+    # layer - so True is refused here only via the min-bound (0), not the
+    # isinstance guard; the pure-function tests in test_project_cm_settings.py
+    # pin the bool rejection directly.
+    http, _db = client
+    for bad in (0, -5, 10081):
+        resp = http.put("/api/projects/p1", json={"cm_drift_interval_minutes": bad})
+        assert resp.status_code == 422, f"interval {bad!r} should be rejected"
+        detail = resp.json()["detail"]
+        assert detail["code"] == "INVALID_CM_DRIFT_INTERVAL"
+        assert detail["min_minutes"] == 1
+        assert detail["max_minutes"] == 10080
 
 
 # --- router round-trip -------------------------------------------------------

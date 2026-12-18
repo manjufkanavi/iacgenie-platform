@@ -50,10 +50,20 @@ DeploymentModeValue = Literal["aws", "localstack", "offline"]
 
 
 #: CM deployment-sandbox strategies a project may elect (migration 057). Values mirror
-#: the DB CHECK constraint projects_cm_sim_profile_allowed; a value outside this literal
-#: is a 422 at deserialization, before any handler runs. services/cm_sim_profiles.py
-#: (when it lands) must keep the same vocabulary.
-CmSimProfileValue = Literal["container-native", "tfstate-mirror", "plan-only"]
+#: the DB CHECK constraint projects_cm_sim_profile_allowed. Deliberately NOT pinned
+#: here as a Literal: routers/projects.validate_cm_settings re-checks the vocabulary
+#: and answers a structured {error: VALIDATION_ERROR, code: UNSUPPORTED_CM_SIM_PROFILE}
+#: 422 (house shape, cf. routers/pipeline.py); a bare pydantic Literal would surface
+#: FastAPI's generic detail-list 422 instead. services/cm_sim_profiles.py (when it
+#: lands) must keep the same vocabulary.
+CM_SIM_PROFILES = ("container-native", "tfstate-mirror", "plan-only")
+
+#: Drift-alert channels a project may route to (migration 057, cm_drift_channels).
+CM_DRIFT_CHANNELS = ("in-app", "email", "webhook", "slack", "teams")
+
+#: Cadence ceiling for cm_drift_interval_minutes: 10080 minutes = 7 days. A longer
+#: interval is functionally "off" but still burns a scheduler slot; refuse it loudly.
+CM_DRIFT_INTERVAL_MAX_MINUTES = 10080
 
 
 class ProjectCreate(BaseRequest):
@@ -84,11 +94,12 @@ class ProjectCreate(BaseRequest):
             "(migration 057)."
         ),
     )
-    cm_sim_profile: Optional[CmSimProfileValue] = Field(
+    cm_sim_profile: Optional[str] = Field(
         None,
         description=(
-            "Sandbox strategy for this project; omitting the field lets the DB "
-            "default ('container-native') apply."
+            "Sandbox strategy for this project; one of CM_SIM_PROFILES "
+            "(validated structurally in the router). Omitting the field lets "
+            "the DB default ('container-native') apply."
         ),
     )
     cm_drift_enabled: bool = Field(
@@ -97,17 +108,19 @@ class ProjectCreate(BaseRequest):
     )
     cm_drift_interval_minutes: Optional[int] = Field(
         None,
-        ge=1,
         description=(
-            "Drift-check cadence in minutes; must be greater than 0 when set. "
-            "Omitting the field lets the DB default (1440 = daily) apply."
+            "Drift-check cadence in minutes; must be an integer in "
+            "[1, CM_DRIFT_INTERVAL_MAX_MINUTES] when set (validated "
+            "structurally in the router). Omitting the field lets the DB "
+            "default (1440 = daily) apply."
         ),
     )
     cm_drift_channels: Optional[List[str]] = Field(
         None,
         description=(
-            "Where drift alerts route (e.g. 'in-app', 'email', 'slack'). Omitting "
-            "the field lets the DB default (['in-app']) apply."
+            "Where drift alerts route; every entry must be one of "
+            "CM_DRIFT_CHANNELS (validated structurally in the router). "
+            "Omitting the field lets the DB default (['in-app']) apply."
         ),
     )
 
@@ -150,33 +163,36 @@ class ProjectUpdate(BaseRequest):
             "current choice untouched."
         ),
     )
-    cm_sim_profile: Optional[CmSimProfileValue] = Field(
+    cm_sim_profile: Optional[str] = Field(
         None,
         description=(
-            "Switch the sandbox strategy; omitting the field leaves the current "
+            "Switch the sandbox strategy; one of CM_SIM_PROFILES (validated "
+            "structurally in the router). Omitting the field leaves the current "
             "choice untouched."
         ),
     )
     cm_drift_enabled: Optional[bool] = Field(
         None,
         description=(
-            "Toggle scheduled drift checks; omitting the field leaves the current "
-            "choice untouched."
+            "Toggle scheduled drift checks; omitting the field leaves the "
+            "current choice untouched."
         ),
     )
     cm_drift_interval_minutes: Optional[int] = Field(
         None,
-        ge=1,
         description=(
-            "Drift-check cadence in minutes; must be greater than 0 when set. "
-            "Omitting the field leaves the current cadence untouched."
+            "Drift-check cadence in minutes; must be an integer in "
+            "[1, CM_DRIFT_INTERVAL_MAX_MINUTES] when set (validated "
+            "structurally in the router). Omitting the field leaves the current "
+            "cadence untouched."
         ),
     )
     cm_drift_channels: Optional[List[str]] = Field(
         None,
         description=(
-            "Replace the drift-alert channel set; omitting the field leaves the "
-            "current channels untouched."
+            "Replace the drift-alert channel set; every entry must be one of "
+            "CM_DRIFT_CHANNELS (validated structurally in the router). Omitting "
+            "the field leaves the current channels untouched."
         ),
     )
 

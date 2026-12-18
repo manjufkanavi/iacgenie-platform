@@ -11,7 +11,7 @@ from fastapi import APIRouter, HTTPException, Request, Body, Depends
 
 from fastapi.responses import JSONResponse
 
-from typing import Dict, Any
+from typing import Dict, Any, Optional
 
 
 import logging
@@ -24,7 +24,13 @@ from routers.abilities import require_ability
 
 from db.db_provider import db_provider
 
-from middleware.validation import ProjectCreate, ProjectUpdate
+from middleware.validation import (
+    CM_DRIFT_CHANNELS,
+    CM_DRIFT_INTERVAL_MAX_MINUTES,
+    CM_SIM_PROFILES,
+    ProjectCreate,
+    ProjectUpdate,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -33,6 +39,128 @@ router = APIRouter(prefix="/api", tags=["Projects"])
 # Mock database for testing (replace with actual PostgreSQL)
 
 projects_db: Dict[str, Any] = {}
+
+
+def validate_cm_settings(payload: Dict[str, Any]) -> Dict[str, Any]:
+    """Validate the five CM sandbox/drift knobs (migration 057) in a request body.
+
+    Args:
+        payload: Raw or pydantic-dumped request dict. Keys that are absent (or
+            None) are left untouched - partial-update semantics, mirroring
+            routers/crud._resolve_project_cm_tool.
+
+    Returns:
+        The payload with ``cm_sim_profile`` normalised (stripped, lower-cased).
+
+    Raises:
+        HTTPException: 422 in the house shape
+            (``{error: VALIDATION_ERROR, message, code}``, cf.
+            routers/pipeline.py) when a supplied value violates the vocabulary
+            pinned by migration 057's CHECK constraints or the card spec:
+            UNSUPPORTED_CM_SIM_PROFILE, INVALID_CM_DRIFT_INTERVAL,
+            UNSUPPORTED_CM_DRIFT_CHANNEL.
+    """
+    updates = dict(payload)
+
+    # An explicit null means "no opinion" here, same as an omitted key: drop it
+    # so the adapter never writes NULL into the NOT NULL boolean columns and
+    # the DB defaults keep applying.
+    for key in (
+        "cm_sim_enabled",
+        "cm_sim_profile",
+        "cm_drift_enabled",
+        "cm_drift_interval_minutes",
+        "cm_drift_channels",
+    ):
+        if key in updates and updates[key] is None:
+            del updates[key]
+
+    if updates.get("cm_sim_profile") is not None:
+        profile = str(updates["cm_sim_profile"]).strip().lower()
+        if profile not in CM_SIM_PROFILES:
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "error": "VALIDATION_ERROR",
+                    "message": (
+                        f"Unsupported cm_sim_profile '{updates['cm_sim_profile']}'. "
+                        f"Supported profiles: {', '.join(CM_SIM_PROFILES)}."
+                    ),
+                    "code": "UNSUPPORTED_CM_SIM_PROFILE",
+                    "supported_cm_sim_profiles": list(CM_SIM_PROFILES),
+                },
+            )
+        updates["cm_sim_profile"] = profile
+
+    if updates.get("cm_drift_interval_minutes") is not None:
+        interval = updates["cm_drift_interval_minutes"]
+        # bool is a subclass of int in Python - refuse True/False explicitly.
+        if (
+            isinstance(interval, bool)
+            or not isinstance(interval, int)
+            or not (1 <= interval <= CM_DRIFT_INTERVAL_MAX_MINUTES)
+        ):
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "error": "VALIDATION_ERROR",
+                    "message": (
+                        f"cm_drift_interval_minutes must be an integer between 1 "
+                        f"and {CM_DRIFT_INTERVAL_MAX_MINUTES} (7 days); got "
+                        f"'{interval}'."
+                    ),
+                    "code": "INVALID_CM_DRIFT_INTERVAL",
+                    "min_minutes": 1,
+                    "max_minutes": CM_DRIFT_INTERVAL_MAX_MINUTES,
+                },
+            )
+
+    if updates.get("cm_drift_channels") is not None:
+        channels = updates["cm_drift_channels"]
+        if not isinstance(channels, list) or any(
+            not isinstance(channel, str) or channel not in CM_DRIFT_CHANNELS
+            for channel in channels
+        ):
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "error": "VALIDATION_ERROR",
+                    "message": (
+                        f"cm_drift_channels must be a list drawn from "
+                        f"{', '.join(CM_DRIFT_CHANNELS)}; got '{channels}'."
+                    ),
+                    "code": "UNSUPPORTED_CM_DRIFT_CHANNEL",
+                    "supported_cm_drift_channels": list(CM_DRIFT_CHANNELS),
+                },
+            )
+
+    return updates
+
+
+def with_cm_sandbox(project: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """Make sure a project payload always advertises the migration-057 knobs.
+
+    Rows written before migration 057 (or served by an adapter whose replica
+    lags the DDL) can come back without the columns at all, so a missing value
+    is normalised to the documented DB default rather than surfaced as
+    ``undefined`` to a frontend that branches on it. Mirrors the cm_tool
+    enrichment in routers/crud._with_cm_tool.
+    """
+    if not project:
+        return project
+    enriched = dict(project)
+    defaults: Dict[str, Any] = {
+        "cm_sim_enabled": False,
+        "cm_sim_profile": "container-native",
+        "cm_drift_enabled": False,
+        "cm_drift_interval_minutes": 1440,
+        "cm_drift_channels": ["in-app"],
+    }
+    for key, default in defaults.items():
+        if enriched.get(key) is None:
+            # Copy list defaults so no two responses share one mutable object.
+            enriched[key] = list(default) if isinstance(default, list) else default
+    return enriched
 
 
 async def ensure_unique_project_name(
@@ -86,7 +214,7 @@ async def list_projects(request: Request) -> Dict[str, Any]:
             raise HTTPException(status_code=500, detail="Database not configured")
         projects = await db.list_projects(user["uid"])
         # Return projects in the format expected by frontend
-        return {"projects": projects}
+        return {"projects": [with_cm_sandbox(project) for project in projects]}
     except HTTPException:
         # Re-raise HTTP exceptions as-is
         raise
@@ -114,7 +242,11 @@ async def create_project(request: Request, body: ProjectCreate = Body(...)) -> A
         # P0.5: one project per name per owner — the dropdown cannot tell apart
         # two rows literally named "prod-aws-platform".
         await ensure_unique_project_name(db, user["uid"], body.name)
-        project = await db.create_project(user["uid"], body.dict())
+        # CM sandbox/drift knobs (migration 057): validated before the write so
+        # a bad vocabulary value is a structured 422, never a poisoned row or a
+        # CHECK-constraint 500 from the database.
+        create_payload = validate_cm_settings(body.dict())
+        project = await db.create_project(user["uid"], create_payload)
         if project and project.get("id"):
             # Auto-assign creator as owner in team_members so hasProjectEditAccess works
             try:
@@ -167,7 +299,7 @@ async def get_project(project_id: str, request: Request) -> Dict[str, Any]:
         if not project:
             raise HTTPException(status_code=404, detail="Project not found")
         # Return project in the format expected by frontend
-        return {"project": project}
+        return {"project": with_cm_sandbox(project)}
     except HTTPException:
         raise
     except Exception as e:
@@ -225,6 +357,9 @@ async def update_project(
         # P0.5: close the rename hole — only when the caller actually sent a
         # name, excluding the project being renamed (self-rename must pass).
         updates = body.dict(exclude_unset=True)
+        # CM sandbox/drift knobs (migration 057): structured 422 before any
+        # write; exclude_unset already keeps omitted fields out of the update.
+        updates = validate_cm_settings(updates)
         if (
             "name" in updates
             and (updates["name"] or "").strip() != (project.get("name") or "").strip()
