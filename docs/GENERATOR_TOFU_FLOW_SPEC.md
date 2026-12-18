@@ -16,6 +16,8 @@ orphaned QA harness (registered in `App.tsx` only; absent from `layout/Sidebar.t
 Every claim below cites the component that implements or must implement it. Paths are
 repo-relative; symbols are cited instead of line numbers where practical (lines drift).
 
+**Composite (mixed) sessions.** Requests needing provisioning AND configuration management extend this surface — composite spec review cards, config preview, and the dual-track rail are additive; the single-surface rule and stage rail semantics are unchanged. See `docs/MIXED-INFRA-PROMPTS.md`.
+
 ---
 
 ## 1. Single-surface principle
@@ -227,6 +229,29 @@ chip pulse while running, `approvalPending` button spinners ("Approving…" / "W
 - [ ] E2E: happy path prompting→applied on `/generator` only; assert `/tofu-workbench`
       redirects to `/generator` (replace, no history entry).
 - [ ] Regression: plan sha change re-locks Apply without reload; revoke re-locks instantly.
+
+---
+
+## 8. Composite sessions (mixed provisioning + configuration management)
+
+Requests that need provisioning AND configuration management run as composite specs on this same surface. Everything below is additive — the single-surface contract of §1 is unchanged.
+
+**What changes for composite specs:**
+
+- Spec review renders per-component Provisioning/Configuration cards (`platform/frontend/pipeline/CompositeSpecCards.tsx`, mounted by `platform/frontend/pipeline/InlineReviewPanel.tsx`).
+- The CM dry-run preview panel sits beside the plan drawer (`platform/frontend/pipeline/ConfigPreviewPanel.tsx`, mounted by `platform/frontend/ui/MonacoWorkspacePanel.tsx` when `review_mode === 'composite'`).
+- The pipeline rail shows a dual-track timeline (`platform/frontend/pipeline/PipelineRail.tsx`).
+- The SIMULATED watermark appears on BOTH halves (`platform/frontend/ui/SimulatedWatermarkBadge.tsx`).
+
+**What does NOT change:**
+
+- The single-surface rule (§1): fmt/init/validate/plan/apply stay on this screen only.
+- Stage rail semantics and gate eligibility (`computeEligibility` tooltips render verbatim).
+- Fail-closed apply-gate behavior and the 403/404/409 cue paths — composite 409s carry an object detail (`{error_code, message, …}`) but still flow through the same cue machinery.
+
+**Caveat (Risk-2):** TofuRunner runs stages at the session root while composite infra lives under `tofu/` — recursive load covers the code; the backend-wiring guard checks the root `iacgenie_backend.gen.tf`. Anyone testing `/generator` stages on a composite session should read this first.
+
+Details: combined review gate + automatic apply ordering → `docs/MIXED-INFRA-PROMPTS.md` §5; frontend UX → §7; known limitations → §10.
 
 ---
 
