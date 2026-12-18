@@ -241,9 +241,11 @@ describe('settings tab registry (F8.7)', () => {
   it('registers the sso tab without disturbing the shipped ordering contract', () => {
     expect(SETTINGS_TAB_IDS).toContain('sso');
     // Contract from tests/SettingsDeepLinks.test.tsx: 'advanced' stays LAST and
-    // 'cm' stays immediately above it (destructive actions live there).
+    // destructive actions live there. t_ee25c366 — the 'sandbox' tab now sits
+    // between 'cm' and 'advanced', so assert the ordering invariant (cm above
+    // the danger zone) instead of cm/advanced adjacency, which no longer holds.
     expect(SETTINGS_TAB_IDS[SETTINGS_TAB_IDS.length - 1]).toBe('advanced');
-    expect(SETTINGS_TAB_IDS.indexOf('cm')).toBe(SETTINGS_TAB_IDS.indexOf('advanced') - 1);
+    expect(SETTINGS_TAB_IDS.indexOf('cm')).toBeLessThan(SETTINGS_TAB_IDS.indexOf('advanced'));
     // SSO belongs beside the other federation/integration configuration.
     expect(SETTINGS_TAB_IDS.indexOf('sso')).toBe(SETTINGS_TAB_IDS.indexOf('integrations') + 1);
   });

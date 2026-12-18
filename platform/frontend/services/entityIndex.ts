@@ -12,7 +12,7 @@
  * renders, which keeps keyboard navigation predictable.
  */
 
-import { SETTINGS_TAB_IDS, settingsTabPath } from '../settings/settingsTabs';
+import { SETTINGS_TAB_IDS, settingsTabPath, SettingsTabId } from '../settings/settingsTabs';
 
 export type EntityGroupId = 'pages' | 'settings' | 'projects' | 'runs' | 'generations' | 'actions' | 'recents';
 
@@ -110,7 +110,10 @@ interface SettingsEntryMeta {
   keywords: string[];
 }
 
-const SETTINGS_ENTRY_META: Record<string, SettingsEntryMeta> = {
+// t_ee25c366 — typed as Record<SettingsTabId, …> so a new settings tab WITHOUT
+// an entry here is a BUILD ERROR, not an import-time crash in the palette
+// (SETTINGS_ENTRIES dereferences meta unconditionally for every tab id).
+const SETTINGS_ENTRY_META: Record<SettingsTabId, SettingsEntryMeta> = {
   project: { title: 'Settings: Project Info', subtitle: 'Name, description and ownership', keywords: ['project', 'info', 'name'] },
   'model-config': { title: 'Settings: AI Models', subtitle: 'Connect a provider or endpoint', keywords: ['llm', 'provider', 'model', 'ai', 'openai', 'anthropic'] },
   git: { title: 'Settings: Git', subtitle: 'Repository and sync configuration', keywords: ['git', 'repository', 'repo', 'vcs'] },
@@ -123,6 +126,8 @@ const SETTINGS_ENTRY_META: Record<string, SettingsEntryMeta> = {
   'audit-log': { title: 'Settings: Audit Log', subtitle: 'Who did what, when', keywords: ['audit', 'log', 'compliance', 'history'] },
   license: { title: 'Settings: License', subtitle: 'Plan and billing', keywords: ['license', 'billing', 'plan', 'subscription'] },
   cm: { title: 'Settings: Configuration Management', subtitle: 'Ansible, Chef and friends', keywords: ['cm', 'configuration', 'ansible', 'chef', 'puppet'] },
+  // t_ee25c366 — deployment sandbox operations tab.
+  sandbox: { title: 'Settings: Deployment Sandbox', subtitle: 'Throwaway deploy, verify and teardown', keywords: ['sandbox', 'deploy', 'verify', 'teardown', 'container', 'docker', 'simulate', 'sim'] },
   advanced: { title: 'Settings: Danger Zone', subtitle: 'Advanced — destructive project actions', keywords: ['danger', 'danger zone', 'advanced', 'destroy', 'delete', 'teardown', 'destructive'] },
 };
 
