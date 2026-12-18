@@ -290,8 +290,69 @@ def _read_implicated_files(ws_dir: str, diagnostics: List[Dict[str, Any]]) -> st
     return "\n\n".join(chunks)
 
 
+def _build_cm_repair_prompt(
+    state: WorkflowState, req: Dict[str, Any], ws_dir: str, component: Dict[str, Any]
+) -> str:
+    """Compose the constrained coder prompt for a failed CM component stage.
+
+    Card P1.2: the repair retry for a ``cm:<component_id>`` validation failure
+    carries THAT component's tool-correct prompt-pack rules (embedded in the
+    USER prompt so routing works on every executor path), only its own
+    diagnostics, and only its implicated files. Namespaced FILE names keep
+    both writers (executor legacy path and the traversal-safe repair writer)
+    landing files under ``cm/<id>/`` with zero writer changes.
+    """
+    comp_id = str(component.get("id") or "component")
+    tool = str(component.get("tool") or "")
+    namespace = str(component.get("namespace") or "")
+    try:
+        from services.coder_prompt_packs import get_system_prompt
+
+        pack = get_system_prompt(tool)
+    except ValueError:
+        pack = "(no prompt pack available for this tool)"
+    diags = req.get("diagnostics") or [
+        {"severity": "error", "message": (req.get("stderr_tail") or "unknown error")[:STDERR_FALLBACK_BYTES]}
+    ]
+    diags_json = json.dumps(diags, indent=2)[:4000]
+    stderr_tail = (req.get("stderr_tail") or "")[:STDERR_FALLBACK_BYTES]
+    files_blob = _read_implicated_files(ws_dir, diags)
+    stage = req.get("stage", "?")
+    return f"""You are repairing {tool} configuration-management code for component '{comp_id}' that failed the '{stage}' stage.
+
+## Component specification
+{json.dumps(component, indent=2)}
+
+## Tool correctness rules (mandatory)
+{pack}
+
+## Stage diagnostics (JSON)
+{diags_json}
+
+## stderr tail
+{stderr_tail}
+
+## Current contents of implicated files
+{files_blob}
+
+## Instructions
+- Change ONLY what the diagnostics implicate for component '{comp_id}'. Do not restructure, rename, or regenerate unrelated content.
+- Respond with the corrected files using this STRICT contract — one block per CHANGED file, full content:
+
+FILE: <{namespace}/relative/path>
+<full corrected file content>
+END_FILE
+
+- File names MUST stay under the '{namespace}/' namespace. Put NOTHING outside the FILE:/END_FILE blocks."""
+
+
 def _build_repair_prompt(state: WorkflowState, req: Dict[str, Any], ws_dir: str) -> str:
     """Compose the constrained coder prompt for a single failed tofu stage."""
+    # P1.2: CM component repairs get the tool-correct prompt; everything else
+    # keeps the legacy OpenTofu template byte-identical below.
+    _component = req.get("component")
+    if isinstance(_component, dict) and _component.get("id"):
+        return _build_cm_repair_prompt(state, req, ws_dir, _component)
     meta = state.get("metadata") or {}
     spec = meta.get("refined_spec")
     if spec is None:
@@ -926,6 +987,41 @@ class WorkflowOrchestrator:
             validation_results = dict(state.get("validation_results") or {})
 
             seq = list(stages)
+            # P1.2: per-component CM pseudo-stages (validating node ONLY).
+            # Flat/opentofu-only specs normalize to zero CM components and the
+            # sequence stays byte-identical. The namespace map is recomputed
+            # with a FRESH `seen` dict over normalized-component order — the
+            # same deterministic-by-position algorithm the coder run uses, so
+            # the mapping matches byte-for-byte (parity pinned in tests).
+            cm_components: Dict[str, Dict[str, Any]] = {}
+            if node_name == "validating":
+                try:
+                    from services.coder_prompt_packs import component_namespace
+                    from services.spec_components import CM_TOOLS, normalize_spec
+
+                    _norm = normalize_spec(meta.get("refined_spec"))
+                    _comps = _norm.get("components") if isinstance(_norm, dict) else None
+                    if isinstance(_comps, list) and _comps:
+                        _seen: Dict[str, int] = {}
+                        for _comp in _comps:
+                            if not isinstance(_comp, dict):
+                                continue
+                            _ns = component_namespace(_comp, _seen)
+                            if _comp.get("tool") in CM_TOOLS:
+                                _cid = _comp.get("id")
+                                if isinstance(_cid, str) and _cid:
+                                    cm_components[f"cm:{_cid}"] = {
+                                        "component": _comp,
+                                        "namespace": _ns,
+                                    }
+                        if cm_components:
+                            seq.extend(cm_components.keys())
+                except Exception as e:  # noqa: BLE001 - never break the legacy lane
+                    logger.warning(
+                        "%s: CM stage extension failed for session %s: %s",
+                        node_name, session_id, e,
+                    )
+                    cm_components = {}
             start = 0
             if cursor.get("node") == node_name and cursor.get("stage") in seq:
                 start = seq.index(cursor["stage"])
@@ -1051,21 +1147,111 @@ class WorkflowOrchestrator:
 
                 sr: Optional[StageResult] = None
                 infra_error = ""
-                try:
-                    sr = await self._tofu_runner.run(session_id, stage, attempt=attempt_no)
-                except Exception as e:  # runner raises only on hostile args/unsupported cmds
-                    infra_error = str(e)
-                    logger.exception("TofuRunner raised for session %s stage %s", session_id, stage)
+                cm_entry = cm_components.get(stage)
+                if cm_entry is not None:
+                    # P1.2: per-component static validation — NO TofuRunner.
+                    # DEVIATION note: `asyncio` is imported locally per this
+                    # file's established pattern (module scope stays lean).
+                    import asyncio as _asyncio
 
-                if sr is not None:
-                    self._broadcast.broadcast_stage_finished(
-                        session_id, stage, sr.ok, sr.duration_ms, sr.exit_code
-                    )
-                    if sr.diagnostics:
-                        self._broadcast.broadcast_diagnostics(
-                            session_id, stage, len(sr.diagnostics), sr.diagnostics[:20]
+                    from services.component_validator import validate_component
+
+                    _comp = cm_entry["component"]
+                    _ns = cm_entry["namespace"]
+                    ws_dir = _session_workspace_dir(session_id)
+                    try:
+                        check = await _asyncio.to_thread(
+                            validate_component, Path(ws_dir), _comp, _ns
                         )
-                    validation_results[stage] = sr.to_dict()
+                    except Exception as e:  # noqa: BLE001 - validator never raises by contract
+                        logger.exception("Component validator raised for stage %s", stage)
+                        _close_repair_metric(meta, stage, resolved=False)
+                        return _escalate(f"component validation crashed for '{stage}': {e}")
+
+                    self._broadcast.broadcast_stage_finished(
+                        session_id, stage, check.verdict in ("pass", "skip"),
+                        check.duration_ms, check.exit_code,
+                    )
+                    if check.diagnostics:
+                        self._broadcast.broadcast_diagnostics(
+                            session_id, stage, len(check.diagnostics), check.diagnostics[:20]
+                        )
+                    # Enriched record for UI/attribution (persisted validation_results).
+                    validation_results[stage] = {
+                        "stage": stage,
+                        "attempt": attempt_no,
+                        "component_id": check.component_id,
+                        "tool": check.tool,
+                        "namespace": check.namespace,
+                        "verdict": check.verdict,
+                        "mode": check.mode,
+                        "warning": check.warning,
+                        "exit_code": check.exit_code,
+                        "ok": check.verdict in ("pass", "skip"),
+                        "diagnostics": list(check.diagnostics),
+                        "stderr_tail": check.output_tail,
+                        "duration_ms": check.duration_ms,
+                    }
+                    if check.verdict == "pass":
+                        # VFY-4.2 parity: a repaired CM stage that now passes
+                        # concludes its repair loop as resolved.
+                        _close_repair_metric(meta, stage, resolved=True)
+                        continue
+                    if check.verdict == "skip":
+                        # Skip-with-WARNING never hard-fails (constraint 4).
+                        logger.warning(
+                            "stage %s: component validation skipped for session %s: %s",
+                            stage, session_id, check.warning,
+                        )
+                        _close_repair_metric(meta, stage, resolved=True)
+                        continue
+                    if check.verdict == "error":
+                        # Inconclusive infra fault — escalated to human_review,
+                        # NEVER routed to LLM repair (an infra fault is not a
+                        # code defect).
+                        _close_repair_metric(meta, stage, resolved=False)
+                        return _escalate(
+                            f"component validation inconclusive for '{check.component_id}' "
+                            f"({check.tool}): {(check.warning or check.output_tail)[:300]}"
+                        )
+                    # verdict == "fail": synthesize a StageResult and fall through
+                    # to the EXISTING failure machinery unchanged — classification,
+                    # attempt budget, identical-diagnostic escalation, repair
+                    # request and cursor all key off the "cm:<id>" stage string.
+                    sr = StageResult(
+                        stage=stage,
+                        attempt=attempt_no,
+                        exit_code=check.exit_code if check.exit_code is not None else 1,
+                        ok=False,
+                        stdout_tail="",
+                        stderr_tail=check.output_tail,
+                        duration_ms=check.duration_ms,
+                        diagnostics=list(check.diagnostics),
+                        artifacts={
+                            "component_id": check.component_id,
+                            "tool": check.tool,
+                            "namespace": check.namespace,
+                            "mode": check.mode,
+                            "warning": check.warning,
+                        },
+                        log_ref=None,
+                    )
+                else:
+                    try:
+                        sr = await self._tofu_runner.run(session_id, stage, attempt=attempt_no)
+                    except Exception as e:  # runner raises only on hostile args/unsupported cmds
+                        infra_error = str(e)
+                        logger.exception("TofuRunner raised for session %s stage %s", session_id, stage)
+
+                    if sr is not None:
+                        self._broadcast.broadcast_stage_finished(
+                            session_id, stage, sr.ok, sr.duration_ms, sr.exit_code
+                        )
+                        if sr.diagnostics:
+                            self._broadcast.broadcast_diagnostics(
+                                session_id, stage, len(sr.diagnostics), sr.diagnostics[:20]
+                            )
+                        validation_results[stage] = sr.to_dict()
 
                 ok = bool(sr is not None and sr.ok)
                 if ok:
@@ -1132,6 +1318,13 @@ class WorkflowOrchestrator:
                     "diagnostics": diagnostics,
                     "stderr_tail": (err_text or "")[-STDERR_FALLBACK_BYTES:],
                 }
+                if cm_entry is not None:
+                    # P1.2: name the failing component for tool-correct routing.
+                    meta["repair_request"]["component"] = {
+                        "id": cm_entry["component"].get("id"),
+                        "tool": cm_entry["component"].get("tool"),
+                        "namespace": cm_entry["namespace"],
+                    }
                 # VFY-4.2: mark the stage as having an OPEN repair loop; it is
                 # concluded (resolved=true/false) when the stage later succeeds
                 # or this node escalates.
@@ -1220,23 +1413,35 @@ class WorkflowOrchestrator:
                 model_config = dict(model_config)
                 model_config["temperature"] = 0.2  # lowered for repair calls (plan §5)
 
+            repair_context: Dict[str, Any] = {
+                "prompt": prompt,
+                "provider": meta.get("provider", "aws"),
+                "model": meta.get("model", "default"),
+                "refined_spec": meta.get("refined_spec"),
+                "model_config": model_config,
+                "retry_feedback": json.dumps(
+                    {"stage": stage, "diagnostics": req.get("diagnostics", [])}
+                ),
+                "repair": True,
+            }
+            # P1.2 (additive): CM component repairs also carry the tool-correct
+            # coder system prompt pack; legacy tofu repairs keep the exact
+            # legacy context key set (no new keys).
+            _comp_req = req.get("component")
+            if isinstance(_comp_req, dict) and _comp_req.get("tool"):
+                try:
+                    from services.coder_prompt_packs import get_system_prompt
+
+                    repair_context["system_prompt"] = get_system_prompt(_comp_req["tool"])
+                except ValueError:
+                    pass  # unknown tool — the user-prompt pack embed already covers routing
             try:
                 result = await self._agent_executor.run_agent_task(
                     agent_type=AgentType.CODER,
                     session_id=session_id,
                     build_id=session_id,
                     iteration=n,
-                    context={
-                        "prompt": prompt,
-                        "provider": meta.get("provider", "aws"),
-                        "model": meta.get("model", "default"),
-                        "refined_spec": meta.get("refined_spec"),
-                        "model_config": model_config,
-                        "retry_feedback": json.dumps(
-                            {"stage": stage, "diagnostics": req.get("diagnostics", [])}
-                        ),
-                        "repair": True,
-                    },
+                    context=repair_context,
                 )
             except Exception as e:
                 logger.exception("Repair agent raised for session %s", session_id)

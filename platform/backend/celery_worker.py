@@ -564,7 +564,9 @@ def _make_direct_executor():
                 # Log but don't block — the actual completion call will fail loudly if needed
                 logger.warning(f"Residency preflight skipped for CODER: {e}")
 
-        system_prompt = OPENTOFU_SYSTEM_PROMPT
+        # P1.2 (one-line carve-out): honour an explicit system-prompt override
+        # (CM component repairs carry the tool-correct pack); default preserved.
+        system_prompt = context.get("system_prompt") or OPENTOFU_SYSTEM_PROMPT
 
         # P1.1: the POST -> parse -> truncation/empty-check body is now a local
         # helper so BOTH the legacy single-invocation path and the composite
