@@ -64,6 +64,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
+from services import cm_drift
+
 logger = logging.getLogger(__name__)
 
 
@@ -206,6 +208,12 @@ _INSERT_SCAN_SQL = (
 
 # ---------------------------------------------------------------------------
 # Layer B statements (kanban t_e3af9830 - CM drift gated by project opt-in)
+#
+# The ENQUEUE half lives in :mod:`services.cm_drift` (kanban t_54fb6ffc): one
+# shared ``run_cm_verify_for_project`` entry point serves the scheduler AND
+# any manual/ops trigger, so the binding resolution, the audit-first INSERT
+# and the dispatch bookkeeping exist exactly once. What stays here is the
+# SCHEDULING half: which projects are eligible, and when each is due.
 # ---------------------------------------------------------------------------
 
 #: Eligible projects: opted in via ``cm_drift_enabled`` (migration 057) AND
@@ -227,33 +235,6 @@ _LAYER_B_PROJECTS_SQL = (
 _LAYER_B_LAST_SCAN_SQL = (
     "SELECT MAX(started_at) AS last_started FROM drift_scans "
     "WHERE layer = 'b' AND project_id = %(project_id)s"
-)
-
-#: First ENABLED binding of a project - the same resolution
-#: :func:`routers.cm._sandbox_resolve_binding` performs. A verify run cannot
-#: exist without a binding row (``cm_runs.binding_id`` is NOT NULL), so this
-#: read decides whether the project is schedulable AT ALL.
-_LAYER_B_FIRST_BINDING_SQL = (
-    "SELECT id FROM cm_bindings "
-    "WHERE project_id = %(project_id)s AND enabled = TRUE"
-)
-
-#: The audit row, written BEFORE the dispatch (same ordering as
-#: :func:`routers.cm._launch_run`): a broker outage then costs a visible
-#: ``queued`` row plus a log line, never an invisible run. ``mechanism`` stays
-#: NULL on purpose - these are ORDINARY verify runs; the drift events they
-#: produce are the product, and ``mechanism`` labels sandbox flavours, not
-#: provenance. ``created_by`` carries the provenance instead.
-_LAYER_B_INSERT_RUN_SQL = (
-    "INSERT INTO cm_runs (id, project_id, binding_id, kind, mechanism, status, "
-    "celery_task_id, created_by) VALUES (%(id)s, %(project_id)s, %(binding_id)s, "
-    "'verify', NULL, 'queued', NULL, %(created_by)s)"
-)
-
-#: Best-effort bookkeeping after a successful dispatch (mirrors
-#: ``routers/cm._SET_TASK_ID_SQL``): a failure here must NEVER undo a dispatch.
-_LAYER_B_SET_TASK_ID_SQL = (
-    "UPDATE cm_runs SET celery_task_id = %(celery_task_id)s WHERE id = %(run_id)s"
 )
 
 
@@ -1017,10 +998,12 @@ async def scan_one_workspace(
 #
 # WHO is scanned is decided PER PROJECT by ``projects.cm_drift_enabled``
 # (migration 057); WHETHER the lane runs at all is decided fleet-wide by
-# :func:`layer_b_master_enabled`. A due project becomes an ordinary queued
-# ``verify`` run stamped ``created_by='drift-scheduler'`` - the existing
-# ``cm_verify`` machinery (runner, ledger, event normalizer, notifier) does
-# the rest, exactly as it does for a human-pushed verify.
+# :func:`layer_b_master_enabled`. A due project is handed to the ONE shared
+# trigger :func:`services.cm_drift.run_cm_verify_for_project` (kanban
+# t_54fb6ffc), which stamps ``created_by='drift-scheduler'`` and enqueues an
+# ordinary ``verify`` run - the existing ``cm_verify`` machinery (runner,
+# ledger, event normalizer, notifier) does the rest, exactly as it does for
+# a human-pushed verify.
 # ---------------------------------------------------------------------------
 
 
@@ -1118,35 +1101,17 @@ async def _last_layer_b_scan(adapter: Any, project_id: str) -> Optional[datetime
     return _as_utc(record.get("last_started"))
 
 
-async def _first_enabled_binding(adapter: Any, project_id: str) -> str:
-    """First ENABLED binding id of the project, or ``""``.
-
-    Mirrors :func:`routers.cm._sandbox_resolve_binding`: a verify run cannot
-    exist without a binding row (``cm_runs.binding_id`` is NOT NULL), so a
-    project with no enabled binding is UNSCHEDULABLE, not an error.
-    """
-    rows = await _async_select(
-        adapter, _LAYER_B_FIRST_BINDING_SQL, {"project_id": project_id}
-    )
-    if not rows:
-        return ""
-    record = _row_mapper(("id",))(rows[0])
-    return str(record.get("id") or "").strip()
-
-
 def _dispatch_cm_verify(run_id: str) -> str:
     """Hand a queued verify run to the ``cm`` queue; return the Celery task id.
 
-    The lazy import mirrors :func:`routers.cm.dispatch_cm` (importing this
-    module must not drag the Celery app into read-only processes). Faults
-    PROPAGATE to the caller, which degrades them into a ``dispatch-failed``
-    detail: a dead broker empties one sweep, it never kills the beat.
+    THIN SEAM over :func:`services.cm_drift.dispatch_cm_verify` - kanban
+    t_54fb6ffc moved the ONE implementation of the lazy-Celery dance there so
+    the scheduler and any manual/ops trigger share it. The module-level name
+    stays because the sweep's tests monkeypatch THIS, and the sweep passes it
+    into the shared entry point: the indirection IS the interception point,
+    not a second copy of the logic.
     """
-    from celery_worker import celery_app  # noqa: PLC0415 - lazy by design
-
-    task = celery_app.tasks["celery_worker.cm_verify"]
-    result = task.delay(run_id=run_id)
-    return str(getattr(result, "id", "") or "")
+    return cm_drift.dispatch_cm_verify(run_id)
 
 
 async def schedule_layer_b_scans(
@@ -1156,11 +1121,12 @@ async def schedule_layer_b_scans(
 
     Per project the cadence is derived from the LEDGER, never stored: due
     means ``now >= last Layer-B scan + cm_drift_interval_minutes`` (a project
-    that has never been probed is due immediately). Due projects are turned
-    into ordinary queued ``verify`` runs through the existing machinery -
-    audit row FIRST (``created_by='drift-scheduler'``, ``mechanism`` NULL),
-    then dispatch, then best-effort task-id bookkeeping, the same ordering
-    :func:`routers.cm._launch_run` uses.
+    that has never been probed is due immediately). Due projects are handed
+    to the ONE shared trigger :func:`services.cm_drift.run_cm_verify_for_project`
+    (kanban t_54fb6ffc) - audit row FIRST (``created_by='drift-scheduler'``,
+    ``mechanism`` NULL), then dispatch, then best-effort task-id bookkeeping,
+    the same ordering :func:`routers.cm._launch_run` uses. This module keeps
+    only the SCHEDULING half: eligibility and cadence.
 
     Summary::
 
@@ -1196,56 +1162,44 @@ async def schedule_layer_b_scans(
                     summary["details"].append(detail)
                     continue
 
-            binding_id = await _first_enabled_binding(adapter, project_id)
-            if not binding_id:
+            # DUE => hand off to the ONE shared trigger (kanban t_54fb6ffc).
+            # ``cm_tool`` rides along because the eligibility query already
+            # selected it - the entry point skips its own projects lookup.
+            # ``dispatch`` stays THIS module's seam so the sweep's tests keep
+            # intercepting at ``scheduler._dispatch_cm_verify``.
+            outcome = await cm_drift.run_cm_verify_for_project(
+                project_id,
+                adapter=adapter,
+                created_by=LAYER_B_RUN_ACTOR,
+                dispatch=_dispatch_cm_verify,
+                cm_tool=project["cm_tool"],
+            )
+            status = str(outcome.get("status") or "")
+            if status == "queued":
+                detail["status"] = "enqueued"
+                detail["run_id"] = outcome.get("run_id")
+                summary["enqueued"] += 1
+            elif status == "skipped" and outcome.get("reason") == "no_binding":
                 # Schedulable-looking project with no runnable binding: SKIP
                 # and COUNT it, never fail the sweep over one half-configured
                 # project (a binding can be deleted between ticks).
                 detail["status"] = "no-binding"
                 summary["skipped"] += 1
-                summary["details"].append(detail)
-                continue
-
-            run_id = uuid.uuid4().hex
-            await _execute_write(
-                adapter,
-                _LAYER_B_INSERT_RUN_SQL,
-                {
-                    "id": run_id,
-                    "project_id": project_id,
-                    "binding_id": binding_id,
-                    "created_by": LAYER_B_RUN_ACTOR,
-                },
-            )
-            try:
-                task_id = _dispatch_cm_verify(run_id)
-            except Exception as exc:  # noqa: BLE001 - broker down is survivable
-                # The queued row stands (audit-first ordering), so the NEXT
+            elif status == "dispatch_failed":
+                # The queued row STANDS (audit-first ordering), so the NEXT
                 # tick reconsiders the project - same recovery as the F2.7
                 # binding sweep's ``_enqueue_cm_probe``.
-                logger.warning(
-                    "layer B verify dispatch failed for run %s: %s", run_id, exc
-                )
                 detail["status"] = "dispatch-failed"
-                detail["run_id"] = run_id
+                detail["run_id"] = outcome.get("run_id")
                 summary["skipped"] += 1
-                summary["details"].append(detail)
-                continue
-
-            try:
-                await _execute_write(
-                    adapter,
-                    _LAYER_B_SET_TASK_ID_SQL,
-                    {"run_id": run_id, "celery_task_id": task_id or None},
-                )
-            except Exception as exc:  # noqa: BLE001 - bookkeeping never undoes a dispatch
-                logger.debug(
-                    "could not record celery task id for layer B run %s: %s", run_id, exc
-                )
-
-            detail["status"] = "enqueued"
-            detail["run_id"] = run_id
-            summary["enqueued"] += 1
+            else:
+                # Anything else (no_cm_tool cannot happen here - the
+                # eligibility SQL already filtered - but degrade honestly if
+                # a future caller changes that): record, count, continue.
+                detail["status"] = str(outcome.get("reason") or status or "error")
+                if outcome.get("error"):
+                    detail["error"] = str(outcome["error"])
+                summary["skipped"] += 1
             summary["details"].append(detail)
         except Exception as exc:  # noqa: BLE001 - one sick project, one detail
             logger.warning(
