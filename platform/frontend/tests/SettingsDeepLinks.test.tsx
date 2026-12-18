@@ -104,11 +104,15 @@ describe('settings deep links', () => {
   });
 
   // F1.5 — configuration management joins the tab registry.
-  it('registers the cm tab immediately before advanced', () => {
+  // t_ee25c366 — sandbox operations tab inserted between cm and advanced.
+  it('registers the cm and sandbox tabs before advanced', () => {
     expect(SETTINGS_TAB_IDS).toContain('cm');
+    expect(SETTINGS_TAB_IDS).toContain('sandbox');
     // Contract: 'advanced' stays LAST (destructive actions live there).
     expect(SETTINGS_TAB_IDS[SETTINGS_TAB_IDS.length - 1]).toBe('advanced');
-    expect(SETTINGS_TAB_IDS.indexOf('cm')).toBe(SETTINGS_TAB_IDS.indexOf('advanced') - 1);
+    // cm comes before sandbox, which comes before advanced.
+    expect(SETTINGS_TAB_IDS.indexOf('cm')).toBeLessThan(SETTINGS_TAB_IDS.indexOf('sandbox'));
+    expect(SETTINGS_TAB_IDS.indexOf('sandbox')).toBe(SETTINGS_TAB_IDS.indexOf('advanced') - 1);
   });
 
   it('renders the Configuration Management tab from the URL', () => {

@@ -9,6 +9,7 @@ import React from 'react';
 import {
   ShieldAlert, Cloud, Puzzle, Settings, Brain, GitCommit, Users,
   ServerCog, DatabaseBackup, Fingerprint, Code2, FileText, ShieldCheck,
+  FlaskConical,
 } from 'lucide-react';
 import { SettingsTabId } from '../settings/settingsTabs';
 
@@ -35,6 +36,8 @@ export const SETTINGS_NAV_ITEMS: readonly SettingsNavItem[] = [
   { id: 'license', label: 'Licensing', icon: <ShieldCheck className="w-5 h-5" /> },
   // F1.5 — configuration management (tool choice + repository binding).
   { id: 'cm', label: 'Configuration Management', icon: <ServerCog className="w-5 h-5" /> },
+  // t_ee25c366 — deployment sandbox operations (deploy/verify/teardown).
+  { id: 'sandbox', label: 'Sandbox', icon: <FlaskConical className="w-5 h-5" /> },
   // U1.5/U1.6 — destructive project actions live HERE and nowhere else.
   { id: 'advanced', label: 'Advanced', icon: <ShieldAlert className="w-5 h-5" /> },
 ];

@@ -30,6 +30,8 @@ export const SETTINGS_TAB_IDS = [
   // F1.5 - configuration management. Contract: 'advanced' stays LAST (it is the
   // home of the destructive project actions), so every new tab goes ABOVE it.
   'cm',
+  // t_ee25c366 - deployment sandbox operations (gated on cm_sim_enabled).
+  'sandbox',
   'advanced',
 ] as const;
 
@@ -63,7 +65,7 @@ export const SETTINGS_GROUPS: readonly SettingsTabGroup[] = [
   { id: 'project', label: 'Project', tabs: ['project', 'git', 'team'] },
   { id: 'ai', label: 'AI & Agents', tabs: ['model-config'] },
   { id: 'integrations', label: 'Integrations & Federation', tabs: ['cloud-credentials', 'integrations', 'sso'] },
-  { id: 'ops', label: 'State & Ops', tabs: ['state', 'cm'] },
+  { id: 'ops', label: 'State & Ops', tabs: ['state', 'cm', 'sandbox'] },
   { id: 'account', label: 'Account', tabs: ['developer', 'audit-log', 'license'] },
   { id: 'advanced', label: 'Advanced', tabs: ['advanced'] },
 ];

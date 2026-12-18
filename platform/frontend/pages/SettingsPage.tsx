@@ -21,6 +21,7 @@ import IntegrationForm from '../forms/IntegrationForm';
 import IntegrationItem from '../list-items/IntegrationItem';
 import DangerZonePanel from '../settings/DangerZonePanel';
 import CmSettingsPanel from '../settings/CmSettingsPanel';
+import SandboxPanel from '../components/SandboxPanel';
 import StateSettingsPanel from '../settings/StateSettingsPanel';
 import IdpGroupMappingPanel from '../settings/IdpGroupMappingPanel';
 // P2.1 - account-level surfaces folded in from the retired sidebar; the page
@@ -241,6 +242,31 @@ const SettingsPage: React.FC = () => {
             case 'cm':
                 return <CmSettingsPanel projectId={projectId} />;
 
+            // t_ee25c366 — deployment sandbox operations, gated on cm_sim_enabled.
+            case 'sandbox': {
+                const cmProject = (currentProject ?? {}) as { cm_sim_enabled?: boolean };
+                if (!cmProject.cm_sim_enabled) {
+                    return (
+                        <div
+                            data-testid="settings-sandbox-disabled"
+                            className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 px-6 py-8 text-center"
+                        >
+                            <p className="text-sm text-slate-500 dark:text-slate-400">
+                                The deployment sandbox is not enabled for this project. Enable it in{' '}
+                                <button
+                                    type="button"
+                                    className="font-semibold text-brand-primary underline"
+                                    onClick={() => goToSection('cm')}
+                                >
+                                    Settings &gt; Configuration Management
+                                </button>.
+                            </p>
+                        </div>
+                    );
+                }
+                return <SandboxPanel projectId={projectId} />;
+            }
+
             case 'advanced':
                 return (
                     <DangerZonePanel
@@ -304,6 +330,7 @@ const SettingsPage: React.FC = () => {
         'audit-log': 'Audit Log',
         'license': 'Licensing',
         'cm': 'Configuration Management',
+        'sandbox': 'Deployment Sandbox',
         'advanced': 'Advanced'
     };
 
@@ -320,6 +347,7 @@ const SettingsPage: React.FC = () => {
         'audit-log': 'A record of who changed what, and when.',
         'license': 'Instance binding and offline activation.',
         'cm': currentProject ? 'Choose a configuration tool and bind its repository.' : 'Create a project first to configure management.',
+        'sandbox': 'Deploy and verify generated stacks against throwaway sandbox containers.',
         'advanced': 'Rarely-used and irreversible project actions.'
     };
 
