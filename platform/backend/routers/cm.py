@@ -1871,12 +1871,14 @@ async def repo_check(
 # ---------------------------------------------------------------------------
 # Deployment sandbox (docs/CM-PLATFORM-DESIGN.md Feature 2)
 # ---------------------------------------------------------------------------
-# Containers ARE the nodes: spawn_node_containers() materialises throwaway
-# containers labelled iacgenie-session=<session>, the workspace inventory is
-# rendered against THEM (never real hosts), converge+verify run inside the
-# pinned runner images, and teardown removes by label. Every response carries
-# the SIMULATED watermark - a sandbox verdict is never presented as a real
-# deploy.
+# Converge-in-node topology (card t_a24f8311): containers ARE the nodes -
+# spawn_node_containers() materialises throwaway containers FROM the pinned
+# runner image with the sandbox workspace mounted at /workspace, labelled
+# iacgenie-session=<session>; the workspace inventory renders localhost hosts
+# (never real hosts), and converge+verify exec INSIDE the node itself as root
+# via cm_runner.sandbox_exec. Teardown removes by label. Every response
+# carries the SIMULATED watermark - a sandbox verdict is never presented as a
+# real deploy.
 
 
 class SandboxDeployRequest(BaseModel):
@@ -1949,9 +1951,10 @@ async def sandbox_deploy(
 ) -> Dict[str, Any]:
     """Converge + verify a generated stack against THROWAWAY sandbox containers.
 
-    Fail-closed chain: policy resolution -> apply_guard('converge') -> spawn ->
-    render workspace -> converge -> verify -> honest report. A profile that
-    cannot mutate (tfstate-mirror / plan-only) refuses here with 409.
+    Fail-closed chain: policy resolution -> topology gates -> apply_guard
+    ('converge') -> render workspace -> spawn (workspace mounted) -> exec
+    converge + verify INSIDE the node -> honest report. A profile that cannot
+    mutate (tfstate-mirror / plan-only) refuses here with 409.
     """
     pid = _clean_project_id(project_id)
     req = body or SandboxDeployRequest()
@@ -1969,10 +1972,34 @@ async def sandbox_deploy(
             "The deployment sandbox is not enabled for this project; enable it "
             "in project settings first.",
         )
+    # Topology gates (converge-in-node, card t_a24f8311): only the single-node
+    # ansible story is wired; anything needing the SSH fleet is refused loudly
+    # instead of failing obscurely inside a container later.
+    if policy.cm_tool != "ansible":
+        raise _http(
+            501,
+            "TOPOLOGY_NOT_WIRED",
+            "Sandbox converge currently supports ansible (converge-in-node "
+            f"topology). Tool '{policy.cm_tool}' needs the SSH node topology, "
+            "which is planned but not wired yet.",
+        )
     if req.image:
-        policy.image = str(req.image).strip()
+        raise _http(
+            422,
+            "PINNED_NODE_IMAGE",
+            "Sandbox converge runs inside the pinned runner image (node == "
+            "runner); custom node images are refused until the SSH topology lands.",
+        )
+
     if req.node_count:
         policy.node_count = int(req.node_count)
+    if policy.node_count > 1:
+        raise _http(
+            409,
+            "SINGLE_NODE_TOPOLOGY",
+            "Sandbox converge is single-node until the SSH node topology lands; "
+            "request node_count=1.",
+        )
 
     session_id = _sandbox_session_id(pid)
     try:
@@ -1998,30 +2025,26 @@ async def sandbox_deploy(
                 "configure an enabled binding with inline playbook content.",
             )
 
+    # converge-in-node topology (card t_a24f8311): the node container IS a
+    # pinned runner image with the sandbox workspace mounted; converge and
+    # verify exec INSIDE it (as root - package installs need it) against a
+    # localhost inventory. No docker.sock inside any tool container, no SSH.
     try:
-        containers = cm_runner.spawn_node_containers(session_id, policy)
+        policy.image = cm_runner.resolve_image(policy.cm_tool)  # node == runner image
         workspace = cm_runner.render_sandbox_workspace(session_id, policy, project_id=pid, playbooks=playbooks)
+        containers = cm_runner.spawn_node_containers(session_id, policy, workspace=workspace)
     except (CmRuntimeError, CmBindingRejected) as exc:
         raise _http(500, "SANDBOX_SETUP_FAILED", str(exc)) from exc
 
-    # converge/verify execute INSIDE the pinned RUNNER image (which bundles the
-    # tool CLI); policy.image / DEFAULT_IMAGE_BY_TOOL is the NODE image used by
-    # spawn_node_containers - conflating the two runs ansible-playbook in a bare
-    # ubuntu container that has no such executable.
-    runner_image = cm_runner.resolve_image(policy.cm_tool)
+    node = containers[0]
     converge_argv = cm_runner.sandbox_argv(policy.cm_tool, "converge")
     verify_argv = cm_runner.sandbox_argv(policy.cm_tool, "verify")
-
-    converge_result = await asyncio.to_thread(
-        cm_runner.run_stream, runner_image, converge_argv, workspace, timeout_seconds=300
-    )
-    verify_result = await asyncio.to_thread(
-        cm_runner.run_stream, runner_image, verify_argv, workspace, timeout_seconds=300
-    )
+    converge_result = await asyncio.to_thread(cm_runner.sandbox_exec, node, converge_argv, 300, "root")
+    verify_result = await asyncio.to_thread(cm_runner.sandbox_exec, node, verify_argv, 300, "root")
 
     report = cm_sim_profiles.build_sim_report(policy, [
-        {"stage": "converge", **{k: converge_result.get(k) for k in ("exit_code", "timed_out")}},
-        {"stage": "verify", **{k: verify_result.get(k) for k in ("exit_code", "timed_out")}},
+        {"stage": "converge", "node": node, **{k: converge_result.get(k) for k in ("exit_code", "timed_out")}},
+        {"stage": "verify", "node": node, **{k: verify_result.get(k) for k in ("exit_code", "timed_out")}},
     ])
 
     # Persist an auditable run row (kind=converge + mechanism=sandbox keeps the
@@ -2068,6 +2091,8 @@ async def sandbox_deploy(
         "run_id": run_record.get("id"),
         "session_id": session_id,
         "containers": containers,
+        "topology": "converge-in-node",
+        "node": node,
         "converge": {
             "exit_code": converge_result.get("exit_code"),
             "timed_out": converge_result.get("timed_out"),

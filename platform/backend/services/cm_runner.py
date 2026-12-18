@@ -894,13 +894,16 @@ def prepare_workspace(project_id: str, binding: Mapping[str, Any]) -> Path:
 # Sandbox lifecycle - container-as-node (kanban t_a4c75c79)
 # ---------------------------------------------------------------------------
 #
-# The design doc's Feature 2 turns throwaway containers into MANAGED NODES:
-# one labelled container per target, the tool's inventory rendered against
-# them, converge/verify driven from outside with ``docker exec``-style argv
-# vectors, then removal by session label. Everything below keeps the module's
-# two hard doctrines: argv-only spawns (never a shell) and no faked success
-# (a docker fault surfaces as :class:`CmRuntimeError`, a name conflict as a
-# clear error - never a silent reuse).
+# Converge-in-node topology (card t_a24f8311): the design doc's Feature 2
+# throwaway containers ARE the nodes, spawned FROM the pinned runner image
+# with the sandbox workspace mounted at /workspace - each node converges
+# ITSELF (the rendered inventory says ``ansible_connection=local``).
+# converge/verify run INSIDE the node via :func:`sandbox_exec` (argv-only
+# ``docker exec``), and teardown removes by session label unchanged. Nothing
+# here breaks the module's two hard doctrines: argv-only spawns (never a
+# shell) and no faked success (a docker fault surfaces as
+# :class:`CmRuntimeError`, a name conflict as a clear error - never a silent
+# reuse).
 
 #: Subdirectory of ``CM_WORKSPACE_ROOT`` holding per-session sandbox workspaces.
 SANDBOX_WORKSPACE_DIRNAME = "sandbox"
@@ -922,20 +925,31 @@ NODE_KEEPALIVE_ARGV: List[str] = ["sleep", "infinity"]
 _SPAWN_TIMEOUT_SECONDS = 60
 
 
-def spawn_node_containers(session_id: str, policy: Any) -> List[str]:
+def spawn_node_containers(
+    session_id: str,
+    policy: Any,
+    workspace: Optional[Path] = None,
+) -> List[str]:
     """Create one labelled node container per materialised target; return names.
 
-    Each spawn is the argv-only vector::
+    Converge-in-node (card t_a24f8311): nodes spawn FROM the pinned runner
+    image (policy.image set by the caller to :func:`resolve_image`), so each
+    node bundles the tool CLI and can converge ITSELF. When ``workspace`` is
+    given it is mounted at ``/workspace`` - that is where the rendered
+    inventory and playbooks live, which is what makes it possible for the
+    tool to converge INSIDE the node (see :func:`sandbox_exec`). Each spawn is
+    the argv-only vector::
 
         [docker, run, -d, --name, NAME,
          --label, iacgenie-session=<sid>, --label, iacgenie-role=node,
-         IMAGE, sleep, infinity]
+         (-v WS:/workspace -w /workspace), IMAGE, sleep, infinity]
 
     Targets come from :func:`services.cm_sim_profiles.materialize_targets`
     (imported LAZILY - the policy module must never be dragged into an import
     cycle with this runner). Labels are what make teardown possible: every
     artefact carries the session id so :func:`teardown_sandbox_nodes` can find
-    it again by filter.
+    it again by filter. The first target's image is preflighted BEFORE any
+    container is created, so a missing image never leaves a partial fleet.
 
     IDEMPOTENCE IS DELIBERATELY REFUSED: if a container with the same name
     already exists, ``docker run`` fails and this raises
@@ -944,8 +958,9 @@ def spawn_node_containers(session_id: str, policy: Any) -> List[str]:
     was left in - the honest answer is to fail and let the operator (or a
     teardown call) clear the name.
 
-    Raises :class:`CmRuntimeError` when the docker CLI is missing or any spawn
-    fails - never a partial-success list without an explanation.
+    Raises :class:`CmRuntimeError` when the docker CLI is missing, the image
+    is absent, or any spawn fails - never a partial-success list without an
+    explanation.
     """
     from services import cm_sim_profiles  # noqa: PLC0415 - lazy, avoids import cycle
 
@@ -956,6 +971,10 @@ def spawn_node_containers(session_id: str, policy: Any) -> List[str]:
         )
 
     targets = cm_sim_profiles.materialize_targets(session_id, policy)
+    if not targets:
+        return []  # defensive: nothing to spawn, and nothing to preflight
+    _preflight_image(binary, targets[0].image)
+
     spawned: List[str] = []
     for target in targets:
         command = [
@@ -968,6 +987,10 @@ def spawn_node_containers(session_id: str, policy: Any) -> List[str]:
             f"{cm_sim_profiles.SESSION_LABEL}={session_id}",
             "--label",
             f"{cm_sim_profiles.ROLE_LABEL}={target.role}",
+        ]
+        if workspace is not None:
+            command += ["-v", f"{workspace}:/workspace", "-w", "/workspace"]
+        command += [
             target.image,
             *NODE_KEEPALIVE_ARGV,
         ]
@@ -1546,6 +1569,74 @@ def run_stream(
     return {
         "exit_code": exit_code,
         "timed_out": timed_out,
+        "output_tail": output_tail,
+    }
+
+
+def sandbox_exec(
+    container_name: str,
+    argv: Sequence[str],
+    timeout_seconds: int = 300,
+    user: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Execute ``docker exec`` inside an ALREADY-SPAWNED sandbox node.
+
+    The converge-in-node topology (card t_a24f8311) drives converge/verify
+    INSIDE the node container through the same docker face (:func:`docker_binary`
+    resolves the real CLI or the bridge shim) instead of reaching it over a
+    connection plugin. Returns the same ``{'exit_code', 'timed_out',
+    'output_tail'}`` shape as :func:`run_stream`.
+
+    Raises :class:`CmRuntimeError` when the docker CLI is missing, and
+    :class:`CmBindingRejected` on unsafe names/users - fail closed, never a
+    fabricated success.
+    """
+    binary = docker_binary()
+    if binary is None:
+        raise CmRuntimeError(
+            "docker CLI not found on PATH (set DOCKER_BIN) - sandbox exec cannot start"
+        )
+
+    name = str(container_name or "").strip()
+    if not name or any(char in name for char in " \n\t"):
+        raise CmBindingRejected(f"unsafe container name: {container_name!r}")
+
+    u = ""
+    if user:
+        u = str(user).strip()
+        if u not in {"root", "0"}:
+            raise CmBindingRejected(f"exec user not allowed: {user!r}; expected 'root'")
+
+    command = [binary, "exec"]
+    if u:
+        command += ["-u", u]
+    command.append(name)
+    command.extend(str(slot) for slot in argv)
+
+    try:
+        completed = subprocess.run(  # noqa: S603 - argv list, no shell
+            command,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=max(1, int(timeout_seconds)),
+        )
+    except FileNotFoundError as exc:
+        raise CmRuntimeError(f"docker CLI not executable at {binary!r}") from exc
+    except subprocess.TimeoutExpired:
+        return {
+            "exit_code": None,
+            "timed_out": True,
+            "output_tail": f"sandbox exec on '{name}' timed out after {timeout_seconds}s",
+        }
+
+    output_tail = (completed.stdout or "") + (completed.stderr or "")
+    if len(output_tail.encode("utf-8", "replace")) > OUTPUT_CAP_BYTES:
+        output_tail = output_tail[-OUTPUT_CAP_BYTES:]
+
+    return {
+        "exit_code": completed.returncode,
+        "timed_out": False,
         "output_tail": output_tail,
     }
 

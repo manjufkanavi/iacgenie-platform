@@ -15,6 +15,7 @@ exactly the commands the sandbox issues:
                                                      -> op=run      (workspace mount)
     docker ps -aq --filter label=K=V                 -> op=ps       (ids, one/line)
     docker rm -f ID [ID...]                          -> op=rm       (one/line out)
+    docker exec [-u USER] NAME CMD...                -> op=exec     (converge-in-node)
 
 Everything is argv-only and stateless: the shim never interprets a shell string,
 never reads secrets, and forwards only what the bridge allowlist permits.
@@ -155,6 +156,43 @@ def main() -> int:
         for name in result.get("removed", []):
             print(name)
         return 0
+
+    # docker exec [-u USER] NAME CMD...  -> op=exec (converge-in-node topology)
+    if sub == "exec":
+        user = ""
+        positional: list = []
+        rest = args[1:]
+        i = 0
+        while i < len(rest):
+            tok = rest[i]
+            if tok == "-u" and i + 1 < len(rest):
+                user = rest[i + 1]; i += 1
+            elif tok.startswith("-u") and len(tok) > 2:
+                user = tok[2:]  # glued -uUSER form
+            else:
+                positional.append(tok)
+            i += 1
+        name = positional[0] if positional else ""
+        if not name:
+            print("docker-bridge-shim: exec requires a container name", file=sys.stderr)
+            return 2
+        argv = positional[1:]
+        payload = {"op": "exec", "name": name, "argv": argv}
+        if user:
+            payload["user"] = user
+        try:
+            result = _rpc(payload)
+        except Exception as exc:  # noqa: BLE001
+            print(f"docker-bridge-shim: exec failed: {exc}", file=sys.stderr)
+            return 125
+        tail = str(result.get("output_tail", ""))
+        if result.get("timed_out"):
+            print(tail, file=sys.stderr)
+            return 124
+        if tail:
+            stream = sys.stdout if int(result.get("exit_code", 1)) == 0 else sys.stderr
+            stream.write(tail)
+        return int(result.get("exit_code", 1))
 
     print(f"docker-bridge-shim: unsupported subcommand '{sub}'", file=sys.stderr)
     return 2

@@ -298,7 +298,7 @@ def test_render_inventory_ansible_ini():
     assert len(host_lines) == 2
     for ln in host_lines:
         name, _, var = ln.partition(" ")
-        assert var == "ansible_connection=docker"
+        assert var == "ansible_connection=local"
         assert name.startswith("iacgenie-sandbox-sess-a-")
     assert content.endswith("\n")
 
@@ -335,7 +335,7 @@ def test_render_inventory_hosts_extra_appended():
     policy = make_policy(cm_tool="ansible")
     targets = m.materialize_targets("sess-e", policy, count=1)
     content = m.render_inventory(policy, targets, hosts_extra=["db-primary"])
-    assert "db-primary ansible_connection=docker" in content
+    assert "db-primary ansible_connection=local" in content
 
 
 def test_render_inventory_fail_closed():

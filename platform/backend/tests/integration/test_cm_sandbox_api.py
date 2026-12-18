@@ -2,7 +2,7 @@
 """Integration tests for the CM deployment-sandbox endpoints (card t_59680610).
 
 FastAPI TestClient over routers.cm with every external seam mocked:
-resolve_policy, apply_guard, spawn/render/run_stream/teardown in cm_runner and
+resolve_policy, apply_guard, spawn/render/exec/teardown in cm_runner and
 cm_sim_profiles. No docker, no database, no network - the endpoints are proven
 against their CONTRACT (status codes, watermark fields, report shape), which is
 exactly what the frontend consumes.
@@ -83,7 +83,7 @@ class FakeAdapter:
 
 def make_policy(**overrides) -> cm_sim_profiles.CmSimPolicy:
     base = dict(project_id="p1", cm_tool="ansible", enabled=True,
-                profile="container-native", node_count=2, image=None)
+                profile="container-native", node_count=1, image=None)
     base.update(overrides)
     return cm_sim_profiles.CmSimPolicy(**base)
 
@@ -122,22 +122,27 @@ def client(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(cm_sim_profiles, "apply_guard", fake_apply_guard)
 
     # --- seam: runner -------------------------------------------------------
-    spawned = {"names": ["iacgenie-sandbox-p1-x-0", "iacgenie-sandbox-p1-x-1"]}
+    # converge-in-node: ONE throwaway node (card t_a24f8311), converge+verify
+    # exec INSIDE it via cm_runner.sandbox_exec.
+    spawned = {"names": ["iacgenie-sandbox-p1-x-0"]}
     streams = {"converge": {"exit_code": 0, "timed_out": False, "output_tail": "ok: [host]"},
                "verify": {"exit_code": 0, "timed_out": False, "output_tail": "changed=0"}}
-    calls = {"spawn": [], "render": [], "stream": [], "teardown": []}
+    calls = {"spawn": [], "render": [], "exec": [], "teardown": []}
 
-    def fake_spawn(session_id, policy):
-        calls["spawn"].append((session_id, policy))
+    def fake_spawn(session_id, policy, workspace=None):
+        calls["spawn"].append({"session": session_id, "policy": policy, "workspace": workspace})
         return list(spawned["names"])
 
     def fake_render(session_id, policy, project_id=None, playbooks=None):
         calls["render"].append({"session": session_id, "playbooks": playbooks})
         return Path("/tmp/iacgenie-test-workspace")
 
-    def fake_run_stream(image, argv, cwd, env=None, timeout_seconds=300, on_line=None):
-        stage = "verify" if "--check" in argv or "show" in argv or "noop" in argv else "converge"
-        calls["stream"].append({"image": image, "argv": list(argv), "stage": stage})
+    def fake_sandbox_exec(container_name, argv, timeout_seconds=300, user=None):
+        stage = "verify" if "--check" in argv else "converge"
+        calls["exec"].append({
+            "container": container_name, "argv": list(argv), "stage": stage,
+            "timeout_seconds": timeout_seconds, "user": user,
+        })
         return dict(streams[stage])
 
     async def fake_teardown(session_id):
@@ -146,7 +151,7 @@ def client(monkeypatch: pytest.MonkeyPatch):
 
     monkeypatch.setattr(cm_runner, "spawn_node_containers", fake_spawn)
     monkeypatch.setattr(cm_runner, "render_sandbox_workspace", fake_render)
-    monkeypatch.setattr(cm_runner, "run_stream", fake_run_stream)
+    monkeypatch.setattr(cm_runner, "sandbox_exec", fake_sandbox_exec)
     monkeypatch.setattr(cm_runner, "teardown_sandbox_nodes", fake_teardown)
     monkeypatch.setattr(cm_runner, "docker_binary", lambda: None)  # no docker in tests
 
@@ -158,23 +163,51 @@ def client(monkeypatch: pytest.MonkeyPatch):
 
 def test_deploy_happy_path_returns_202_with_watermark(client) -> None:
     http, adapter, _state, calls, _streams = client
-    resp = http.post("/api/cm/p1/sandbox/deploy", json={"node_count": 2})
+    resp = http.post("/api/cm/p1/sandbox/deploy", json={})
     assert resp.status_code == 202, resp.text
     body = resp.json()
     assert body["sim"] is True
     assert "SIMULATED" in body["watermark"]
     assert body["session_id"].startswith("sandbox-p1-")
-    assert body["containers"] == ["iacgenie-sandbox-p1-x-0", "iacgenie-sandbox-p1-x-1"]
+    assert body["containers"] == ["iacgenie-sandbox-p1-x-0"]  # single-node topology
+    assert body["topology"] == "converge-in-node"
+    assert body["node"] == "iacgenie-sandbox-p1-x-0"
     assert body["converge"]["exit_code"] == 0
     assert body["verify"]["exit_code"] == 0
     assert body["report"]["profile"] == "container-native"
     assert body["report"]["fidelity"] == "high"
     assert body["run_id"]
-    # both stages ran against the rendered workspace
-    stages = [c["stage"] for c in calls["stream"]]
-    assert "converge" in stages and "verify" in stages
+    # both stages exec'd INSIDE the one node container, as root
+    node = body["containers"][0]
+    assert [(c["stage"], c["container"], c["user"]) for c in calls["exec"]] == [
+        ("converge", node, "root"), ("verify", node, "root"),
+    ]
+    # the node was spawned with the rendered workspace mounted
+    assert calls["spawn"][0]["workspace"] == Path("/tmp/iacgenie-test-workspace")
     # binding playbook content was forwarded to the renderer
     assert calls["render"][0]["playbooks"]["ansible"]["site.yml"] == "---\n- hosts: all\n"
+
+
+def test_deploy_chef_tool_refused_topology_not_wired(client) -> None:
+    http, _adapter, state, _calls, _streams = client
+    state["policy"] = make_policy(cm_tool="chef")
+    resp = http.post("/api/cm/p1/sandbox/deploy", json={})
+    assert resp.status_code == 501
+    assert resp.json()["detail"]["code"] == "TOPOLOGY_NOT_WIRED"
+
+
+def test_deploy_multi_node_refused_single_node_topology(client) -> None:
+    http, _adapter, _state, _calls, _streams = client
+    resp = http.post("/api/cm/p1/sandbox/deploy", json={"node_count": 2})
+    assert resp.status_code == 409
+    assert resp.json()["detail"]["code"] == "SINGLE_NODE_TOPOLOGY"
+
+
+def test_deploy_custom_image_refused_pinned_node_image(client) -> None:
+    http, _adapter, _state, _calls, _streams = client
+    resp = http.post("/api/cm/p1/sandbox/deploy", json={"image": "ubuntu:24.04"})
+    assert resp.status_code == 422
+    assert resp.json()["detail"]["code"] == "PINNED_NODE_IMAGE"
 
 
 def test_deploy_refused_when_policy_disabled(client) -> None:
@@ -235,7 +268,7 @@ def test_teardown_by_session_returns_removed_count(client) -> None:
     http, _adapter, _state, calls, _streams = client
     resp = http.delete("/api/cm/p1/sandbox", params={"session_id": "sandbox-p1-abc"})
     assert resp.status_code == 200
-    assert resp.json()["removed"] == 2
+    assert resp.json()["removed"] == 1
     assert calls["teardown"] == ["sandbox-p1-abc"]
 
 

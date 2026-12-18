@@ -92,9 +92,11 @@ def test_spawn_builds_correct_docker_argv():
         f"{cm_sim_profiles.TARGET_NAME_PREFIX}{SESSION_ID}-0",
         f"{cm_sim_profiles.TARGET_NAME_PREFIX}{SESSION_ID}-1",
     ]
-    assert len(calls) == 2
-    for index, argv in enumerate(calls):
-        name = names[index]
+    # call 0 is the fail-before-partial-spawn image preflight; calls 1-2 are runs
+    assert calls[0] == [FAKE_DOCKER, "image", "inspect", "ubuntu:24.04"]
+    assert len(calls) == 3
+    for offset, argv in enumerate(calls[1:]):
+        name = names[offset]
         assert argv == [
             FAKE_DOCKER,
             "run",
@@ -106,6 +108,76 @@ def test_spawn_builds_correct_docker_argv():
             "sleep",
             "infinity",
         ]
+
+
+def test_spawn_mounts_workspace_when_given():
+    policy = _policy("ansible", count=1)
+    calls: List[List[str]] = []
+
+    def fake_run(argv, **kwargs):
+        calls.append(list(argv))
+        return _FakeCompleted(returncode=0)
+
+    with mock.patch.object(cm_runner, "docker_binary", return_value=FAKE_DOCKER), \
+            mock.patch.object(cm_runner.subprocess, "run", side_effect=fake_run):
+        spawn_node_containers(SESSION_ID, policy, workspace=Path("/ws/x"))
+
+    run_argv = calls[-1]
+    image_index = run_argv.index("ubuntu:24.04")
+    # mount flags sit between the labels and the image
+    assert run_argv[image_index - 4:image_index] == [
+        "-v", "/ws/x:/workspace", "-w", "/workspace",
+    ]
+
+
+def test_spawn_without_workspace_omits_mount_flags():
+    policy = _policy("ansible", count=1)
+    calls: List[List[str]] = []
+
+    def fake_run(argv, **kwargs):
+        calls.append(list(argv))
+        return _FakeCompleted(returncode=0)
+
+    with mock.patch.object(cm_runner, "docker_binary", return_value=FAKE_DOCKER), \
+            mock.patch.object(cm_runner.subprocess, "run", side_effect=fake_run):
+        spawn_node_containers(SESSION_ID, policy)
+
+    run_argv = calls[-1]
+    assert "-v" not in run_argv and "-w" not in run_argv
+
+
+def test_spawn_preflights_image_before_any_run():
+    policy = _policy("ansible", count=2)
+    order: List[str] = []
+
+    def fake_run(argv, **kwargs):
+        order.append(argv[1] if argv[1] != "image" else "image-inspect")
+        return _FakeCompleted(returncode=0)
+
+    with mock.patch.object(cm_runner, "docker_binary", return_value=FAKE_DOCKER), \
+            mock.patch.object(cm_runner.subprocess, "run", side_effect=fake_run):
+        spawn_node_containers(SESSION_ID, policy)
+
+    assert order[0] == "image-inspect"
+    assert order.count("run") == 2  # every run happens strictly after the probe
+
+
+def test_spawn_preflight_failure_raises_before_spawning():
+    policy = _policy("ansible", count=2)
+    calls: List[List[str]] = []
+
+    def fake_run(argv, **kwargs):
+        calls.append(list(argv))
+        if argv[1] == "image":
+            return _FakeCompleted(returncode=1, stderr="No such image")
+        return _FakeCompleted(returncode=0)
+
+    with mock.patch.object(cm_runner, "docker_binary", return_value=FAKE_DOCKER), \
+            mock.patch.object(cm_runner.subprocess, "run", side_effect=fake_run):
+        with pytest.raises(CmRuntimeError, match="not available locally"):
+            spawn_node_containers(SESSION_ID, policy)
+
+    assert len(calls) == 1  # refused BEFORE any container creation
 
 
 def test_spawn_uses_policy_image_when_set():
@@ -120,9 +192,10 @@ def test_spawn_uses_policy_image_when_set():
             mock.patch.object(cm_runner.subprocess, "run", side_effect=fake_run):
         spawn_node_containers(SESSION_ID, policy)
 
+    # the run call is the LAST call (seen[0] is the image preflight probe);
     # image slot sits right after the last --label pair, before 'sleep'
-    assert "chef/chef:19.0" in seen[0]
-    assert seen[0][-2:] == ["sleep", "infinity"]
+    assert "chef/chef:19.0" in seen[-1]
+    assert seen[-1][-2:] == ["sleep", "infinity"]
 
 
 def test_spawn_raises_when_docker_missing():
@@ -133,6 +206,8 @@ def test_spawn_raises_when_docker_missing():
 
 def test_spawn_surfaces_docker_failure_as_runtime_error():
     def fake_run(argv, **kwargs):
+        if argv[1] == "image":
+            return _FakeCompleted(returncode=0)  # preflight passes
         return _FakeCompleted(
             returncode=125,
             stderr=(
@@ -154,6 +229,8 @@ def test_spawn_surfaces_docker_failure_as_runtime_error():
 
 def test_spawn_surfaces_generic_docker_failure():
     def fake_run(argv, **kwargs):
+        if argv[1] == "image":
+            return _FakeCompleted(returncode=0)  # preflight passes
         return _FakeCompleted(returncode=1, stderr="Cannot connect to the Docker daemon")
 
     with mock.patch.object(cm_runner, "docker_binary", return_value=FAKE_DOCKER), \
@@ -190,7 +267,7 @@ def test_render_sandbox_workspace_ansible_ini(tmp_path, monkeypatch):
     ]
     assert sorted(hosts) == sorted(expected_names)
     for name in expected_names:
-        assert hosts[name] == ["ansible_connection=docker"]
+        assert hosts[name] == ["ansible_connection=local"]
 
 
 def test_render_sandbox_workspace_chef_attributes_json(tmp_path, monkeypatch):
@@ -336,3 +413,100 @@ def test_sandbox_argv_rejects_unknown_tool_and_mode():
         sandbox_argv("cfengine", "converge")
     with pytest.raises(ValueError):
         sandbox_argv("ansible", "explode")
+
+
+# ---------------------------------------------------------------------------
+# sandbox_exec (converge-in-node, card t_a24f8311)
+# ---------------------------------------------------------------------------
+
+
+def _exec_run_double(calls: List[List[str]], completed: "_FakeCompleted"):
+    def fake_run(argv, **kwargs):
+        calls.append(list(argv))
+        assert kwargs.get("shell", False) is False  # argv-only invariant
+        return completed
+
+    return fake_run
+
+
+def test_sandbox_exec_builds_argv_with_user():
+    calls: List[List[str]] = []
+    with mock.patch.object(cm_runner, "docker_binary", return_value=FAKE_DOCKER), \
+            mock.patch.object(cm_runner.subprocess, "run",
+                              side_effect=_exec_run_double(calls, _FakeCompleted())):
+        result = cm_runner.sandbox_exec(
+            "iacgenie-sandbox-sess-0", ["ansible-playbook", "-i", "inventory.ini"],
+            300, "root",
+        )
+
+    assert calls == [[FAKE_DOCKER, "exec", "-u", "root",
+                      "iacgenie-sandbox-sess-0", "ansible-playbook", "-i", "inventory.ini"]]
+    assert result == {"exit_code": 0, "timed_out": False, "output_tail": ""}
+
+
+def test_sandbox_exec_builds_argv_without_user():
+    calls: List[List[str]] = []
+    with mock.patch.object(cm_runner, "docker_binary", return_value=FAKE_DOCKER), \
+            mock.patch.object(cm_runner.subprocess, "run",
+                              side_effect=_exec_run_double(calls, _FakeCompleted())):
+        cm_runner.sandbox_exec("node-1", ["true"])
+
+    assert calls == [[FAKE_DOCKER, "exec", "node-1", "true"]]
+
+
+def test_sandbox_exec_rejects_unsafe_container_name():
+    with mock.patch.object(cm_runner, "docker_binary", return_value=FAKE_DOCKER):
+        with pytest.raises(CmBindingRejected, match="unsafe container name"):
+            cm_runner.sandbox_exec("node one; rm -rf /", ["true"])
+        with pytest.raises(CmBindingRejected, match="unsafe container name"):
+            cm_runner.sandbox_exec("", ["true"])
+
+
+def test_sandbox_exec_rejects_disallowed_user():
+    with mock.patch.object(cm_runner, "docker_binary", return_value=FAKE_DOCKER):
+        with pytest.raises(CmBindingRejected, match="exec user not allowed"):
+            cm_runner.sandbox_exec("node-1", ["true"], 300, "nobody")
+
+
+def test_sandbox_exec_raises_when_docker_missing():
+    with mock.patch.object(cm_runner, "docker_binary", return_value=None):
+        with pytest.raises(CmRuntimeError, match="sandbox exec cannot start"):
+            cm_runner.sandbox_exec("node-1", ["true"])
+
+
+def test_sandbox_exec_surfaces_nonzero_exit_code():
+    completed = _FakeCompleted(returncode=3, stdout="", stderr="fatal: play broke")
+    with mock.patch.object(cm_runner, "docker_binary", return_value=FAKE_DOCKER), \
+            mock.patch.object(cm_runner.subprocess, "run",
+                              side_effect=_exec_run_double([], completed)):
+        result = cm_runner.sandbox_exec("node-1", ["ansible-playbook"])
+
+    assert result["exit_code"] == 3
+    assert result["timed_out"] is False
+    assert result["output_tail"] == "fatal: play broke"
+
+
+def test_sandbox_exec_timeout_is_honest_not_fatal():
+    def fake_run(argv, **kwargs):
+        raise cm_runner.subprocess.TimeoutExpired(cmd=argv, timeout=1)
+
+    with mock.patch.object(cm_runner, "docker_binary", return_value=FAKE_DOCKER), \
+            mock.patch.object(cm_runner.subprocess, "run", side_effect=fake_run):
+        result = cm_runner.sandbox_exec("node-1", ["sleep", "999"], 5)
+
+    assert result["timed_out"] is True
+    assert result["exit_code"] is None
+    assert "timed out after 5s" in result["output_tail"]
+
+
+def test_sandbox_exec_caps_output_to_tail(monkeypatch):
+    big = "x" * (cm_runner.OUTPUT_CAP_BYTES + 1024)
+    completed = _FakeCompleted(returncode=0, stdout=big)
+    with mock.patch.object(cm_runner, "docker_binary", return_value=FAKE_DOCKER), \
+            mock.patch.object(cm_runner.subprocess, "run",
+                              side_effect=_exec_run_double([], completed)):
+        result = cm_runner.sandbox_exec("node-1", ["noisy"])
+
+    tail = result["output_tail"]
+    assert len(tail.encode("utf-8")) <= cm_runner.OUTPUT_CAP_BYTES
+    assert tail.endswith("x")  # kept the TAIL, not the head

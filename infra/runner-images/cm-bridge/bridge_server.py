@@ -9,12 +9,16 @@ its behalf over the mounted host socket and streams merged output back.
 
 Contract (mirrors the tofu-runner sidecar hardening):
   * argv-only: the request carries a LIST of strings, never a shell string.
-    Two operations:
+    Operations:
       - {"op": "run", "image": ..., "argv": [...], "workspace": ...,
          "labels": {...}, "name": ..., "detach": bool, "command": [...]}
         -> docker run [--rm|-d --name ...] [-v ws:/workspace] image command
       - {"op": "rm", "names": [...]}  -> docker rm -f each name
       - {"op": "ps", "filters": [...]} -> docker ps --filter ... --format json-ish
+      - {"op": "exec", "name": ..., "argv": [...], "user": ...}
+        -> docker exec [-u USER] NAME argv... (argv-only; the target MUST carry
+        the iacgenie-session label - exec into arbitrary containers is refused;
+        ``user`` is limited to the EXEC_USERS allowlist)
   * workspace confinement: every -v source must live under
     BRIDGE_WORKSPACE_ROOT (/workspace/sandboxes).
   * image allowlist: BRIDGE_ALLOWED_IMAGES (comma-separated).
@@ -45,6 +49,10 @@ TOKEN = os.getenv("BRIDGE_TOKEN", "")
 PORT = int(os.getenv("BRIDGE_PORT", "8090"))
 OUTPUT_CAP = 256 * 1024
 RUN_TIMEOUT = 600
+
+#: exec target user allowlist: converge inside a sandbox node needs root for
+#: package installs; anything else is refused (tight allowlist, not a regex zoo).
+EXEC_USERS = frozenset({"root", "0"})
 
 #: The backend writes sandboxes into ITS /workspace/sandboxes, which is the
 #: ``iacgenie_workspaces`` Docker volume. The daemon resolves ``-v`` sources in
@@ -144,6 +152,8 @@ class Handler(BaseHTTPRequestHandler):
                 result = self._op_ps(req)
             elif op == "inspect":
                 result = self._op_inspect(req)
+            elif op == "exec":
+                result = self._op_exec(req)
             else:
                 self._send(400, {"error": f"unknown_op: {op}"})
                 return
@@ -211,6 +221,59 @@ class Handler(BaseHTTPRequestHandler):
         proc = subprocess.run(["docker", "image", "inspect", image],  # noqa: S603
                               capture_output=True, text=True, timeout=30)
         return {"exit_code": proc.returncode}
+
+    def _op_exec(self, req: dict) -> dict:
+        """Run ``docker exec [-u USER] NAME argv...`` inside an existing node.
+
+        The converge-in-node topology (card t_a24f8311) drives converge/verify
+        INSIDE the sandbox node container instead of reaching it over a
+        connection plugin. Fail closed at every step: unsafe names, empty
+        argv, non-allowlisted users and targets WITHOUT the platform session
+        label are all refusals, never a silent exec into someone else's box.
+        """
+        name = str(req.get("name", "")).strip()
+        if not name or any(c in name for c in " \n\t"):
+            return {"exit_code": 125, "timed_out": False,
+                    "output_tail": f"invalid container name: {req.get('name')!r}"}
+        argv = [str(x) for x in req.get("argv", [])]
+        if not argv:
+            return {"exit_code": 125, "timed_out": False, "output_tail": "empty argv"}
+        user = str(req.get("user", "") or "").strip()
+        if user and user not in EXEC_USERS:
+            return {"exit_code": 125, "timed_out": False,
+                    "output_tail": (
+                        f"exec user not allowed: {user!r}; "
+                        f"allowed users: {', '.join(sorted(EXEC_USERS))}"
+                    )}
+        # FAIL-CLOSED TARGET GATE: only containers this platform spawned (and
+        # therefore labelled) may be exec'd into. The label vocabulary lives
+        # in services/cm_sim_profiles.SESSION_LABEL - keep the literal in sync.
+        probe = [
+            "docker", "inspect",
+            "--format", '{{index .Config.Labels "iacgenie-session"}}',
+            name,
+        ]
+        labelled = False
+        try:
+            proc = subprocess.run(probe,  # noqa: S603
+                                  capture_output=True, text=True, timeout=30)
+            labelled = proc.returncode == 0 and bool((proc.stdout or "").strip())
+        except Exception:  # noqa: BLE001 - a probe fault is a refusal, not a crash
+            labelled = False
+        if not labelled:
+            return {"exit_code": 125, "timed_out": False,
+                    "output_tail": (
+                        f"refusing to exec into '{name}': not an iacgenie "
+                        "sandbox container (missing iacgenie-session label)"
+                    )}
+
+        command = ["docker", "exec"]
+        if user:
+            command += ["-u", user]
+        command.append(name)
+        command += argv
+        logger.info("exec: %s", " ".join(command[:8]) + (" ..." if len(command) > 8 else ""))
+        return self._spawn(command, req.get("timeout_seconds", RUN_TIMEOUT))
 
     def _op_ps(self, req: dict) -> dict:
         command = ["docker", "ps", "--format", "{{json .}}"]

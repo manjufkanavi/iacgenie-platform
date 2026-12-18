@@ -114,6 +114,9 @@ PUPPET_SSH_IMAGE = "lscr.io/linuxserver/openssh-server:latest"
 #: Default sandbox image per tool. Ansible/chef targets need only a plain
 #: Linux userland (the platform drives them from outside with ``docker run``,
 #: same doctrine as services.cm_runner); puppet additionally needs sshd above.
+#: NOTE: the ansible/chef sandbox NODE images are overridden to the pinned
+#: runner images by routers/cm.py (converge-in-node, card t_a24f8311); these
+#: entries remain the plain-node defaults. Puppet still documents the SSH story.
 DEFAULT_IMAGE_BY_TOOL: Dict[str, str] = {
     "ansible": "ubuntu:24.04",
     "chef": "chef/chef:latest",
@@ -450,9 +453,15 @@ def _coerce_hosts_extra(hosts_extra: Any) -> List[str]:
 
 
 def _render_ansible_ini(names: Sequence[str]) -> str:
-    """Ansible ``inventory.ini``: one ``[managed]`` group, docker connection."""
+    """Ansible ``inventory.ini``: one ``[managed]`` group, localhost connection.
+
+    The connection is ``local`` because converge runs INSIDE each node
+    container itself (converge-in-node topology, card t_a24f8311) - the
+    runner container has neither docker.sock nor the docker connection
+    plugin. The ``[managed]`` group is unchanged.
+    """
     lines: List[str] = ["[managed]"]
-    lines.extend(f"{name} ansible_connection=docker" for name in names)
+    lines.extend(f"{name} ansible_connection=local" for name in names)
     return "\n".join(lines) + "\n"
 
 
