@@ -542,10 +542,14 @@ def _looks_like_workspace(directory: Path) -> bool:
     """A sandbox is a directory holding at least one ``*.tf`` file.
 
     Cheap and structural: scanning directories with no OpenTofu code would burn
-    provider calls and produce permanently meaningless verdicts.
+    provider calls and produce permanently meaningless verdicts. Composite
+    workspaces (card P1.1) namespace their infra under ``tofu/``, so that
+    layout counts too — otherwise Layer-A drift would silently skip them.
     """
     try:
-        return any(path.is_file() for path in directory.glob("*.tf"))
+        if any(path.is_file() for path in directory.glob("*.tf")):
+            return True
+        return any(path.is_file() for path in directory.glob("tofu/*.tf"))
     except OSError as exc:  # pragma: no cover - flaky filesystem
         logger.debug("cannot inspect %s: %s", directory, exc)
         return False

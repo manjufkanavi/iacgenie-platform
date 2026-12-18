@@ -25,6 +25,15 @@ load_dotenv()
 from llm.error_classification import classify_llm_error
 from llm.model_config import normalize_db_model_config, resolve_fallback_base_url
 from services.model_residency import check_model_residency
+from services.coder_prompt_packs import (
+    LANGUAGE_BY_EXT,
+    OPENTOFU_SYSTEM_PROMPT,
+    build_component_user_prompt,
+    component_namespace,
+    get_system_prompt,
+    is_hcl_filename,
+    sanitize_relative_filename,
+)
 
 # Container-loopback translation + Host-header shim for host-run inference
 # servers (Splash/Ollama/vLLM). See utils/gateway_host.py for the full story.
@@ -123,6 +132,12 @@ def _complete_unbalanced_hcl(files: List[Dict[str, Any]]) -> List[Dict[str, Any]
     """
     completed: List[Dict[str, Any]] = []
     for finfo in files:
+        # P1.1 extension guard: only HCL gets brace salvage; non-.tf files
+        # (ansible/chef/puppet output riding the same FILE: stream) pass
+        # through byte-identical.
+        if not is_hcl_filename(finfo.get("name")):
+            completed.append(finfo)
+            continue
         content = finfo.get("content") or ""
         depth = 0
         i = 0
@@ -185,6 +200,11 @@ def _strip_llm_backend_block(finfo: Dict[str, Any]) -> Dict[str, Any]:
     """
     import re as _re
 
+    # P1.1 extension guard: backend blocks only exist in HCL — everything else
+    # passes through byte-identical.
+    if not is_hcl_filename(finfo.get("name")):
+        return finfo
+
     content = finfo.get("content") or ""
     if 'backend "' not in content:
         return finfo
@@ -234,7 +254,7 @@ def _strip_llm_backend_block(finfo: Dict[str, Any]) -> Dict[str, Any]:
     return {**finfo, "content": out}
 
 
-def _consolidate_hcl_files(files: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+def _consolidate_hcl_stream(files: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """Deduplicate top-level HCL blocks across the generated file set.
 
     LLM multi-file output frequently re-declares the same block in two files —
@@ -345,6 +365,39 @@ def _consolidate_hcl_files(files: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         final = "".join(file_bodies[name]).strip()
         if final:
             result.append({"name": name, "content": final + "\n"})
+    return result
+
+
+def _consolidate_hcl_files(files: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """P1.1 guarded entry point: only ``*.tf`` files go through dedup.
+
+    Non-HCL files (ansible/chef/puppet output riding the same FILE: stream)
+    are emitted BYTE-IDENTICAL — no trailing-newline normalization, no block
+    scanning. Output preserves the original relative order: each ``.tf`` slot consumes
+    the next file of the consolidated HCL stream, so non-HCL files stay
+    literally in their original positions. Empty-file drop semantics unchanged for
+    ``.tf`` inputs.
+    """
+    hcl_files = [f for f in files if is_hcl_filename(f.get("name"))]
+    consolidated = _consolidate_hcl_stream(hcl_files)
+    passthrough = [f for f in files if not is_hcl_filename(f.get("name"))]
+    if not passthrough:
+        return consolidated
+    result: List[Dict[str, Any]] = []
+    pending = iter(consolidated)
+    for finfo in files:
+        if is_hcl_filename(finfo.get("name")):
+            # Each ``.tf`` slot consumes the next file of the consolidated HCL
+            # stream (same relative order), so non-HCL files literally stay in
+            # their original positions.
+            nxt = next(pending, None)
+            if nxt is not None:
+                result.append(nxt)
+            continue
+        result.append(finfo)
+    # Defensive: consolidation never emits MORE files than it consumed, but
+    # append any leftovers so nothing is silently dropped.
+    result.extend(pending)
     return result
 
 
@@ -511,202 +564,256 @@ def _make_direct_executor():
                 # Log but don't block — the actual completion call will fail loudly if needed
                 logger.warning(f"Residency preflight skipped for CODER: {e}")
 
-        system_prompt = (
-            "You are an expert Infrastructure as Code (IaC) engineer. "
-            "Generate fully functional code based on the provided specification. "
-            "IMPORTANT: You MUST format your response exactly like this for every "
-            "file you generate:\n\n"
-            "FILE: <filename>\n<file contents>\n\n"
-            "If you do not prefix each file with 'FILE: <filename>\\n', the system "
-            "will fail to parse your output. "
-            "ABSOLUTE RULE: output ONLY the FILE: blocks and their exact contents. "
-            "NO commentary, NO explanations, NO usage instructions, NO markdown "
-            "headings or bullet lists outside the file contents — any trailing "
-            "prose after the last file breaks 'tofu fmt' and the whole pipeline.\n\n"
-            "OPENTOFU CORRECTNESS RULES (violations fail 'tofu validate'):\n"
-            "1. NEVER put inline `ingress { ... }` or `egress { ... }` blocks inside "
-            "`aws_security_group` resources. Mutual inline references between two "
-            "security groups create a dependency CYCLE that tofu rejects. Instead, "
-            "declare each rule as a SEPARATE `aws_vpc_security_group_ingress_rule` / "
-            "`aws_vpc_security_group_egress_rule` resource referencing the group by id. "
-            "Define every security group ONCE — never re-declare the same group in two files.\n"
-            "2. Every resource/data/variable/output/local name must be GLOBALLY UNIQUE "
-            "across all files — never define the same block twice under different files.\n"
-            "3. Do NOT emit a `backend \"...\" { }` block or a second `terraform { }` "
-            "block with backend config — the platform injects state-backend wiring itself.\n"
-            "4. Reference other resources only via their full address "
-            "(e.g. `aws_vpc.main.id`); avoid forward references that form cycles.\n"
-            "5. EVERY `variable` block MUST declare a sensible `default` value — "
-            "the pipeline runs `tofu plan -input=false`, so a required variable "
-            "without a default fails the plan stage ('No value for required "
-            "variable'). Use realistic defaults (e.g. domain = \"shop.example.com\", "
-            "environment = \"production\"); keep truly secret values as variables "
-            "with `sensitive = true` and a placeholder default.\n"
-            "6. CloudFront Origin Access Control (`aws_cloudfront_origin_access_control`) "
-            "supports ONLY origin_type in [\"s3\", \"mediastore\", \"mediapackagev2\", "
-            "\"lambda\"] — NEVER \"custom\", and never use OAC with an ALB origin "
-            "(ALB origins use plain `origin_config` with a custom header instead).\n"
-            "7. Never invent WAF arguments: `aws_wafv2_web_acl` rule statements have "
-            "NO `evaluate_firewall_rule` argument; use only documented arguments for "
-            "the AWS provider version you target.\n"
-            "8. `default_tags { ... }` belongs INSIDE the `provider \"aws\" { ... }` "
-            "block — NEVER inside `terraform { ... }` (OpenTofu rejects it there with "
-            "'Unsupported block type').\n"
-            "9. Only use arguments that exist in the AWS provider schema. Known "
-            "hallucinations to AVOID: `aws_sqs_queue` has NO "
-            "`receive_message_wait_time_seconds` argument; do not invent other "
-            "arguments — if unsure, omit them."
-        )
-        from services.spec_components import coder_spec_text as _coder_spec_text
+        system_prompt = OPENTOFU_SYSTEM_PROMPT
 
-        _raw_spec = context.get("refined_spec")
-        user_prompt = (
-            f"Original Request: {context.get('prompt', '')}\n\n"
-            f"Refined Specification:\n{_coder_spec_text(_raw_spec) if _raw_spec else ''}"
-        )
-        # T5: append the approved-diagram section (lazy import).
-        from services.diagram_context import render_coder_diagram_section
-
-        user_prompt += render_coder_diagram_section(context.get("approved_diagram"))
-        mcfg = context.get("model_config") or {}
-        payload = {
-            "model": model_name or context.get("model") or "default",
-            "messages": [
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt},
-            ],
-            # Multi-file generations (providers + variables + outputs) blow past
-            # the legacy 4k ceiling: locals.tf/variables.tf were observed cut
-            # mid-write live. Floor the coder budget at CODER_MAX_TOKENS_FLOOR
-            # while still honouring a larger configured value.
-            "max_tokens": _coder_max_tokens(mcfg),
-            "temperature": float(mcfg.get("temperature", 0.2) or 0.2),
-            # Deterministic completion: switch the model's SERVER-SIDE thinking
-            # phase off so the whole max_tokens budget lands in the visible
-            # answer. Live (2026-12-09): the Qwen4 reasoning preamble consumed
-            # the budget, finish_reason came back 'length', locals.tf was cut
-            # mid-expression (at 'quarantine ='), 'tofu fmt' rejected the file
-            # and the pipeline burned avoidable repair rounds. Chat templates
-            # ignore unsupported keys, so non-thinking models are unaffected.
-            "chat_template_kwargs": {"enable_thinking": False},
-        }
-        # Coder deadline floors at CODER_TIMEOUT_FLOOR (see _coder_timeout).
-        timeout = _coder_timeout(mcfg)
-        # Same container-loopback trap as _resolve_coder_llm_target: httpx
-        # derives Host from the URL it dials, and a loopback-binding host
-        # daemon answers an unfamiliar Host with 403 (or refuses outright).
-        # Shim laid UNDER our own headers so nothing we say is overwritten.
-        headers = {
-            **gateway_host_override(endpoint, None),
-            "Authorization": f"Bearer {api_key or 'local-no-key'}",
-        }
-        try:
-            async with httpx.AsyncClient(headers=headers) as client:
-                resp = await client.post(endpoint, json=payload, timeout=timeout)
-                resp.raise_for_status()
-                data = resp.json()
-        except Exception as exc:
-            # Surface a precise error instead of letting CODING stall silently.
-            raise RuntimeError(
-                f"CODING LLM call failed (endpoint={endpoint}, "
-                f"model={payload['model']}): {type(exc).__name__}: {exc}"
-            ) from exc
-        if data.get("choices"):
-            code = (data["choices"][0] or {}).get("message", {}).get("content", "") or ""
-        else:
-            code = data.get("text", "")
-        # Truncation detector: a non-empty body stopped by the token cap yields
-        # syntactically half-written HCL (unterminated blocks). Warn loudly so
-        # the operator can raise the budget instead of debugging tofu errors.
-        truncated = bool(code.strip()) and _coder_finish_reason(data) == "length"
-        if truncated:
-            logger.warning(
-                "coder output truncated (finish_reason=length) for session %s",
-                session_id,
-            )
-        if not code.strip():
-            finish = ""
+        # P1.1: the POST -> parse -> truncation/empty-check body is now a local
+        # helper so BOTH the legacy single-invocation path and the composite
+        # per-component loop share it (legacy payload bytes unchanged).
+        async def _invoke_stream(sys_prompt: str, usr_prompt: str):
+            """One OpenAI-style completion; returns (code, truncated)."""
+            mcfg = context.get("model_config") or {}
+            payload = {
+                "model": model_name or context.get("model") or "default",
+                "messages": [
+                    {"role": "system", "content": sys_prompt},
+                    {"role": "user", "content": usr_prompt},
+                ],
+                # Multi-file generations (providers + variables + outputs) blow past
+                # the legacy 4k ceiling: locals.tf/variables.tf were observed cut
+                # mid-write live. Floor the coder budget at CODER_MAX_TOKENS_FLOOR
+                # while still honouring a larger configured value.
+                "max_tokens": _coder_max_tokens(mcfg),
+                "temperature": float(mcfg.get("temperature", 0.2) or 0.2),
+                # Deterministic completion: switch the model's SERVER-SIDE thinking
+                # phase off so the whole max_tokens budget lands in the visible
+                # answer. Live (2026-12-09): the Qwen4 reasoning preamble consumed
+                # the budget, finish_reason came back 'length', locals.tf was cut
+                # mid-expression (at 'quarantine ='), 'tofu fmt' rejected the file
+                # and the pipeline burned avoidable repair rounds. Chat templates
+                # ignore unsupported keys, so non-thinking models are unaffected.
+                "chat_template_kwargs": {"enable_thinking": False},
+            }
+            # Coder deadline floors at CODER_TIMEOUT_FLOOR (see _coder_timeout).
+            timeout = _coder_timeout(mcfg)
+            # Same container-loopback trap as _resolve_coder_llm_target: httpx
+            # derives Host from the URL it dials, and a loopback-binding host
+            # daemon answers an unfamiliar Host with 403 (or refuses outright).
+            # Shim laid UNDER our own headers so nothing we say is overwritten.
+            headers = {
+                **gateway_host_override(endpoint, None),
+                "Authorization": f"Bearer {api_key or 'local-no-key'}",
+            }
             try:
-                finish = data["choices"][0].get("finish_reason", "")
-            except Exception:
-                pass
-            raise RuntimeError(
-                "CODING LLM returned EMPTY content "
-                f"(finish_reason={finish!r}) — possible thinking-budget "
-                "starvation; raise max_tokens or reduce reasoning overhead"
-            )
+                async with httpx.AsyncClient(headers=headers) as client:
+                    resp = await client.post(endpoint, json=payload, timeout=timeout)
+                    resp.raise_for_status()
+                    data = resp.json()
+            except Exception as exc:
+                # Surface a precise error instead of letting CODING stall silently.
+                raise RuntimeError(
+                    f"CODING LLM call failed (endpoint={endpoint}, "
+                    f"model={payload['model']}): {type(exc).__name__}: {exc}"
+                ) from exc
+            if data.get("choices"):
+                code = (data["choices"][0] or {}).get("message", {}).get("content", "") or ""
+            else:
+                code = data.get("text", "")
+            # Truncation detector: a non-empty body stopped by the token cap yields
+            # syntactically half-written HCL (unterminated blocks). Warn loudly so
+            # the operator can raise the budget instead of debugging tofu errors.
+            truncated = bool(code.strip()) and _coder_finish_reason(data) == "length"
+            if truncated:
+                logger.warning(
+                    "coder output truncated (finish_reason=length) for session %s",
+                    session_id,
+                )
+            if not code.strip():
+                finish = ""
+                try:
+                    finish = data["choices"][0].get("finish_reason", "")
+                except Exception:
+                    pass
+                raise RuntimeError(
+                    "CODING LLM returned EMPTY content "
+                    f"(finish_reason={finish!r}) — possible thinking-budget "
+                    "starvation; raise max_tokens or reduce reasoning overhead"
+                )
+            return code, truncated
 
-        files = _parse_generated_code(code)
-        if not files:
-            raise ValueError("LLM output contained no parsable FILE: blocks")
-        # Salvage mid-block endings BEFORE any brace-matching pass runs: the
-        # model sometimes stops with an unclosed resource block (not a token
-        # cap), which makes 'tofu fmt' reject the entire stack.
-        files = _complete_unbalanced_hcl(files)
-        # The PLATFORM owns state-backend wiring: services/state_backend.py
-        # injects iacgenie_backend.gen.tf with the canonical S3/MinIO backend.
-        # A backend block the LLM emits in its own file (backend.tf, or a
-        # `terraform { backend "s3" {...} }` inside main.tf) collides with it
-        # and OpenTofu fails init with "Duplicate backend configuration".
-        # Strip any LLM-authored backend block before writing; keep everything
-        # else (required_version / required_providers still pass through).
-        files = [_strip_llm_backend_block(f) for f in files]
-        files = [f for f in files if f["content"].strip()]
-        # REPAIR rounds write only the files the model was asked to fix. If we
-        # consolidated JUST that batch, duplicates against the untouched
-        # sandbox files would survive (e.g. a repaired monolithic main.tf over
-        # modular compute.tf/iam.tf -> dozens of "Duplicate resource" errors).
-        # Merge the batch WITH the existing .tf set (new content first so it
-        # wins first-wins dedup) and consolidate across both.
-        if _is_repair:
-            try:
-                existing: List[Dict[str, Any]] = []
-                for _p in list(_os_pre.scandir(fs_root)):
-                    if (
-                        _p.is_file()
-                        and _p.name.endswith(".tf")
-                        and _p.name != "iacgenie_backend.gen.tf"
-                    ):
-                        try:
-                            with open(_p.path, encoding="utf-8", errors="replace") as _fh:
-                                existing.append({"name": _p.name, "content": _fh.read()})
-                        except OSError:
+        # --- P1.1 dispatch gate -------------------------------------------------
+        # Composite specs (more than one component, or a single NON-opentofu
+        # component) run ONE coder invocation PER component with a tool-specific
+        # prompt pack. Flat legacy specs normalize to components=[{infra,
+        # opentofu}] -> composite_mode False -> the historical single-invocation
+        # path below runs byte-identically. Repair rounds are tofu-specific and
+        # always take the legacy path (coder_spec_text projects CM out).
+        from services.spec_components import normalize_spec
+
+        _norm = normalize_spec(context.get("refined_spec"))
+        _comps = _norm.get("components") if isinstance(_norm, dict) else None
+        composite_mode = (
+            not _is_repair
+            and isinstance(_comps, list)
+            and len(_comps) > 0
+            and (len(_comps) > 1 or _comps[0].get("tool") != "opentofu")
+        )
+
+        if composite_mode:
+            files: List[Dict[str, Any]] = []
+            truncated = False
+            _ns_seen: Dict[str, int] = {}
+            for _comp in _comps:
+                _comp_id = _comp.get("id")
+                _tool = _comp.get("tool")
+                try:
+                    _sys_pack = get_system_prompt(_tool)
+                    _usr = build_component_user_prompt(
+                        context.get("prompt", ""),
+                        _comp,
+                        context.get("approved_diagram"),
+                    )
+                    code, _trunc = await _invoke_stream(_sys_pack, _usr)
+                    truncated = truncated or _trunc
+                    _cfiles = _parse_generated_code(code)
+                    if not _cfiles:
+                        raise ValueError("LLM output contained no parsable FILE: blocks")
+                    # Salvage/dedup passes are extension-guarded (P1.1 §4):
+                    # .tf files processed, everything else byte-passthrough.
+                    _cfiles = _complete_unbalanced_hcl(_cfiles)
+                    _cfiles = [_strip_llm_backend_block(f) for f in _cfiles]
+                    _cfiles = [f for f in _cfiles if f["content"].strip()]
+                    _cfiles = _consolidate_hcl_files(_cfiles)
+                    if not _cfiles:
+                        raise ValueError(
+                            "All generated files were empty after consolidation"
+                        )
+                    _ns = component_namespace(_comp, _ns_seen)
+                    _ns_files: List[Dict[str, Any]] = []
+                    for _finfo in _cfiles:
+                        _clean = sanitize_relative_filename(_finfo.get("name"))
+                        if _clean is None:
+                            logger.warning(
+                                "coder component %s: skipping unsafe filename %r",
+                                _comp_id,
+                                _finfo.get("name"),
+                            )
                             continue
-                _new_names = {f["name"] for f in files}
-                files = list(files) + [e for e in existing if e["name"] not in _new_names]
-            except OSError:
-                pass
-        # Consolidate: dedupe top-level blocks (locals/variable/output/terraform
-        # and any repeated resource/data/provider) across the file set so LLM
-        # fragmentation cannot produce "Duplicate local value definition" etc.
-        files = _consolidate_hcl_files(files)
-        if not files:
-            raise ValueError("All generated files were empty after consolidation")
-        # On repair, remove the pre-merge .tf files first: consolidation may
-        # have dropped whole files (pure duplicates), and stale copies left on
-        # disk would re-introduce the duplicates we just removed.
-        if _is_repair:
-            try:
-                _keep = {f["name"] for f in files} | {"iacgenie_backend.gen.tf"}
-                for _p in _os_pre.scandir(fs_root):
-                    if (
-                        _p.is_file()
-                        and _p.name.endswith(".tf")
-                        and _p.name not in _keep
-                    ):
-                        try:
-                            _os_pre.remove(_p.path)
-                        except OSError:
-                            pass
-            except OSError:
-                pass
-        for finfo in files:
-            fp = _os.path.join(fs_root, finfo["name"])
-            d = _os.path.dirname(fp)
-            if d:
-                _os.makedirs(d, exist_ok=True)
-            with open(fp, "w") as fh:
-                fh.write(finfo["content"])
+                        _out = dict(_finfo)
+                        _out["name"] = f"{_ns}/{_clean}"
+                        _ext = os.path.splitext(_clean)[1].lower()
+                        if _ext in LANGUAGE_BY_EXT:
+                            _out["language"] = LANGUAGE_BY_EXT[_ext]
+                        _ns_files.append(_out)
+                    if not _ns_files:
+                        raise ValueError(
+                            "no writable files after filename sanitization"
+                        )
+                    for _finfo in _ns_files:
+                        fp = _os.path.join(fs_root, _finfo["name"])
+                        d = _os.path.dirname(fp)
+                        if d:
+                            _os.makedirs(d, exist_ok=True)
+                        with open(fp, "w") as fh:
+                            fh.write(_finfo["content"])
+                    logger.info(
+                        "coder component %s [%s]: %d files",
+                        _comp_id,
+                        _tool,
+                        len(_ns_files),
+                    )
+                    files.extend(_ns_files)
+                except Exception as exc:
+                    # Fail loud naming the component — the orchestrator's retry
+                    # loop surfaces the component id in the stage error. Stop at
+                    # the FIRST failure (no partial-success semantics).
+                    raise RuntimeError(
+                        f"CODING failed for component '{_comp_id}' (tool={_tool}): {exc}"
+                    ) from exc
+        else:
+            # Legacy path — byte-identical prompts, post-passes and flat writes.
+            from services.spec_components import coder_spec_text as _coder_spec_text
+
+            _raw_spec = context.get("refined_spec")
+            user_prompt = (
+                f"Original Request: {context.get('prompt', '')}\n\n"
+                f"Refined Specification:\n{_coder_spec_text(_raw_spec) if _raw_spec else ''}"
+            )
+            # T5: append the approved-diagram section (lazy import).
+            from services.diagram_context import render_coder_diagram_section
+
+            user_prompt += render_coder_diagram_section(context.get("approved_diagram"))
+            code, truncated = await _invoke_stream(system_prompt, user_prompt)
+            files = _parse_generated_code(code)
+            if not files:
+                raise ValueError("LLM output contained no parsable FILE: blocks")
+            # Salvage mid-block endings BEFORE any brace-matching pass runs: the
+            # model sometimes stops with an unclosed resource block (not a token
+            # cap), which makes 'tofu fmt' reject the entire stack.
+            files = _complete_unbalanced_hcl(files)
+            # The PLATFORM owns state-backend wiring: services/state_backend.py
+            # injects iacgenie_backend.gen.tf with the canonical S3/MinIO backend.
+            # A backend block the LLM emits in its own file (backend.tf, or a
+            # `terraform { backend "s3" {...} }` inside main.tf) collides with it
+            # and OpenTofu fails init with "Duplicate backend configuration".
+            # Strip any LLM-authored backend block before writing; keep everything
+            # else (required_version / required_providers still pass through).
+            files = [_strip_llm_backend_block(f) for f in files]
+            files = [f for f in files if f["content"].strip()]
+            # REPAIR rounds write only the files the model was asked to fix. If we
+            # consolidated JUST that batch, duplicates against the untouched
+            # sandbox files would survive (e.g. a repaired monolithic main.tf over
+            # modular compute.tf/iam.tf -> dozens of "Duplicate resource" errors).
+            # Merge the batch WITH the existing .tf set (new content first so it
+            # wins first-wins dedup) and consolidate across both.
+            if _is_repair:
+                try:
+                    existing: List[Dict[str, Any]] = []
+                    for _p in list(_os_pre.scandir(fs_root)):
+                        if (
+                            _p.is_file()
+                            and _p.name.endswith(".tf")
+                            and _p.name != "iacgenie_backend.gen.tf"
+                        ):
+                            try:
+                                with open(_p.path, encoding="utf-8", errors="replace") as _fh:
+                                    existing.append({"name": _p.name, "content": _fh.read()})
+                            except OSError:
+                                continue
+                    _new_names = {f["name"] for f in files}
+                    files = list(files) + [e for e in existing if e["name"] not in _new_names]
+                except OSError:
+                    pass
+            # Consolidate: dedupe top-level blocks (locals/variable/output/terraform
+            # and any repeated resource/data/provider) across the file set so LLM
+            # fragmentation cannot produce "Duplicate local value definition" etc.
+            files = _consolidate_hcl_files(files)
+            if not files:
+                raise ValueError("All generated files were empty after consolidation")
+            # On repair, remove the pre-merge .tf files first: consolidation may
+            # have dropped whole files (pure duplicates), and stale copies left on
+            # disk would re-introduce the duplicates we just removed.
+            if _is_repair:
+                try:
+                    _keep = {f["name"] for f in files} | {"iacgenie_backend.gen.tf"}
+                    for _p in _os_pre.scandir(fs_root):
+                        if (
+                            _p.is_file()
+                            and _p.name.endswith(".tf")
+                            and _p.name not in _keep
+                        ):
+                            try:
+                                _os_pre.remove(_p.path)
+                            except OSError:
+                                pass
+                except OSError:
+                    pass
+            for finfo in files:
+                fp = _os.path.join(fs_root, finfo["name"])
+                d = _os.path.dirname(fp)
+                if d:
+                    _os.makedirs(d, exist_ok=True)
+                with open(fp, "w") as fh:
+                    fh.write(finfo["content"])
         logger.info("Direct coder execution produced %d files", len(files))
         result: Dict[str, Any] = {"files": files}
         if truncated:
@@ -722,6 +829,25 @@ def _make_direct_executor():
 
     ex.run_agent_task = _direct_run_agent_task
     return ex
+
+
+def _workspace_has_tofu_code(ws_path: str) -> bool:
+    """True if the session workspace holds OpenTofu code at root OR tofu/.
+
+    Composite sessions namespace their infra files under ``tofu/`` (card
+    P1.1), so the skip-coding resume probe must not stay root-only.
+    """
+    try:
+        if any(f.endswith(".tf") for f in os.listdir(ws_path)):
+            return True
+        tofu_dir = os.path.join(ws_path, "tofu")
+        if os.path.isdir(tofu_dir) and any(
+            f.endswith(".tf") for f in os.listdir(tofu_dir)
+        ):
+            return True
+    except OSError:
+        return False
+    return False
 
 # Celery settings
 
@@ -1321,9 +1447,7 @@ def generate_code_as_celery_task(
                             "WORKSPACE_ROOT", "/workspace/sandboxes"
                         )
                         _ws = os.path.join(_ws_root, str(job_id))
-                        if os.path.isdir(_ws) and any(
-                            f.endswith(".tf") for f in os.listdir(_ws)
-                        ):
+                        if os.path.isdir(_ws) and _workspace_has_tofu_code(_ws):
                             skip_coding = True
                             logger.info(
                                 "Post-plan-gate resume for %s: approved plan "

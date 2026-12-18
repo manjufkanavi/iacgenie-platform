@@ -294,12 +294,15 @@ def _build_repair_prompt(state: WorkflowState, req: Dict[str, Any], ws_dir: str)
     """Compose the constrained coder prompt for a single failed tofu stage."""
     meta = state.get("metadata") or {}
     spec = meta.get("refined_spec")
-    if isinstance(spec, dict):
-        spec_str = json.dumps(spec, indent=2)
-    elif spec is None:
+    if spec is None:
         spec_str = "(none)"
     else:
-        spec_str = str(spec)
+        # P1.1: project CM components out of the tofu-only repair prompt.
+        # Byte-identical to json.dumps for flat dict specs and str() for
+        # non-dict specs (spec_components.coder_spec_text).
+        from services.spec_components import coder_spec_text
+
+        spec_str = coder_spec_text(spec)
     diags = req.get("diagnostics") or [
         {"severity": "error", "message": (req.get("stderr_tail") or "unknown error")[:STDERR_FALLBACK_BYTES]}
     ]
