@@ -27,6 +27,14 @@ drives them from outside with ``docker run``. This module is that driver:
    line while enforcing a hard wall-clock timeout.
 5. :func:`execute_cm_run` ties it together and persists every transition to
    ``cm_runs`` (migration 017).
+6. The SANDBOX lifecycle (kanban t_a4c75c79, docs/CM-PLATFORM-DESIGN.md
+   Feature 2 'Container-as-Node Lifecycle') extends the same doctrines:
+   :func:`spawn_node_containers` mints labelled throwaway node containers,
+   :func:`teardown_sandbox_nodes` removes them by session label,
+   :func:`render_sandbox_workspace` renders the per-tool inventory under
+   ``<CM_WORKSPACE_ROOT>/sandbox/<session_id>/``, and :func:`sandbox_argv`
+   reuses the converge/verify argv tables above. Every one of them is
+   argv-only and unit-testable against a mocked docker CLI.
 
 FOUR RULES THIS MODULE REFUSES TO BREAK
 ---------------------------------------
@@ -821,6 +829,241 @@ def prepare_workspace(project_id: str, binding: Mapping[str, Any]) -> Path:
         )
 
     return workspace
+
+
+# ---------------------------------------------------------------------------
+# Sandbox lifecycle - container-as-node (kanban t_a4c75c79)
+# ---------------------------------------------------------------------------
+#
+# The design doc's Feature 2 turns throwaway containers into MANAGED NODES:
+# one labelled container per target, the tool's inventory rendered against
+# them, converge/verify driven from outside with ``docker exec``-style argv
+# vectors, then removal by session label. Everything below keeps the module's
+# two hard doctrines: argv-only spawns (never a shell) and no faked success
+# (a docker fault surfaces as :class:`CmRuntimeError`, a name conflict as a
+# clear error - never a silent reuse).
+
+#: Subdirectory of ``CM_WORKSPACE_ROOT`` holding per-session sandbox workspaces.
+SANDBOX_WORKSPACE_DIRNAME = "sandbox"
+
+#: Inventory file name per tool, matching what each tool's argv table expects.
+SANDBOX_INVENTORY_FILENAMES: Dict[str, str] = {
+    "ansible": "inventory.ini",
+    "chef": "attributes.json",
+    "puppet": "inventory.yaml",
+}
+
+#: Keep-alive command for node containers: the platform drives them from
+#: outside (same doctrine as the runner images), so the only job of a node is
+#: to stay up. ``sleep infinity`` is the portable no-op that does exactly that.
+NODE_KEEPALIVE_ARGV: List[str] = ["sleep", "infinity"]
+
+#: Per-spawn wall clock for ``docker run -d`` (seconds). Container creation is
+#: fast; this only exists so a wedged daemon cannot hang a session forever.
+_SPAWN_TIMEOUT_SECONDS = 60
+
+
+def spawn_node_containers(session_id: str, policy: Any) -> List[str]:
+    """Create one labelled node container per materialised target; return names.
+
+    Each spawn is the argv-only vector::
+
+        [docker, run, -d, --name, NAME,
+         --label, iacgenie-session=<sid>, --label, iacgenie-role=node,
+         IMAGE, sleep, infinity]
+
+    Targets come from :func:`services.cm_sim_profiles.materialize_targets`
+    (imported LAZILY - the policy module must never be dragged into an import
+    cycle with this runner). Labels are what make teardown possible: every
+    artefact carries the session id so :func:`teardown_sandbox_nodes` can find
+    it again by filter.
+
+    IDEMPOTENCE IS DELIBERATELY REFUSED: if a container with the same name
+    already exists, ``docker run`` fails and this raises
+    :class:`CmRuntimeError` naming the conflicting container. Silently reusing
+    a stale node would mean converging against whatever state that container
+    was left in - the honest answer is to fail and let the operator (or a
+    teardown call) clear the name.
+
+    Raises :class:`CmRuntimeError` when the docker CLI is missing or any spawn
+    fails - never a partial-success list without an explanation.
+    """
+    from services import cm_sim_profiles  # noqa: PLC0415 - lazy, avoids import cycle
+
+    binary = docker_binary()
+    if binary is None:
+        raise CmRuntimeError(
+            "docker CLI not found on PATH (set DOCKER_BIN) - sandbox nodes cannot start"
+        )
+
+    targets = cm_sim_profiles.materialize_targets(session_id, policy)
+    spawned: List[str] = []
+    for target in targets:
+        command = [
+            binary,
+            "run",
+            "-d",
+            "--name",
+            target.name,
+            "--label",
+            f"{cm_sim_profiles.SESSION_LABEL}={session_id}",
+            "--label",
+            f"{cm_sim_profiles.ROLE_LABEL}={target.role}",
+            target.image,
+            *NODE_KEEPALIVE_ARGV,
+        ]
+        try:
+            completed = subprocess.run(  # noqa: S603 - argv list, no shell
+                command,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                timeout=_SPAWN_TIMEOUT_SECONDS,
+            )
+        except FileNotFoundError as exc:
+            raise CmRuntimeError(f"docker CLI not executable at {binary!r}") from exc
+        except subprocess.TimeoutExpired as exc:
+            raise CmRuntimeError(
+                f"'docker run' for node '{target.name}' timed out after "
+                f"{_SPAWN_TIMEOUT_SECONDS}s - container runtime unhealthy"
+            ) from exc
+        if completed.returncode != 0:
+            detail = (completed.stderr or "").strip()[:256]
+            message = (
+                f"sandbox node '{target.name}' failed to start (exit "
+                f"{completed.returncode})"
+            )
+            if "already in use" in detail or "Conflict" in detail:
+                message += (
+                    f" - a container named '{target.name}' ALREADY EXISTS; "
+                    "refusing to silently reuse it (stale state is not a node). "
+                    "Tear the session down first."
+                )
+            if detail:
+                message += f": {detail}"
+            raise CmRuntimeError(message)
+        spawned.append(target.name)
+        logger.info("cm sandbox: spawned node container %s (%s)", target.name, target.image)
+    return spawned
+
+
+async def teardown_sandbox_nodes(session_id: str) -> int:
+    """Remove every sandbox node for ``session_id``; return how many went.
+
+    Thin wrapper over :func:`services.cm_sim_profiles.teardown_targets` (the
+    single implementation of label-filtered removal - one truth, one place).
+    Faults are LOGGED, not re-raised: teardown runs after a run has ended, and
+    a cleanup failure must never mask the outcome it is cleaning up after.
+    """
+    from services import cm_sim_profiles  # noqa: PLC0415 - lazy, avoids import cycle
+
+    try:
+        removed = await cm_sim_profiles.teardown_targets(session_id)
+    except Exception as exc:  # noqa: BLE001 - teardown never sinks its caller
+        logger.warning(
+            "cm sandbox teardown faulted for session %s: %s", session_id, exc
+        )
+        return 0
+    logger.info("cm sandbox: tore down %d node container(s) for session %s", removed, session_id)
+    return removed
+
+
+def render_sandbox_workspace(
+    session_id: str,
+    policy: Any,
+    project_id: Optional[str] = None,
+    playbooks: Optional[Mapping[str, Mapping[str, str]]] = None,
+) -> Path:
+    """Render the sandbox inventory into ``<ROOT>/sandbox/<session_id>/``.
+
+    Same ``CM_WORKSPACE_ROOT`` pattern as :func:`prepare_workspace`, but under
+    a per-session ``sandbox/`` subdirectory so binding workspaces and sandbox
+    workspaces never collide. The inventory filename follows the tool
+    (:data:`SANDBOX_INVENTORY_FILENAMES`): ``inventory.ini`` (ansible),
+    ``attributes.json`` (chef), ``inventory.yaml`` (puppet) - the exact names
+    the tool's argv vectors reference.
+
+    ``playbooks`` is an OPTIONAL mapping ``tool -> filename -> content``. When
+    given, each entry is written verbatim into the workspace; when absent, NO
+    code files are invented - binding repository materialisation stays
+    :func:`prepare_workspace`'s job, and a sandbox that fabricates playbooks
+    would converge something nobody reviewed.
+
+    Returns the workspace path (directories created as needed). Idempotent:
+    rerunning overwrites, mirroring :func:`prepare_workspace`.
+    """
+    from services import cm_sim_profiles  # noqa: PLC0415 - lazy, avoids import cycle
+
+    sid = str(session_id or "").strip()
+    if not cm_sim_profiles._SAFE_ID.match(sid):  # noqa: SLF001 - shared hygiene rule
+        raise CmBindingRejected(f"unsafe session_id: {session_id!r}")
+
+    root = Path(os.getenv("CM_WORKSPACE_ROOT", "/workspace/sandboxes/cm")).expanduser()
+    workspace = root / SANDBOX_WORKSPACE_DIRNAME / sid
+    workspace.mkdir(parents=True, exist_ok=True)
+
+    targets = cm_sim_profiles.materialize_targets(sid, policy)
+    tool = str(getattr(policy, "cm_tool", "") or "").strip().lower()
+    inventory_name = SANDBOX_INVENTORY_FILENAMES.get(tool)
+    if inventory_name is None:
+        raise CmBindingRejected(
+            f"unsupported cm_tool {tool!r}; expected one of "
+            f"{', '.join(sorted(SANDBOX_INVENTORY_FILENAMES))}"
+        )
+    content = cm_sim_profiles.render_inventory(policy, targets)
+    (workspace / inventory_name).write_text(content, encoding="utf-8")
+
+    for tool_name, files in (playbooks or {}).items():
+        if str(tool_name).strip().lower() != tool:
+            continue  # entries for other tools are not this workspace's business
+        if not isinstance(files, Mapping):
+            raise CmBindingRejected(
+                f"playbook entries for {tool_name!r} must be a filename->content mapping"
+            )
+        for filename, body in files.items():
+            name = str(filename or "").strip()
+            if not name or "/" in name or "\\" in name or name.startswith("."):
+                raise CmBindingRejected(f"unsafe playbook filename: {filename!r}")
+            if not isinstance(body, str):
+                raise CmBindingRejected(f"playbook {name!r} content must be a string")
+            encoded = body.encode("utf-8")
+            if len(encoded) > MAX_INLINE_PLAYBOOK_BYTES:
+                raise CmBindingRejected(
+                    f"playbook {name!r} is {len(encoded)} bytes (> "
+                    f"{MAX_INLINE_PLAYBOOK_BYTES}); refusing to write it"
+                )
+            (workspace / name).write_bytes(encoded)
+
+    logger.info(
+        "cm sandbox: rendered %s workspace for session %s (project=%s, %d node(s))",
+        workspace,
+        sid,
+        project_id or getattr(policy, "project_id", "?"),
+        len(targets),
+    )
+    return workspace
+
+
+def sandbox_argv(tool: str, mode: str) -> List[str]:
+    """The argv vector a sandbox run uses for ``tool`` + ``mode``.
+
+    Reuses the SAME tables :func:`build_argv` draws from - converge vectors
+    from :data:`_CONVERGE_ARGV`, look-only vectors (including puppet's bolt
+    ``show --noop``) from :data:`_LOOK_ARGV` - so a sandbox converge and a
+    binding converge cannot drift apart by construction. No override hook
+    here: sandbox argv is policy, not binding intent.
+    """
+    key = str(tool or "").strip().lower()
+    if key not in _CONVERGE_ARGV:
+        raise ValueError(
+            f"unsupported cm_type {tool!r}; expected one of "
+            f"{', '.join(SUPPORTED_CM_TYPES)}"
+        )
+    normalized_mode = str(mode or "").strip().lower()
+    if normalized_mode not in {"converge", "verify", "dry-run", "preview"}:
+        raise ValueError(f"unknown cm run mode {mode!r}")
+    table = _CONVERGE_ARGV if normalized_mode == "converge" else _LOOK_ARGV
+    return list(table[key])
 
 
 # ---------------------------------------------------------------------------
