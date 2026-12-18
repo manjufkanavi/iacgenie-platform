@@ -124,6 +124,41 @@ describe('driftService.listEvents', () => {
     expect(page.items[0].attribute_diff?.[0].attribute).toBe('instance_type');
   });
 
+  it('passes the P4.2 grouped envelope ({items,total,groups,ungrouped_event_ids}) through intact', async () => {
+    // Card P4.2: the client NEVER strips unknown keys - the grouped envelope
+    // (and the per-event additive fields) resolve exactly as the server sent
+    // them; grouping/annotation logic stays backend-owned.
+    const annotatedEvent = { ...EVENT, component_id: 'webcfg', target_refs: { 'aws_instance.web': ['web-1'] }, causal_annotation: { kind: 'infra_caused_config_drift', label: 'Config drift caused by infra drift', target_ref: 'aws_instance.web', infra_event_id: 'evt-infra', infra_resource_address: 'aws_instance.web[0]', infra_detected_at: '2026-03-01T11:00:00+00:00', window_hours: 24 } };
+    installResponder(() =>
+      respond(200, {
+        items: [annotatedEvent],
+        total: 137,
+        groups: [
+          {
+            component_id: 'webcfg',
+            project_id: 'proj-alpha',
+            event_count: 1,
+            infra_events: [],
+            config_events: [annotatedEvent],
+          },
+        ],
+        ungrouped_event_ids: [],
+      }),
+    );
+
+    const page = await driftService.listEvents({});
+
+    expect(page.total).toBe(137);
+    expect(page.groups).toHaveLength(1);
+    expect(page.groups?.[0].component_id).toBe('webcfg');
+    expect(page.groups?.[0].event_count).toBe(1);
+    expect(page.ungrouped_event_ids).toEqual([]);
+    expect(page.items[0].component_id).toBe('webcfg');
+    expect(page.items[0].target_refs).toEqual({ 'aws_instance.web': ['web-1'] });
+    expect(page.items[0].causal_annotation?.infra_event_id).toBe('evt-infra');
+    expect(page.items[0].causal_annotation?.window_hours).toBe(24);
+  });
+
   it('throws with the server-authored message on a non-OK answer', async () => {
     installResponder(() =>
       respond(500, { detail: { error: 'DRIFT_QUERY_FAILED', message: 'Could not read drift events.' } }),

@@ -85,6 +85,43 @@ export interface DriftEvent {
   host?: string | null;
   /** Human-readable diff/detail text when the producer supplies one. */
   detail?: string | null;
+  /** Card P4.2: which CM component this event correlates to. NULL for every
+   * Layer A (tofu) row and every pre-P4.1 row - a MEANINGFUL state. */
+  component_id?: string | null;
+  /** Card P4.2: canonical {base_resource_address: [host identities]} mapping
+   * snapshot at configure time; null = nothing was derivable, never invented. */
+  target_refs?: Record<string, string[]> | null;
+  /** Card P4.2: LIST responses only - set when an infra (Layer A) drift was
+   * detected shortly before on a resource this event targets. Absent/null on
+   * detail/triage payloads, hence optional here. */
+  causal_annotation?: DriftCausalAnnotation | null;
+}
+
+/**
+ * Card P4.2 - deterministic, backend-only derivation (no LLM): a Layer B
+ * config-drift event annotated because a Layer A (OpenTofu) event replaced or
+ * resized one of its target resources within `window_hours` BEFORE it was
+ * detected (probe clock). Pure metadata - it never reorders or removes events.
+ */
+export interface DriftCausalAnnotation {
+  kind: 'infra_caused_config_drift' | string;
+  label: string;
+  /** The matched `target_refs` key (the base resource address). */
+  target_ref: string;
+  infra_event_id: string;
+  infra_resource_address: string;
+  infra_detected_at: string;
+  window_hours: number;
+}
+
+/** Card P4.2 - one component's slice of the page: infra lane + config lane. */
+export interface DriftComponentGroup {
+  component_id: string;
+  project_id: string | null;
+  /** len(infra_events) + len(config_events). */
+  event_count: number;
+  infra_events: DriftEvent[];
+  config_events: DriftEvent[];
 }
 
 /** Body of PATCH /api/drift/events/<id> (sibling card t_c9124b1c contract). */
@@ -129,6 +166,11 @@ export interface DriftEventPage {
   items: DriftEvent[];
   /** Reflects the FILTERS, not the page — paginate without recounting. */
   total: number;
+  /** Card P4.2: present ONLY when >=1 page item carries a `component_id`;
+   * legacy pages keep the exact `{items, total}` envelope. */
+  groups?: DriftComponentGroup[];
+  /** Page-item ids in NO group, in items order (paired with `groups`). */
+  ungrouped_event_ids?: string[];
 }
 
 /**
@@ -331,6 +373,11 @@ export const driftService = {
    * Two call shapes are supported: the historical `listEvents(filters)` and
    * the Drift Inbox card's `listEvents(projectId, filters)` (kanban
    * t_bfafae89). A string first argument is treated as the project scope.
+   *
+   * Card P4.2: the response MAY additionally carry `groups` +
+   * `ungrouped_event_ids` (component-grouped lanes) when at least one page
+   * item is correlated; the client never strips unknown keys, so both shapes
+   * pass through `DriftEventPage` untouched.
    */
   async listEvents(
     projectIdOrFilters: string | DriftEventFilters = {},

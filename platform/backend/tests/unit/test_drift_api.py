@@ -150,6 +150,31 @@ class FakeDriftAdapter:
             limit = int(params.get("limit") or 50)
             return [tuple(item) for item in fleet[:limit]]
 
+        # Card P4.2 causal-candidate fetch (services/drift/inbox): bounded by
+        # source + probe-clock window, org-scoped like every other read. This
+        # branch MUST precede the generic drift_events catch-all below (its
+        # WHERE carries no key _filtered understands, so the catch-all would
+        # answer it with the whole page instead of the candidate set).
+        if statement.startswith(
+            "SELECT id, project_id, resource_address, detected_at FROM drift_events"
+        ):
+            wanted_source = str(params.get("infra_source") or "")
+            lower = _as_utc(params.get("causal_lo"))
+            upper = _as_utc(params.get("causal_hi"))
+            columns = self._columns_of(statement)
+            rows = []
+            for row in self.events.values():
+                if not self._row_in_caller_org(row, params):
+                    continue
+                if str(row.get("source") or "") != wanted_source:
+                    continue
+                moment = _as_utc(row.get("detected_at"))
+                if moment is None or lower is None or upper is None:
+                    continue
+                if lower <= moment <= upper:
+                    rows.append(self._tuple(row, columns))
+            return rows
+
         if statement.startswith("SELECT ") and "FROM drift_scans" in statement:
             columns = self._columns_of(statement)
             return [self._tuple(row, columns) for row in self._paged_scans(params)]
@@ -375,6 +400,8 @@ class FakeDriftAdapter:
         snoozed_until: Optional[datetime] = None,
         advisory_only: bool = False,
         waiver_expires_at: Optional[datetime] = None,
+        component_id: Optional[str] = None,
+        target_refs: Any = None,
     ) -> Dict[str, Any]:
         """Plant a row WITHOUT going through HTTP (JSON stays TEXT)."""
         row = {
@@ -401,6 +428,12 @@ class FakeDriftAdapter:
             "advisory_only": advisory_only,
             # Migration 058. NULL = waiver without expiry (or not waived).
             "waiver_expires_at": waiver_expires_at,
+            # Migration 059 (card P4.1). Stored as TEXT exactly like
+            # attribute_diff - the harder driver opinion the router tolerates.
+            "component_id": component_id,
+            "target_refs": (
+                json.dumps(target_refs) if isinstance(target_refs, (dict, list)) else target_refs
+            ),
         }
         self.events[event_id] = row
         return row
@@ -857,7 +890,18 @@ def test_item_shape_is_the_contract_the_ui_consumes(adapter: FakeDriftAdapter, c
         "resolution_note",
         "advisory_only",
         "waiver_expires_at",
+        # Card P4.2: the three additive list-only keys. ALWAYS present; on a
+        # legacy row (no migration-059 correlation) they are null - the
+        # characterisation of the additive contract.
+        "component_id",
+        "target_refs",
+        "causal_annotation",
     }
+    # Legacy zero-diff: a pre-P4.1 row keeps every pre-existing value AND
+    # carries the new keys as honest NULLs rather than invented data.
+    assert item["component_id"] is None
+    assert item["target_refs"] is None
+    assert item["causal_annotation"] is None
     # F2.7: EVIDENCE versus SIMULATION. A tofu plan is a measurement.
     assert item["advisory_only"] is False
     assert item["attribute_diff"] == [
@@ -1418,6 +1462,193 @@ def test_the_503_names_the_problem_structurally():
 
     assert detail["code"] == "DATABASE_UNAVAILABLE"
     assert detail["error"] == "DATABASE_UNAVAILABLE"
+
+
+# ---------------------------------------------------------------------------
+# GET /api/drift/events - unified inbox (card P4.2: grouping + annotation)
+# ---------------------------------------------------------------------------
+
+#: Canonical target_refs shape from migration 059: base-address -> host ids.
+INFRA_TARGET_REFS = {"aws_instance.web": ["52.10.0.10", "web-2.example.com"]}
+
+
+def _seed_correlated_pair(
+    adapter: "FakeDriftAdapter",
+    *,
+    infra_detected_at: datetime,
+    cfg_id: str = "evt-cfg",
+    infra_id: str = "evt-infra",
+    infra_address: Optional[str] = "aws_instance.web[0]",
+) -> None:
+    """One Layer B config event (correlated) + one Layer A tofu event."""
+    adapter.seed_event(
+        event_id=cfg_id,
+        source="ansible",
+        resource_address="/etc/nginx/nginx.conf",
+        action="modify",
+        severity="high",
+        detected_at=BASE_TIME,
+        component_id="webcfg",
+        target_refs=INFRA_TARGET_REFS,
+    )
+    adapter.seed_event(
+        event_id=infra_id,
+        source="tofu",
+        resource_address=infra_address,
+        action="replace",
+        severity="medium",
+        detected_at=infra_detected_at,
+    )
+
+
+def test_legacy_page_envelope_is_byte_compat_with_additive_null_keys(
+    adapter: FakeDriftAdapter, client: TestClient
+):
+    """A page with NO correlated items keeps {items, total} EXACTLY - and the
+    three new per-event keys ride along as honest NULLs (characterization)."""
+    adapter.seed_event()  # plain tofu row, no migration-059 correlation
+
+    body = client.get("/api/drift/events").json()
+
+    assert set(body) == {"items", "total"}
+    item = body["items"][0]
+    assert item["component_id"] is None
+    assert item["target_refs"] is None
+    assert item["causal_annotation"] is None
+    # No candidate query is even issued without correlated items on the page.
+    assert not any(
+        statement.startswith("SELECT id, project_id, resource_address, detected_at FROM drift_events")
+        for statement in adapter.statements()
+    )
+
+
+def test_correlated_page_returns_groups_envelope_with_annotation(
+    adapter: FakeDriftAdapter, client: TestClient
+):
+    """The happy path: grouped lanes, ungrouped bucket, full annotation."""
+    _seed_correlated_pair(adapter, infra_detected_at=BASE_TIME - timedelta(hours=1))
+    adapter.seed_event(
+        event_id="evt-lonely",
+        source="tofu",
+        resource_address="aws_s3_bucket.logs",
+        detected_at=BASE_TIME - timedelta(hours=2),
+    )
+
+    body = client.get("/api/drift/events").json()
+
+    assert set(body) == {"items", "total", "groups", "ungrouped_event_ids"}
+    assert body["total"] == 3
+    # Flat items keep their EXACT current order (detected_at DESC): newest
+    # config event, its infra cause, then the oldest unmatched tofu event.
+    assert [item["id"] for item in body["items"]] == ["evt-cfg", "evt-infra", "evt-lonely"]
+    (group,) = body["groups"]
+    assert group["component_id"] == "webcfg"
+    assert group["project_id"] == "proj-alpha"
+    assert group["event_count"] == 2
+    assert [event["id"] for event in group["config_events"]] == ["evt-cfg"]
+    assert [event["id"] for event in group["infra_events"]] == ["evt-infra"]
+    # Only the unmatched tofu event lands in the ungrouped bucket.
+    assert body["ungrouped_event_ids"] == ["evt-lonely"]
+
+    cfg_item = next(item for item in body["items"] if item["id"] == "evt-cfg")
+    assert cfg_item["component_id"] == "webcfg"
+    assert cfg_item["target_refs"] == INFRA_TARGET_REFS
+    assert cfg_item["causal_annotation"] == {
+        "kind": "infra_caused_config_drift",
+        "label": "Config drift caused by infra drift",
+        "target_ref": "aws_instance.web",
+        "infra_event_id": "evt-infra",
+        "infra_resource_address": "aws_instance.web[0]",
+        "infra_detected_at": (BASE_TIME - timedelta(hours=1)).isoformat(),
+        "window_hours": 24,
+    }
+    # The key rides on EVERY list item - absent causality is null, not missing.
+    infra_item = next(item for item in body["items"] if item["id"] == "evt-infra")
+    assert infra_item["causal_annotation"] is None
+    lonely_item = next(item for item in body["items"] if item["id"] == "evt-lonely")
+    assert lonely_item["causal_annotation"] is None
+
+
+def test_annotation_window_edge_misses_but_grouping_proceeds(
+    adapter: FakeDriftAdapter, client: TestClient
+):
+    """24h+1min before E: outside the probe-clock window => no annotation.
+    Grouping does NOT depend on the candidate query and proceeds regardless."""
+    _seed_correlated_pair(
+        adapter, infra_detected_at=BASE_TIME - timedelta(hours=24, minutes=1)
+    )
+
+    body = client.get("/api/drift/events").json()
+
+    cfg_item = next(item for item in body["items"] if item["id"] == "evt-cfg")
+    assert cfg_item["causal_annotation"] is None
+    (group,) = body["groups"]
+    # The infra event still JOINED the group's lane (address match is
+    # time-window-free); only the annotation withheld itself.
+    assert [event["id"] for event in group["infra_events"]] == ["evt-infra"]
+
+
+def test_detail_endpoint_carries_keys_but_no_annotation(
+    adapter: FakeDriftAdapter, client: TestClient
+):
+    """causal_annotation is a LIST-view enrichment; detail stays annotation-free."""
+    _seed_correlated_pair(adapter, infra_detected_at=BASE_TIME - timedelta(hours=1))
+
+    body = client.get("/api/drift/events/evt-cfg").json()
+
+    assert body["component_id"] == "webcfg"
+    assert body["target_refs"] == INFRA_TARGET_REFS
+    assert "causal_annotation" not in body
+
+
+def test_summary_unaffected_by_correlated_rows(adapter: FakeDriftAdapter, client: TestClient):
+    _seed_correlated_pair(adapter, infra_detected_at=BASE_TIME - timedelta(hours=1))
+
+    body = client.get("/api/drift/events/summary").json()
+
+    assert body["total"] == 2
+    assert "groups" not in body
+    assert "ungrouped_event_ids" not in body
+
+
+def test_grouped_envelope_survives_the_sqlalchemy_row_shape():
+    """RowShapeAdapter re-wraps every positional tuple as a driver-shaped Row:
+    the grouped envelope must read identically through that tolerance ladder."""
+    adapter = RowShapeAdapter()
+    _seed_correlated_pair(adapter, infra_detected_at=BASE_TIME - timedelta(hours=1))
+    client = TestClient(_build_app(adapter))
+
+    body = client.get("/api/drift/events").json()
+
+    (group,) = body["groups"]
+    assert group["event_count"] == 2
+    cfg_item = next(item for item in body["items"] if item["id"] == "evt-cfg")
+    assert cfg_item["target_refs"] == INFRA_TARGET_REFS
+    assert cfg_item["causal_annotation"]["infra_event_id"] == "evt-infra"
+
+
+def test_annotation_query_failure_degrades_to_null_without_sinking_the_inbox():
+    """Enrichment failure => causal_annotation null + warning; the page still
+    answers 200 with its groups ("bookkeeping never sinks the probe")."""
+
+    class CandidateFailingAdapter(FakeDriftAdapter):
+        async def execute_query(self, sql, params=None):
+            if "causal_lo" in (params or {}):
+                raise RuntimeError("candidate query exploded")
+            return await super().execute_query(sql, params)
+
+    adapter = CandidateFailingAdapter()
+    _seed_correlated_pair(adapter, infra_detected_at=BASE_TIME - timedelta(hours=1))
+    client = TestClient(_build_app(adapter))
+
+    response = client.get("/api/drift/events")
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    cfg_item = next(item for item in body["items"] if item["id"] == "evt-cfg")
+    assert cfg_item["causal_annotation"] is None
+    (group,) = body["groups"]
+    assert group["event_count"] == 2
 
 
 # ---------------------------------------------------------------------------

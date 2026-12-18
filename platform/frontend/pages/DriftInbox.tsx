@@ -29,7 +29,12 @@ import Card from '../ui/Card';
 import Select from '../ui/Select';
 import { Skeleton } from '../ui/Skeleton';
 import { driftService } from '../services/driftService';
-import type { DriftEvent, DriftScanRecord } from '../services/driftService';
+import type {
+  DriftComponentGroup,
+  DriftEvent,
+  DriftEventPage,
+  DriftScanRecord,
+} from '../services/driftService';
 
 export const PAGE_SIZES = [25, 50] as const;
 const DEFAULT_PAGE_SIZE = 25;
@@ -169,7 +174,28 @@ const EventCard: React.FC<EventCardProps> = ({ event }) => {
             <Badge variant="warning">ADVISORY</Badge>
           </span>
         )}
+        {/* CARD P4.2 - backend-derived causality only; absent/null renders
+            nothing, so legacy cards stay byte-identical. */}
+        {event.causal_annotation && (
+          <span
+            data-testid="causal-annotation"
+            title={event.causal_annotation.label}
+          >
+            <Badge variant="warning">INFRA-CAUSED</Badge>
+          </span>
+        )}
       </div>
+
+      {event.causal_annotation && (
+        <p
+          data-testid="causal-annotation-detail"
+          className="mt-1 text-xs text-amber-700 dark:text-amber-400"
+        >
+          {`${event.causal_annotation.label} — ${event.causal_annotation.infra_resource_address} detected ${localizeMoment(
+            event.causal_annotation.infra_detected_at,
+          )} (within ${event.causal_annotation.window_hours}h)`}
+        </p>
+      )}
 
       <div className="mt-2 flex flex-wrap items-center gap-3">
         {event.resource_address !== null ? (
@@ -238,6 +264,71 @@ const EventCard: React.FC<EventCardProps> = ({ event }) => {
     </div>
   );
 };
+
+/**
+ * Card P4.2 - one component's grouped slice: an Infrastructure lane and a
+ * Configuration lane. The frontend renders ONLY what the backend grouped:
+ * membership, order and counts all arrive precomputed in `page.groups`.
+ */
+const ComponentGroupCard: React.FC<{ group: DriftComponentGroup }> = ({ group }) => (
+  <div
+    data-testid="component-group"
+    data-component-id={group.component_id}
+    className="space-y-3 rounded-lg border border-slate-300 p-4 dark:border-slate-600"
+  >
+    <div
+      data-testid="component-group-header"
+      className="flex flex-wrap items-center gap-2"
+    >
+      <Badge variant="info">{group.component_id}</Badge>
+      <span className="text-xs text-slate-500 dark:text-slate-400">
+        project: {group.project_id ?? '—'}
+      </span>
+      <span
+        data-testid="component-group-count"
+        className="text-xs text-slate-500 dark:text-slate-400"
+      >
+        {group.event_count} event(s)
+      </span>
+    </div>
+
+    <div>
+      <h3 className="text-sm font-medium text-slate-700 dark:text-slate-300">
+        Infrastructure
+      </h3>
+      <div data-testid="infra-lane" className="mt-1 space-y-2">
+        {group.infra_events.length === 0 ? (
+          <p
+            data-testid="lane-empty"
+            className="rounded-md border border-dashed border-slate-300 p-3 text-xs text-slate-500 dark:border-slate-600 dark:text-slate-400"
+          >
+            No infrastructure events on this page.
+          </p>
+        ) : (
+          group.infra_events.map((event) => <EventCard key={event.id} event={event} />)
+        )}
+      </div>
+    </div>
+
+    <div>
+      <h3 className="text-sm font-medium text-slate-700 dark:text-slate-300">
+        Configuration
+      </h3>
+      <div data-testid="config-lane" className="mt-1 space-y-2">
+        {group.config_events.length === 0 ? (
+          <p
+            data-testid="lane-empty"
+            className="rounded-md border border-dashed border-slate-300 p-3 text-xs text-slate-500 dark:border-slate-600 dark:text-slate-400"
+          >
+            No configuration events.
+          </p>
+        ) : (
+          group.config_events.map((event) => <EventCard key={event.id} event={event} />)
+        )}
+      </div>
+    </div>
+  </div>
+);
 
 interface ScanRowProps {
   scan: DriftScanRecord;
@@ -325,7 +416,7 @@ const DriftInbox: React.FC<DriftInboxProps> = ({ projectId: projectIdProp }) => 
   // Paginated event list
   const [offset, setOffset] = useState(0);
   const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE);
-  const [page, setPage] = useState<{ items: DriftEvent[]; total: number }>({ items: [], total: 0 });
+  const [page, setPage] = useState<DriftEventPage>({ items: [], total: 0 });
   const [listState, setListState] = useState<LoadState>('loading');
   const [listError, setListError] = useState('');
   // Monotonic request token: a late response whose token went stale is DROPPED.
@@ -431,6 +522,14 @@ const DriftInbox: React.FC<DriftInboxProps> = ({ projectId: projectIdProp }) => 
   }, []);
 
   const filtersActive = tool !== '' || severities.length > 0 || since !== '' || until !== '';
+
+  // Card P4.2: id -> event lookup for resolving `ungrouped_event_ids` without
+  // re-ordering anything (items order is authoritative and untouched).
+  const eventsById = useMemo(() => {
+    const map = new Map<string, DriftEvent>();
+    page.items.forEach((event) => map.set(event.id, event));
+    return map;
+  }, [page.items]);
 
   const sparkBars = useMemo(() => {
     const counts = new Map<string, number>();
@@ -646,7 +745,25 @@ const DriftInbox: React.FC<DriftInboxProps> = ({ projectId: projectIdProp }) => 
               ? 'No events match the current filters.'
               : 'No CM drift recorded for this project yet.'}
           </p>
+        ) : page.groups && page.groups.length > 0 ? (
+          <>
+            {/* CARD P4.2: the backend did the grouping - render its lanes,
+                THEN the ungrouped events resolved from `items` (items order
+                preserved via the id map). */}
+            {page.groups.map((group) => (
+              <ComponentGroupCard
+                key={`${group.project_id ?? ''}-${group.component_id}`}
+                group={group}
+              />
+            ))}
+            {(page.ungrouped_event_ids ?? []).map((id) => {
+              const event = eventsById.get(id);
+              return event ? <EventCard key={id} event={event} /> : null;
+            })}
+          </>
         ) : (
+          // LEGACY ZERO-DIFF: no groups envelope -> the flat path below is
+          // exactly the historical render, untouched.
           page.items.map((event) => <EventCard key={event.id} event={event} />)
         )}
       </div>

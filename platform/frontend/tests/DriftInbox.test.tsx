@@ -313,3 +313,136 @@ describe('DriftInbox', () => {
     expect(screen.getByTestId('event-effective-status').textContent?.trim()).toBe('open');
   });
 });
+
+
+// ---------------------------------------------------------------------------
+// Card P4.2 - unified inbox: grouped lanes + infra-caused annotation
+// ---------------------------------------------------------------------------
+
+const makeAnnotation = (overrides: Partial<NonNullable<DriftEvent['causal_annotation']>> = {}) => ({
+  kind: 'infra_caused_config_drift',
+  label: 'Config drift caused by infra drift',
+  target_ref: 'aws_instance.web',
+  infra_event_id: 'infra-1',
+  infra_resource_address: 'aws_instance.web[0]',
+  infra_detected_at: daysAgoIso(0),
+  window_hours: 24,
+  ...overrides,
+});
+
+describe('DriftInbox grouped view (P4.2)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    drift.listScans.mockResolvedValue({ items: [], total: 0 });
+  });
+
+  /** One correlated pair + one ungrouped legacy tofu event. */
+  const groupedPayload = () => {
+    const cfg = makeEvent({
+      id: 'cfg-1',
+      source: 'ansible',
+      component_id: 'webcfg',
+      target_refs: { 'aws_instance.web': ['web-1'] },
+      causal_annotation: makeAnnotation(),
+    });
+    const infra = makeEvent({
+      id: 'infra-1',
+      source: 'tofu',
+      resource_address: 'aws_instance.web[0]',
+    });
+    const lonely = makeEvent({
+      id: 'lonely-1',
+      source: 'tofu',
+      resource_address: 'aws_s3_bucket.logs',
+    });
+    return {
+      items: [cfg, infra, lonely],
+      total: 3,
+      groups: [
+        {
+          component_id: 'webcfg',
+          project_id: PROJECT_ID,
+          event_count: 2,
+          infra_events: [infra],
+          config_events: [cfg],
+        },
+      ],
+      ungrouped_event_ids: ['lonely-1'],
+    };
+  };
+
+  it('renders grouped lanes with the component header and no double-render in the flat area', async () => {
+    drift.listEvents.mockResolvedValue(groupedPayload());
+    renderInbox();
+    await waitFor(() => expect(screen.getByTestId('component-group')).toBeInTheDocument());
+
+    const group = screen.getByTestId('component-group');
+    expect(group.getAttribute('data-component-id')).toBe('webcfg');
+    expect(within(screen.getByTestId('component-group-header')).getByText('webcfg')).toBeInTheDocument();
+    expect(screen.getByTestId('component-group-count').textContent).toContain('2');
+    // Infra lane holds the tofu card, config lane the CM card.
+    expect(within(screen.getByTestId('infra-lane')).getByTestId('event-card').getAttribute('data-event-id')).toBe('infra-1');
+    expect(within(screen.getByTestId('config-lane')).getByTestId('event-card').getAttribute('data-event-id')).toBe('cfg-1');
+    // Exactly 3 cards total: grouped events are NOT re-rendered flat.
+    expect(screen.getAllByTestId('event-card')).toHaveLength(3);
+    // The ungrouped legacy card renders AFTER the groups, items order intact.
+    const cards = screen.getAllByTestId('event-card');
+    expect(cards[cards.length - 1].getAttribute('data-event-id')).toBe('lonely-1');
+  });
+
+  it('renders the INFRA-CAUSED badge + detail line on annotated cards only', async () => {
+    drift.listEvents.mockResolvedValue(groupedPayload());
+    renderInbox();
+    await waitFor(() => expect(screen.getByTestId('causal-annotation')).toBeInTheDocument());
+
+    expect(screen.getByTestId('causal-annotation').textContent).toContain('INFRA-CAUSED');
+    const detail = screen.getByTestId('causal-annotation-detail');
+    expect(detail.textContent).toContain('Config drift caused by infra drift');
+    expect(detail.textContent).toContain('aws_instance.web[0]');
+    expect(detail.textContent).toContain('within 24h');
+    // Only the annotated card carries it (infra + lonely cards do not).
+    expect(screen.getAllByTestId('causal-annotation')).toHaveLength(1);
+  });
+
+  it('legacy {items,total} payloads render through the untouched flat path', async () => {
+    // Characterization of the zero-diff legacy path: ZERO component-group
+    // testids, flat cards in items order.
+    drift.listEvents.mockResolvedValue({
+      items: [makeEvent({ id: 'l1' }), makeEvent({ id: 'l2' })],
+      total: 2,
+    });
+    renderInbox();
+    await waitFor(() => expect(screen.getAllByTestId('event-card')).toHaveLength(2));
+
+    expect(screen.queryAllByTestId('component-group')).toHaveLength(0);
+    expect(screen.queryAllByTestId('causal-annotation')).toHaveLength(0);
+    const cards = screen.getAllByTestId('event-card');
+    expect(cards[0].getAttribute('data-event-id')).toBe('l1');
+    expect(cards[1].getAttribute('data-event-id')).toBe('l2');
+  });
+
+  it('shows an honest placeholder for an empty infrastructure lane', async () => {
+    const payload = groupedPayload();
+    payload.groups[0].infra_events = [];
+    payload.groups[0].event_count = 1;
+    drift.listEvents.mockResolvedValue(payload);
+    renderInbox();
+    await waitFor(() => expect(screen.getByTestId('infra-lane')).toBeInTheDocument());
+
+    const placeholder = within(screen.getByTestId('infra-lane')).getByTestId('lane-empty');
+    expect(placeholder.textContent).toContain('No infrastructure events on this page.');
+    // The config lane still renders its card - never silence.
+    expect(within(screen.getByTestId('config-lane')).getByTestId('event-card')).toBeInTheDocument();
+  });
+
+  it('keeps the pagination footer driven by page.total even with groups present', async () => {
+    const payload = groupedPayload();
+    payload.total = 60;
+    drift.listEvents.mockResolvedValue(payload);
+    renderInbox();
+    await waitFor(() => expect(screen.getByTestId('drift-pagination')).toBeInTheDocument());
+
+    expect(screen.getByText('Showing 1\u201325 of 60')).toBeInTheDocument();
+    expect(screen.getByTestId('pagination-next')).toBeEnabled();
+  });
+});

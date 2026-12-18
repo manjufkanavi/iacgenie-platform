@@ -96,6 +96,11 @@ from services.drift.events import (
     SEVERITY_LEVELS,
     SOURCE_TOFU,
 )
+from services.drift.inbox import (
+    CAUSAL_WINDOW_HOURS,
+    build_component_groups,
+    derive_causal_annotations,
+)
 from services.drift.scheduler import (
     SAFE_NAME_RE,
     STATUS_COMPLETED,
@@ -264,6 +269,11 @@ _EVENT_COLUMNS: Tuple[str, ...] = (
     # Migration 058: when a WAIVER stops protecting its event (NULL = waiver
     # without expiry). Appended LAST for the same ordinal-honesty reason.
     "waiver_expires_at",
+    # Migration 059 (card P4.1): the correlation keys this router finally READS
+    # (card P4.2). NULL for every Layer A row and every pre-P4.1 row - a
+    # MEANINGFUL state, not missing data. Appended LAST (DDL append order).
+    "component_id",
+    "target_refs",
 )
 
 _SELECT_EVENT_COLUMNS_SQL = "SELECT " + ", ".join(_EVENT_COLUMNS) + " FROM drift_events"
@@ -283,6 +293,26 @@ _EVENT_ORG_SCOPE = (
 _FIND_EVENT_SQL = _SELECT_EVENT_COLUMNS_SQL + " WHERE id = %(event_id)s AND " + _EVENT_ORG_SCOPE
 
 _COUNT_EVENTS_SQL = "SELECT COUNT(*) FROM drift_events"
+
+#: Card P4.2 - the causal-candidate fetch for the unified inbox. ONE extra
+#: statement per list call, ONLY when at least one page item carries a non-empty
+#: ``target_refs``: Layer A (``source = 'tofu'``) rows detected inside the
+#: causality window over the caller's org (same fail-closed tenancy predicate
+#: as every other read here). Per-PROJECT filtering happens in Python
+#: (:mod:`services.drift.inbox`) because the set is already bounded by source
+#: and time; a SQL-side ``project_id IN (...)`` narrowing is the documented
+#: optimization path if a very busy fleet ever needs it.
+_CAUSAL_CANDIDATE_COLUMNS: Tuple[str, ...] = (
+    "id",
+    "project_id",
+    "resource_address",
+    "detected_at",
+)
+_CAUSAL_CANDIDATES_SQL = (
+    "SELECT id, project_id, resource_address, detected_at FROM drift_events "
+    "WHERE source = %(infra_source)s AND detected_at >= %(causal_lo)s "
+    "AND detected_at <= %(causal_hi)s AND " + _EVENT_ORG_SCOPE
+)
 
 #: Fleet-summary aggregates (kanban T3): the inbox header counts, computed over
 #: the SAME filtered row set ``list_events`` pages through. NO ``AS`` alias on
@@ -626,6 +656,32 @@ def _decoded_diff(value: Any) -> Optional[List[Any]]:
     return None
 
 
+def _decoded_target_refs(value: Any) -> Optional[Dict[str, Any]]:
+    """Parse the ``target_refs`` JSON column into a dict, or ``None``.
+
+    Same tolerance as :func:`_decoded_diff`: ``None`` is MEANINGFUL (no
+    correlation was derivable - migration 059's honesty rule), TEXT/bytes cells
+    are JSON-decoded, and a corrupt cell degrades to ``None`` with a warning
+    rather than 500-ing an inbox over one bad cell. A decoded non-dict (a JSON
+    array, say) also degrades to ``None``: the canonical shape is the
+    ``{base_address: [host identities]}`` object.
+    """
+    if value in (None, "", b"", bytearray()):
+        return None
+    if isinstance(value, (bytes, bytearray)):
+        value = value.decode("utf-8", "replace")
+    if isinstance(value, dict):
+        return value
+    if isinstance(value, str):
+        try:
+            decoded = json.loads(value)
+        except (TypeError, ValueError):
+            logger.warning("drift event target_refs cell is not parsable")
+            return None
+        return decoded if isinstance(decoded, dict) else None
+    return None
+
+
 def _event_view(row: Any, *, now: Optional[datetime] = None) -> Dict[str, Any]:
     """One event as the API returns it, INCLUDING its effective status."""
     record = _row_as_dict(row)
@@ -654,6 +710,12 @@ def _event_view(row: Any, *, now: Optional[datetime] = None) -> Dict[str, Any]:
         "advisory_only": bool(record.get("advisory_only")),
         # Migration 058: waiver expiry, None = waived without expiry.
         "waiver_expires_at": _iso(record.get("waiver_expires_at")),
+        # Migration 059 (read side, card P4.2): always present, NULL-meaningful.
+        # NOTE: ``causal_annotation`` is deliberately NOT here - it is a LIST
+        # enrichment derived from candidate queries (see list_events); detail
+        # and triage responses stay annotation-free.
+        "component_id": (str(record.get("component_id")) if record.get("component_id") else None),
+        "target_refs": _decoded_target_refs(record.get("target_refs")),
     }
     view["effective_status"] = _effective_status(view, now or _utc_now())
     return view
@@ -1669,6 +1731,7 @@ async def list_events(
     if adapter is None:
         raise _requires_database()
 
+    caller_org = current_org_id(request)
     where, params = _build_where(
         {
             "workspace_id": workspace_id,
@@ -1680,7 +1743,7 @@ async def list_events(
             "since": since,
             "until": until,
         },
-        caller_org=current_org_id(request),
+        caller_org=caller_org,
     )
     params["limit"] = _clamp_limit(limit)
     params["offset"] = _coerce_offset(offset)
@@ -1702,7 +1765,63 @@ async def list_events(
         raise _http(500, "DRIFT_QUERY_FAILED", "Could not read drift events.") from exc
 
     now = _utc_now()
-    return {"items": [_event_view(row, now=now) for row in rows], "total": _scalar_count(total_rows)}
+    views = [_event_view(row, now=now) for row in rows]
+    await _attach_causal_annotations(views, adapter, caller_org)
+    payload: Dict[str, Any] = {"items": views, "total": _scalar_count(total_rows)}
+    # Card P4.2: the grouped envelope appears ONLY when at least one page item
+    # carries a component_id; legacy pages keep the byte-exact {items, total}.
+    grouped = build_component_groups(views)
+    if grouped is not None:
+        payload.update(grouped)
+    return payload
+
+
+async def _attach_causal_annotations(
+    views: List[Dict[str, Any]], adapter: Any, caller_org: Optional[str]
+) -> None:
+    """LIST-only enrichment: stamp ``causal_annotation`` on every view (None default).
+
+    The key is ALWAYS present on list items (house style: additive keys ship
+    unconditionally rather than conditionally). One candidate query runs, and
+    only when at least one view carries non-empty ``target_refs``; ANY failure
+    of that query degrades to all-None annotations with a warning - enrichment
+    must never sink the inbox ("bookkeeping never sinks the probe").
+    """
+    annotatable = [
+        view
+        for view in views
+        if isinstance(view.get("target_refs"), dict) and view.get("target_refs")
+    ]
+    annotations: Dict[str, Optional[Dict[str, Any]]] = {}
+    if annotatable:
+        try:
+            moments = [
+                moment
+                for moment in (_as_utc(view.get("detected_at")) for view in annotatable)
+                if moment is not None
+            ]
+            if moments:
+                lower = min(moments) - timedelta(hours=CAUSAL_WINDOW_HOURS)
+                upper = max(moments)
+                candidate_rows = _rows(
+                    await _query(
+                        adapter,
+                        _CAUSAL_CANDIDATES_SQL,
+                        {
+                            "infra_source": SOURCE_TOFU,
+                            "causal_lo": lower,
+                            "causal_hi": upper,
+                            "caller_org": caller_org,
+                        },
+                    )
+                )
+                candidates = [_map_row(row, _CAUSAL_CANDIDATE_COLUMNS) for row in candidate_rows]
+                annotations = derive_causal_annotations(annotatable, candidates)
+        except Exception as exc:  # noqa: BLE001 - a degraded annotation is not a failed inbox
+            logger.warning("causal annotation enrichment degraded: %s", exc)
+            annotations = {}
+    for view in views:
+        view["causal_annotation"] = annotations.get(str(view.get("id") or ""))
 
 
 @router.get("/events/summary")
