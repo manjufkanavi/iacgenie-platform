@@ -71,6 +71,7 @@ from pydantic import BaseModel, Field
 
 from middleware.auth_middleware import verify_access_token
 from services import cm_runner
+from services import cm_sim_profiles
 from services import preview as preview_service
 from services.cm_runner import (
     CmArgvRejected,
@@ -115,6 +116,18 @@ REPO_SUBDIR_MAX_LEN = 512
 
 #: Branch assumed when a binding names a repository but no ref.
 DEFAULT_REPO_BRANCH = "main"
+
+#: Feature 2 (docs/CM-PLATFORM-DESIGN.md): the deployment-sandbox endpoints.
+#: ``kind`` MUST stay within the ``cm_runs_kindAllowed`` CHECK (migrations
+#: 017/020): 'converge' + ``mechanism='sandbox'`` is the sandbox flavour, so
+#: NO schema change was needed and sandbox rows remain queryable with the
+#: existing ``GET /runs?kind=converge`` surface.
+SANDBOX_RUN_KIND = "converge"
+SANDBOX_MECHANISM = "sandbox"
+
+#: Honesty watermark carried by EVERY sandbox response (design doc's risk
+#: register: "Honest labeling: 'SIMULATED' watermark").
+SANDBOX_WATERMARK = "SIMULATED - throwaway sandbox containers, not real nodes"
 
 
 # ---------------------------------------------------------------------------
@@ -1680,4 +1693,346 @@ async def repo_check(
         "project_id": pid,
         "slug": slug,
         "branch": branch,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Deployment sandbox (docs/CM-PLATFORM-DESIGN.md Feature 2)
+# ---------------------------------------------------------------------------
+# Containers ARE the nodes: spawn_node_containers() materialises throwaway
+# containers labelled iacgenie-session=<session>, the workspace inventory is
+# rendered against THEM (never real hosts), converge+verify run inside the
+# pinned runner images, and teardown removes by label. Every response carries
+# the SIMULATED watermark - a sandbox verdict is never presented as a real
+# deploy.
+
+
+class SandboxDeployRequest(BaseModel):
+    """Optional overrides for one sandbox deploy (all fields optional)."""
+
+    node_count: Optional[int] = Field(
+        default=None, ge=1, le=10, description="Sandbox node containers to spawn."
+    )
+    image: Optional[str] = Field(
+        default=None,
+        description="Override the tool's default sandbox node image.",
+    )
+    playbooks: Optional[Dict[str, str]] = Field(
+        default=None,
+        description=(
+            "filename -> content mapping written into the sandbox workspace. "
+            "When omitted the project's first enabled binding supplies the "
+            "playbook (inline content or repo materialisation)."
+        ),
+    )
+
+
+_SANDBOX_SESSION_PREFIX = "sandbox-"
+
+
+def _sandbox_session_id(project_id: str) -> str:
+    return f"{_SANDBOX_SESSION_PREFIX}{project_id}-{uuid.uuid4().hex[:8]}"
+
+
+def _sandbox_playbooks_for_binding(binding: Dict[str, Any]) -> Optional[Dict[str, Dict[str, str]]]:
+    """Best-effort playbook extraction from a binding row, in the same priority
+    order services.cm_runner.prepare_workspace uses: inline content first, then
+    a workspace-relative path. Returns None when the binding carries neither -
+    the caller then answers 409 NO_PLAYBOOK rather than fabricating code."""
+    config = binding.get("config") or {}
+    if not isinstance(config, dict):
+        return None
+    tool = str(binding.get("cm_type") or "").strip().lower()
+    inline = config.get("playbook_content")
+    if isinstance(inline, str) and inline.strip():
+        filename = str(config.get("playbook") or "").strip() or {
+            "ansible": "site.yml",
+            "chef": "recipe.rb",
+            "puppet": "site.pp",
+        }.get(tool, "site.yml")
+        return {tool: {filename: inline}}
+    path = str(config.get("playbook") or "").strip()
+    if path:
+        # Path-only bindings rely on repo materialisation at run time; the
+        # sandbox has no clone step here, so treat as "no inline source".
+        return None
+    return None
+
+
+async def _sandbox_resolve_binding(adapter: Any, project_id: str) -> Dict[str, Any]:
+    """First ENABLED binding of the project, or an empty dict (sandbox may
+    still run with caller-supplied playbooks)."""
+    rows = _rows(await _query(adapter, _LIST_BINDINGS_SQL + " AND enabled = TRUE", {"project_id": project_id}))
+    if not rows:
+        return {}
+    return _binding_view(rows[0])
+
+
+@router.post("/{project_id}/sandbox/deploy", status_code=202)
+async def sandbox_deploy(
+    project_id: str,
+    body: Optional[SandboxDeployRequest] = None,
+    user: Dict[str, Any] = Depends(verify_access_token),
+    adapter: Optional[Any] = Depends(get_cm_adapter),
+) -> Dict[str, Any]:
+    """Converge + verify a generated stack against THROWAWAY sandbox containers.
+
+    Fail-closed chain: policy resolution -> apply_guard('converge') -> spawn ->
+    render workspace -> converge -> verify -> honest report. A profile that
+    cannot mutate (tfstate-mirror / plan-only) refuses here with 409.
+    """
+    pid = _clean_project_id(project_id)
+    req = body or SandboxDeployRequest()
+    if req.node_count is not None and not (1 <= int(req.node_count) <= 10):
+        raise _rejected("node_count must be between 1 and 10.", "INVALID_NODE_COUNT")
+
+    try:
+        policy = await cm_sim_profiles.resolve_policy(pid)
+    except ValueError as exc:
+        raise _rejected(str(exc), "INVALID_SIM_PROFILE") from exc
+    if not policy.enabled:
+        raise _http(
+            409,
+            "SANDBOX_DISABLED",
+            "The deployment sandbox is not enabled for this project; enable it "
+            "in project settings first.",
+        )
+    if req.image:
+        policy.image = str(req.image).strip()
+    if req.node_count:
+        policy.node_count = int(req.node_count)
+
+    session_id = _sandbox_session_id(pid)
+    try:
+        cm_sim_profiles.apply_guard(session_id, policy, "converge")
+    except cm_sim_profiles.SimPolicyRefused as exc:
+        raise _http(409, "SIM_POLICY_REFUSED", str(exc)) from exc
+
+    # Playbook source: explicit body wins, else the first enabled binding.
+    playbooks: Optional[Dict[str, Dict[str, str]]] = None
+    if req.playbooks:
+        playbooks = {policy.cm_tool: dict(req.playbooks)}
+    else:
+        binding = await _sandbox_resolve_binding(adapter, pid) if adapter is not None else {}
+        if binding:
+            playbooks = _sandbox_playbooks_for_binding(binding)
+        else:
+            binding = {}
+        if not playbooks:
+            raise _http(
+                409,
+                "NO_PLAYBOOK",
+                "No playbook source: pass 'playbooks' in the request body or "
+                "configure an enabled binding with inline playbook content.",
+            )
+
+    try:
+        containers = cm_runner.spawn_node_containers(session_id, policy)
+        workspace = cm_runner.render_sandbox_workspace(session_id, policy, project_id=pid, playbooks=playbooks)
+    except (CmRuntimeError, CmBindingRejected) as exc:
+        raise _http(500, "SANDBOX_SETUP_FAILED", str(exc)) from exc
+
+    image = policy.image or cm_sim_profiles.DEFAULT_IMAGE_BY_TOOL.get(policy.cm_tool, "")
+    converge_argv = cm_runner.sandbox_argv(policy.cm_tool, "converge")
+    verify_argv = cm_runner.sandbox_argv(policy.cm_tool, "verify")
+
+    converge_result = cm_runner.run_stream(image, converge_argv, workspace, timeout_seconds=300)
+    verify_result = cm_runner.run_stream(image, verify_argv, workspace, timeout_seconds=300)
+
+    report = cm_sim_profiles.build_sim_report(policy, [
+        {"stage": "converge", **{k: converge_result.get(k) for k in ("exit_code", "timed_out")}},
+        {"stage": "verify", **{k: verify_result.get(k) for k in ("exit_code", "timed_out")}},
+    ])
+
+    # Persist an auditable run row (kind=converge + mechanism=sandbox keeps the
+    # existing cm_runs CHECK constraints satisfied; no schema change needed).
+    run_record: Dict[str, Any] = {"id": uuid.uuid4().hex, "status": cm_runner.STATUS_SUCCEEDED}
+    if adapter is not None:
+        try:
+            binding_row = await _sandbox_resolve_binding(adapter, pid)
+            if binding_row:
+                inserted = await _insert_run(
+                    adapter,
+                    project_id=pid,
+                    binding=binding_row,
+                    kind=SANDBOX_RUN_KIND,
+                    status=cm_runner.STATUS_RUNNING,
+                    celery_task_id=None,
+                    created_by=_user_id(user),
+                    mechanism=SANDBOX_MECHANISM,
+                )
+                run_record = inserted
+                succeeded = converge_result.get("exit_code") == 0 and verify_result.get("exit_code") == 0
+                await _query(
+                    adapter,
+                    FINISH_RUN_SQL,
+                    {
+                        "run_id": run_record["id"],
+                        "status": cm_runner.STATUS_SUCCEEDED if succeeded else cm_runner.STATUS_FAILED,
+                        "exit_code": converge_result.get("exit_code"),
+                        "log_tail": truncate_log_tail(
+                            str(converge_result.get("output_tail") or "")
+                            + "\n--- verify ---\n"
+                            + str(verify_result.get("output_tail") or "")
+                        ),
+                        "summary": json.dumps({"session_id": session_id, "containers": containers, "report": report}),
+                        "error": None if succeeded else "sandbox converge or verify exited non-zero",
+                    },
+                    write=True,
+                )
+                run_record["status"] = cm_runner.STATUS_SUCCEEDED if succeeded else cm_runner.STATUS_FAILED
+        except Exception as exc:  # noqa: BLE001 - persistence must not sink a completed sandbox run
+            logger.warning("sandbox run persistence failed for %s: %s", pid, exc)
+
+    return {
+        "run_id": run_record.get("id"),
+        "session_id": session_id,
+        "containers": containers,
+        "converge": {
+            "exit_code": converge_result.get("exit_code"),
+            "timed_out": converge_result.get("timed_out"),
+            "output_tail": converge_result.get("output_tail"),
+        },
+        "verify": {
+            "exit_code": verify_result.get("exit_code"),
+            "timed_out": verify_result.get("timed_out"),
+            "output_tail": verify_result.get("output_tail"),
+        },
+        "report": report,
+        "sim": True,
+        "watermark": SANDBOX_WATERMARK,
+        "accepted": True,
+    }
+
+
+@router.get("/{project_id}/sandbox/status")
+async def sandbox_status(
+    project_id: str,
+    user: Dict[str, Any] = Depends(verify_access_token),
+    adapter: Optional[Any] = Depends(get_cm_adapter),
+) -> Dict[str, Any]:
+    """Policy summary + live sandbox containers + last sandbox run, if any."""
+    pid = _clean_project_id(project_id)
+    try:
+        policy = await cm_sim_profiles.resolve_policy(pid)
+    except ValueError:
+        policy = None
+
+    containers: List[Dict[str, Any]] = []
+    binary = cm_runner.docker_binary()
+    if binary is not None:
+        try:
+            import subprocess as _sp  # argv-only, read-only inspection
+
+            proc = _sp.run(
+                [binary, "ps", "--filter", "label=iacgenie-role=node",
+                 "--filter", f"label=iacgenie-session={_SANDBOX_SESSION_PREFIX}{pid}",
+                 "--format", "{{.Names}}\t{{.Image}}\t{{.Status}}"],
+                capture_output=True, text=True, timeout=10,
+            )
+            for line in (proc.stdout or "").splitlines():
+                parts = line.split("\t")
+                if len(parts) >= 3:
+                    containers.append({"name": parts[0], "image": parts[1], "status": parts[2]})
+        except Exception as exc:  # noqa: BLE001 - docker absence degrades to empty list
+            logger.debug("sandbox status container listing failed: %s", exc)
+
+    last_run: Optional[Dict[str, Any]] = None
+    if adapter is not None:
+        try:
+            rows = _rows(await _query(
+                adapter,
+                _LIST_RUNS_SQL + " AND mechanism = %(mechanism)s ORDER BY created_at DESC LIMIT 1",
+                {"project_id": pid, "mechanism": SANDBOX_MECHANISM},
+            ))
+            if rows:
+                last_run = _run_view(rows[0])
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("sandbox last-run lookup failed: %s", exc)
+
+    return {
+        "policy": {
+            "enabled": bool(policy.enabled) if policy else False,
+            "profile": policy.profile if policy else None,
+            "cm_tool": policy.cm_tool if policy else None,
+            "node_count": policy.node_count if policy else None,
+            "image": policy.image if policy else None,
+        } if policy else None,
+        "containers": containers,
+        "last_run": last_run,
+        "sim": True,
+        "watermark": SANDBOX_WATERMARK,
+    }
+
+
+@router.delete("/{project_id}/sandbox")
+async def sandbox_teardown(
+    project_id: str,
+    session_id: Optional[str] = Query(default=None, description="Omit to tear down ALL sessions of this project."),
+    user: Dict[str, Any] = Depends(verify_access_token),
+    adapter: Optional[Any] = Depends(get_cm_adapter),
+) -> Dict[str, Any]:
+    """Remove throwaway sandbox containers by label. Idempotent: zero removed
+    is a success, not an error."""
+    pid = _clean_project_id(project_id)
+    targets = [str(session_id).strip()] if session_id else None
+    removed = 0
+    if targets:
+        for sid in targets:
+            removed += await cm_runner.teardown_sandbox_nodes(sid)
+    else:
+        # All sessions: enumerate by the project's session-label prefix. The
+        # runner teardown filters on exact session id, so sweep via docker
+        # directly for the prefix case (argv-only).
+        binary = cm_runner.docker_binary()
+        if binary is not None:
+            try:
+                import subprocess as _sp
+
+                proc = _sp.run(
+                    [binary, "ps", "--filter", "label=iacgenie-role=node",
+                     "--filter", f"label=iacgenie-session={_SANDBOX_SESSION_PREFIX}{pid}",
+                     "--format", "{{.Names}}"],
+                    capture_output=True, text=True, timeout=10,
+                )
+                names = [n for n in (proc.stdout or "").splitlines() if n.strip()]
+                for name in names:
+                    rm = _sp.run([binary, "rm", "-f", name], capture_output=True, text=True, timeout=15)
+                    if rm.returncode == 0:
+                        removed += 1
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("sandbox sweep failed for %s: %s", pid, exc)
+    return {"removed": removed, "sim": True, "watermark": SANDBOX_WATERMARK}
+
+
+@router.get("/{project_id}/sandbox/logs/{run_id}")
+async def sandbox_logs(
+    project_id: str,
+    run_id: str,
+    user: Dict[str, Any] = Depends(verify_access_token),
+    adapter: Optional[Any] = Depends(get_cm_adapter),
+) -> Dict[str, Any]:
+    """Output tail of one sandbox run. Reads the durable cm_runs.log_tail the
+    deploy endpoint wrote; live streaming during a run is a future addition."""
+    pid = _clean_project_id(project_id)
+    if adapter is None:
+        raise _requires_database()
+    rows = _rows(await _query(adapter, _GET_RUN_SQL, {"run_id": str(run_id).strip(), "project_id": pid}))
+    if not rows:
+        raise _http(404, "RUN_NOT_FOUND", f"No run '{run_id}' in this project.")
+    record = _run_view(rows[0])
+    log_tail = ""
+    raw = rows[0]
+    try:
+        mapping = row_to_dict(raw, ("log_tail",))
+        log_tail = str(mapping.get("log_tail") or "")
+    except Exception:  # noqa: BLE001 - driver shapes vary; degrade to empty
+        pass
+    return {
+        "run_id": record.get("id"),
+        "status": record.get("status"),
+        "exit_code": record.get("exit_code"),
+        "log_tail": log_tail,
+        "sim": True,
+        "watermark": SANDBOX_WATERMARK,
     }
