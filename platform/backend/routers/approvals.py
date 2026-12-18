@@ -317,6 +317,17 @@ _FIND_ESCALATION_SQL = (
     "SELECT " + ", ".join(_ESCALATION_COLUMNS) + " FROM proposal_escalations WHERE id = %(escalation_id)s"
 )
 
+#: P4.3 - chain marker lookup for apply-retry. The chain-approval audit lives
+#: under resource_type='remediation_chain', but the DECISION audit
+#: (resource_type='remediation_proposal') carries chain_id in its details in
+#: chain mode ONLY, so scanning the proposal's own audit trail finds it with
+#: zero legacy exposure.
+_FIND_CHAIN_MARKER_SQL = (
+    "SELECT details FROM audit_logs"
+    " WHERE resource_type = 'remediation_proposal' AND resource_id = %(proposal_id)s"
+    " ORDER BY created_at DESC"
+)
+
 _FIND_OPEN_ESCALATION_SQL = (
     "SELECT " + ", ".join(_ESCALATION_COLUMNS) + " FROM proposal_escalations "
     "WHERE proposal_id = %(proposal_id)s AND contested_action = %(contested_action)s "
@@ -773,6 +784,20 @@ async def _raise_escalation(
 
 class ApproveRequest(BaseModel):
     comment: Optional[str] = Field(default=None, description="Reviewer comment.")
+    # P4.3 (card wobbly-coral): minimal ADDITIVE opt-in contract. Absent or
+    # False => today's single-lane path byte-for-byte (the frontend never
+    # sends the field). True => execute the ordered cross-layer chain
+    # (infra apply -> CM re-converge -> CM re-verify) under this ONE approval.
+    ordered_chain: Optional[bool] = Field(
+        default=None,
+        description=(
+            "Opt in to ordered cross-layer remediation (P4.3). When the anchor "
+            "drift event correlates with the opposite remediation layer, the "
+            "approved proposal executes as a deterministic ordered chain "
+            "(infra_apply -> cm_converge -> cm_verify) under one approval. "
+            "Absent/false keeps the legacy single-lane apply."
+        ),
+    )
 
 
 class RejectRequest(BaseModel):
@@ -1168,6 +1193,35 @@ async def approve_proposal(
                 },
             )
 
+    # -- P4.3: ordered cross-layer chain (ADDITIVE opt-in) ---------------------
+    # Absent/False => the legacy path below runs VERBATIM (zero-diff by
+    # construction). True => derive the chain NOW, before any write: a chain
+    # that no longer derives is a structured 409 denial (never a silent
+    # degrade when a chain was explicitly requested), and nothing is written.
+    chain_plan: Optional[Dict[str, Any]] = None
+    chain_id: Optional[str] = None
+    if body.ordered_chain:
+        from services.remediation.chain_executor import CHAIN_STEPS, plan_chain
+
+        chain_plan = await plan_chain(adapter, record)
+        if chain_plan is None:
+            message = (
+                "An ordered chain was requested, but the anchor drift event "
+                "does not correlate with the opposite remediation layer - "
+                "there is no cross-layer chain to execute."
+            )
+            await _audit_denial(
+                adapter, uid=uid, code="ORDERED_CHAIN_UNAVAILABLE", message=message,
+                proposal=record, extra={"requested": "ordered_chain"},
+            )
+            raise _http(
+                409,
+                "ORDERED_CHAIN_UNAVAILABLE",
+                message,
+                {"proposal_id": str(record.get("id") or "")},
+            )
+        chain_id = uuid.uuid4().hex
+
     # -- The write ------------------------------------------------------------
     decision_stamp = now
     update_params = {
@@ -1210,6 +1264,9 @@ async def approve_proposal(
             "independence_verified": independence_verified,
             "latest_gate_verdicts": verdicts,
             "window_label": evaluation.label,
+            # P4.3: chain mode ONLY - lets chain-aware apply-retry find the
+            # chain after a halt without a dedicated status endpoint (Q6).
+            **({"chain_id": chain_id} if chain_id else {}),
         },
     )
     if not audit_ok:
@@ -1241,6 +1298,60 @@ async def approve_proposal(
             {"proposal_id": str(record.get("id") or "")},
         )
 
+    # P4.3: the chain-approval audit - ONE entry per approval, carrying the
+    # authorized step list + matched config events. Same compensating doctrine
+    # as the decision audit above: a chain approval without a record is
+    # reverted exactly like an unaudited decision.
+    if chain_id:
+        from services.remediation.chain_executor import (
+            ACTION_CHAIN_APPROVED,
+            CHAIN_STEPS,
+            RESOURCE_TYPE_CHAIN,
+        )
+
+        chain_audited = await _write_audit(
+            adapter,
+            user_id=uid,
+            action=ACTION_CHAIN_APPROVED,
+            resource_type=RESOURCE_TYPE_CHAIN,
+            resource_id=chain_id,
+            details={
+                "proposal_id": str(record.get("id") or ""),
+                "project_id": pid,
+                "steps": list(CHAIN_STEPS),
+                "config_event_ids": (chain_plan or {}).get("config_event_ids") or [],
+                "infra_event_id": (chain_plan or {}).get("infra_event_id"),
+                "workspace_id": (chain_plan or {}).get("workspace_id"),
+            },
+        )
+        if not chain_audited:
+            logger.error("chain audit write failed for approval of %s - compensating", proposal_id)
+            try:
+                await _query(
+                    adapter,
+                    _UPDATE_REVERT_SQL,
+                    {
+                        "id": str(record.get("id") or ""),
+                        "status": str(record.get("status") or "drafted"),
+                        "updated_at": _utc_now(),
+                    },
+                    write=True,
+                )
+            except Exception as exc:  # noqa: BLE001
+                raise _http(
+                    500,
+                    "APPROVAL_AUDIT_FAILED",
+                    "The approval could not be audited and the compensating revert "
+                    "FAILED TOO - inspect proposal state manually.",
+                    {"proposal_id": str(record.get("id") or "")},
+                ) from exc
+            raise _http(
+                500,
+                "APPROVAL_AUDIT_FAILED",
+                "The approval was reverted because no audit entry could be recorded.",
+                {"proposal_id": str(record.get("id") or "")},
+            )
+
     logger.info("proposal %s approved by %s (window_ok=%s)", proposal_id, uid, window_ok)
 
     # F7.10: bookkeep the earned-trust streak for this proposal's class (when
@@ -1263,12 +1374,17 @@ async def approve_proposal(
     try:
         import celery_worker
 
-        celery_worker.remediation_apply.delay(str(record.get("id") or ""))
+        if chain_id:
+            # ONE approval = ONE chain: the chain task REPLACES the single
+            # apply task (queuing both would double-apply the infra step).
+            celery_worker.remediation_chain_apply.delay(str(record.get("id") or ""), chain_id)
+        else:
+            celery_worker.remediation_apply.delay(str(record.get("id") or ""))
         apply_queued = True
     except Exception as exc:  # noqa: BLE001 - see above; fail-closed, disclosed
         logger.warning("apply not queued for approved proposal %s: %s", proposal_id, exc)
 
-    return {
+    response = {
         "item": _proposal_view(stored_record or record, detail=True),
         "apply_queued": apply_queued,
         "decision": {
@@ -1280,6 +1396,32 @@ async def approve_proposal(
             "comment": body.comment,
         },
     }
+    if chain_id:
+        # Additive key, chain mode ONLY - legacy responses keep their exact
+        # {item, apply_queued, decision} shape.
+        from services.remediation.chain_executor import CHAIN_STEPS
+
+        response["chain"] = {"chain_id": chain_id, "steps": list(CHAIN_STEPS)}
+    return response
+
+
+async def _find_chain_for_proposal(adapter: Any, proposal_id: str) -> Optional[str]:
+    """P4.3: chain_id from this proposal's decision audits, or None (legacy).
+
+    Tolerant: a query fault or junk rows degrade to None (= legacy single
+    apply) - a retry must never sink on bookkeeping.
+    """
+    try:
+        rows = _rows(await _query(adapter, _FIND_CHAIN_MARKER_SQL, {"proposal_id": proposal_id}))
+    except Exception as exc:  # noqa: BLE001 - degradation is disclosed, not fatal
+        logger.warning("chain lookup degraded for proposal %s: %s", proposal_id, exc)
+        return None
+    for row in rows:
+        raw = _row_map(row, ("details",)).get("details")
+        details = raw if isinstance(raw, dict) else _decode_json(raw)
+        if isinstance(details, dict) and details.get("chain_id"):
+            return str(details["chain_id"])
+    return None
 
 
 @router.post("/proposals/{proposal_id}/apply-retry")
@@ -1327,11 +1469,19 @@ async def retry_apply_proposal(
             {"current_status": status, "required_status": "approved"},
         )
 
+    # P4.3: chain-aware retry - a post-halt infra retry of a CHAIN-approved
+    # proposal must re-queue the whole chain, never drop the converge/verify
+    # follow-ups. Legacy proposals carry no chain marker and take today's path.
+    chain_id = await _find_chain_for_proposal(adapter, ident)
+
     apply_queued = False
     try:
         import celery_worker
 
-        celery_worker.remediation_apply.delay(str(record.get("id") or ""))
+        if chain_id:
+            celery_worker.remediation_chain_apply.delay(str(record.get("id") or ""), chain_id)
+        else:
+            celery_worker.remediation_apply.delay(str(record.get("id") or ""))
         apply_queued = True
     except Exception as exc:  # noqa: BLE001 - fail-closed, disclosed (mirrors approve)
         logger.warning("apply retry not queued for proposal %s: %s", ident, exc)
@@ -1649,8 +1799,19 @@ async def approval_context(
         if rule is not None
     ]
 
+    # P4.3: show the reviewer the derived chain BEFORE they approve (additive,
+    # read-only; enrichment never sinks the context read).
+    ordered_chain_plan: Optional[Dict[str, Any]] = None
+    try:
+        from services.remediation.chain_executor import plan_chain
+
+        ordered_chain_plan = await plan_chain(adapter, record)
+    except Exception as exc:  # noqa: BLE001 - context enrichment is advisory
+        logger.debug("ordered chain preview degraded for %s: %s", ident, exc)
+
     return {
         "proposal": _proposal_view(record, detail=True),
+        "ordered_chain": ordered_chain_plan,
         "gates": {
             "latest_verdicts": verdicts,
             "blocking": _gate_blocking_reason(verdicts) is not None,

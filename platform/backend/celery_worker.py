@@ -4141,6 +4141,50 @@ def remediation_apply(proposal_id: str) -> Dict[str, Any]:
         return {"proposal_id": pid, "status": "failed", "error": str(exc)}
 
 
+@celery_app.task(name="celery_worker.remediation_chain_apply")
+def remediation_chain_apply(proposal_id: str, chain_id: str) -> Dict[str, Any]:
+    """Execute ONE approved ordered cross-layer remediation chain (card P4.3).
+
+    Thin contained wrapper mirroring ``remediation_apply`` verbatim: blank
+    ids -> skipped; no adapter -> skipped; everything else delegates to
+    :func:`services.remediation.chain_executor.execute_chain` via
+    ``asyncio.run``, and this body NEVER raises - a propagated exception would
+    surface nowhere an operator can see it, because the approval already
+    landed durably in the database. The chain owns ordering + halt semantics;
+    the task owns only containment.
+    """
+    pid = str(proposal_id or "").strip()
+    cid = str(chain_id or "").strip()
+    if not pid or not cid:
+        logger.warning("remediation chain skipped: missing proposal_id or chain_id")
+        return {
+            "proposal_id": pid,
+            "chain_id": cid,
+            "status": "skipped",
+            "error": "missing proposal_id or chain_id",
+        }
+
+    # Lazy import inside the body: importing celery_worker must never require
+    # the chain/storage stack at module load time.
+    try:
+        adapter = _get_optional_adapter()
+        if adapter is None:
+            return {
+                "proposal_id": pid,
+                "chain_id": cid,
+                "status": "skipped",
+                "error": "no database adapter",
+            }
+
+        from services.remediation.chain_executor import execute_chain
+
+        return asyncio.run(execute_chain(adapter, pid, chain_id=cid))
+    except Exception as exc:  # noqa: BLE001 - one bad chain must not kill the worker
+        logger.warning("remediation chain task crashed for %s: %s", pid, exc)
+        return {"proposal_id": pid, "chain_id": cid, "status": "failed", "error": str(exc)}
+
+
+
 # ── Celery signal handlers for crash recovery ───────────────────────
 
 # ── Brownfield import discovery (EVOLUTION-PLAN F6.1) ───────────────────────
