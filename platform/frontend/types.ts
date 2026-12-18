@@ -67,8 +67,6 @@ export type View =
   | 'developer' | 'billing' | 'audit-log'
   | 'docs' | 'about' | 'privacy' | 'terms' | 'contact' | 'aup'
   | 'human-review' | 'usage-analytics' | 'drift' | 'cm-drift'
-  // Kanban t_bfafae89 — the Layer-B configuration drift inbox (CM lane).
-  | 'drift-inbox'
   | 'team-members'
   // P5.6 recipe gallery (browse / submit / moderate / instantiate)
   | 'recipe-gallery'

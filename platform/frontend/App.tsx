@@ -71,7 +71,6 @@ const LocationSyncer: React.FC = () => {
       '/contact': 'contact',
       '/aup': 'aup',
       '/drift': 'drift',
-      '/drift-inbox': 'drift-inbox',
       '/usage-analytics': 'usage-analytics',
       '/recipes': 'recipe-gallery',
       '/workspace-manager': 'workspace-manager',
@@ -241,7 +240,6 @@ const App: React.FC = () => {
       // was already in the union at HEAD without an entry here — completing it
       // keeps `tsc --noEmit` quiet for this file.
       'clarify-agent': 'Clarify Agent',
-      'drift-inbox': 'Configuration Drift',
       'usage-analytics': 'Usage Analytics',
       'team-members': 'Team Members',
       'license': 'Licensing',
