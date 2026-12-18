@@ -72,7 +72,7 @@ const TOOL_OPTIONS: ToolOption[] = [
   {
     id: 'none',
     label: 'None',
-    gloss: 'Off — pipeline stops at Apply.',
+    gloss: 'No project default — a request that declares configuration management will ask you to elect a tool.',
     syntax: '—',
     agent: '—',
     bestFor: 'Infrastructure that needs no post-apply software setup.',
@@ -425,9 +425,21 @@ const CmSettingsPanel: React.FC<CmSettingsPanelProps> = ({ projectId }) => {
         <div className="flex items-center gap-2">
           <Boxes className="w-5 h-5 text-brand-primary" />
           <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-50">Configuration tool</h2>
+          <span
+            data-testid="settings-cm-default-pill"
+            className="inline-flex items-center rounded-full bg-slate-100 dark:bg-slate-800 px-2.5 py-1 text-xs font-semibold text-slate-600 dark:text-slate-300"
+          >
+            Default (fallback)
+          </span>
         </div>
-        <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-          Choose what configures your servers after Apply. Deploys grow a Configuration and a Verification stage.
+        <p
+          className="mt-1 text-sm text-slate-500 dark:text-slate-400"
+          data-testid="settings-cm-default-copy"
+        >
+          <span className="font-semibold">Project default</span> configuration tool — the fallback
+          used when a request does not declare its own configuration-management components. Requests
+          that declare a tool (composite specs) run with their declared tool. Deploys grow a
+          Configuration and a Verification stage.
         </p>
 
         <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-3">

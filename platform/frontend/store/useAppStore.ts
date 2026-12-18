@@ -87,6 +87,10 @@ export interface Project {
     // ST-3: server-side deployment target (backend projects.deployment_mode,
     // aws|localstack|offline). Absent on rows from pre-ST-3 localStorage caches.
     deployment_mode?: string;
+    // P5.1: elected configuration-management tool. Backend `crud._with_cm_tool`
+    // ALWAYS enriches project rows with this ('none' when unset), so any row
+    // fetched through the API reliably carries it.
+    cm_tool?: string;
 }
 
 export interface GenerationMetadata {

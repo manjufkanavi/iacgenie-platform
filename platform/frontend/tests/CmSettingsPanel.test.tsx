@@ -118,6 +118,14 @@ describe('CmSettingsPanel', () => {
     expect(screen.getByText(/YAML playbooks pushed over SSH/i)).toBeInTheDocument();
   });
 
+  it('explains the default/fallback semantics of the elected tool (P5.1)', async () => {
+    render(<CmSettingsPanel projectId={PROJECT_ID} />);
+
+    await waitFor(() => expect(screen.getByTestId('settings-cm-default-copy')).toBeInTheDocument());
+    expect(screen.getByTestId('settings-cm-default-copy')).toHaveTextContent(/project default/i);
+    expect(screen.getByTestId('settings-cm-default-pill')).toHaveTextContent(/default \(fallback\)/i);
+  });
+
   it('persists the chosen tool through the existing project verb', async () => {
     render(<CmSettingsPanel projectId={PROJECT_ID} />);
     await waitFor(() => expect(screen.getByTestId('settings-cm-tool-ansible')).toBeInTheDocument());

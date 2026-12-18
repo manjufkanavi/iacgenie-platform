@@ -4,7 +4,7 @@ import { CloudProvider, GeneratedCode, GeneratedFile, LogEntry, GenerationStatus
 import { startGeneration, pollGenerationStatus, downloadProject, submitClarifyAnswer } from './services/geminiService';
 import Button from './ui/Button';
 import { AVAILABLE_MODELS } from './constants.ts';
-import { useAppStore } from './store/useAppStore';
+import { useAppStore, type Project } from './store/useAppStore';
 import { useProjectStore } from './store/useProjectStore';
 import toast from 'react-hot-toast';
 import { getAuthHeaders } from './services/authHeaders';
@@ -17,7 +17,10 @@ import AiChatPromptBar from './ui/AiChatPromptBar';
 import PipelineRail, { RailPhaseState } from './pipeline/PipelineRail';
 import ConversationalClarifyAgent from './pipeline/ConversationalClarifyAgent';
 import InlineReviewPanel from './pipeline/InlineReviewPanel';
-import { parseSpecPayload, isCompositeSpec, primaryCmTool } from './pipeline/compositeSpec';
+import { parseSpecPayload, isCompositeSpec, primaryCmTool, type SpecCmTool } from './pipeline/compositeSpec';
+// P5.1 — proactive CM-tool election at the review gate (mixed-request UX).
+import CmToolElectionHint, { electionNeeded } from './pipeline/CmToolElectionHint';
+import { projectService } from './services/projectService';
 import DesignReviewPanel from './pipeline/DesignReviewPanel';
 import UnifiedAgentLog from './pipeline/UnifiedAgentLog';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -243,7 +246,15 @@ const StickyMiniRail: React.FC<{
 );
 
 const GeneratorUI: React.FC = () => {
-  const { generatorConfig, setGeneratorConfig, modelConfigs, lastGenerationMetadata } = useAppStore();
+  const {
+    generatorConfig,
+    setGeneratorConfig,
+    modelConfigs,
+    lastGenerationMetadata,
+    currentProject,
+    setProject,
+    hasProjectEditAccess,
+  } = useAppStore();
   const { currentProjectId } = useProjectStore();
   const { model, provider } = generatorConfig;
 
@@ -328,6 +339,8 @@ const GeneratorUI: React.FC = () => {
   // Interrupt modal state
   const [_interruptModalOpen, setInterruptModalOpen] = useState(false);
   const [loadingApproval, setLoadingApproval] = useState(false);
+  // P5.1 — in-flight "save elected CM tool as project default" from the review gate.
+  const [electingCmTool, setElectingCmTool] = useState(false);
 
   // Clarification UI state
   const [clarifyQuestions, setClarifyQuestions] = useState<string[]>([]);
@@ -980,7 +993,14 @@ const GeneratorUI: React.FC = () => {
     if (!jobId) return;
     setLoadingApproval(true);
     try {
-      await workflowService.approvePhase(jobId);
+      const res = await workflowService.approvePhase(jobId);
+      // Honesty backstop (P5.1): apiClient RESOLVES HTTP errors instead of
+      // throwing (e.g. 409 CM_TOOL_REQUIRED from the review gate). Surface them
+      // instead of toasting a false success; the success path is untouched.
+      if (res && res.success === false) {
+        toast.error('Approval failed: ' + (res.error?.message ?? 'Server error'));
+        return;
+      }
       toast.success('Generation approved. Resuming pipeline...');
       setInterruptModalOpen(false);
       // Reset the UI to show the generating progress state
@@ -1000,6 +1020,31 @@ const GeneratorUI: React.FC = () => {
       toast.error('Approval failed: ' + (err.message || 'Server error'));
     } finally {
       setLoadingApproval(false);
+    }
+  };
+
+  // P5.1: elect the project-default CM tool from the review gate, then auto-retry
+  // the gated approve (the election was assumed to be the only blocker; if the
+  // retry fails for another reason the backstop toast above surfaces it).
+  const handleElectCmTool = async (tool: SpecCmTool) => {
+    if (!currentProjectId) return;
+    setElectingCmTool(true);
+    try {
+      // `as never` mirrors CmSettingsPanel.handleSaveTool: services/projectService
+      // types its verb against the narrow IDatabaseAdapter.Project row.
+      const saved = await projectService.updateProject(
+        currentProjectId,
+        { cm_tool: tool } as never
+      );
+      setProject({ ...(currentProject ?? ({} as Project)), ...saved, cm_tool: tool });
+      toast.success(`Project default set to ${tool}. Resuming…`);
+      await handleApproveResumption(); // auto-retry the gated approve
+    } catch (err) {
+      toast.error(
+        'Could not save the configuration tool: ' + (err instanceof Error ? err.message : String(err))
+      );
+    } finally {
+      setElectingCmTool(false);
     }
   };
 
@@ -1148,6 +1193,15 @@ const GeneratorUI: React.FC = () => {
   );
   const isCompositeRun = isCompositeSpec(parsedRefinedSpec);
   const cmTool = primaryCmTool(parsedRefinedSpec);
+
+  // P5.1: proactive election hint — renders only when the spec declares a CM
+  // component AND the project default is still 'none' (flat/legacy specs never
+  // qualify). Stale/absent currentProject fails open to 'none' by design.
+  const projectCmTool = currentProject?.cm_tool ?? 'none';
+  const electionTool = React.useMemo(
+    () => electionNeeded(parsedRefinedSpec, projectCmTool),
+    [parsedRefinedSpec, projectCmTool]
+  );
 
   const railPhaseStates = React.useMemo(() => {
     const states: Record<string, RailPhaseState> = {};
@@ -1663,6 +1717,19 @@ const GeneratorUI: React.FC = () => {
               driven by an effect that watches the same status flip, so it is
               redundant here and fatal when the frame precedes the subscription
               or gets coalesced away — the review gate then never appeared. */}
+          {/* P5.1: mixed-request election hint — legacy zero-diff: absent unless
+              the spec is composite, declares a CM tool, and the project default
+              is 'none'. Rendered ABOVE the unchanged review panel. */}
+          {electionTool && wsRawStatus === 'HUMAN_REVIEW' && clarifyQuestions.length === 0 && (
+            <CmToolElectionHint
+              key="cm-election-hint"
+              declaredTool={electionTool}
+              canEdit={Boolean(currentProjectId) && hasProjectEditAccess(currentProjectId!)}
+              saving={electingCmTool}
+              onElect={(tool) => { void handleElectCmTool(tool); }}
+              onOpenSettings={() => useAppStore.getState().navigate('settings')}
+            />
+          )}
           {wsRawStatus === 'HUMAN_REVIEW' && clarifyQuestions.length === 0 && (
             <InlineReviewPanel
               key="review"
