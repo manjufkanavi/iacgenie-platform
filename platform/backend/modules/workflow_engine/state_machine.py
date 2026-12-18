@@ -40,6 +40,8 @@ class SessionState(Enum):
     VALIDATING = "VALIDATING"
     PLANNING = "PLANNING"
     APPLYING = "APPLYING"
+    CONFIGURING = "CONFIGURING"  # P2.1: CM converge leg (composite sessions)
+    VERIFYING = "VERIFYING"  # P2.1: CM look-only leg (composite sessions)
     TESTING = "TESTING"
     GIT_PUSH = "GIT_PUSH"
     CI_TRIGGER = "CI_TRIGGER"
@@ -85,8 +87,22 @@ VALID_TRANSITIONS: Dict[SessionState, List[SessionState]] = {
         SessionState.CODING,  # On failure, go back to CODING
     ],
     SessionState.APPLYING: [
-        SessionState.TESTING,
+        SessionState.CONFIGURING,  # P2.1: composite sessions detour via CM legs
+        SessionState.TESTING,  # Legacy flat sessions apply -> testing directly
         SessionState.CODING,  # On failure, go back to CODING
+    ],
+    # P2.1 CM legs: applying -> configuring -> verifying -> testing. Graph
+    # execution uses explicit edges; these entries keep the REST transition
+    # path, session reconciliation and state history consistent.
+    SessionState.CONFIGURING: [
+        SessionState.VERIFYING,
+        SessionState.HUMAN_REVIEW,  # Escalate to human
+        SessionState.FAILED,
+    ],
+    SessionState.VERIFYING: [
+        SessionState.TESTING,
+        SessionState.HUMAN_REVIEW,  # Escalate to human
+        SessionState.FAILED,
     ],
     SessionState.TESTING: [
         SessionState.GIT_PUSH,

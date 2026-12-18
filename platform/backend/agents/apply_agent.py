@@ -118,12 +118,29 @@ class ApplyAgent(BaseAgent):
             await self._capture_state_version()
             # Update state
             self.state.completed_at = __import__("datetime").datetime.utcnow()  # type: ignore[union-attr]
-            # EVOLUTION-PLAN F1.3: a project that elected a configuration manager
-            # continues into CONFIGURE -> VERIFY; everybody else finishes here,
-            # exactly as before this feature existed.
+            # EVOLUTION-PLAN F1.3 / card P2.1: routing is SPEC-FIRST with the
+            # project election as FALLBACK (resolve_cm_tool never raises): a
+            # composite spec's CM component wins over the static election, and
+            # flat specs behave EXACTLY as before this card existed (election
+            # consulted only when the spec carries no CM components).
+            try:
+                from services.spec_components import resolve_cm_tool
+
+                effective_tool = resolve_cm_tool(
+                    getattr(self.state, "refined_spec", None),
+                    getattr(self.state, "cm_tool", "none"),
+                )
+            except Exception as _route_err:  # noqa: BLE001 - degrade to raw election
+                logger.warning(
+                    "resolve_cm_tool failed (%s); falling back to raw election",
+                    _route_err,
+                )
+                effective_tool = str(
+                    getattr(self.state, "cm_tool", "none") or "none"
+                ).strip().lower()
             next_phase = (
                 PipelinePhase.CONFIGURE
-                if getattr(self.state, "cm_tool", "none") != "none"
+                if effective_tool != "none"
                 else PipelinePhase.COMPLETE
             )
             self.log_message(f"Routing to phase: {next_phase.value}")

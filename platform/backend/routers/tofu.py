@@ -87,6 +87,7 @@ CONTENTS are never logged (paths and counts only).
 import asyncio
 import json
 import logging
+from datetime import datetime, timezone
 import re
 import shutil
 import time
@@ -926,13 +927,96 @@ async def _latest_plan_entry(session_id: str) -> Optional[Dict[str, Any]]:
         return None
 
 
+async def _load_session_job(session_id: str) -> Optional[Dict[str, Any]]:
+    """Best-effort generation-job read for the P2.1 composite review branches.
+
+    Never raises: an unreadable job degrades to ``None`` and every caller
+    falls back to the legacy (non-composite) path — the P0.1 degradation
+    precedent applied at the review surface.
+    """
+    try:
+        getter = getattr(db_provider, "get_generation_job", None)
+        if getter is None:
+            return None
+        job = await getter(session_id)
+        return job if isinstance(job, dict) else None
+    except Exception as e:
+        logger.warning(
+            "generation-job lookup failed for %s (composite review degrades "
+            "to legacy): %s",
+            session_id,
+            e,
+        )
+        return None
+
+
+def _job_spec_and_project(job: Dict[str, Any]) -> Tuple[Any, Any]:
+    """(refined_spec, project_id) from a generation job; tolerant of shapes."""
+    spec = job.get("refined_spec")
+    metadata = job.get("metadata")
+    if isinstance(metadata, str):
+        try:
+            metadata = json.loads(metadata)
+        except (ValueError, TypeError):
+            metadata = None
+    if spec is None and isinstance(metadata, dict):
+        spec = metadata.get("refined_spec")
+    return spec, job.get("project_id")
+
+
+def _session_workspace_dir_for_review(session_id: str) -> str:
+    """Sandbox workspace dir used by the composite digest checks."""
+    return str(Path(get_runner().workspace_root) / session_id)
+
+
+def _composite_stamp_matches(
+    job: Optional[Dict[str, Any]],
+    plan_sha: Optional[str],
+    preview: Optional[Dict[str, Any]],
+    inputs_digest_value: Optional[str],
+) -> bool:
+    """True iff the metadata stamp signs THIS plan sha + THIS preview + digest."""
+    if not isinstance(job, dict):
+        return False
+    metadata = job.get("metadata")
+    if isinstance(metadata, str):
+        try:
+            metadata = json.loads(metadata)
+        except (ValueError, TypeError):
+            metadata = None
+    if not isinstance(metadata, dict):
+        return False
+    stamp = metadata.get("composite_approval")
+    if not isinstance(stamp, dict) or not stamp:
+        return False
+    if str(stamp.get("plan_sha256") or "") != str(plan_sha or ""):
+        return False
+    if not isinstance(preview, dict) or preview.get("status"):
+        return False
+    if str(stamp.get("config_preview_sha256") or "") != str(preview.get("sha256") or ""):
+        return False
+    if str(stamp.get("config_preview_inputs_digest") or "") != str(
+        inputs_digest_value or ""
+    ):
+        return False
+    return bool(plan_sha)
+
+
 @router.get("/{session_id}/plan")
 async def get_plan(
     session_id: str,
     request: Request,
+    force: bool = False,
     user: dict = Depends(verify_access_token),
 ) -> Dict[str, Any]:
-    """Parsed plan awaiting review: resource summary, semantic sha256, approval state."""
+    """Parsed plan awaiting review: resource summary, semantic sha256, approval state.
+
+    P2.1: composite sessions (spec spans infra AND configuration management)
+    receive the combined review envelope (``review_mode="composite"`` with
+    ``infra_plan`` mirroring today's per-key shape plus ``config_preview``);
+    legacy flat specs get today's payload BYTE-IDENTICALLY (no new keys).
+    ``force=1`` regenerates the CM dry-run preview instead of serving cache.
+    """
     _check_session_id(session_id)
     _enforce_rate_limit(request, status_limiter, "tofu_plan_read")
     await _authorize_session(session_id, user)
@@ -957,7 +1041,7 @@ async def get_plan(
         and entry.get("sha256")
         and approval.get("plan_sha256") == entry["sha256"]
     )
-    return {
+    legacy_payload = {
         "session_id": session_id,
         "plan": parsed,
         "resource_summary": (parsed or {}).get("resource_summary"),
@@ -968,6 +1052,53 @@ async def get_plan(
             "plan_minio_key": entry.get("plan_minio_key"),
             "tfplan_minio_key": entry.get("tfplan_minio_key"),
         },
+    }
+
+    # ---- P2.1 composite branch (legacy above is byte-identical to today) ----
+    from services.spec_components import is_composite_spec
+
+    job = await _load_session_job(session_id)
+    spec, project_id = _job_spec_and_project(job) if job else (None, None)
+    if not is_composite_spec(spec):
+        return legacy_payload
+
+    from services import config_preview
+
+    ws_dir = _session_workspace_dir_for_review(session_id)
+    current_digest = config_preview.inputs_digest(ws_dir, spec)
+    preview = None if force else await config_preview.cached_preview(session_id, job)
+    stale = (
+        not isinstance(preview, dict)
+        or bool(preview.get("status"))
+        or str(preview.get("inputs_digest") or "") != current_digest
+    )
+    if stale:
+        # Lazy generation inside GET: synchronous docker in-request (bounded by
+        # timeout_for_kind("verify")); the /dry-run//preview precedent. Cached
+        # hits skip it entirely.
+        preview = await config_preview.generate_preview(
+            session_id, ws_dir, spec, project_id
+        )
+    both_approved = _composite_stamp_matches(
+        job, entry.get("sha256"), preview, current_digest
+    )
+    return {
+        "session_id": session_id,
+        "review_mode": "composite",
+        "infra_plan": {
+            key: legacy_payload[key]
+            for key in (
+                "plan",
+                "resource_summary",
+                "plan_sha256",
+                "approved",
+                "approval",
+                "artifacts",
+            )
+        },
+        "config_preview": preview,
+        "approved": bool(legacy_payload["approved"] and both_approved),
+        "artifacts": legacy_payload["artifacts"],
     }
 
 
@@ -994,6 +1125,86 @@ async def approve_plan(
                 f"(POST /api/tofu/{session_id}/plan) first"
             ),
         )
+    # ---- P2.1 composite branch: BOTH halves must be reviewed & stamped ----
+    from services.spec_components import is_composite_spec
+
+    job = await _load_session_job(session_id)
+    spec, project_id = _job_spec_and_project(job) if job else (None, None)
+
+    preview: Optional[Dict[str, Any]] = None
+    current_digest: Optional[str] = None
+    if is_composite_spec(spec):
+        from services import config_preview
+
+        ws_dir = _session_workspace_dir_for_review(session_id)
+        current_digest = config_preview.inputs_digest(ws_dir, spec)
+        preview = await config_preview.cached_preview(session_id, job)
+        usable = (
+            isinstance(preview, dict)
+            and not preview.get("status")
+            and str(preview.get("inputs_digest") or "") == current_digest
+        )
+        if not usable:
+            # Honest reason, never fabrication: missing / stale / no_playbook /
+            # sim_disabled / error. NO partial approval is possible — the
+            # infra half is never stamped while the config half is unreviewed.
+            if not isinstance(preview, dict):
+                reason = "missing"
+            elif preview.get("status"):
+                reason = f"preview status '{preview.get('status')}'"
+            else:
+                reason = "stale (generated configuration inputs changed)"
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "error_code": "CONFIG_PREVIEW_REQUIRED",
+                    "message": (
+                        "Composite session: a fresh CM dry-run preview must be "
+                        "reviewed before the combined approval (GET "
+                        f"/api/tofu/{session_id}/plan)."
+                    ),
+                    "reason": reason,
+                    "config_preview": preview,
+                },
+            )
+
+    if is_composite_spec(spec):
+        # Dual stamp: metadata FIRST (lost-update-safe merge), then the plan
+        # row. Either write failing aborts with 500; the gate requires BOTH
+        # digests, so any half-written state stays INERT (fail-closed). True
+        # single-transaction atomicity needs a schema change (forbidden here).
+        stamp = {
+            "plan_sha256": entry["sha256"],
+            "config_preview_sha256": (preview or {}).get("sha256"),
+            "config_preview_inputs_digest": current_digest,
+            "approved_by": str(user.get("uid") or ""),
+            "approved_at": datetime.now(timezone.utc).isoformat(),
+            "comment": (payload.comment if payload else None),
+        }
+        try:
+            merger = getattr(db_provider, "merge_generation_job_metadata", None)
+            if merger is None:
+                raise RuntimeError(
+                    "db provider lacks merge_generation_job_metadata"
+                )
+            merged = await merger(session_id, {"composite_approval": stamp})
+            if merged is False:
+                raise RuntimeError(
+                    "merge_generation_job_metadata reported failure"
+                )
+        except HTTPException:
+            raise
+        except Exception as e:
+            logger.error(
+                "composite approval stamp FAILED for %s (plan row NOT written): %s",
+                session_id,
+                e,
+            )
+            raise HTTPException(
+                status_code=500,
+                detail=f"Composite approval stamp failed; nothing was approved: {e}",
+            )
+
     approval = await plan_approval_service.record_plan_approval(
         session_id,
         entry["sha256"],
@@ -1016,12 +1227,17 @@ async def approve_plan(
         },
         0,
     )
-    return {
+    response: Dict[str, Any] = {
         "session_id": session_id,
         "approved": True,
         "plan_sha256": entry["sha256"],
         "approval": approval,
     }
+    if is_composite_spec(spec):
+        # Additive keys only; the legacy response shape is untouched.
+        response["config_preview_sha256"] = (preview or {}).get("sha256")
+        response["composite"] = True
+    return response
 
 
 @router.post(
@@ -1033,7 +1249,13 @@ async def revoke_plan(
     request: Request,
     user: dict = Depends(verify_access_token),
 ) -> Dict[str, Any]:
-    """Withdraw a previously granted plan approval (apply goes back to 409)."""
+    """Withdraw a previously granted plan approval (apply goes back to 409).
+
+    P2.1 note: a leftover ``metadata.composite_approval`` stamp is deliberately
+    NOT deleted here — it is inert once the plan row is gone, because
+    ``ApprovalService.check_apply_gate`` requires a matching plan row before it
+    ever consults the stamp (gate-level atomicity). One less write to fail.
+    """
     _check_session_id(session_id)
     _enforce_rate_limit(request, stage_limiter, "tofu_plan_revoke")
     await _authorize_session(session_id, user)

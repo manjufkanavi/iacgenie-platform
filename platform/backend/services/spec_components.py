@@ -179,6 +179,80 @@ def has_cm_component(spec: Any) -> list[dict[str, Any]]:
     return [c for c in components if isinstance(c, dict) and _is_cm(c.get("tool"))]
 
 
+def _parse_spec(spec: Any) -> Any:
+    """Coerce ``spec`` to a dict when possible; junk/strings-that-are-not-JSON -> None.
+
+    Mirrors the tolerance contract of :func:`normalize_spec`: several consumers
+    feed JSON *strings* (persisted ``refined_spec`` columns), so both shapes are
+    accepted here. Never raises.
+    """
+    if isinstance(spec, dict):
+        return spec
+    if isinstance(spec, str):
+        stripped = spec.strip()
+        if not stripped.startswith("{"):
+            return None
+        try:
+            parsed = json.loads(stripped)
+        except (ValueError, TypeError):
+            return None
+        return parsed if isinstance(parsed, dict) else None
+    return None
+
+
+def is_composite_spec(spec: Any) -> bool:
+    """True iff the spec spans BOTH tool classes (>=1 opentofu AND >=1 CM component).
+
+    Legacy flat specs normalize to ``[infra/opentofu]`` only -> ``False``.
+    Junk / ``None`` / plain-string specs -> ``False`` (never raises). Used by the
+    composite review gate to decide whether the combined approval applies.
+    """
+    parsed = _parse_spec(spec)
+    if not isinstance(parsed, dict):
+        return False
+    normalized = normalize_spec(parsed)
+    components = normalized.get("components") if isinstance(normalized, dict) else None
+    if not isinstance(components, list):
+        return False
+    has_infra = False
+    has_cm = False
+    for comp in components:
+        if not isinstance(comp, dict):
+            continue
+        tool = comp.get("tool")
+        if tool == "opentofu":
+            has_infra = True
+        elif _is_cm(tool):
+            has_cm = True
+        if has_infra and has_cm:
+            return True
+    return False
+
+
+def resolve_cm_tool(spec: Any, elected_tool: Any = None) -> str:
+    """Derive the execution CM tool: SPEC FIRST, project election as FALLBACK.
+
+    Contract (pinned by tests/unit/test_composite_tool_selection.py):
+      1. Parse ``spec`` (dict or JSON string; junk tolerated like every sibling).
+      2. The FIRST component (normalized order) whose tool is in :data:`CM_TOOLS`
+         wins — the approved spec outranks the static project election.
+      3. Otherwise the election (lowercased) is consulted, but ONLY collapses to
+         ``"none"`` when it is not a supported CM tool.
+
+    Never raises; returns ``"none"`` when neither source carries a CM tool.
+    """
+    parsed = _parse_spec(spec)
+    if isinstance(parsed, dict):
+        normalized = normalize_spec(parsed)
+        components = normalized.get("components") if isinstance(normalized, dict) else None
+        if isinstance(components, list):
+            for comp in components:
+                if isinstance(comp, dict) and _is_cm(comp.get("tool")):
+                    return str(comp.get("tool")).strip().lower()
+    elected = str(elected_tool or "").strip().lower()
+    return elected if elected in CM_TOOLS else "none"
+
+
 def coder_spec_text(spec: Any) -> str:
     """Render ``spec`` for HCL-coder prompts (legacy projection, JSON text).
 

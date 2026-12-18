@@ -8,9 +8,10 @@ are intentionally left untouched. The plan-gate methods added below talk to
 predicate behind "no approved plan, no apply".
 """
 import asyncio
+import json
 import logging
 import uuid
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Tuple
 
 logger = logging.getLogger(__name__)
 
@@ -79,6 +80,98 @@ class ApprovalService:
         """Withdraw the approval for a session; ``True`` when a row existed."""
         return await asyncio.to_thread(self._repo().revoke, session_id)
 
+    async def _composite_probe(
+        self, session_id: str, latest_sha: str
+    ) -> "tuple[bool, str]":
+        """P2.1 composite gate probe (card P2.1 item 4) — never raises.
+
+        Reads the generation job once and decides whether the session spans BOTH
+        tool classes (``is_composite_spec``). Non-composite sessions — and
+        sessions whose job cannot be read (P0.1 degradation precedent: logged
+        LOUDLY, treated as non-composite so legacy zero-diff holds) — pass
+        with ``(True, "")``. Composite sessions require the dual stamp written
+        by ``POST /plan/approve`` (``metadata.composite_approval``): its plan
+        digest must equal the current plan sha, its preview digest must match
+        the CURRENT cached preview document, and its inputs digest must match
+        the workspace as it stands right now. Any miss is a citable refusal.
+        """
+        try:
+            from db.db_provider import db_provider
+
+            job = await db_provider.get_generation_job(session_id)
+        except Exception as exc:  # noqa: BLE001 - P0.1 degradation precedent
+            logger.warning(
+                "[HUMAN LOOP] composite probe: generation-job lookup failed for "
+                "session %s (%s) - treating the session as NON-COMPOSITE; the "
+                "plan-row digest check still applies",
+                session_id,
+                exc,
+            )
+            return (True, "")
+        if not isinstance(job, dict):
+            return (True, "")
+
+        metadata = job.get("metadata")
+        if isinstance(metadata, str):
+            try:
+                metadata = json.loads(metadata)
+            except (ValueError, TypeError):
+                metadata = None
+        if not isinstance(metadata, dict):
+            metadata = {}
+        spec = job.get("refined_spec")
+        if spec is None:
+            spec = metadata.get("refined_spec")
+
+        from services.spec_components import is_composite_spec
+
+        if not is_composite_spec(spec):
+            return (True, "")
+
+        # --- composite: BOTH halves must carry matching stamps ------------
+        stamp = metadata.get("composite_approval")
+        if not isinstance(stamp, dict) or not stamp:
+            return (
+                False,
+                f"Composite review required for session {session_id}: this "
+                "session spans infrastructure AND configuration management. "
+                f"Review GET /api/tofu/{session_id}/plan then approve "
+                "POST /api/tofu/{session_id}/plan/approve to sign BOTH halves.",
+            )
+        if str(stamp.get("plan_sha256") or "") != str(latest_sha or ""):
+            return (
+                False,
+                "Composite approval is stale: the approved plan sha differs "
+                "from the current plan; re-review and re-approve.",
+            )
+
+        from services import config_preview
+
+        doc = await config_preview.cached_preview(session_id, job)
+        if not isinstance(doc, dict) or not doc or doc.get("status"):
+            return (
+                False,
+                f"Composite approval requires a valid CM dry-run preview for "
+                f"session {session_id}; none is cached (see "
+                f"GET /api/tofu/{session_id}/plan).",
+            )
+        if str(doc.get("sha256") or "") != str(stamp.get("config_preview_sha256") or ""):
+            return (
+                False,
+                "Config preview changed since the composite approval; "
+                "re-review and re-approve.",
+            )
+        ws_dir = config_preview.session_workspace_dir(session_id)
+        current_digest = config_preview.inputs_digest(ws_dir, spec)
+        stamp_digest = str(stamp.get("config_preview_inputs_digest") or "")
+        if not stamp_digest or stamp_digest != current_digest:
+            return (
+                False,
+                "Generated configuration inputs changed since the composite "
+                "approval; re-review and re-approve.",
+            )
+        return (True, "")
+
     async def check_apply_gate(
         self, session_id: str, latest_plan_sha256: Optional[str]
     ) -> "tuple[bool, str]":
@@ -111,6 +204,14 @@ class ApprovalService:
                     f"Plan changed since approval (approved sha256 {approved[:12]}…, current "
                     f"sha256 {latest[:12]}…); re-review and re-approve the plan.",
                 )
+            # P2.1: the legacy predicates above are unchanged and legacy
+            # sessions exit here exactly as before after ONE added probe.
+            # Composite sessions additionally require the dual stamp; ANY
+            # exception inside the probe propagates to the fail-closed handler
+            # below (existing doctrine).
+            ok, reason = await self._composite_probe(session_id, latest)
+            if not ok:
+                return (False, reason)
             return (True, "")
         except Exception as exc:  # noqa: BLE001 - fail closed, never crash the caller
             logger.warning(

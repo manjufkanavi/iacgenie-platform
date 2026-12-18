@@ -745,7 +745,12 @@ def _route_after_coding(state: WorkflowState) -> str:
 _ADVANCE_TARGETS = {
     "validating": "planning",
     "planning": "applying",
-    "applying": "testing",
+    # P2.1: applying -> configuring -> verifying -> testing (CM legs). Legacy
+    # non-composite sessions skip-routing applies straight to "testing" via
+    # _route_after_applying (byte-identical observable sequence).
+    "applying": "configuring",
+    "configuring": "verifying",
+    "verifying": "testing",
     "testing": "end",
 }
 
@@ -763,6 +768,48 @@ def _route_after_stage_node(node_name: str) -> Callable[[WorkflowState], str]:
             return "repair"
         if hint == "rerun":
             return node_name
+        return _ADVANCE_TARGETS[node_name]
+
+    return router
+
+
+def _route_after_applying(state: WorkflowState) -> str:
+    """After apply: composite sessions detour into the CM legs; everyone else
+    keeps applying -> testing DIRECTLY (P2.1 deterministic skip-routing keeps
+    the legacy phase sequence and edge set byte-identical)."""
+    hint = state.get("route_hint") or "advance"
+    if hint == "human_review":
+        return "human_review"
+    if hint == "fail":
+        return "fail"
+    if hint == "repair":
+        return "repair"
+    if hint == "rerun":
+        return "applying"
+    try:
+        from services.spec_components import is_composite_spec
+
+        meta = state.get("metadata") or {}
+        if is_composite_spec(meta.get("refined_spec")):
+            return "configuring"
+    except Exception:  # noqa: BLE001 - detection faults take the legacy path
+        logger.debug("composite detection failed after applying", exc_info=True)
+    return "testing"
+
+
+def _route_after_cm_leg(node_name: str) -> Callable[[WorkflowState], str]:
+    """Router for CM leg nodes (P2.1): advance | human_review | fail only.
+
+    No LLM repair for CM legs — converge mutates remote state; a failure is
+    escalated, never auto-repaired (mirrors CmStageAgent doctrine).
+    """
+
+    def router(state: WorkflowState) -> str:
+        hint = state.get("route_hint") or "advance"
+        if hint == "human_review":
+            return "human_review"
+        if hint == "fail":
+            return "fail"
         return _ADVANCE_TARGETS[node_name]
 
     return router
@@ -1379,6 +1426,170 @@ class WorkflowOrchestrator:
 
         return _node
 
+    def _make_cm_leg_node(self, kind: str) -> Callable:
+        """P2.1: build a configuration-management leg node ("converge"/"verify").
+
+        Composite sessions (spec spans infra AND configuration management):
+        APPLY → configuring(converge) → verifying → testing. Non-composite
+        sessions: SILENT pass-through — NO status change and NO broadcasts
+        (≥ the legacy phase sequence stays byte-identical). Failures escalate
+        to human_review with a dual-layer message; there is NO LLM repair for
+        CM legs (converge mutates remote state). No stage_cursor involvement.
+        """
+        node_name = "configuring" if kind == "converge" else "verifying"
+        ok_status = (
+            SessionState.CONFIGURING.value
+            if kind == "converge"
+            else SessionState.VERIFYING.value
+        )
+
+        async def _node(state: WorkflowState) -> Dict[str, Any]:
+            session_id = state.get("id", "")
+            meta = dict(state.get("metadata") or {})
+            spec = meta.get("refined_spec")
+
+            def _silent_skip(reason: str) -> Dict[str, Any]:
+                logger.debug(
+                    "CM leg '%s': session %s skipped (%s) - silent pass-through",
+                    node_name, session_id, reason,
+                )
+                return {"route_hint": "advance"}
+
+            try:
+                from services.spec_components import is_composite_spec
+
+                composite = is_composite_spec(spec)
+            except Exception as exc:  # noqa: BLE001 - never mutate a legacy walk
+                logger.warning(
+                    "CM leg '%s': composite detection failed for %s: %s",
+                    node_name, session_id, exc,
+                )
+                composite = False
+            if not composite:
+                return _silent_skip("not a composite spec")
+
+            from services import cm_runner
+            from services import cm_stages
+            from services.spec_components import resolve_cm_tool
+
+            stage_label = cm_stages.STAGE_BY_KIND.get(kind, kind)
+
+            # Best-effort project election (fallback source only; the approved
+            # spec wins). Offline/DB-outage contexts degrade to "none".
+            elected = "none"
+            project_id = str(meta.get("project_id") or "")
+            try:
+                from db.db_provider import db_provider
+
+                job = await db_provider.get_generation_job(session_id)
+                if isinstance(job, dict):
+                    project_id = str(job.get("project_id") or project_id)
+                    try:
+                        from routers.pipeline import _resolve_project_cm_tool
+
+                        elected = str(
+                            await _resolve_project_cm_tool(job.get("project_id"))
+                            or "none"
+                        )
+                    except Exception:  # noqa: BLE001 - election is optional here
+                        elected = "none"
+            except Exception as exc:  # noqa: BLE001 - offline harnesses land here
+                logger.debug(
+                    "CM leg '%s': job/election lookup unavailable for %s: %s",
+                    node_name, session_id, exc,
+                )
+
+            tool = resolve_cm_tool(spec, elected)
+            if tool == "none":
+                # Defense in depth: a composite spec always derives a tool.
+                return _silent_skip("no CM tool derivable")
+            if not str(project_id or "").strip():
+                return {
+                    "status": SessionState.HUMAN_REVIEW.value,
+                    "route_hint": "human_review",
+                    "escalation_reason": (
+                        f"{node_name}: no project_id resolvable for the "
+                        f"{stage_label} stage (session {session_id})"
+                    ),
+                }
+
+            ws_dir = _session_workspace_dir(session_id)
+            import time as _time
+
+            self._broadcast.broadcast_stage_started(session_id, stage_label, 1)
+            started = _time.monotonic()
+            try:
+                from agents import cm_stage_agent
+
+                adapter = cm_stages.current_adapter()
+                if adapter is None:
+                    raise RuntimeError(
+                        "no database adapter - configuration-management state "
+                        "is unavailable"
+                    )
+                binding, run = await cm_stage_agent.run_cm_stage(
+                    adapter,
+                    str(project_id),
+                    session_id,
+                    tool,
+                    ws_dir,
+                    kind,
+                    broadcaster=self._broadcast,
+                    spec=spec,
+                )
+            except Exception as exc:  # noqa: BLE001 - escalate, never repair
+                logger.exception(
+                    "CM leg '%s' crashed for session %s", node_name, session_id
+                )
+                self._broadcast.broadcast_stage_finished(
+                    session_id, stage_label, False, 0, None
+                )
+                return {
+                    "status": SessionState.HUMAN_REVIEW.value,
+                    "route_hint": "human_review",
+                    "escalation_reason": (
+                        f"{node_name} stage crashed: {type(exc).__name__}: {exc} "
+                        "(composite session: infrastructure APPLIED, "
+                        f"configuration NOT {stage_label}d)"
+                    ),
+                }
+            duration_ms = int((_time.monotonic() - started) * 1000)
+            status = str((run or {}).get("status") or "")
+            ok = status == cm_runner.STATUS_SUCCEEDED
+            self._broadcast.broadcast_stage_finished(
+                session_id,
+                stage_label,
+                ok,
+                duration_ms,
+                (run or {}).get("exit_code"),
+            )
+            if not ok:
+                error = str(
+                    (run or {}).get("error")
+                    or f"{kind} run finished with status {status or 'unknown'}"
+                )
+                return {
+                    "status": SessionState.HUMAN_REVIEW.value,
+                    "route_hint": "human_review",
+                    "escalation_reason": (
+                        f"{node_name} run did not succeed: {error} "
+                        "(composite session: infrastructure APPLIED, "
+                        f"configuration NOT {stage_label}d; rollback scope "
+                        "spans BOTH layers)"
+                    ),
+                }
+            logger.info(
+                "CM leg '%s' succeeded for session %s (tool=%s)",
+                node_name, session_id, tool,
+            )
+            return {
+                "status": ok_status,
+                "route_hint": "advance",
+                "error_message": None,
+            }
+
+        return _node
+
     def _make_repair_node(self) -> Callable:
         """LLM self-repair: coder agent fixes only diagnosed files, writes them to the
         workspace, then routes back to the stage recorded in stage_cursor."""
@@ -1548,6 +1759,14 @@ class WorkflowOrchestrator:
         graph.add_node(
             "testing", self._wrap_node(self._make_stage_node("testing", ("validate",), False), "testing")
         )
+        # P2.1 CM legs between applying and testing (composite sessions only;
+        # non-composite sessions skip-route past them silently).
+        graph.add_node(
+            "configuring", self._wrap_node(self._make_cm_leg_node("converge"), "configuring")
+        )
+        graph.add_node(
+            "verifying", self._wrap_node(self._make_cm_leg_node("verify"), "verifying")
+        )
         graph.add_node("repair", self._wrap_node(self._make_repair_node(), "repair"))
 
         # START -> conditionally route to clarify or coding. A THIRD target
@@ -1585,7 +1804,9 @@ class WorkflowOrchestrator:
             "coding": "validating",
             "validating": "planning",
             "planning": "applying",
-            "applying": "testing",
+            "applying": "configuring",
+            "configuring": "verifying",
+            "verifying": "testing",
             "testing": "end",
             "end": END,
             "git_push": "ci_trigger",
@@ -1967,7 +2188,7 @@ def _wire_conditional_edges(graph: StateGraph) -> StateGraph:
     )
 
     # stage nodes: advance | rerun(self) | repair | human_review | fail
-    for node_name in ("validating", "planning", "applying"):
+    for node_name in ("validating", "planning"):
         nxt = _ADVANCE_TARGETS[node_name]
         graph.add_conditional_edges(
             node_name,
@@ -1976,6 +2197,33 @@ def _wire_conditional_edges(graph: StateGraph) -> StateGraph:
                 nxt: nxt,
                 "repair": "repair",
                 node_name: node_name,
+                "human_review": "human_review",
+                "fail": "fail",
+            },
+        )
+    # applying: same contract PLUS the P2.1 deterministic skip-routing target
+    # "testing" (legacy non-composite sessions keep applying -> testing direct;
+    # only composite specs detour through the CM legs). Both edges stay wired.
+    graph.add_conditional_edges(
+        "applying",
+        _route_after_applying,
+        {
+            "configuring": "configuring",
+            "testing": "testing",
+            "repair": "repair",
+            "applying": "applying",
+            "human_review": "human_review",
+            "fail": "fail",
+        },
+    )
+    # P2.1 CM legs: advance | human_review | fail (no repair, no rerun).
+    for cm_node in ("configuring", "verifying"):
+        nxt = _ADVANCE_TARGETS[cm_node]
+        graph.add_conditional_edges(
+            cm_node,
+            _route_after_cm_leg(cm_node),
+            {
+                nxt: nxt,
                 "human_review": "human_review",
                 "fail": "fail",
             },

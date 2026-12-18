@@ -51,7 +51,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Any, Dict, Optional
+from pathlib import Path
+from typing import Any, Callable, Dict, Optional, Tuple
 
 from agents.base_agent import BaseAgent
 
@@ -110,6 +111,233 @@ def _resolve_broadcaster() -> Any:
         return None
 
 
+def _is_composite(state: Any) -> bool:
+    """Tolerant composite check on an IaCState (never raises)."""
+    try:
+        from services.spec_components import is_composite_spec
+
+        return is_composite_spec(getattr(state, "refined_spec", None))
+    except Exception:  # noqa: BLE001 - detection faults never gate messaging
+        return False
+
+
+async def _fetch_remote_playbook(
+    adapter: Any,
+    project_id: str,
+    binding: Dict[str, Any],
+    *,
+    stage: str,
+    log: Optional[Callable[[str, str], None]] = None,
+) -> Dict[str, Any]:
+    """Fetch the binding's playbook body from Gitea, when that is possible.
+
+    Never fatal: an unconfigured forge, a missing file or a network blip all
+    collapse to "keep what the binding already carries", with a warning. The
+    runner's own ``config['playbook']`` semantics remain the floor.
+    """
+    def _emit(message: str, level: str = "info") -> None:
+        if log is not None:
+            log(message, level)
+        else:
+            logger.info(message)
+
+    config = binding.get("config") or {}
+    repo = str(config.get("source_repo") or "").strip()
+    branch = str(config.get("source_branch") or "").strip()
+    path = str(config.get("playbook_path") or "").strip()
+    if not (repo and branch and path):
+        return binding
+    if not gitea_client.configured():
+        _emit(
+            f"gitea not configured - {stage} stage will use the binding's "
+            "local playbook semantics",
+            "warning",
+        )
+        return binding
+    try:
+        content = await gitea_client.fetch_raw(repo, branch, path)
+    except Exception as exc:  # noqa: BLE001 - a forge outage is not a stage failure
+        _emit(f"gitea fetch failed for {repo}:{path}: {exc}", "warning")
+        return binding
+    if not content:
+        _emit(
+            f"gitea returned no content for {repo}:{branch}/{path} - continuing "
+            "with the binding's own playbook",
+            "warning",
+        )
+        return binding
+    updated = await cm_stages.update_binding(
+        adapter,
+        project_id,
+        binding,
+        config_patch={"playbook_content": content},
+    )
+    _emit(f"fetched {len(content)} bytes of playbook content from {repo}:{branch}/{path}")
+    return updated
+
+
+async def _provision_generated_playbook(
+    adapter: Any,
+    project_id: str,
+    binding: Dict[str, Any],
+    spec: Any,
+    work_dir: Optional[str],
+    *,
+    stage: str,
+    log: Optional[Callable[[str, str], None]] = None,
+) -> Dict[str, Any]:
+    """Stamp the GENERATED CM component files onto the binding (P2.1, additive).
+
+    When the approved spec carries CM components and the session workspace holds
+    generated files for the PRIMARY component (``ws/<namespace>/``), the first
+    discovered file becomes ``config.playbook_content`` / ``config.playbook`` so
+    CONFIGURE converges the GENERATED content (``cm_runner.prepare_workspace``
+    honours inline ``playbook_content``). Absent generated files the binding's
+    existing source (Gitea/inline) is kept, with a warning. Never fatal;
+    multiple CM components: PRIMARY only this card (sequencing = follow-up).
+    """
+    def _emit(message: str, level: str = "info") -> None:
+        if log is not None:
+            log(message, level)
+        else:
+            logger.info(message)
+
+    try:
+        from services.config_preview import _discovered_files, _primary_cm_component
+        from services.spec_components import resolve_cm_tool
+
+        # Spec-only derivation (no election fallback): "none" here means the
+        # SPEC carries no CM component. Tolerates dict / JSON-string specs.
+        tool = resolve_cm_tool(spec)
+        if tool == "none":
+            return binding
+        _comp, namespace = _primary_cm_component(spec)
+        files = _discovered_files(work_dir, tool, namespace)
+        if not files:
+            _emit(
+                f"{stage} stage: no generated {tool} files found under "
+                f"'{namespace}' in the session workspace - keeping the binding's "
+                "existing playbook source",
+                "warning",
+            )
+            return binding
+        rel, abs_p = files[0]
+        content = abs_p.read_text(encoding="utf-8")
+        updated = await cm_stages.update_binding(
+            adapter,
+            project_id,
+            binding,
+            config_patch={"playbook_content": content, "playbook": Path(rel).name},
+        )
+        _emit(
+            f"{stage} stage provisioned generated playbook '{rel}' "
+            f"({len(content)} bytes) for the primary CM component"
+        )
+        return updated
+    except Exception as exc:  # noqa: BLE001 - provisioning is best-effort
+        _emit(
+            f"{stage} stage generated-playbook provisioning failed (keeping the "
+            f"binding's existing source): {exc}",
+            "warning",
+        )
+        return binding
+
+
+async def run_cm_stage(
+    adapter: Any,
+    project_id: str,
+    session_id: str,
+    cm_tool: str,
+    work_dir: Optional[str],
+    kind: str,
+    *,
+    broadcaster: Any = None,
+    spec: Any = None,
+    timeout: Optional[float] = None,
+    log: Optional[Callable[[str, str], None]] = None,
+) -> "tuple[Dict[str, Any], Dict[str, Any]]":
+    """The core CONFIGURE/VERIFY sequence shared by BOTH surfaces (card P2.1).
+
+    ensure_binding → tfstate inventory → update_binding → optional Gitea
+    fetch → generated-playbook provisioning → launch_inline_run. Returns
+    ``(binding, run)``; interpreting the verdict (and building engine/agent
+    envelopes) belongs to the CALLER. Raises the same exceptions
+    :meth:`CmStageAgent.execute` always caught (``CmRuntimeError``,
+    ``CmStageUnavailable``, ``CmStageRejected``, ``asyncio.TimeoutError``).
+
+    Behavior-preserving extraction of the former ``CmStageAgent.execute`` body
+    (steps 1-4); the ONLY behavioral addition is the generated-playbook
+    provisioning step, which is inert unless the spec carries CM components and
+    the workspace holds their generated files.
+    """
+    def _emit(message: str, level: str = "info") -> None:
+        if log is not None:
+            log(message, level)
+        else:
+            logger.info(message)
+
+    if kind not in cm_stages.LAUNCHABLE_KINDS:
+        raise cm_stages.CmStageRejected(
+            f"invalid cm stage kind {kind!r}; expected one of "
+            f"{', '.join(cm_stages.LAUNCHABLE_KINDS)}"
+        )
+    stage = cm_stages.STAGE_BY_KIND[kind]
+
+    # 1. Settle the binding this stage acts through (SPEC-derived tool).
+    binding = await cm_stages.ensure_binding(
+        adapter,
+        project_id,
+        cm_tool,
+        created_by=None,
+    )
+    _emit(
+        f"{stage} stage using cm binding {binding.get('id')} "
+        f"({binding.get('cm_type')})"
+    )
+
+    # 2. Refresh the inventory from what the apply actually produced.
+    inventory = cm_inventory.build_inventory(cm_inventory.extract_outputs(work_dir))
+    binding = await cm_stages.update_binding(
+        adapter, project_id, binding, inventory=inventory
+    )
+    summary = cm_inventory.inventory_summary(inventory)
+    _emit(
+        f"{stage} stage inventory: {summary['hosts']} host(s), "
+        f"{summary['groups']} group(s)"
+    )
+
+    # 3. Optional Gitea leg: pull the playbook body the binding points at.
+    binding = await _fetch_remote_playbook(
+        adapter, project_id, binding, stage=stage, log=log
+    )
+
+    # 4. Generated-content leg (P2.1): converge the GENERATED playbooks when
+    #    the approved spec carries them; inert for legacy sessions.
+    binding = await _provision_generated_playbook(
+        adapter, project_id, binding, spec, work_dir, stage=stage, log=log
+    )
+
+    # 5. Launch the run in-process, streaming onto the pipeline channel.
+    effective_broadcaster = (
+        broadcaster if broadcaster is not None else _resolve_broadcaster()
+    )
+    bridge = cm_stages.make_session_bridge(
+        effective_broadcaster, session_id, stage=stage
+    )
+    bridge.announce()
+
+    coro = cm_stages.launch_inline_run(
+        adapter,
+        project_id,
+        binding,
+        kind,
+        None,
+        on_event=bridge,
+    )
+    run = await asyncio.wait_for(coro, timeout=timeout) if timeout is not None else await coro
+    return binding, run
+
+
 class CmStageAgent(BaseAgent):
     """Runs one configuration-management stage (converge or verify)."""
 
@@ -125,6 +353,8 @@ class CmStageAgent(BaseAgent):
             )
         self.stage = cm_stages.STAGE_BY_KIND[self.kind]
         self._broadcaster = broadcaster
+        #: Spec-derived execution tool (P2.1); resolved in initialize().
+        self.effective_tool: str = "none"
         self.binding: Optional[Dict[str, Any]] = None
         self.run: Optional[Dict[str, Any]] = None
         self.bridge: Optional[cm_stages.SessionEventBridge] = None
@@ -133,29 +363,67 @@ class CmStageAgent(BaseAgent):
     # Lifecycle
     # ------------------------------------------------------------------
     async def initialize(self, state: IaCState) -> bool:
-        """Adopt the state, but only when configuration management is elected."""
+        """Adopt the state, but only when a CM tool is derivable (P2.1: SPEC first).
+
+        The execution tool comes from ``resolve_cm_tool(refined_spec, election)``:
+        a spec-carried CM component wins over the static project election; the
+        election is consulted ONLY when the spec carries no CM components (flat
+        legacy specs route exactly as before this card existed). The derivation
+        SOURCE is logged for observability.
+        """
         await super().initialize(state)
         project_id = str(getattr(state, "project_id", "") or "").strip()
-        cm_tool = str(getattr(state, "cm_tool", "none") or "none").strip().lower()
+        elected = str(getattr(state, "cm_tool", "none") or "none").strip().lower()
         if not project_id:
             self.log_message(
                 f"{self.stage} stage skipped: state carries no project_id", "warning"
             )
             return False
-        if cm_tool == "none":
+        try:
+            from services.spec_components import resolve_cm_tool
+
+            effective = resolve_cm_tool(
+                getattr(state, "refined_spec", None), elected
+            )
+        except Exception as exc:  # noqa: BLE001 - degrade to the raw election
+            logger.warning(
+                "%s stage: resolve_cm_tool failed (%s); falling back to election %r",
+                self.stage, exc, elected,
+            )
+            effective = elected if elected in cm_runner.SUPPORTED_CM_TYPES else "none"
+        self.effective_tool = effective
+        if effective == "none":
             self.log_message(
-                f"{self.stage} stage skipped: project has no cm_tool elected", "warning"
+                f"{self.stage} stage skipped: neither the spec nor the project "
+                "election carries a supported cm_tool",
+                "warning",
             )
             return False
-        if cm_tool not in cm_runner.SUPPORTED_CM_TYPES:
+        if effective not in cm_runner.SUPPORTED_CM_TYPES:
             self.log_message(
-                f"{self.stage} stage skipped: unsupported cm_tool {cm_tool!r}", "error"
+                f"{self.stage} stage skipped: unsupported cm_tool {effective!r}", "error"
             )
             return False
+        if effective != elected:
+            self.log_message(
+                f"{self.stage} stage: spec-derived cm_tool '{effective}' overrides "
+                f"the project election '{elected}' (election is the fallback)"
+            )
+        else:
+            logger.info(
+                "%s stage: cm_tool '%s' derived from the project election "
+                "(spec carries no CM component)", self.stage, effective,
+            )
         return True
 
     async def execute(self) -> Dict[str, Any]:
-        """Converge or verify the project's servers, then advance the DAG."""
+        """Converge or verify the project's servers, then advance the DAG.
+
+        P2.1: the core sequence lives in :func:`run_cm_stage` (shared with the
+        LangGraph orchestrator CM legs); this method contributes only the agent
+        envelope — state adoption, timeouts, error classification and the
+        verdict-from-the-run-row contract.
+        """
         assert self.state is not None, "CmStageAgent.execute() called before initialize()"
         state = self.state
         # Hoisted so the timeout handler below can always quote the budget, even
@@ -169,60 +437,20 @@ class CmStageAgent(BaseAgent):
                     ErrorClass.RETRYABLE,
                 )
 
-            # 1. Settle the binding this stage acts through.
-            binding = await cm_stages.ensure_binding(
+            binding, run = await run_cm_stage(
                 adapter,
                 state.project_id or "",
-                state.cm_tool,
-                created_by=None,
+                state.session_id,
+                self.effective_tool,
+                state.work_dir,
+                self.kind,
+                broadcaster=self._broadcaster,
+                spec=getattr(state, "refined_spec", None),
+                timeout=timeout,
+                log=self.log_message,
             )
             state.cm_binding_id = binding.get("id")
             self.binding = binding
-            self.log_message(
-                f"{self.stage} stage using cm binding {binding.get('id')} "
-                f"({binding.get('cm_type')})"
-            )
-
-            # 2. Refresh the inventory from what the apply actually produced.
-            inventory = cm_inventory.build_inventory(
-                cm_inventory.extract_outputs(state.work_dir)
-            )
-            binding = await cm_stages.update_binding(
-                adapter, state.project_id or "", binding, inventory=inventory
-            )
-            self.binding = binding
-            summary = cm_inventory.inventory_summary(inventory)
-            self.log_message(
-                f"{self.stage} stage inventory: {summary['hosts']} host(s), "
-                f"{summary['groups']} group(s)"
-            )
-
-            # 3. Optional Gitea leg: pull the playbook body the binding points at.
-            binding = await self._apply_remote_playbook(adapter, binding)
-
-            # 4. Launch the run in-process, streaming onto the pipeline channel.
-            broadcaster = (
-                self._broadcaster
-                if self._broadcaster is not None
-                else _resolve_broadcaster()
-            )
-            bridge = cm_stages.make_session_bridge(
-                broadcaster, state.session_id, stage=self.stage
-            )
-            self.bridge = bridge
-            bridge.announce()
-
-            run = await asyncio.wait_for(
-                cm_stages.launch_inline_run(
-                    adapter,
-                    state.project_id or "",
-                    binding,
-                    self.kind,
-                    None,
-                    on_event=bridge,
-                ),
-                timeout=timeout,
-            )
             self.run = run
         except asyncio.TimeoutError:
             return self._failure(
@@ -242,7 +470,7 @@ class CmStageAgent(BaseAgent):
                 ErrorClass.FATAL,
             )
 
-        # 5. Verdict from the persisted row - never from our own optimism.
+        # Verdict from the persisted row - never from our own optimism.
         status = str(run.get("status") or "")
         run_id = run.get("id")
         exit_code = run.get("exit_code")
@@ -273,6 +501,16 @@ class CmStageAgent(BaseAgent):
             or f"{self.stage} run finished with status {status or 'unknown'}"
         )
         error_class = self._classify_run_failure(error)
+        # P2.1 composite honesty: on a composite session a failed CONFIGURE/VERIFY
+        # leaves BOTH layers live — name them so operators know the rollback
+        # scope (message-level only; rollback ordering is a documented follow-up).
+        if _is_composite(state):
+            layer = "converged" if self.kind == cm_stages.KIND_CONVERGE else "verified"
+            error = (
+                f"{error} | COMPOSITE SESSION: infrastructure is APPLIED but "
+                f"configuration was NOT {layer}; rollback scope spans BOTH layers "
+                "(see the session rollback artifact set)"
+            )
         self.log_message(f"{self.stage} run {run_id} did not succeed: {error}", "error")
         return self._failure(
             f"{self.stage} run {run_id} {status or 'unfinished'}: {error}",
@@ -310,48 +548,14 @@ class CmStageAgent(BaseAgent):
     async def _apply_remote_playbook(
         self, adapter: Any, binding: Dict[str, Any]
     ) -> Dict[str, Any]:
-        """Fetch the binding's playbook body from Gitea, when that is possible.
-
-        Never fatal: an unconfigured forge, a missing file or a network blip all
-        collapse to "keep what the binding already carries", with a warning. The
-        runner's own ``config['playbook']`` semantics remain the floor.
-        """
-        config = binding.get("config") or {}
-        repo = str(config.get("source_repo") or "").strip()
-        branch = str(config.get("source_branch") or "").strip()
-        path = str(config.get("playbook_path") or "").strip()
-        if not (repo and branch and path):
-            return binding
-        if not gitea_client.configured():
-            self.log_message(
-                f"gitea not configured - {self.stage} stage will use the binding's "
-                "local playbook semantics",
-                "warning",
-            )
-            return binding
-        try:
-            content = await gitea_client.fetch_raw(repo, branch, path)
-        except Exception as exc:  # noqa: BLE001 - a forge outage is not a stage failure
-            self.log_message(f"gitea fetch failed for {repo}:{path}: {exc}", "warning")
-            return binding
-        if not content:
-            self.log_message(
-                f"gitea returned no content for {repo}:{branch}/{path} - continuing "
-                "with the binding's own playbook",
-                "warning",
-            )
-            return binding
-        assert self.state is not None
-        updated = await cm_stages.update_binding(
+        """Delegate to the shared module-level fetch (P2.1 extraction)."""
+        return await _fetch_remote_playbook(
             adapter,
-            self.state.project_id or "",
+            self.state.project_id if self.state else "",
             binding,
-            config_patch={"playbook_content": content},
+            stage=self.stage,
+            log=self.log_message,
         )
-        self.log_message(
-            f"fetched {len(content)} bytes of playbook content from {repo}:{branch}/{path}"
-        )
-        return updated
 
     def _classify_run_failure(self, error: str) -> ErrorClass:
         """Transient substrings mean RETRYABLE; a failing playbook is FATAL."""
@@ -381,4 +585,4 @@ class CmStageAgent(BaseAgent):
             logger.debug("cm stage could not record its outcome: %s", exc)
 
 
-__all__ = ["CmStageAgent", "EXECUTION_GRACE_SECONDS"]
+__all__ = ["CmStageAgent", "EXECUTION_GRACE_SECONDS", "run_cm_stage"]

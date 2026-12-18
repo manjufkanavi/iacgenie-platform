@@ -70,6 +70,25 @@ def _allow_apply_gate(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _p21_cm_legs_succeed(monkeypatch):
+    """P2.1: composite sessions now detour through the configuring/verifying
+    graph legs after APPLY. These P1.2 tests target the VALIDATING repair
+    routing, so the shared CM helper is doubled here (the leg machinery itself
+    has its own suite: tests/unit/test_orchestrator_cm_legs.py)."""
+    from agents import cm_stage_agent
+    from services import cm_stages
+
+    async def _ok_run(adapter, project_id, session_id, cm_tool, work_dir, kind, **kwargs):
+        return (
+            {"id": "binding-p12", "cm_type": cm_tool},
+            {"id": "run-p12", "status": "succeeded", "exit_code": 0, "error": None},
+        )
+
+    monkeypatch.setattr(cm_stage_agent, "run_cm_stage", _ok_run)
+    monkeypatch.setattr(cm_stages, "current_adapter", lambda: object())
+
+
+@pytest.fixture(autouse=True)
 def _allow_sim_guard(monkeypatch):
     from services import sim_profiles
 
@@ -234,7 +253,9 @@ async def test_single_opentofu_component_spec_gains_no_cm_stages(tmp_path, patch
     spec = {"provider": "aws", "resources": [{"type": "aws_vpc", "name": "main"}],
             "components": [{"id": "infra", "tool": "opentofu",
                             "resources": [{"type": "aws_vpc", "name": "main"}]}]}
-    result = await run_graph(orch, {"metadata": {"skip_clarify": True, "refined_spec": spec}})
+    result = await run_graph(orch, {"metadata": {"skip_clarify": True,
+                                                 "project_id": "proj-p12",
+                                                 "refined_spec": spec}})
     assert runner.commands() == ["fmt", "init", "validate", "plan", "apply", "validate"]
     assert not any(str(k).startswith("cm:") for k in (result.get("validation_results") or {}))
     assert p.calls == []
@@ -291,7 +312,9 @@ async def test_composite_cm_failure_routes_tool_correct_repair(tmp_path, patch_v
     ])
     orch, _, _ = build_orch(runner, executor)
     spec = json.loads(json.dumps(COMPOSITE_SPEC))
-    result = await run_graph(orch, {"metadata": {"skip_clarify": True, "refined_spec": spec}})
+    result = await run_graph(orch, {"metadata": {"skip_clarify": True,
+                                                 "project_id": "proj-p12",
+                                                 "refined_spec": spec}})
 
     assert result["status"] == SessionState.COMPLETED.value
     assert result["repair_count"] == 1
@@ -368,6 +391,7 @@ async def test_skip_verdict_flows_through_and_advances(tmp_path, patch_validator
     runner = ScriptedRunner()
     orch, _, _ = build_orch(runner)
     result = await run_graph(orch, {"metadata": {"skip_clarify": True,
+                                                 "project_id": "proj-p12",
                                                  "refined_spec": json.loads(json.dumps(COMPOSITE_SPEC))}})
     assert result["status"] == SessionState.COMPLETED.value
     vr = result["validation_results"]["cm:webcfg"]
