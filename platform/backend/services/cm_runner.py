@@ -740,6 +740,41 @@ def _materialize_bound_repository(binding: Mapping[str, Any], workspace: Path) -
     return True
 
 
+def _make_runner_writable(workspace: Path) -> None:
+    """Make a rendered workspace writable by the RUNNER container's uid.
+
+    The backend renders workspaces as ``appuser`` (uid 999); the pinned runner
+    images execute as ``runner`` (uid 1001 - infra/runner-images/base/
+    Dockerfile). A bind mount preserves NUMERIC ownership, so a default 0755
+    workspace leaves the runner read-only - and every CM tool wants to write
+    HOME-scoped scratch inside the mount (ansible's ``$HOME/.ansible/tmp``,
+    bolt's ``~/.puppetlabs``, ...). Without this grant the run dies with a bare
+    ``[Errno 13] Permission denied`` from deep inside the tool, long after the
+    workspace was announced as rendered (kanban t_82e140a3).
+
+    ``0o1777`` (world rwx + STICKY) is the minimal grant that fixes this
+    without handing the runner tampering power over rendered content: the
+    sticky bit restricts delete/rename INSIDE the directory to the file owner,
+    the directory owner (the backend) and root - so the runner can create its
+    own scratch tree but cannot remove or replace the inventory/playbooks the
+    backend rendered. Rendered FILES stay 0644 (owner-write only), so the
+    runner cannot mutate them either.
+
+    Fails LOUDLY when the directory is not ours to chmod (foreign ownership,
+    exotic filesystem): a workspace the runner cannot write is a converge that
+    WILL fail with a confusing tool-internal error, so refusing here beats
+    discovering it thirty seconds later inside the container.
+    """
+    try:
+        os.chmod(workspace, 0o1777)
+    except OSError as exc:
+        raise CmRuntimeError(
+            f"cannot make CM workspace {workspace} runner-writable "
+            f"(chmod 1777 failed: {exc}) - the runner container (uid 1001) "
+            "would be unable to write its scratch tree inside the mount"
+        ) from exc
+
+
 def prepare_workspace(project_id: str, binding: Mapping[str, Any]) -> Path:
     """Materialise the files a runner container needs, then return its path.
 
@@ -779,6 +814,9 @@ def prepare_workspace(project_id: str, binding: Mapping[str, Any]) -> Path:
     root = Path(os.getenv("CM_WORKSPACE_ROOT", "/workspace/sandboxes/cm")).expanduser()
     workspace = root / project / binding_id
     workspace.mkdir(parents=True, exist_ok=True)
+    # The runner container (uid 1001) must be able to write its scratch tree
+    # inside this mount - see _make_runner_writable for the uid-mismatch story.
+    _make_runner_writable(workspace)
 
     inventory = binding.get("inventory") or {}
     config = binding.get("config") or {}
@@ -1022,6 +1060,10 @@ def render_sandbox_workspace(
     root = Path(os.getenv("CM_WORKSPACE_ROOT", "/workspace/sandboxes/cm")).expanduser()
     workspace = root / SANDBOX_WORKSPACE_DIRNAME / sid
     workspace.mkdir(parents=True, exist_ok=True)
+    # Same uid grant as the binding path: ansible/bolt/chef write HOME-scoped
+    # scratch ($HOME/.ansible/tmp, ~/.puppetlabs, ...) into the mounted
+    # workspace, and the runner runs as uid 1001, not the backend's 999.
+    _make_runner_writable(workspace)
 
     targets = cm_sim_profiles.materialize_targets(sid, policy)
     tool = str(getattr(policy, "cm_tool", "") or "").strip().lower()

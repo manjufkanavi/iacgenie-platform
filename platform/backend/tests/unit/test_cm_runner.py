@@ -547,6 +547,31 @@ def test_prepare_workspace_prepares_even_without_extra_vars(workspace_root: Path
     assert (workspace / "attributes.json").exists()
 
 
+def test_prepare_workspace_is_runner_writable(workspace_root: Path):
+    # kanban t_82e140a3: the backend renders as uid 999 (appuser) but the
+    # runner images execute as uid 1001 (runner); a default 0755 workspace
+    # leaves the tool's HOME-scoped scratch ($HOME/.ansible/tmp, ...) with
+    # [Errno 13] inside the bind mount. The root must be world-writable WITH
+    # the sticky bit (runner may create scratch, not tamper with content).
+    binding = {"id": "bindw", "cm_type": "ansible", "inventory": SAMPLE_INVENTORY, "config": {}}
+
+    workspace = cm_runner.prepare_workspace("projw", binding)
+
+    mode = workspace.stat().st_mode
+    assert mode & 0o777 == 0o777, "workspace root must be writable by any uid"
+    assert mode & 0o1000, "sticky bit: runner must not delete rendered content"
+
+
+def test_make_runner_writable_fails_loudly_when_chmod_is_denied(monkeypatch, tmp_path):
+    def denied(path, mode):  # noqa: ARG001 - signature mirror of os.chmod
+        raise PermissionError(1, "Operation not permitted")
+
+    monkeypatch.setattr(cm_runner.os, "chmod", denied)
+
+    with pytest.raises(cm_runner.CmRuntimeError, match="runner-writable"):
+        cm_runner._make_runner_writable(tmp_path)
+
+
 def test_prepare_workspace_copies_a_playbook_from_inside_the_directory(workspace_root: Path):
     binding = {"id": "bind5", "cm_type": "ansible", "inventory": {}, "config": {"playbook": "src/site.yml"}}
     workspace = cm_runner.prepare_workspace("proj1", binding)

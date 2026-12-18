@@ -250,6 +250,21 @@ def test_render_sandbox_workspace_no_playbooks_writes_no_code_files(tmp_path, mo
     assert written == ["inventory.ini"]  # code files stay the caller's job
 
 
+def test_render_sandbox_workspace_is_runner_writable(tmp_path, monkeypatch):
+    # kanban t_82e140a3: backend renders as uid 999 (appuser), the runner
+    # image executes as uid 1001 (runner). ansible creates $HOME/.ansible/tmp
+    # INSIDE the mounted workspace; without the sticky world-writable grant
+    # that dies with [Errno 13] Permission denied before the play starts.
+    monkeypatch.setenv("CM_WORKSPACE_ROOT", str(tmp_path / "wsroot"))
+    workspace = render_sandbox_workspace(SESSION_ID, _policy("ansible", count=1))
+
+    mode = workspace.stat().st_mode
+    assert mode & 0o777 == 0o777, "workspace root must be writable by any uid"
+    assert mode & 0o1000, "sticky bit: runner must not delete rendered content"
+    # Rendered files stay owner-write only: readable by the runner, not mutable.
+    assert (workspace / "inventory.ini").stat().st_mode & 0o022 == 0
+
+
 def test_render_sandbox_workspace_rejects_unsafe_session_id(tmp_path, monkeypatch):
     monkeypatch.setenv("CM_WORKSPACE_ROOT", str(tmp_path / "wsroot"))
     with pytest.raises(CmBindingRejected):
