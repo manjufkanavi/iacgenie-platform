@@ -375,7 +375,7 @@ _SET_TASK_ID_SQL = (
 _GET_RUN_SQL = (
     "SELECT id, project_id, binding_id, kind, mechanism, status, image, exit_code, "
     "summary, celery_task_id, error, created_by, started_at, finished_at, created_at, "
-    "target_host, source_event_id "
+    "target_host, source_event_id, log_tail "
     "FROM cm_runs WHERE id = %(run_id)s AND project_id = %(project_id)s"
 )
 

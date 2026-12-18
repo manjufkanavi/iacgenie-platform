@@ -291,6 +291,18 @@ def test_logs_returns_tail_for_persisted_run(client) -> None:
     body = resp.json()
     assert body["run_id"] == run_id
     assert body["sim"] is True
+    # The deployed tails must SURVIVE persistence - the first live E2E proved
+    # an endpoint can answer 200 with an empty tail when its SELECT list omits
+    # the column (the FakeAdapter hides that; the contract pin below cannot).
+    assert "ok: [host]" in body["log_tail"]
+    assert "changed=0" in body["log_tail"]
+
+
+def test_get_run_sql_selects_log_tail() -> None:
+    """Contract pin: sandbox_logs reads log_tail via row_to_dict - if
+    _GET_RUN_SQL stops selecting the column, every response silently degrades
+    to an empty tail (real bug behind the first live E2E of card t_a24f8311)."""
+    assert "log_tail" in cm_mod._GET_RUN_SQL  # noqa: SLF001
 
 
 def test_logs_unknown_run_is_404(client) -> None:
