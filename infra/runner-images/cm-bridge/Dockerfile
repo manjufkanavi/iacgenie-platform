@@ -33,7 +33,7 @@ RUN apt-get update -qq \
     && (useradd -u 999 -g 999 -M appuser 2>/dev/null || true) \
     && mkdir -p /srv/bridge && chown -R 999:999 /srv/bridge
 
-ENV BRIDGE_ALLOWED_IMAGES="iacgenie-runner-cm-ansible:1.0.0,iacgenie-runner-cm-chef:1.0.0,iacgenie-runner-cm-puppet:1.0.0,ubuntu:24.04,chef/chef:latest,lscr.io/linuxserver/openssh-server:latest"
+ENV BRIDGE_ALLOWED_IMAGES="iacgenie-runner-cm-ansible:1.0.0,iacgenie-runner-cm-chef:1.0.0,iacgenie-runner-cm-puppet:1.0.0,ubuntu:24.04,chef/chef:latest,lscr.io/linuxserver/openssh-server:latest,iacgenie-sandbox-node-ansible:latest,iacgenie-sandbox-node-chef:latest,iacgenie-sandbox-node-puppet:latest"
 ENV BRIDGE_WORKSPACE_ROOT="/workspace/sandboxes"
 ENV BRIDGE_PORT="8090"
 ENV BRIDGE_TOKEN=""

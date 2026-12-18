@@ -25,3 +25,13 @@ RUN apt-get update -qq \
 # Sanity: the cache must be populated, or the offline runtime install is a lie.
 RUN test -d /var/cache/apt/archives \
     && ls /var/cache/apt/archives/*.deb >/dev/null 2>&1
+
+# --- Chef 19 offline licensing bypass (sandbox-only) -------------------------
+# Chef Infra 19 phones https://services.chef.io/licensing with NO offline
+# escape, which kills air-gapped convergence. For THROWAWAY sandbox nodes we
+# stub the license fetch/entitlement checks to synthetic values so a converge
+# never touches the network. This is sandbox-only (SIMULATED watermark) and
+# never applies to real Chef products or production infrastructure.
+COPY chef-offline-licensing.rb /etc/chef/chef-offline-licensing.rb
+ENV RUBYOPT="-r/etc/chef/chef-offline-licensing.rb"
+ENV CHEF_LICENSE="accept-no-persist"

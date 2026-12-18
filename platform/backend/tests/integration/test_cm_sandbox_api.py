@@ -123,7 +123,9 @@ def client(monkeypatch: pytest.MonkeyPatch):
 
     # --- seam: runner -------------------------------------------------------
     # converge-in-node: ONE throwaway node (card t_a24f8311), converge+verify
-    # exec INSIDE it via cm_runner.sandbox_exec.
+    # exec INSIDE it via cm_runner.sandbox_exec. Sandbox verify RE-RUNS the
+    # converge command (idempotent proof), so stages are told apart by CALL
+    # ORDER (first exec = converge, second = verify), not by argv content.
     spawned = {"names": ["iacgenie-sandbox-p1-x-0"]}
     streams = {"converge": {"exit_code": 0, "timed_out": False, "output_tail": "ok: [host]"},
                "verify": {"exit_code": 0, "timed_out": False, "output_tail": "changed=0"}}
@@ -138,7 +140,7 @@ def client(monkeypatch: pytest.MonkeyPatch):
         return Path("/tmp/iacgenie-test-workspace")
 
     def fake_sandbox_exec(container_name, argv, timeout_seconds=300, user=None):
-        stage = "verify" if "--check" in argv else "converge"
+        stage = "converge" if len(calls["exec"]) == 0 else "verify"
         calls["exec"].append({
             "container": container_name, "argv": list(argv), "stage": stage,
             "timeout_seconds": timeout_seconds, "user": user,
@@ -188,9 +190,23 @@ def test_deploy_happy_path_returns_202_with_watermark(client) -> None:
     assert calls["render"][0]["playbooks"]["ansible"]["site.yml"] == "---\n- hosts: all\n"
 
 
-def test_deploy_chef_tool_refused_topology_not_wired(client) -> None:
-    http, _adapter, state, _calls, _streams = client
+def test_deploy_chef_tool_converges_in_node(client) -> None:
+    # Converge-in-node wires ALL THREE tools locally (card t_a24f8311); chef is
+    # no longer refused - it converges recipe.rb inside its sandbox node.
+    http, _adapter, state, calls, _streams = client
     state["policy"] = make_policy(cm_tool="chef")
+    resp = http.post("/api/cm/p1/sandbox/deploy", json={})
+    assert resp.status_code == 202, resp.text
+    body = resp.json()
+    assert body["sim"] is True
+    # chef converge runs recipe.rb (chef-apply) as root inside the one node
+    assert any(c["argv"][:2] == ["chef-apply", "recipe.rb"] for c in calls["exec"])
+    assert all(c["user"] == "root" for c in calls["exec"])
+
+
+def test_deploy_unknown_tool_refused_topology_not_wired(client) -> None:
+    http, _adapter, state, _calls, _streams = client
+    state["policy"] = make_policy(cm_tool="cfengine")
     resp = http.post("/api/cm/p1/sandbox/deploy", json={})
     assert resp.status_code == 501
     assert resp.json()["detail"]["code"] == "TOPOLOGY_NOT_WIRED"
@@ -232,13 +248,17 @@ def test_deploy_invalid_node_count_rejected(client) -> None:
     assert resp.status_code == 422
 
 
-def test_deploy_no_playbook_conflict(client, monkeypatch) -> None:
-    http, adapter, _state, _calls, _streams = client
-    # strip the inline playbook from the binding AND send none in the body
+def test_deploy_no_playbook_falls_back_to_default_manifest(client, monkeypatch) -> None:
+    http, adapter, _state, calls, _streams = client
+    # strip the inline playbook from the binding AND send none in the body ->
+    # the tool's DEFAULT sandbox nginx manifest must be used (never a 409 for
+    # a supported tool; the sandbox always has something honest to converge).
     adapter.bindings[0]["config"] = {}
     resp = http.post("/api/cm/p1/sandbox/deploy", json={})
-    assert resp.status_code == 409
-    assert resp.json()["detail"]["code"] == "NO_PLAYBOOK"
+    assert resp.status_code == 202, resp.text
+    rendered = calls["render"][0]["playbooks"]["ansible"]
+    assert "site.yml" in rendered
+    assert "nginx" in rendered["site.yml"]
 
 
 def test_deploy_explicit_playbooks_win(client) -> None:

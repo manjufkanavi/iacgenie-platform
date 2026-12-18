@@ -1908,6 +1908,92 @@ def _sandbox_session_id(project_id: str) -> str:
     return f"{_SANDBOX_SESSION_PREFIX}{project_id}-{uuid.uuid4().hex[:8]}"
 
 
+#: Default converge-in-node manifests (card t_a24f8311): a minimal NGINX web
+#: server per tool, used when the caller supplies NO playbook and the project
+#: has no binding with inline content. Each installs nginx from the node image's
+#: OFFLINE apt-cache (no update_cache - that prunes cached lists), writes managed
+#: content to /var/www/html/index.html, and starts nginx. policy-rc.d denies
+#: service auto-start in containers, so nginx is launched as a bare process with
+#: a pidfile guard (idempotent re-run == verify). These are SANDBOX defaults,
+#: clearly labelled SIMULATED - never presented as reviewed production code.
+_SANDBOX_DEFAULT_MANIFESTS: Dict[str, Dict[str, str]] = {
+    "ansible": {
+        "site.yml": """- hosts: managed
+  gather_facts: false
+  tasks:
+    - name: install nginx (offline apt cache)
+      ansible.builtin.apt:
+        name: nginx
+        state: present
+    - name: write managed landing page
+      ansible.builtin.copy:
+        dest: /var/www/html/index.html
+        content: "<h1>IaCGenie sandbox - managed by ansible</h1>\\n"
+        mode: "0644"
+    - name: start nginx (pidfile guard keeps re-runs idempotent)
+      ansible.builtin.command: nginx
+      args:
+        creates: /run/nginx.pid
+""",
+    },
+    "chef": {
+        "recipe.rb": """# IaCGenie sandbox default - nginx web server (offline apt cache).
+package 'nginx'
+
+file '/var/www/html/index.html' do
+  content '<h1>IaCGenie sandbox - managed by chef</h1>'
+  mode '0644'
+end
+
+execute 'start-nginx' do
+  command 'nginx'
+  not_if { ::File.exist?('/run/nginx.pid') }
+end
+""",
+    },
+    "puppet": {
+        "site.pp": """# IaCGenie sandbox default - nginx web server (offline apt cache).
+package { 'nginx': ensure => installed }
+
+file { '/var/www/html/index.html':
+  ensure  => present,
+  content => "<h1>IaCGenie sandbox - managed by puppet</h1>\\n",
+  mode    => '0644',
+}
+
+exec { 'start-nginx':
+  command => 'nginx',
+  unless  => 'test -f /run/nginx.pid',
+  path    => ['/usr/sbin', '/usr/bin', '/bin'],
+}
+""",
+    },
+}
+
+
+def _sandbox_default_manifests(cm_tool: str) -> Optional[Dict[str, str]]:
+    """The default sandbox manifest mapping for ``cm_tool`` (or None)."""
+    return dict(_SANDBOX_DEFAULT_MANIFESTS.get(str(cm_tool or "").strip().lower(), {})) or None
+
+
+def _sandbox_stage_ok(cm_tool: str, stage: str, result: Dict[str, Any]) -> bool:
+    """Was one sandbox converge/verify stage successful?
+
+    Exit-code semantics differ per tool, so a bare ``== 0`` is wrong:
+      * ansible / chef: 0 = success.
+      * puppet with ``--detailed-exitcodes``: 0 = no changes, **2 = changes
+        applied** (both are success); 4 = failure, plus other non-zero codes.
+    A timed-out stage is never ok regardless of tool.
+    """
+    if result.get("timed_out"):
+        return False
+    code = result.get("exit_code")
+    tool = str(cm_tool or "").strip().lower()
+    if tool == "puppet" and stage in ("converge", "verify"):
+        return code in (0, 2)
+    return code == 0
+
+
 def _sandbox_playbooks_for_binding(binding: Dict[str, Any]) -> Optional[Dict[str, Dict[str, str]]]:
     """Best-effort playbook extraction from a binding row, in the same priority
     order services.cm_runner.prepare_workspace uses: inline content first, then
@@ -2024,23 +2110,23 @@ async def sandbox_deploy(
             "The deployment sandbox is not enabled for this project; enable it "
             "in project settings first.",
         )
-    # Topology gates (converge-in-node, card t_a24f8311): only the single-node
-    # ansible story is wired; anything needing the SSH fleet is refused loudly
-    # instead of failing obscurely inside a container later.
-    if policy.cm_tool != "ansible":
+    # Topology (converge-in-node, card t_a24f8311): ALL THREE tools converge
+    # LOCALLY inside a single tool-capable node container (root + offline
+    # apt-cache). Single-node only until an SSH fleet topology lands; custom
+    # node images are refused so the pinned sandbox-node image is always used.
+    if policy.cm_tool not in cm_runner.SANDBOX_NODE_IMAGE_BY_TOOL:
         raise _http(
             501,
             "TOPOLOGY_NOT_WIRED",
-            "Sandbox converge currently supports ansible (converge-in-node "
-            f"topology). Tool '{policy.cm_tool}' needs the SSH node topology, "
-            "which is planned but not wired yet.",
+            f"Sandbox converge does not support cm_tool '{policy.cm_tool}'; "
+            f"expected one of {', '.join(sorted(cm_runner.SANDBOX_NODE_IMAGE_BY_TOOL))}.",
         )
     if req.image:
         raise _http(
             422,
             "PINNED_NODE_IMAGE",
-            "Sandbox converge runs inside the pinned runner image (node == "
-            "runner); custom node images are refused until the SSH topology lands.",
+            "Sandbox converge runs inside the pinned sandbox-node image; custom "
+            "node images are refused until a multi-image topology lands.",
         )
 
     if req.node_count:
@@ -2059,7 +2145,8 @@ async def sandbox_deploy(
     except cm_sim_profiles.SimPolicyRefused as exc:
         raise _http(409, "SIM_POLICY_REFUSED", str(exc)) from exc
 
-    # Playbook source: explicit body wins, else the first enabled binding.
+    # Playbook source priority: explicit body > first enabled binding's inline
+    # content > the tool's DEFAULT sandbox nginx manifest (clearly SIMULATED).
     playbooks: Optional[Dict[str, Dict[str, str]]] = None
     if req.playbooks:
         playbooks = {policy.cm_tool: dict(req.playbooks)}
@@ -2067,8 +2154,10 @@ async def sandbox_deploy(
         binding = await _sandbox_resolve_binding(adapter, pid) if adapter is not None else {}
         if binding:
             playbooks = _sandbox_playbooks_for_binding(binding)
-        else:
-            binding = {}
+        if not playbooks:
+            defaults = _sandbox_default_manifests(policy.cm_tool)
+            if defaults:
+                playbooks = {policy.cm_tool: defaults}
         if not playbooks:
             raise _http(
                 409,
@@ -2078,11 +2167,12 @@ async def sandbox_deploy(
             )
 
     # converge-in-node topology (card t_a24f8311): the node container IS a
-    # pinned runner image with the sandbox workspace mounted; converge and
-    # verify exec INSIDE it (as root - package installs need it) against a
-    # localhost inventory. No docker.sock inside any tool container, no SSH.
+    # tool-capable sandbox image (runner CLI + root + offline nginx apt-cache)
+    # with the sandbox workspace mounted; converge and verify exec INSIDE it
+    # (as root - package installs need it) against a localhost inventory. No
+    # docker.sock inside any tool container, no SSH.
     try:
-        policy.image = cm_runner.resolve_image(policy.cm_tool)  # node == runner image
+        policy.image = cm_runner.resolve_sandbox_node_image(policy.cm_tool)
         workspace = cm_runner.render_sandbox_workspace(session_id, policy, project_id=pid, playbooks=playbooks)
         containers = cm_runner.spawn_node_containers(session_id, policy, workspace=workspace)
     except (CmRuntimeError, CmBindingRejected) as exc:
@@ -2117,7 +2207,8 @@ async def sandbox_deploy(
                     mechanism=SANDBOX_MECHANISM,
                 )
                 run_record = inserted
-                succeeded = converge_result.get("exit_code") == 0 and verify_result.get("exit_code") == 0
+                succeeded = _sandbox_stage_ok(policy.cm_tool, "converge", converge_result) and \
+                    _sandbox_stage_ok(policy.cm_tool, "verify", verify_result)
                 await _query(
                     adapter,
                     FINISH_RUN_SQL,

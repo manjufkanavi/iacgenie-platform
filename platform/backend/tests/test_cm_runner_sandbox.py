@@ -391,21 +391,24 @@ async def test_teardown_swallows_faults(monkeypatch):
 
 @pytest.mark.parametrize("tool", ["ansible", "chef", "puppet"])
 def test_sandbox_argv_converge_matches_table(tool):
-    assert sandbox_argv(tool, "converge") == list(cm_runner._CONVERGE_ARGV[tool])
+    assert sandbox_argv(tool, "converge") == list(cm_runner._SANDBOX_CONVERGE_ARGV[tool])
 
 
 @pytest.mark.parametrize("tool", ["ansible", "chef", "puppet"])
 def test_sandbox_argv_verify_matches_table(tool):
-    assert sandbox_argv(tool, "verify") == list(cm_runner._LOOK_ARGV[tool])
+    # Sandbox verify re-runs the converge command (idempotent proof) - the
+    # honest substitute for a native noop (chef has none; ansible --check is
+    # untrustworthy offline for cache-installed packages).
+    assert sandbox_argv(tool, "verify") == list(cm_runner._SANDBOX_VERIFY_ARGV[tool])
 
 
-def test_sandbox_argv_puppet_verify_is_bolt_noop():
-    assert sandbox_argv("puppet", "verify") == ["bolt", "plan", "show", "--noop"]
+def test_sandbox_argv_puppet_verify_is_local_apply():
+    assert sandbox_argv("puppet", "verify") == ["puppet", "apply", "--detailed-exitcodes", "site.pp"]
 
 
-def test_sandbox_argv_dry_run_and_preview_alias_look_vectors():
+def test_sandbox_argv_dry_run_and_preview_alias_verify_vectors():
     for mode in ("dry-run", "preview"):
-        assert sandbox_argv("ansible", mode) == list(cm_runner._LOOK_ARGV["ansible"])
+        assert sandbox_argv("ansible", mode) == list(cm_runner._SANDBOX_VERIFY_ARGV["ansible"])
 
 
 def test_sandbox_argv_rejects_unknown_tool_and_mode():

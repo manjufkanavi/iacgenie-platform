@@ -382,6 +382,55 @@ def resolve_image(cm_type: str) -> str:
     return f"{IMAGE_BY_TYPE[key]}:{runner_version()}"
 
 
+#: Sandbox NODE images (card t_a24f8311): each is the pinned runner image
+#: EXTENDED at build time with ``USER root`` + an offline nginx apt-cache
+#: (``apt-get install --download-only nginx``) so a converge can genuinely
+#: install a package with NO network. Built from infra/runner-images/
+#: sandbox-node-<tool>/Dockerfile; see CM-CONVERGENCE-ARCHITECTURE.md.
+SANDBOX_NODE_IMAGE_BY_TOOL: Dict[str, str] = {
+    "ansible": "iacgenie-sandbox-node-ansible:latest",
+    "chef": "iacgenie-sandbox-node-chef:latest",
+    "puppet": "iacgenie-sandbox-node-puppet:latest",
+}
+
+
+def resolve_sandbox_node_image(cm_type: str) -> str:
+    """The tool-capable sandbox NODE image for ``cm_type`` (root + apt-cache).
+
+    Same fail-closed vocabulary rule as :func:`resolve_image`: an unknown tool
+    raises instead of guessing a tag.
+    """
+    key = str(cm_type or "").strip().lower()
+    if key not in SANDBOX_NODE_IMAGE_BY_TOOL:
+        raise ValueError(
+            f"unsupported cm_type {cm_type!r}; expected one of "
+            f"{', '.join(sorted(SANDBOX_NODE_IMAGE_BY_TOOL))}"
+        )
+    return SANDBOX_NODE_IMAGE_BY_TOOL[key]
+
+
+#: Converge-in-node LOCAL argv vectors (card t_a24f8311). These run INSIDE the
+#: node container against a localhost inventory - deliberately DIFFERENT from
+#: the binding-style :data:`_CONVERGE_ARGV` / :data:`_LOOK_ARGV` tables (which
+#: target remote hosts via bolt plans / chef-client --once and need a broker).
+#: Sandbox verify re-runs the same converge command: converging twice is
+#: idempotent and proves the managed state actually holds, which is the honest
+#: substitute for a native noop (chef has none; ansible --check cannot be
+#: trusted offline for cache-installed packages).
+_SANDBOX_CONVERGE_ARGV: Dict[str, List[str]] = {
+    "ansible": ["ansible-playbook", "site.yml", "-i", "inventory.ini"],
+    "chef": ["chef-apply", "recipe.rb"],
+    "puppet": ["puppet", "apply", "--detailed-exitcodes", "site.pp"],
+}
+
+_SANDBOX_VERIFY_ARGV: Dict[str, List[str]] = {
+    # verify == converge command re-run (idempotent proof) for all three tools.
+    "ansible": ["ansible-playbook", "site.yml", "-i", "inventory.ini"],
+    "chef": ["chef-apply", "recipe.rb"],
+    "puppet": ["puppet", "apply", "--detailed-exitcodes", "site.pp"],
+}
+
+
 def timeout_for_kind(kind: str) -> int:
     """Wall-clock budget for a run kind (env-overridable, always >= 1 second)."""
     key = str(kind or "").strip().lower()
@@ -1133,14 +1182,16 @@ def render_sandbox_workspace(
 def sandbox_argv(tool: str, mode: str) -> List[str]:
     """The argv vector a sandbox run uses for ``tool`` + ``mode``.
 
-    Reuses the SAME tables :func:`build_argv` draws from - converge vectors
-    from :data:`_CONVERGE_ARGV`, look-only vectors (including puppet's bolt
-    ``show --noop``) from :data:`_LOOK_ARGV` - so a sandbox converge and a
-    binding converge cannot drift apart by construction. No override hook
-    here: sandbox argv is policy, not binding intent.
+    Sandbox runs are CONVERGE-IN-NODE (card t_a24f8311): the command executes
+    INSIDE the node container against a localhost inventory, so these vectors
+    come from the dedicated :data:`_SANDBOX_CONVERGE_ARGV` /
+    :data:`_SANDBOX_VERIFY_ARGV` tables - NOT the binding-style remote tables
+    (:data:`_CONVERGE_ARGV` / :data:`_LOOK_ARGV`) which target remote hosts via
+    bolt plans / chef-client and need a broker. No override hook here: sandbox
+    argv is policy, not binding intent.
     """
     key = str(tool or "").strip().lower()
-    if key not in _CONVERGE_ARGV:
+    if key not in _SANDBOX_CONVERGE_ARGV:
         raise ValueError(
             f"unsupported cm_type {tool!r}; expected one of "
             f"{', '.join(SUPPORTED_CM_TYPES)}"
@@ -1148,7 +1199,7 @@ def sandbox_argv(tool: str, mode: str) -> List[str]:
     normalized_mode = str(mode or "").strip().lower()
     if normalized_mode not in {"converge", "verify", "dry-run", "preview"}:
         raise ValueError(f"unknown cm run mode {mode!r}")
-    table = _CONVERGE_ARGV if normalized_mode == "converge" else _LOOK_ARGV
+    table = _SANDBOX_VERIFY_ARGV if normalized_mode in {"verify", "dry-run", "preview"} else _SANDBOX_CONVERGE_ARGV
     return list(table[key])
 
 
