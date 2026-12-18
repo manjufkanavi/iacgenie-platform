@@ -928,6 +928,17 @@ async def record_events_for_cm_run(
 
     org_id = await lookup_org_for_project(db, project_id) if project_id else None
 
+    # Card P4.1 correlation (migration 059): the binding inventory that rode in
+    # on ``_SELECT_RUN_SQL`` may carry a ``correlation`` snapshot written at
+    # CONFIGURE time. STRICT canonicalization: only a well-formed dict of host
+    # identities counts; anything else is NULL. Never invent, never required.
+    inventory = record.get("inventory")
+    corr = (inventory or {}).get("correlation") if isinstance(inventory, Mapping) else None
+    corr = corr if isinstance(corr, Mapping) else {}
+    component_id = str(corr.get("component_id") or "").strip() or None
+    raw_refs = corr.get("target_refs")
+    target_refs = raw_refs if isinstance(raw_refs, dict) and raw_refs else None
+
     written = 0
     try:
         if await _already_normalized(db, scan_id):
@@ -947,6 +958,8 @@ async def record_events_for_cm_run(
                 source=producer,
                 advisory_only=bool(entry.get("advisory_only")),
                 org_id=org_id,
+                component_id=component_id,
+                target_refs=target_refs,
             )
             for entry in entries
         ]
@@ -967,6 +980,8 @@ async def record_events_for_cm_run(
                     severity=DEFAULT_SEVERITY,
                     source=producer,
                     org_id=org_id,
+                    component_id=component_id,
+                    target_refs=target_refs,
                 )
             ]
 

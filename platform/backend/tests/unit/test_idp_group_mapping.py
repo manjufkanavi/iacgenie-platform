@@ -482,7 +482,7 @@ def test_the_ddl_is_idempotent_and_closes_the_role_vocabulary() -> None:
 #: above it (046 = SCIM provisioning tables, P5.4), so the fence names the tip
 #: instead of assuming 045 stays latest. Bump the constant when a successor
 #: lands - never loosen the check into "somewhere there is a head".
-EXPECTED_HEAD = "058"  # bumped from 056 by t_5f0211bb (projects CM sandbox + drift columns)
+EXPECTED_HEAD = "059"  # bumped from 058 by card P4.1 (drift-event correlation keys)
 
 
 def test_graph_still_has_exactly_one_head() -> None:

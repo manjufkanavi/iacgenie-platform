@@ -756,3 +756,31 @@ def test_public_safe_name_alias_points_at_the_private_grammar():
     """One source of truth for the traversal defence (router + service)."""
     assert scheduler.SAFE_NAME_RE is scheduler._SAFE_NAME_RE
     assert events.SAFE_NAME_RE is scheduler.SAFE_NAME_RE
+
+
+# ---------------------------------------------------------------------------
+# Card P4.1: Layer A stays uncorrelated (migration 059 columns exist, NULL here)
+# ---------------------------------------------------------------------------
+
+
+def test_layer_a_events_carry_no_correlation():
+    """P4.1 scope is Layer-B propagation only: every tofu-lane event must read
+    ``component_id IS NULL`` / ``target_refs IS NULL`` - byte-identical legacy."""
+    adapter = FakeEventAdapter()
+
+    written = record(adapter, plan=PLAN_TWO_RESOURCES)
+
+    assert written == 2
+    for params in adapter.inserted:
+        assert params["component_id"] is None
+        assert params["target_refs"] is None
+
+
+def test_layer_a_aggregate_event_also_carries_no_correlation():
+    adapter = FakeEventAdapter()
+
+    written = record(adapter, plan="gibberish ## not a plan")
+
+    assert written == 1
+    assert adapter.inserted[0]["component_id"] is None
+    assert adapter.inserted[0]["target_refs"] is None

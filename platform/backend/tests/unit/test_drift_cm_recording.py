@@ -692,3 +692,137 @@ def test_recorder_treats_blank_sources_defensively(bad):
 
     assert written == 1
     assert adapter.events[0]["source"] == cm_events.UNKNOWN_SOURCE_FALLBACK
+
+
+# ---------------------------------------------------------------------------
+# Card P4.1: correlation propagation (component_id + target_refs, migration 059)
+# ---------------------------------------------------------------------------
+
+#: A binding inventory carrying the CONFIGURE-time correlation snapshot exactly
+#: as ``run_cm_stage`` step 2 persists it into ``cm_bindings.inventory``.
+CORRELATED_INVENTORY = {
+    "hosts": [{"hostname": "web01"}],
+    "correlation": {
+        "component_id": "webcfg",
+        "target_refs": {"aws_instance.web": ["52.10.0.10", "web-2.example.com"]},
+    },
+}
+
+
+def test_correlated_run_stamps_every_event_with_the_snapshot():
+    """The per-entry payloads all carry the run's correlation - ONE derivation
+    from the joined binding inventory, zero new queries."""
+    adapter = FakeCmAdapter()
+
+    written = record(adapter, run_overrides={"inventory": CORRELATED_INVENTORY})
+
+    assert written == 3
+    for params in adapter.events:
+        assert params["component_id"] == "webcfg"
+        assert json.loads(params["target_refs"]) == {
+            "aws_instance.web": ["52.10.0.10", "web-2.example.com"]
+        }
+
+
+def test_the_aggregate_floor_event_also_carries_the_correlation():
+    """Granularity is per-RUN: even the unattributed aggregate event gets the
+    same keys - it describes the SAME managed target set."""
+    adapter = FakeCmAdapter()
+
+    written = record(
+        adapter, entries=[], run_overrides={"inventory": CORRELATED_INVENTORY}
+    )
+
+    assert written == 1
+    params = adapter.events[0]
+    assert params["resource_address"] is None  # still the aggregate floor
+    assert params["component_id"] == "webcfg"
+    assert json.loads(params["target_refs"]) == {
+        "aws_instance.web": ["52.10.0.10", "web-2.example.com"]
+    }
+
+
+def test_legacy_run_without_a_snapshot_writes_null_correlation():
+    """The default RUN fixture has no ``correlation`` key: legacy/single-tool
+    runs stay byte-for-byte unaffected (NULL/NULL)."""
+    adapter = FakeCmAdapter()
+
+    record(adapter)
+
+    assert adapter.events
+    for params in adapter.events:
+        assert params["component_id"] is None
+        assert params["target_refs"] is None
+
+
+@pytest.mark.parametrize(
+    "refs",
+    [
+        [],  # a LIST is not the canonical object shape
+        {},  # empty dict = nothing derivable
+        "aws_instance.web",  # a string is not a mapping
+        None,  # absent value
+    ],
+)
+def test_malformed_target_refs_degrade_to_null_never_invented(refs):
+    """Strict canonicalization: only a well-formed non-empty dict lands; every
+    malformed variant stores NULL (honesty rule, constraint 5)."""
+    adapter = FakeCmAdapter()
+
+    record(
+        adapter,
+        run_overrides={
+            "inventory": {"correlation": {"component_id": "webcfg", "target_refs": refs}}
+        },
+    )
+
+    assert adapter.events
+    for params in adapter.events:
+        assert params["target_refs"] is None
+
+
+def test_blank_component_id_stays_null_but_valid_refs_survive():
+    """The two keys are independent: a blank id NULLs alone, never poisons refs."""
+    adapter = FakeCmAdapter()
+
+    record(
+        adapter,
+        run_overrides={
+            "inventory": {
+                "correlation": {
+                    "component_id": "   ",
+                    "target_refs": {"aws_instance.web": ["52.10.0.10"]},
+                }
+            }
+        },
+    )
+
+    for params in adapter.events:
+        assert params["component_id"] is None
+        assert json.loads(params["target_refs"]) == {"aws_instance.web": ["52.10.0.10"]}
+
+
+@pytest.mark.parametrize(
+    "inventory",
+    [{}, {"correlation": None}, {"correlation": "not-a-mapping"}, {"correlation": 7}],
+)
+def test_missing_or_junk_snapshots_write_null_correlation(inventory):
+    adapter = FakeCmAdapter()
+
+    record(adapter, run_overrides={"inventory": inventory})
+
+    assert adapter.events
+    for params in adapter.events:
+        assert params["component_id"] is None
+        assert params["target_refs"] is None
+
+
+def test_no_new_sql_statements_are_introduced_by_correlation():
+    """Persistence rides the EXISTING statements: the correlated run issues the
+    same statement mix as the legacy one (zero new SQL, zero new queries)."""
+    plain = FakeCmAdapter()
+    record(plain)
+    correlated = FakeCmAdapter()
+    record(correlated, run_overrides={"inventory": CORRELATED_INVENTORY})
+
+    assert plain.statements == correlated.statements

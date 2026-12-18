@@ -10,6 +10,8 @@ import json
 import sys
 from pathlib import Path
 
+import pytest
+
 BACKEND_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(BACKEND_ROOT))
 
@@ -105,3 +107,70 @@ def test_cm_only_is_not_composite():
 def test_junk_is_not_composite():
     for junk in (None, "", "plain string", 7, [], {}):
         assert is_composite_spec(junk) is False
+
+
+# ---------------------------------------------------------------------------
+# Card P4.1: primary_cm_component_id - the drift-correlation component key
+# ---------------------------------------------------------------------------
+
+from services.spec_components import primary_cm_component_id  # noqa: E402
+
+
+def test_matching_tool_returns_that_components_id():
+    spec = {
+        "components": [
+            {"id": "infra", "tool": "opentofu", "resources": []},
+            {"id": "webcfg", "tool": "ansible"},
+        ]
+    }
+
+    assert primary_cm_component_id(spec, "ansible") == "webcfg"
+
+
+def test_first_of_many_matching_components_wins():
+    """PRIMARY is deliberate (Q3): the FIRST component whose tool matches."""
+    spec = {
+        "components": [
+            {"id": "a1", "tool": "ansible"},
+            {"id": "a2", "tool": "ansible"},
+        ]
+    }
+
+    assert primary_cm_component_id(spec, "ansible") == "a1"
+
+
+def test_wrong_tool_returns_none():
+    spec = composite("ansible")
+
+    assert primary_cm_component_id(spec, "chef") is None
+
+
+def test_legacy_flat_spec_has_no_cm_component():
+    """Legacy specs normalize to [infra/opentofu] only -> None -> NULL column."""
+    assert primary_cm_component_id(FLAT, "ansible") is None
+
+
+def test_primary_cm_component_id_parses_a_json_string_spec():
+    spec = {
+        "components": [
+            {"id": "infra", "tool": "opentofu", "resources": []},
+            {"id": "webcfg", "tool": "puppet"},
+        ]
+    }
+
+    assert primary_cm_component_id(json.dumps(spec), "PUPPET") == "webcfg"
+
+
+@pytest.mark.parametrize(
+    "junk", [None, "", "plain string", 7, [], {}, {"components": "nope"}]
+)
+def test_primary_cm_component_id_junk_inputs_never_raise(junk):
+    assert primary_cm_component_id(junk, "ansible") is None
+
+
+def test_blank_or_foreign_cm_tool_returns_none():
+    spec = composite("ansible")
+
+    assert primary_cm_component_id(spec, "") is None
+    assert primary_cm_component_id(spec, "opentofu") is None  # not a CM tool
+    assert primary_cm_component_id(spec, None) is None

@@ -77,6 +77,14 @@ CHAT_REVISION = "047"
 CHAT_PARENT = "046"
 CHAT_MIGRATION_FILE = f"{CHAT_REVISION}_slack_teams_alert_channels.py"
 
+#: The P4.1 correlation revision stacked above the drift spine: the two nullable
+#: ``drift_events`` correlation keys (``component_id`` VARCHAR + ``target_refs``
+#: JSONB) and their partial index. Guards live here for the same reason as the
+#: others - the graph is ONE graph.
+CORRELATION_REVISION = "059"
+CORRELATION_PARENT = "058"
+CORRELATION_MIGRATION_FILE = f"{CORRELATION_REVISION}_drift_event_correlation.py"
+
 #: The four columns P5.5 owes ``drift_alert_settings``, and the spelling both the
 #: dispatcher and the settings router must use to read them.
 CHAT_COLUMNS = (
@@ -220,6 +228,39 @@ def _chat_migration_text() -> str:
     path = MIGRATIONS_DIR / CHAT_MIGRATION_FILE
     assert path.is_file(), f"migration {CHAT_MIGRATION_FILE} must exist"
     return path.read_text(encoding="utf-8")
+
+
+def _correlation_migration_text() -> str:
+    path = MIGRATIONS_DIR / CORRELATION_MIGRATION_FILE
+    assert path.is_file(), f"migration {CORRELATION_MIGRATION_FILE} must exist"
+    return path.read_text(encoding="utf-8")
+
+
+def _correlation_executed_sql() -> List[str]:
+    """Only the SQL 059 actually EXECUTES (``op.execute`` calls, via AST).
+
+    The WHY-docstring prose mentions ``NOT NULL``/``REFERENCES`` while arguing
+    AGAINST them, so statement-shape assertions must read executed SQL, not the
+    raw file. Implicit string-literal concatenation inside each call is joined.
+    """
+    tree = ast.parse(_correlation_migration_text())
+    executed: List[str] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        if not (isinstance(func, ast.Attribute) and func.attr == "execute"):
+            continue
+        if not (isinstance(func.value, ast.Name) and func.value.id == "op"):
+            continue
+        parts = []
+        for part in node.args:
+            if isinstance(part, ast.Constant) and isinstance(part.value, str):
+                parts.append(part.value)
+            else:  # non-literal arg (never expected here): keep it visible
+                parts.append(ast.unparse(part))
+        executed.append(" ".join(parts))
+    return [" ".join(sql.split()) for sql in executed]
 
 
 def _setting_column_tuple(module_path: Path, name: str) -> Tuple[str, ...]:
@@ -743,3 +784,89 @@ def test_notifier_and_router_read_the_same_chat_columns():
     # The router's tuple additionally carries the audit timestamps; everything
     # before them must match the dispatcher's list exactly (positional drivers).
     assert router_columns[: len(router_columns) - 2] == notifier_columns
+
+
+# ---------------------------------------------------------------------------
+# P4.1 companion guards: 059 drift-event correlation (component_id/target_refs)
+# ---------------------------------------------------------------------------
+
+
+def test_correlation_revision_exists_and_chains_onto_its_parent():
+    """059 revises 058 - the link must RESOLVE, and the graph stay linear."""
+    revision, down_revision = _revision_literals(MIGRATIONS_DIR / CORRELATION_MIGRATION_FILE)
+
+    assert revision == CORRELATION_REVISION
+    assert down_revision == CORRELATION_PARENT
+    revisions, revises = _graph()
+    assert CORRELATION_REVISION in revisions, (
+        f"{CORRELATION_MIGRATION_FILE} must be discoverable by alembic"
+    )
+    assert revises[CORRELATION_REVISION] == CORRELATION_PARENT
+    assert CORRELATION_PARENT in revisions, (
+        f"{CORRELATION_REVISION} chains onto {CORRELATION_PARENT}, which does not exist"
+    )
+
+
+def test_correlation_revision_leaves_exactly_one_head():
+    """Stacking above 058 must not fork the graph beside somebody else's head."""
+    _, revises = _graph()
+    heads = _heads(revises)
+
+    assert len(heads) == 1, f"expected exactly one migration head, got {heads}"
+    walked = _walk_down(CORRELATION_REVISION, revises)
+    assert walked[0] == CORRELATION_REVISION
+    assert len(set(walked)) == len(walked), f"cycle in the migration chain: {walked}"
+    # F2.5 events, F2.7 Layer B and the F2.8 alerting spine must all still sit
+    # beneath the correlation keys.
+    for ancestor in (DRIFT_REVISION, CM_REVISION, NOTIFY_REVISION):
+        assert ancestor in walked, "the drift spine must sit beneath the correlation keys"
+
+
+def test_correlation_migration_adds_the_two_nullable_columns():
+    """Both columns added replay-safely, and NEITHER carries NOT NULL or DEFAULT
+    (constraint 1: additive + nullable only; old rows read NULL, nothing rewritten)."""
+    executed = _correlation_executed_sql()
+
+    for column, kind in (("component_id", "VARCHAR"), ("target_refs", "JSONB")):
+        statements = [
+            sql for sql in executed
+            if sql.startswith(f"ALTER TABLE drift_events ADD COLUMN IF NOT EXISTS {column} ")
+        ]
+        assert len(statements) == 1, (
+            f"drift_events.{column} {kind} must be added exactly once, idempotently"
+        )
+        # Pin constraint 1 on the statement ITSELF, not just its absence.
+        assert statements[0].upper().endswith(f"{column} {kind};") or \
+            f" {kind};" in statements[0], (
+            f"{column} must carry no NOT NULL and no DEFAULT after its type"
+        )
+        assert "NOT NULL" not in statements[0].upper(), f"{column} must stay nullable"
+        assert "DEFAULT" not in statements[0].upper(), f"{column} must carry no default"
+
+
+def test_correlation_index_exists_and_downgrade_is_reverse_ordered():
+    """The partial btree exists with its WHERE clause; downgrade drops INDEX first."""
+    text = " ".join(_correlation_executed_sql())
+
+    assert (
+        "CREATE INDEX IF NOT EXISTS idx_drift_events_component "
+        "ON drift_events (component_id) WHERE component_id IS NOT NULL" in text
+    ), "the partial index (WHERE component_id IS NOT NULL) is the design, per Q4"
+    assert "DROP INDEX IF EXISTS idx_drift_events_component" in text
+    assert "DROP COLUMN IF EXISTS target_refs" in text
+    assert "DROP COLUMN IF EXISTS component_id" in text
+    index_at = text.index("DROP INDEX IF EXISTS idx_drift_events_component")
+    drop_ref_at = text.index("DROP COLUMN IF EXISTS target_refs")
+    drop_cid_at = text.index("DROP COLUMN IF EXISTS component_id")
+    assert index_at < drop_ref_at < drop_cid_at, "downgrade must be reverse-ordered"
+    for column in ("component_id", "target_refs"):
+        assert f"ALTER TABLE drift_events DROP COLUMN IF EXISTS {column}" in text
+
+
+def test_correlation_references_stay_soft():
+    """No FOREIGN KEY / REFERENCES - house style (017/021/023/034/038): joins
+    are analytical, never policed by the DB."""
+    text = " ".join(_correlation_executed_sql()).upper()
+
+    assert "FOREIGN KEY" not in text
+    assert "REFERENCES" not in text

@@ -253,6 +253,44 @@ def resolve_cm_tool(spec: Any, elected_tool: Any = None) -> str:
     return elected if elected in CM_TOOLS else "none"
 
 
+def primary_cm_component_id(spec: Any, cm_tool: Any) -> str | None:
+    """The id of the FIRST CM component whose tool equals ``cm_tool``, else None.
+
+    Card P4.1 (drift-event correlation). "Primary" is deliberate: a project with
+    two ansible components correlates only the first one's events until a
+    multi-CM refinement lands. Mirrors :func:`resolve_cm_tool`'s tolerance
+    contract exactly (dict or JSON string; junk/None -> ``None``, never raises),
+    but returns the COMPONENT ID rather than the tool name:
+
+    * ``cm_tool`` outside :data:`CM_TOOLS` (case-insensitive) -> ``None``;
+    * legacy flat specs normalize to ``[infra/opentofu]`` only -> no CM
+      component -> ``None``;
+    * no component declares the run's tool -> ``None``.
+
+    ``None`` means "not derivable": callers store it ABSENT and drift events
+    propagate NULL. Pure/never-raises; deterministic and idempotent.
+    """
+    parsed = _parse_spec(spec)
+    if not isinstance(parsed, dict):
+        return None
+    wanted = str(cm_tool or "").strip().lower()
+    if wanted not in CM_TOOLS:
+        return None
+    normalized = normalize_spec(parsed)
+    components = normalized.get("components") if isinstance(normalized, dict) else None
+    if not isinstance(components, list):
+        return None
+    for comp in components:
+        if not isinstance(comp, dict) or not _is_cm(comp.get("tool")):
+            continue
+        if str(comp.get("tool")).strip().lower() != wanted:
+            continue
+        comp_id = comp.get("id")
+        if isinstance(comp_id, str) and comp_id.strip():
+            return comp_id.strip()
+    return None
+
+
 def coder_spec_text(spec: Any) -> str:
     """Render ``spec`` for HCL-coder prompts (legacy projection, JSON text).
 

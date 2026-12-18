@@ -352,6 +352,10 @@ def build_inventory(outputs: Any) -> Dict[str, Any]:
     order: List[str] = []
     discarded = 0
     sources: List[str] = []
+    # Card P4.1: per-output-stem host identities, keyed by the RAW output name.
+    # Feeds :func:`build_target_refs` (selector -> resource -> hosts); additive
+    # meta only, every existing consumer reads ``hosts``/``groups`` per-key.
+    output_hosts: Dict[str, List[str]] = {}
 
     for stem, body in outputs.items():
         value = _unwrap_value(body)
@@ -368,6 +372,14 @@ def build_inventory(outputs: Any) -> Dict[str, Any]:
             records = _records_from_flat(str(stem), value)
             if records:
                 sources.append(str(stem))
+
+        identities: List[str] = []
+        for record in records:
+            identity = str(record.get("address") or record.get("hostname") or "")
+            if identity and identity not in identities:
+                identities.append(identity)
+        if identities:
+            output_hosts[str(stem)] = identities
 
         for record in records:
             if record["hostname"] not in index:
@@ -390,6 +402,8 @@ def build_inventory(outputs: Any) -> Dict[str, Any]:
         "sources": sources,
         "ignored_outputs": discarded,
         "generator": "services.cm_inventory",
+        # Card P4.1: {output stem: [host identities]} for target_refs derivation.
+        "output_hosts": output_hosts,
     }
     inventory = {"hosts": hosts, "groups": grouped, "meta": meta}
 
@@ -407,6 +421,124 @@ def build_inventory(outputs: Any) -> Dict[str, Any]:
             ", ".join(sources) or "-",
         )
     return inventory
+
+
+#: Trailing bracket suffixes on a selector address (``aws_instance.web[0]``),
+#: stripped repeatedly until stable - the same rule P3.1's resolver applies.
+_SELECTOR_BRACKET_RE = re.compile(r"\[[^\]]*\]\s*$")
+
+
+def _base_selector_address(selector: Any) -> str:
+    """The selector's BASE resource address (trailing bracket suffixes stripped)."""
+    s = str(selector or "").strip()
+    previous: Optional[str] = None
+    while s != previous:
+        previous = s
+        s = _SELECTOR_BRACKET_RE.sub("", s).strip()
+    return s
+
+
+def build_target_refs(
+    inventory: Any, spec: Any, work_dir: Any = None
+) -> Dict[str, List[str]]:
+    """Map each CM component's declared selector to its concrete host identities.
+
+    Card P4.1 (drift-event correlation). The canonical shape is the JSON object
+    ``{base_resource_address: [host identities]}`` - e.g.
+    ``{"aws_instance.web": ["52.10.0.10", "web-2.example.com"]}`` - which P4.2
+    joins against Layer A ``resource_address`` values to annotate "config drift
+    caused by infra drift".
+
+    * Selectors come from the CM components' ``targets.selector`` in ``spec``
+      (tolerant of ``None``/junk/JSON strings via
+      :func:`services.spec_components._parse_spec`; junk -> ``{}``).
+    * Resolution reuses P3.1's :func:`services.output_contract.resolve_selector`
+      against the workspace's ``output`` block bodies when ``work_dir`` is given
+      (R1 expression refs - precise); without it, resolution falls through to
+      the guarded R2 name-token path.
+    * Host identities per matched output stem come from
+      ``inventory["meta"]["output_hosts"]`` (address-when-present else hostname).
+
+    HONESTY RULE: unresolvable selectors are OMITTED; nothing derivable -> ``{}``
+    (the caller stores NULL). Correlation is never invented, and no cloud call
+    or subprocess happens here - only files already in the workspace are read.
+    """
+    refs: Dict[str, List[str]] = {}
+
+    from services.spec_components import _parse_spec, has_cm_component, normalize_spec
+
+    parsed = _parse_spec(spec)
+    if not isinstance(parsed, dict):
+        return refs
+    components = has_cm_component(normalize_spec(parsed))
+
+    selectors: List[str] = []
+    for comp in components:
+        targets = comp.get("targets")
+        selector = targets.get("selector") if isinstance(targets, Mapping) else None
+        if isinstance(selector, str) and selector.strip():
+            selectors.append(selector.strip())
+    if not selectors:
+        return refs
+
+    # Output bodies from the workspace's .tf sources (best effort: an unreadable
+    # workspace degrades to the name-token path, never raises - post-apply
+    # correlation is best-effort by doctrine; the pre-apply gate fails loud).
+    bodies: Dict[str, str] = {}
+    if work_dir:
+        try:
+            from services.output_contract import discover_tf_files, parse_output_blocks
+
+            for path in discover_tf_files(Path(work_dir)):
+                try:
+                    text = path.read_text(encoding="utf-8", errors="replace")
+                except OSError:
+                    continue
+                for name, body in parse_output_blocks(text):
+                    bodies.setdefault(str(name), body)
+        except Exception as exc:  # noqa: BLE001 - degradation, not failure
+            logger.debug("target_refs: .tf discovery failed (%s); name-token path", exc)
+
+    from services.output_contract import resolve_selector
+
+    meta = inventory.get("meta") if isinstance(inventory, Mapping) else None
+    output_hosts = meta.get("output_hosts") if isinstance(meta, Mapping) else None
+    if not isinstance(output_hosts, Mapping):
+        output_hosts = {}
+
+    # Every stem that yielded hosts gets a (possibly EMPTY) body so resolution
+    # always sees the full export surface: real bodies enable the precise R1
+    # expression path; empty bodies fall through to resolve_selector's guarded
+    # R2 name-token path (whole-token guarded) instead of resolving nothing.
+    for stem in output_hosts:
+        bodies.setdefault(str(stem), "")
+
+    for selector in selectors:
+        key = _base_selector_address(selector)
+        if not key:
+            continue
+        hosts: List[str] = []
+        for stem in resolve_selector(selector, bodies).matched:
+            stem_hosts = output_hosts.get(stem)
+            if not isinstance(stem_hosts, (list, tuple)):
+                continue
+            for identity in stem_hosts:
+                ident = str(identity)
+                if ident and ident not in hosts:
+                    hosts.append(ident)
+        if hosts:
+            refs[key] = hosts
+
+    if not refs:
+        # Q1 decision: honesty made visible. Declared selectors that resolve to
+        # nothing means this run will emit UNCORRELATED events - worth a WARNING
+        # (never a failure; P3.1's pre-apply gate already fails loud).
+        logger.warning(
+            "cm target_refs: %s declared selector(s) resolved to nothing - "
+            "drift events from this run will carry NULL correlation",
+            len(selectors),
+        )
+    return refs
 
 
 def inventory_summary(inventory: Any) -> Dict[str, Any]:

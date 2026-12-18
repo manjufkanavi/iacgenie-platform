@@ -600,7 +600,7 @@ def test_the_graph_has_exactly_one_head():
     # 054 -> 055 by T15 (remaining drift/remediation-lane timestamps
     # TIMESTAMPTZ), then 055 -> 056 by T4 (notifications.proposal_id link),
     # then 056 -> 057 by t_5f0211bb (projects CM sandbox + drift columns).
-    assert heads == ["058"], f"multiple heads detected: {heads}"
+    assert heads == ["059"], f"multiple heads detected: {heads}"
 
 
 def test_migration_defines_both_tables_with_org_scoping_and_role_checks():

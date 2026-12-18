@@ -66,6 +66,7 @@ from services import cm_inventory
 from services import cm_runner
 from services import cm_stages
 from services import gitea_client
+from services import spec_components
 from services.cm_runner import CmRuntimeError
 
 logger = logging.getLogger(__name__)
@@ -297,6 +298,25 @@ async def run_cm_stage(
 
     # 2. Refresh the inventory from what the apply actually produced.
     inventory = cm_inventory.build_inventory(cm_inventory.extract_outputs(work_dir))
+
+    # P4.1: attach the drift-correlation snapshot ADDITIVELY (inventory's
+    # ``correlation`` key rides the existing update_binding write - zero new
+    # SQL). Legacy/spec-less runs derive nothing and stay byte-identical.
+    carried = (binding.get("inventory") or {}).get("correlation")
+    corr: Dict[str, Any] = {}
+    cid = spec_components.primary_cm_component_id(spec, cm_tool)
+    if cid:
+        corr["component_id"] = cid
+    trefs = cm_inventory.build_target_refs(inventory, spec, work_dir)
+    if trefs:
+        corr["target_refs"] = trefs
+    if corr:
+        inventory["correlation"] = corr
+    elif carried:
+        # run_cm_stage serves BOTH configure and verify kinds: a spec-less
+        # verify must NOT erase a correlation a previous configure persisted.
+        inventory["correlation"] = carried
+
     binding = await cm_stages.update_binding(
         adapter, project_id, binding, inventory=inventory
     )

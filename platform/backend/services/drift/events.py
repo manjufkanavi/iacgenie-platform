@@ -55,7 +55,10 @@ WHAT IS DELIBERATELY NOT DONE
   management in (:mod:`services.drift.cm_events` writes ``chef`` / ``puppet`` /
   ``ansible`` rows through the SAME ``_event_params``/``_INSERT_EVENT_SQL``
   pair, flagged ``advisory_only`` when the tool merely simulated). Layer A
-  stays the ``tofu`` producer and is unaffected by any of it.
+  stays the ``tofu`` producer and is unaffected by any of it. Card P4.1 adds
+  the ``component_id`` / ``target_refs`` correlation columns (migration 059)
+  that Layer B now populates; READING them downstream (the unified,
+  component-grouped inbox) is P4.2 and deliberately not done here.
 """
 
 from __future__ import annotations
@@ -205,13 +208,19 @@ _COUNT_EVENTS_FOR_SCAN_SQL = (
 #: :func:`db.tenant_scope.lookup_org_for_project` - this module never queries
 #: for it, so normalization adds no round trip. NULL stays NULL: an unattributed
 #: row is invisible to org readers by design (fail-closed on reads).
+# Card P4.1 appended ``component_id`` + ``target_refs`` (migration 059): the
+# Layer-B correlation keys. ``%(target_refs)s::jsonb`` mirrors the JSONB named-
+# param precedent in ``cm_stages._INSERT_BINDING_SQL`` (a NULL param binds as
+# NULL::jsonb). Both default to NULL at every call site that predates the card.
 _INSERT_EVENT_SQL = (
     "INSERT INTO drift_events (id, workspace_id, project_id, source, scan_id, "
     "resource_address, action, attribute_diff, severity, status, detected_at, "
-    "created_at, updated_at, advisory_only, org_id) VALUES (%(id)s, %(workspace_id)s, "
+    "created_at, updated_at, advisory_only, org_id, component_id, target_refs) "
+    "VALUES (%(id)s, %(workspace_id)s, "
     "%(project_id)s, %(source)s, %(scan_id)s, %(resource_address)s, %(action)s, "
     "%(attribute_diff)s, %(severity)s, %(status)s, %(detected_at)s, "
-    "%(created_at)s, %(updated_at)s, %(advisory_only)s, %(org_id)s)"
+    "%(created_at)s, %(updated_at)s, %(advisory_only)s, %(org_id)s, "
+    "%(component_id)s, %(target_refs)s::jsonb)"
 )
 
 
@@ -385,6 +394,8 @@ def _event_params(
     source: str = SOURCE_TOFU,
     advisory_only: bool = False,
     org_id: Optional[str] = None,
+    component_id: Optional[str] = None,
+    target_refs: Optional[Any] = None,
 ) -> Dict[str, Any]:
     """Assemble ONE ``drift_events`` insert payload.
 
@@ -397,6 +408,13 @@ def _event_params(
     FALSE (a plan output is EVIDENCE, not a simulation). Configuration-
     management producers (:mod:`services.drift.cm_events`) pass the other half
     of each vocabulary.
+
+    Card P4.1 correlation keys follow the same posture: ``component_id`` /
+    ``target_refs`` default to NULL so every pre-P4.1 call site stays byte-for-
+    byte identical; only the Layer-B recorder passes them (from the binding's
+    inventory snapshot), and ``target_refs`` serialises to JSON only when
+    present - NULL says "not derivable", exactly like an absent
+    ``attribute_diff``.
     """
     return {
         "id": uuid.uuid4().hex,
@@ -415,6 +433,9 @@ def _event_params(
         "updated_at": created_at,
         "advisory_only": bool(advisory_only),
         "org_id": org_id or None,
+        # P4.1 correlation (migration 059): NULL unless the caller derived it.
+        "component_id": component_id or None,
+        "target_refs": json.dumps(target_refs) if target_refs else None,
     }
 
 

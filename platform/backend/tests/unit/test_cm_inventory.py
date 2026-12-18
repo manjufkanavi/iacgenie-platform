@@ -254,3 +254,144 @@ def test_rendered_ansible_inventory_contains_every_host(applied_workspace: Path)
     for host in inventory["hosts"]:
         assert host["hostname"] in rendered
     assert "ansible_host=52.10.0.10" in rendered
+
+
+# ---------------------------------------------------------------------------
+# Card P4.1: output_hosts meta + build_target_refs (drift-event correlation)
+# ---------------------------------------------------------------------------
+
+
+def test_meta_exposes_output_hosts_per_stem(applied_workspace: Path) -> None:
+    """P4.1: ``meta["output_hosts"]`` maps each host-bearing stem to its
+    identities (address-when-present else hostname); scalar exports stay out."""
+    inventory = cm_inventory.build_inventory(
+        cm_inventory.extract_outputs(str(applied_workspace))
+    )
+
+    output_hosts = inventory["meta"]["output_hosts"]
+    assert output_hosts["web_instances"] == ["52.10.0.10", "web-2.example.com"]
+    assert output_hosts["db_endpoints"] == ["10.0.2.20", "10.0.2.21"]
+    assert output_hosts["cache_addresses"] == ["10.0.3.30"]
+    # Scalars describe the stack, not hosts - they never became records.
+    assert "region" not in output_hosts
+    assert "instance_count" not in output_hosts
+
+
+def _ansible_spec(selector: str) -> dict:
+    return {
+        "components": [
+            {"id": "infra", "tool": "opentofu", "resources": []},
+            {
+                "id": "webcfg",
+                "tool": "ansible",
+                "targets": {"from_component": "infra", "selector": selector},
+            },
+        ]
+    }
+
+
+def test_build_target_refs_maps_selector_to_hosts_without_a_workspace(
+    applied_workspace: Path,
+) -> None:
+    """No ``work_dir``: the guarded R2 name-token path still resolves
+    ``aws_instance.web[0]`` against the ``web_instances`` export."""
+    inventory = cm_inventory.build_inventory(
+        cm_inventory.extract_outputs(str(applied_workspace))
+    )
+
+    refs = cm_inventory.build_target_refs(inventory, _ansible_spec("aws_instance.web[0]"))
+
+    assert refs == {"aws_instance.web": ["52.10.0.10", "web-2.example.com"]}
+
+
+def test_build_target_refs_uses_expression_bodies_when_present(tmp_path: Path) -> None:
+    """With ``.tf`` sources, R1 expression refs win: the selector resolves via
+    the referencing output body, not merely a similar name."""
+    (tmp_path / "outputs.tf").write_text(
+        'output "web_public_ips" {\n'
+        "  value = aws_instance.web[*].public_ip\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    inventory = {
+        "meta": {"output_hosts": {"web_public_ips": ["52.10.0.10"], "other": ["h"]}}
+    }
+
+    refs = cm_inventory.build_target_refs(
+        inventory, _ansible_spec("aws_instance.web"), work_dir=str(tmp_path)
+    )
+
+    assert refs == {"aws_instance.web": ["52.10.0.10"]}
+
+
+def test_build_target_refs_omits_unresolvable_selectors(applied_workspace: Path) -> None:
+    """Honesty rule: a selector that matches nothing is OMITTED, never invented."""
+    inventory = cm_inventory.build_inventory(
+        cm_inventory.extract_outputs(str(applied_workspace))
+    )
+
+    refs = cm_inventory.build_target_refs(inventory, _ansible_spec("aws_vpc.main"))
+
+    assert refs == {}
+
+
+@pytest.mark.parametrize("junk", [None, "", "plain string", 7, [], "not-json{"])
+def test_build_target_refs_tolerates_junk_specs(junk: object) -> None:
+    """Parse-tolerance contract: junk/None specs degrade to ``{}``, never raise."""
+    inventory = {"meta": {"output_hosts": {"web_instances": ["52.10.0.10"]}}}
+
+    assert cm_inventory.build_target_refs(inventory, junk) == {}
+
+
+def test_build_target_refs_accepts_a_json_string_spec(applied_workspace: Path) -> None:
+    """Persisted ``refined_spec`` columns arrive as JSON strings; both shapes work."""
+    inventory = cm_inventory.build_inventory(
+        cm_inventory.extract_outputs(str(applied_workspace))
+    )
+
+    refs = cm_inventory.build_target_refs(
+        inventory, json.dumps(_ansible_spec("aws_instance.web"))
+    )
+
+    assert refs == {"aws_instance.web": ["52.10.0.10", "web-2.example.com"]}
+
+
+def test_build_target_refs_survives_a_missing_or_broken_inventory() -> None:
+    """An inventory without ``meta.output_hosts`` yields no hosts - ``{}``."""
+    spec = _ansible_spec("aws_instance.web")
+
+    assert cm_inventory.build_target_refs({}, spec) == {}
+    assert cm_inventory.build_target_refs(None, spec) == {}
+
+
+def test_build_target_refs_warns_when_declared_selectors_resolve_to_nothing(
+    applied_workspace: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Q1 decision: composite runs whose declared selectors resolve to nothing
+    log at WARNING (honesty made visible) - and never fail."""
+    inventory = cm_inventory.build_inventory(
+        cm_inventory.extract_outputs(str(applied_workspace))
+    )
+
+    with caplog.at_level("WARNING", logger="services.cm_inventory"):
+        refs = cm_inventory.build_target_refs(inventory, _ansible_spec("aws_vpc.main"))
+
+    assert refs == {}
+    assert any(
+        "resolved to nothing" in record.message for record in caplog.records
+    ), "the degradation must be visible at WARNING"
+
+
+def test_build_target_refs_is_quiet_when_no_selector_is_declared(
+    applied_workspace: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A legacy/spec-less run declares nothing: no warning, ``{}`` (no noise)."""
+    inventory = cm_inventory.build_inventory(
+        cm_inventory.extract_outputs(str(applied_workspace))
+    )
+
+    with caplog.at_level("WARNING", logger="services.cm_inventory"):
+        refs = cm_inventory.build_target_refs(inventory, {"resources": []})
+
+    assert refs == {}
+    assert not any("resolved to nothing" in record.message for record in caplog.records)
