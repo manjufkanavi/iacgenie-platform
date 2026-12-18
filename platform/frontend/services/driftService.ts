@@ -79,6 +79,26 @@ export interface DriftEvent {
   resolution_note?: string | null;
   /** TRUE for a chef why-run ANNOUNCEMENT (simulation), FALSE for proved drift. */
   advisory_only: boolean;
+  /** Layer axis: 'a' (terraform/tofu lane) or 'b' (configuration management). */
+  layer?: string | null;
+  /** Host the drift was observed on (CM lane); nullable on the tofu lane. */
+  host?: string | null;
+  /** Human-readable diff/detail text when the producer supplies one. */
+  detail?: string | null;
+}
+
+/** Body of PATCH /api/drift/events/<id> (sibling card t_c9124b1c contract). */
+export interface DriftEventUpdate {
+  status: 'waived' | 'dismissed';
+  /** ISO-8601 expiry for a waiver; omitted for dismissals. */
+  waiver_expiry?: string;
+  justification?: string;
+}
+
+/** Response of POST /api/cm/<pid>/remediate (sibling card t_c9124b1c contract). */
+export interface DriftRemediateResult {
+  run_id: string;
+  accepted: boolean;
 }
 
 export interface DriftEventDiff {
@@ -265,6 +285,16 @@ const postJson = async <T>(url: string, body: unknown, verb: string): Promise<T>
   return (await response.json()) as T;
 };
 
+const patchJson = async <T>(url: string, body: unknown, verb: string): Promise<T> => {
+  const response = await fetch(url, {
+    method: 'PATCH',
+    headers: jsonHeaders(),
+    body: JSON.stringify(body ?? {}),
+  });
+  if (!response.ok) await failure(response, verb);
+  return (await response.json()) as T;
+};
+
 /**
  * Commission a guarded remediation draft FOR a drift event (F2.8 -> F7.3 bridge).
  *
@@ -295,19 +325,32 @@ export async function proposeRemediationForDrift(input: {
 }
 
 export const driftService = {
-  /** The inbox: server-filtered, newest detection first. */
-  async listEvents(filters: DriftEventFilters = {}): Promise<DriftEventPage> {
+  /**
+   * The inbox: server-filtered, newest detection first.
+   *
+   * Two call shapes are supported: the historical `listEvents(filters)` and
+   * the Drift Inbox card's `listEvents(projectId, filters)` (kanban
+   * t_bfafae89). A string first argument is treated as the project scope.
+   */
+  async listEvents(
+    projectIdOrFilters: string | DriftEventFilters = {},
+    filters: DriftEventFilters = {},
+  ): Promise<DriftEventPage> {
+    const merged: DriftEventFilters =
+      typeof projectIdOrFilters === 'string'
+        ? { ...filters, project_id: projectIdOrFilters }
+        : projectIdOrFilters;
     const query = prune({
-      workspace_id: filters.workspace_id,
-      project_id: filters.project_id,
-      source: filters.source,
-      severity: (filters.severity ?? []).join(','),
-      status: (filters.status ?? []).join(','),
-      resource_address: filters.resource_address,
-      since: filters.since,
-      until: filters.until,
-      limit: filters.limit === undefined ? undefined : String(filters.limit),
-      offset: filters.offset === undefined ? undefined : String(filters.offset),
+      workspace_id: merged.workspace_id,
+      project_id: merged.project_id,
+      source: merged.source,
+      severity: (merged.severity ?? []).join(','),
+      status: (merged.status ?? []).join(','),
+      resource_address: merged.resource_address,
+      since: merged.since,
+      until: merged.until,
+      limit: merged.limit === undefined ? undefined : String(merged.limit),
+      offset: merged.offset === undefined ? undefined : String(merged.offset),
     });
     return getJson<DriftEventPage>(`${API_BASE}/api/drift/events${query}`, 'load drift events');
   },
@@ -379,15 +422,25 @@ export const driftService = {
    * Scan HISTORY (B-3): the ledger of past probes, newest `started_at` first.
    * A running scan carries NULL `finished_at`/`classification` — pass them
    * through so the UI can render "\u2014" instead of inventing a finish time.
+   *
+   * Accepts either `listScans(filters)` or `listScans(projectId, filters)`
+   * (kanban t_bfafae89); a string first argument scopes to that project.
    */
-  async listScans(filters: DriftScanFilters = {}): Promise<DriftScanPage> {
+  async listScans(
+    projectIdOrFilters: string | DriftScanFilters = {},
+    filters: DriftScanFilters = {},
+  ): Promise<DriftScanPage> {
+    const merged: DriftScanFilters =
+      typeof projectIdOrFilters === 'string'
+        ? { ...filters, project_id: projectIdOrFilters }
+        : projectIdOrFilters;
     const query = prune({
-      workspace_id: filters.workspace_id,
-      project_id: filters.project_id,
-      status: (filters.status ?? []).join(','),
+      workspace_id: merged.workspace_id,
+      project_id: merged.project_id,
+      status: (merged.status ?? []).join(','),
       // limit/offset verbatim — CLAMPING IS LEFT TO THE SERVER (<=200 bounds).
-      limit: filters.limit === undefined ? undefined : String(filters.limit),
-      offset: filters.offset === undefined ? undefined : String(filters.offset),
+      limit: merged.limit === undefined ? undefined : String(merged.limit),
+      offset: merged.offset === undefined ? undefined : String(merged.offset),
     });
     return getJson<DriftScanPage>(`${API_BASE}/api/drift/scans${query}`, 'load drift scans');
   },
@@ -465,6 +518,36 @@ export const driftService = {
     return getJson<{ items: DriftWorkspaceOption[]; total: number }>(
       `${API_BASE}/api/drift/workspaces${query}`,
       'load the drift workspaces',
+    );
+  },
+
+  /**
+   * Triage an event (sibling card t_c9124b1c contract): PATCH
+   * `/api/drift/events/<id>` with `{status: 'waived' | 'dismissed'}` plus an
+   * optional waiver expiry and justification. The live router today answers
+   * triage via POST sub-resources; this method codes against the contract the
+   * Drift Inbox ships with, and a runtime refusal surfaces as a thrown Error
+   * (toast) rather than being silently swallowed.
+   */
+  async acknowledgeEvent(eventId: string, update: DriftEventUpdate): Promise<DriftEvent> {
+    return patchJson<DriftEvent>(
+      `${API_BASE}/api/drift/events/${encodeURIComponent(eventId)}`,
+      update,
+      'update the drift event',
+    );
+  },
+
+  /**
+   * Re-converge a drifted host (sibling card t_c9124b1c contract): POST
+   * `/api/cm/<project_id>/remediate` with `{event_id, limit_host?}` and get
+   * back `{run_id, accepted}`. `accepted: false` means the run was queued but
+   * NOT accepted for execution — render that honestly, never as success.
+   */
+  async remediate(projectId: string, body: { event_id: string; limit_host?: string }): Promise<DriftRemediateResult> {
+    return postJson<DriftRemediateResult>(
+      `${API_BASE}/api/cm/${encodeURIComponent(projectId)}/remediate`,
+      body,
+      'remediate the drift event',
     );
   },
 };

@@ -21,6 +21,7 @@ import VerifyOtpPage from './pages/VerifyOtpPage';
 import ContactUsPage from './pages/ContactUsPage';
 import ForgotPasswordPage from './pages/ForgotPasswordPage';
 import DriftWorkspacePage from './pages/DriftWorkspacePage';
+import DriftInbox from './pages/DriftInbox';
 import LandingPage from './pages/LandingPage';
 import SignInPage from './pages/SignInPage';
 import SignUpPage from './pages/SignUpPage';
@@ -70,6 +71,7 @@ const LocationSyncer: React.FC = () => {
       '/contact': 'contact',
       '/aup': 'aup',
       '/drift': 'drift',
+      '/drift-inbox': 'drift-inbox',
       '/usage-analytics': 'usage-analytics',
       '/recipes': 'recipe-gallery',
       '/workspace-manager': 'workspace-manager',
@@ -105,6 +107,9 @@ const LocationSyncer: React.FC = () => {
         } else {
           view = 'pipeline-detail';
         }
+      } else if (/^\/projects\/[^/]+\/drift$/.test(location.pathname)) {
+        // CM Drift Inbox (kanban t_bfafae89) — deep-link-only project page.
+        view = 'cm-drift';
       }
     }
     
@@ -231,6 +236,12 @@ const App: React.FC = () => {
       'aup': 'Acceptable Use Policy',
       'human-review': 'Human Review Queue',
       'drift': 'Drift',
+      'cm-drift': 'CM Drift Inbox',
+      // Pre-existing gap: viewTitles is Record<View, string> and 'clarify-agent'
+      // was already in the union at HEAD without an entry here — completing it
+      // keeps `tsc --noEmit` quiet for this file.
+      'clarify-agent': 'Clarify Agent',
+      'drift-inbox': 'Configuration Drift',
       'usage-analytics': 'Usage Analytics',
       'team-members': 'Team Members',
       'license': 'Licensing',
@@ -248,7 +259,11 @@ const App: React.FC = () => {
       'agent-configuration': 'Agent Configuration',
       'recipe-gallery': 'Recipe Gallery',
     };
-    document.title = `${viewTitles[currentView] || 'App'} - Iacgenie AI`;
+    // Pre-existing tsc quirk: store/useAppStore.ts imports './types' via a
+    // specifier that only resolves through vitest/vite's custom resolver, so
+    // plain `tsc` sees a mismatched View here (TS7053 predates t_bfafae89).
+    // Widening the record for this lookup keeps the file clean under tsc.
+    document.title = `${(viewTitles as Record<string, string>)[currentView] || 'App'} - Iacgenie AI`;
   }, [currentView]);
 
   const handleSignIn = async (user: any) => {
@@ -291,6 +306,7 @@ const App: React.FC = () => {
       // T8 — the unified Drift Workspace: drift events and their remediation proposals
       // in one surface (F2.8 inbox + T4 proposals inbox folded together).
       case 'drift': return <DriftWorkspacePage />;
+      case 'cm-drift': return <DriftInbox />;
       case 'usage-analytics': return <UsageAnalyticsPage />;
       // P5.6: the recipe gallery - browse/submit/moderate/rate + instantiate.
       case 'recipe-gallery': return <RecipeGalleryPage />;
@@ -361,6 +377,9 @@ const App: React.FC = () => {
             links; the retired /drift-inbox and /proposals-inbox URLs redirect here via
             routes/RetiredRouteRedirects.tsx with the query carried. */}
         <Route path="/drift" element={<ProtectedRoute>{renderDashboardLayout()}</ProtectedRoute>} />
+        {/* t_bfafae89 — project-scoped CM Drift Inbox; deep-link-reachable,
+            no sidebar entry (same posture as the pipeline detail views). */}
+        <Route path="/projects/:id/drift" element={<ProtectedRoute>{renderDashboardLayout()}</ProtectedRoute>} />
         <Route path="/usage-analytics" element={<ProtectedRoute>{renderDashboardLayout()}</ProtectedRoute>} />
         {/* P5.6 - Recipe Gallery: the browsable face of the F3.2 catalog. */}
         <Route path="/recipes" element={<ProtectedRoute>{renderDashboardLayout()}</ProtectedRoute>} />
