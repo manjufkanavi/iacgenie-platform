@@ -87,6 +87,30 @@ export type RunType = 'pipeline' | 'generation';
 export type JobStatus = 'Completed' | 'Failed' | 'In Progress';
 export type ProjectStatus = 'Active' | 'Archived' | 'Paused';
 
+// ---------------------------------------------------------------------------
+// CM runtime settings — kanban t_d43eed61. These five fields ride on the
+// project row (GET/PUT /api/projects validate and echo them back) and drive
+// the deployment sandbox + scheduled drift detection in Settings ▸ CM. All
+// optional: rows predating the feature lack them, and every consumer backfills
+// the documented defaults.
+// ---------------------------------------------------------------------------
+export type CmSimProfile = 'container-native' | 'tfstate-mirror' | 'plan-only';
+
+export type CmDriftChannel = 'in-app' | 'email' | 'webhook' | 'slack' | 'teams';
+
+export interface ProjectCmSettings {
+  /** true = run Configure/Verify in the simulated sandbox, not real infra. */
+  cm_sim_enabled?: boolean;
+  /** Sandbox fidelity; defaults to 'container-native'. */
+  cm_sim_profile?: CmSimProfile;
+  /** true = run scheduled drift scans against the declared state. */
+  cm_drift_enabled?: boolean;
+  /** Scan cadence in minutes (1..10080); defaults to 1440 (daily). */
+  cm_drift_interval_minutes?: number;
+  /** Where drift findings are delivered; defaults to ['in-app']. */
+  cm_drift_channels?: CmDriftChannel[];
+}
+
 export interface GenerationJob {
     id: string;
     timestamp: string;

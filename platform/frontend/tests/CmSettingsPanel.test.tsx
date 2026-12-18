@@ -75,9 +75,16 @@ const BINDING = {
   updated_at: '2026-12-10T00:00:00Z',
 };
 
-function seedStores(opts: { cmTool?: string; editable?: boolean } = {}) {
+function seedStores(
+  opts: { cmTool?: string; editable?: boolean; cmSettings?: Record<string, unknown> } = {},
+) {
   useAppStore.setState({
-    currentProject: { id: PROJECT_ID, name: 'Atlas', cm_tool: opts.cmTool ?? 'none' } as never,
+    currentProject: {
+      id: PROJECT_ID,
+      name: 'Atlas',
+      cm_tool: opts.cmTool ?? 'none',
+      ...(opts.cmSettings ?? {}),
+    } as never,
     hasProjectEditAccess: () => opts.editable ?? true,
     user: { uid: 'uid-1', roles: { projects: { [PROJECT_ID]: 'owner' } } },
   } as never);
@@ -119,7 +126,10 @@ describe('CmSettingsPanel', () => {
     fireEvent.click(screen.getByTestId('settings-cm-save-tool'));
 
     await waitFor(() =>
-      expect(projects.updateProject).toHaveBeenCalledWith(PROJECT_ID, { cm_tool: 'ansible' }),
+      expect(projects.updateProject).toHaveBeenCalledWith(
+        PROJECT_ID,
+        expect.objectContaining({ cm_tool: 'ansible' }),
+      ),
     );
   });
 
@@ -249,10 +259,95 @@ describe('CmSettingsPanel', () => {
     fireEvent.click(screen.getByTestId('settings-cm-save-tool'));
 
     await waitFor(() =>
-      expect(projects.updateProject).toHaveBeenCalledWith(PROJECT_ID, { cm_tool: 'ansible' }),
+      expect(projects.updateProject).toHaveBeenCalledWith(
+        PROJECT_ID,
+        expect.objectContaining({ cm_tool: 'ansible' }),
+      ),
     );
     await waitFor(() =>
       expect(screen.queryByTestId('settings-cm-tool-dirty')).not.toBeInTheDocument(),
     );
+  });
+
+  // --- t_d43eed61: sandbox mode + drift detection --------------------------
+
+  it('reveals the sandbox profile dropdown only when the sandbox toggle is on', async () => {
+    seedStores({ cmTool: 'ansible' });
+    render(<CmSettingsPanel projectId={PROJECT_ID} />);
+    await waitFor(() => expect(screen.getByTestId('settings-cm-sandbox-toggle')).toBeInTheDocument());
+
+    // Profile picker hidden while running against real infrastructure.
+    expect(screen.queryByTestId('settings-cm-sandbox-profile')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('settings-cm-sim-badge')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('settings-cm-sandbox-toggle'));
+
+    const profile = screen.getByTestId('settings-cm-sandbox-profile');
+    expect(profile).toBeInTheDocument();
+    expect(profile).toHaveValue('container-native');
+    expect(screen.getByTestId('settings-cm-sim-badge')).toHaveTextContent(/simulated/i);
+
+    fireEvent.change(profile, { target: { value: 'tfstate-mirror' } });
+    expect(screen.getByTestId('settings-cm-sim-profile-hint')).toHaveTextContent(/check\/noop/i);
+  });
+
+  it('reveals interval and channels only when drift scans are enabled', async () => {
+    seedStores({ cmTool: 'ansible' });
+    render(<CmSettingsPanel projectId={PROJECT_ID} />);
+    await waitFor(() => expect(screen.getByTestId('settings-cm-drift-toggle')).toBeInTheDocument());
+
+    expect(screen.queryByTestId('settings-cm-drift-interval')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('settings-cm-drift-channel-email')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('settings-cm-drift-toggle'));
+
+    const interval = screen.getByTestId('settings-cm-drift-interval');
+    expect(interval).toBeInTheDocument();
+    expect(interval).toHaveValue('1440');
+    fireEvent.change(interval, { target: { value: '60' } });
+    expect(interval).toHaveValue('60');
+
+    // Default channel (in-app) is checked; the others start unchecked.
+    expect(screen.getByTestId('settings-cm-drift-channel-in-app')).toBeChecked();
+    expect(screen.getByTestId('settings-cm-drift-channel-slack')).not.toBeChecked();
+    fireEvent.click(screen.getByTestId('settings-cm-drift-channel-slack'));
+    expect(screen.getByTestId('settings-cm-drift-channel-slack')).toBeChecked();
+  });
+
+  it('saves all five CM settings through the existing project verb', async () => {
+    seedStores({ cmTool: 'ansible' });
+    render(<CmSettingsPanel projectId={PROJECT_ID} />);
+    await waitFor(() => expect(screen.getByTestId('settings-cm-save')).toBeInTheDocument());
+
+    fireEvent.click(screen.getByTestId('settings-cm-sandbox-toggle'));
+    fireEvent.change(screen.getByTestId('settings-cm-sandbox-profile'), {
+      target: { value: 'plan-only' },
+    });
+    fireEvent.click(screen.getByTestId('settings-cm-drift-toggle'));
+    fireEvent.change(screen.getByTestId('settings-cm-drift-interval'), { target: { value: '360' } });
+    fireEvent.click(screen.getByTestId('settings-cm-drift-channel-email'));
+    fireEvent.click(screen.getByTestId('settings-cm-save'));
+
+    await waitFor(() =>
+      expect(projects.updateProject).toHaveBeenCalledWith(
+        PROJECT_ID,
+        expect.objectContaining({
+          cm_tool: 'ansible',
+          cm_sim_enabled: true,
+          cm_sim_profile: 'plan-only',
+          cm_drift_enabled: true,
+          cm_drift_interval_minutes: 360,
+          cm_drift_channels: ['in-app', 'email'],
+        }),
+      ),
+    );
+  });
+
+  it('hides the sandbox/drift sections while no configuration manager is chosen', async () => {
+    render(<CmSettingsPanel projectId={PROJECT_ID} />);
+    await waitFor(() => expect(screen.getByTestId('settings-cm-tools')).toBeInTheDocument());
+
+    expect(screen.queryByTestId('settings-cm-sandbox-toggle')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('settings-cm-drift-toggle')).not.toBeInTheDocument();
   });
 });

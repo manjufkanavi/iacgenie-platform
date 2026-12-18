@@ -3,10 +3,12 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ServerCog,
   Boxes,
+  FlaskConical,
   GitBranch,
   KeyRound,
   Link2,
   PlugZap,
+  Radar,
   RefreshCw,
   Save,
   Check,
@@ -27,6 +29,7 @@ import {
   type InventoryMode,
 } from '../services/cmService';
 import { errorMessage } from './utils/errorMessage';
+import type { CmDriftChannel, CmSimProfile, ProjectCmSettings } from '../types';
 
 /**
  * Settings ▸ Configuration Management — EVOLUTION-PLAN F1.5.
@@ -120,6 +123,44 @@ const RUN_STATUS_DOT: Record<string, string> = {
   queued: 'bg-slate-400',
 };
 
+/** Sandbox fidelity profiles offered when `cm_sim_enabled` is on (t_d43eed61). */
+const SIM_PROFILE_OPTIONS: { id: CmSimProfile; label: string; hint: string }[] = [
+  {
+    id: 'container-native',
+    label: 'Containers as nodes',
+    hint: 'Full converge + verify against simulated containers.',
+  },
+  {
+    id: 'tfstate-mirror',
+    label: 'Tfstate mirror',
+    hint: 'Read real state; check/noop only — never mutates anything.',
+  },
+  {
+    id: 'plan-only',
+    label: 'Plan only',
+    hint: 'Lint + syntax checks; no convergence at all.',
+  },
+];
+
+/** Drift scan cadences stored as `cm_drift_interval_minutes` integers. */
+const DRIFT_INTERVAL_OPTIONS: { minutes: number; label: string }[] = [
+  { minutes: 30, label: 'Every 30 minutes' },
+  { minutes: 60, label: 'Every hour' },
+  { minutes: 360, label: 'Every 6 hours' },
+  { minutes: 720, label: 'Every 12 hours' },
+  { minutes: 1440, label: 'Daily' },
+  { minutes: 10080, label: 'Weekly' },
+];
+
+/** Notification channels for drift findings (`cm_drift_channels`). */
+const DRIFT_CHANNEL_OPTIONS: { id: CmDriftChannel; label: string }[] = [
+  { id: 'in-app', label: 'In-app' },
+  { id: 'email', label: 'Email' },
+  { id: 'webhook', label: 'Webhook' },
+  { id: 'slack', label: 'Slack' },
+  { id: 'teams', label: 'Teams' },
+];
+
 /** Comma/newline separated host text ⇄ the `inventory.hosts` shape the API stores. */
 const parseHosts = (raw: string): string[] =>
   raw
@@ -154,6 +195,26 @@ const CmSettingsPanel: React.FC<CmSettingsPanelProps> = ({ projectId }) => {
   const [pendingTool, setPendingTool] = useState<CmTool | null>(null);
   const toolDirty = tool !== storedTool;
   const [savingTool, setSavingTool] = useState(false);
+
+  // Sandbox + drift settings ride the same project row (t_d43eed61). Defaults
+  // here mirror the backend backfill so a pre-feature project renders sanely.
+  const storedCm = (currentProject ?? {}) as ProjectCmSettings & { cm_tool?: string };
+  const storedSimEnabled = storedCm.cm_sim_enabled ?? false;
+  const storedSimProfile = storedCm.cm_sim_profile ?? 'container-native';
+  const storedDriftEnabled = storedCm.cm_drift_enabled ?? false;
+  const storedDriftInterval = storedCm.cm_drift_interval_minutes ?? 1440;
+  const storedDriftChannels = storedCm.cm_drift_channels ?? ['in-app'];
+  const [simEnabled, setSimEnabled] = useState<boolean>(storedSimEnabled);
+  const [simProfile, setSimProfile] = useState<CmSimProfile>(storedSimProfile);
+  const [driftEnabled, setDriftEnabled] = useState<boolean>(storedDriftEnabled);
+  const [driftInterval, setDriftInterval] = useState<number>(storedDriftInterval);
+  const [driftChannels, setDriftChannels] = useState<CmDriftChannel[]>(storedDriftChannels);
+  const cmSettingsDirty =
+    simEnabled !== storedSimEnabled ||
+    simProfile !== storedSimProfile ||
+    driftEnabled !== storedDriftEnabled ||
+    driftInterval !== storedDriftInterval ||
+    driftChannels.join(',') !== storedDriftChannels.join(',');
 
   const [binding, setBinding] = useState<CmBinding | null>(null);
   const [repoUrl, setRepoUrl] = useState('');
@@ -211,6 +272,17 @@ const CmSettingsPanel: React.FC<CmSettingsPanelProps> = ({ projectId }) => {
     setPendingTool(null);
   }, [storedTool]);
 
+  // Re-sync sandbox/drift state whenever the persisted project row changes
+  // (initial load, or after a save wrote fresh values into the store).
+  const storedChannelsKey = storedDriftChannels.join(',');
+  useEffect(() => {
+    setSimEnabled(storedSimEnabled);
+    setSimProfile(storedSimProfile);
+    setDriftEnabled(storedDriftEnabled);
+    setDriftInterval(storedDriftInterval);
+    setDriftChannels(storedChannelsKey ? (storedChannelsKey.split(',') as CmDriftChannel[]) : []);
+  }, [storedSimEnabled, storedSimProfile, storedDriftEnabled, storedDriftInterval, storedChannelsKey]);
+
   useEffect(() => {
     void loadBindings();
     void loadRuns();
@@ -227,18 +299,35 @@ const CmSettingsPanel: React.FC<CmSettingsPanelProps> = ({ projectId }) => {
     }
     setSavingTool(true);
     try {
-      // cm_tool is not yet on the frontend Project type; the backend accepts it
-      // (routers.crud._resolve_project_cm_tool) and echoes it back.
-      const saved = await projectService.updateProject(projectId, { cm_tool: tool } as never);
+      // cm_tool + the sandbox/drift settings ride the SAME project verb; the
+      // backend validates and echoes all of them back (PUT /api/projects).
+      const patch = {
+        cm_tool: tool,
+        cm_sim_enabled: simEnabled,
+        cm_sim_profile: simProfile,
+        cm_drift_enabled: driftEnabled,
+        cm_drift_interval_minutes: driftInterval,
+        cm_drift_channels: driftChannels,
+      };
+      const saved = await projectService.updateProject(projectId, patch as never);
       // Keep the store truthful: storedTool is the persisted baseline the unsaved
       // banner compares against, and a remount re-reads it.
-      setProject({ ...(currentProject ?? {}), ...saved, cm_tool: tool } as never);
+      setProject({ ...(currentProject ?? {}), ...saved, ...patch } as never);
       toast.success(tool === 'none' ? 'Configuration management disabled.' : `Saved: ${tool}.`);
     } catch (error) {
       toast.error(errorMessage(error, 'Could not save the configuration tool.'));
     } finally {
       setSavingTool(false);
     }
+  };
+
+  /** Cancel semantics for the sandbox/drift edits: snap back to stored values. */
+  const handleDiscardCmSettings = () => {
+    setSimEnabled(storedSimEnabled);
+    setSimProfile(storedSimProfile);
+    setDriftEnabled(storedDriftEnabled);
+    setDriftInterval(storedDriftInterval);
+    setDriftChannels(storedDriftChannels);
   };
 
   const handleTestConnection = async () => {
@@ -441,6 +530,192 @@ const CmSettingsPanel: React.FC<CmSettingsPanelProps> = ({ projectId }) => {
           </Button>
         </div>
       </Card>
+
+      {/* 1b. Deployment mode + drift detection (only with a tool chosen) --- */}
+      {tool !== 'none' && (
+        <Card className="border-slate-200 dark:border-slate-700" data-testid="settings-cm-sandbox-drift">
+          <div className="flex items-center gap-2">
+            <FlaskConical className="w-5 h-5 text-brand-primary" />
+            <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-50">Deployment mode</h2>
+          </div>
+          <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+            Where Configure/Verify actually run. Real infrastructure touches your live hosts; the simulated
+            sandbox never does.
+          </p>
+
+          <div className="mt-4 space-y-3">
+            <label className="flex items-start gap-3 rounded-xl border border-slate-200 dark:border-slate-600 px-4 py-3">
+              <input
+                type="checkbox"
+                checked={simEnabled}
+                disabled={!canEdit}
+                data-testid="settings-cm-sandbox-toggle"
+                onChange={(event) => setSimEnabled(event.target.checked)}
+                className="mt-0.5 h-4 w-4 rounded border-slate-300 text-brand-primary focus:ring-brand-primary"
+              />
+              <span>
+                <span className="flex flex-wrap items-center gap-2">
+                  <span className="text-sm font-semibold text-slate-900 dark:text-slate-50">
+                    Simulated sandbox
+                  </span>
+                  {simEnabled && (
+                    <span
+                      className="inline-flex items-center rounded-full bg-violet-50 px-2 py-0.5 text-xs font-semibold uppercase tracking-wide text-violet-700 dark:bg-violet-500/10 dark:text-violet-300"
+                      data-testid="settings-cm-sim-badge"
+                    >
+                      Simulated
+                    </span>
+                  )}
+                </span>
+                <span className="mt-0.5 block text-xs text-slate-500 dark:text-slate-400">
+                  Off (default): runs against real infrastructure. On: runs in the sandbox below.
+                </span>
+              </span>
+            </label>
+
+            {simEnabled && (
+              <label className="block" data-testid="settings-cm-sim-profile-wrap">
+                <span className="text-xs font-semibold uppercase text-slate-500 dark:text-slate-400">
+                  Sandbox profile
+                </span>
+                <select
+                  value={simProfile}
+                  disabled={!canEdit}
+                  data-testid="settings-cm-sandbox-profile"
+                  onChange={(event) => setSimProfile(event.target.value as CmSimProfile)}
+                  className="mt-1 w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900 px-3 py-2 text-sm"
+                >
+                  {SIM_PROFILE_OPTIONS.map((option) => (
+                    <option key={option.id} value={option.id}>
+                      {option.id} — {option.label}
+                    </option>
+                  ))}
+                </select>
+                <span className="mt-1 block text-xs text-slate-500 dark:text-slate-400" data-testid="settings-cm-sim-profile-hint">
+                  {SIM_PROFILE_OPTIONS.find((option) => option.id === simProfile)?.hint}
+                </span>
+              </label>
+            )}
+          </div>
+
+          <div className="mt-5 flex items-center gap-2 border-t border-slate-100 dark:border-slate-700 pt-4">
+            <Radar className="w-5 h-5 text-brand-primary" />
+            <h3 className="text-base font-semibold text-slate-900 dark:text-slate-50">Drift detection</h3>
+          </div>
+          <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+            Periodically compare live servers against the declared state and report what wandered.
+          </p>
+
+          <div className="mt-3 space-y-3">
+            <label className="flex items-start gap-3 rounded-xl border border-slate-200 dark:border-slate-600 px-4 py-3">
+              <input
+                type="checkbox"
+                checked={driftEnabled}
+                disabled={!canEdit}
+                data-testid="settings-cm-drift-toggle"
+                onChange={(event) => setDriftEnabled(event.target.checked)}
+                className="mt-0.5 h-4 w-4 rounded border-slate-300 text-brand-primary focus:ring-brand-primary"
+              />
+              <span>
+                <span className="text-sm font-semibold text-slate-900 dark:text-slate-50">
+                  Enable scheduled drift scans
+                </span>
+                <span className="mt-0.5 block text-xs text-slate-500 dark:text-slate-400">
+                  Scans run on the cadence below; findings go to the selected channels.
+                </span>
+              </span>
+            </label>
+
+            {driftEnabled && (
+              <>
+                <label className="block" data-testid="settings-cm-drift-interval-wrap">
+                  <span className="text-xs font-semibold uppercase text-slate-500 dark:text-slate-400">
+                    Scan interval
+                  </span>
+                  <select
+                    value={String(driftInterval)}
+                    disabled={!canEdit}
+                    data-testid="settings-cm-drift-interval"
+                    onChange={(event) => setDriftInterval(Number(event.target.value))}
+                    className="mt-1 w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900 px-3 py-2 text-sm"
+                  >
+                    {DRIFT_INTERVAL_OPTIONS.map((option) => (
+                      <option key={option.minutes} value={option.minutes}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <fieldset>
+                  <legend className="text-xs font-semibold uppercase text-slate-500 dark:text-slate-400">
+                    Notify on
+                  </legend>
+                  <div className="mt-1 flex flex-wrap gap-2">
+                    {DRIFT_CHANNEL_OPTIONS.map((channel) => (
+                      <label
+                        key={channel.id}
+                        className={`inline-flex min-h-[44px] items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+                          driftChannels.includes(channel.id)
+                            ? 'border-brand-primary bg-brand-primary/5 text-slate-900 dark:text-slate-50'
+                            : 'border-slate-200 dark:border-slate-600 text-slate-600 dark:text-slate-300'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={driftChannels.includes(channel.id)}
+                          disabled={!canEdit}
+                          data-testid={`settings-cm-drift-channel-${channel.id}`}
+                          onChange={(event) =>
+                            setDriftChannels((current) =>
+                              event.target.checked
+                                ? [...current, channel.id]
+                                : current.filter((entry) => entry !== channel.id),
+                            )
+                          }
+                          className="h-4 w-4 rounded border-slate-300 text-brand-primary focus:ring-brand-primary"
+                        />
+                        {channel.label}
+                      </label>
+                    ))}
+                  </div>
+                </fieldset>
+              </>
+            )}
+          </div>
+
+          {canEdit && (toolDirty || cmSettingsDirty) && (
+            <div
+              className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50/70 px-4 py-3 text-sm text-amber-800 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-200"
+              data-testid="settings-cm-settings-dirty"
+            >
+              <span>Unsaved configuration-management changes.</span>
+              <Button
+                variant="ghost"
+                size="sm"
+                data-testid="settings-cm-settings-discard"
+                onClick={handleDiscardCmSettings}
+              >
+                Discard CM changes
+              </Button>
+            </div>
+          )}
+
+          <div className="mt-4 flex justify-end border-t border-slate-100 dark:border-slate-700 pt-4">
+            <Button
+              variant="primary"
+              size="sm"
+              isLoading={savingTool}
+              disabled={!canEdit}
+              data-testid="settings-cm-save"
+              onClick={handleSaveTool}
+            >
+              <Save className="w-4 h-4 mr-2" />
+              Save settings
+            </Button>
+          </div>
+        </Card>
+      )}
 
       {/* 2. Binding -------------------------------------------------------- */}
       <Card className="border-slate-200 dark:border-slate-700" data-testid="settings-cm-binding">
