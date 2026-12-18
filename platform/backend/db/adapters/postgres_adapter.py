@@ -84,6 +84,31 @@ logger = get_logger("db.postgres")
 #: services/rollback_artifacts._PYFORMAT_RE, commit 68cd305).
 _PYFORMAT_RE = re.compile(r"%\((\w+)\)s")
 
+#: SQLAlchemy 2.0 recognises text() binds with
+#: ``(?<![:\w\$\\]):([\w\$]+)(?![:\w\$])`` - the trailing lookahead exists so
+#: PostgreSQL ``::`` casts are never mistaken for bind syntax, but it also
+#: means ``:inventory::jsonb`` is NOT recognised as a bind: the literal text
+#: reaches asyncpg verbatim and Postgres answers ``syntax error at or near
+#: ':'`` (kanban t_07be00c0 - every ``%(name)s::jsonb`` statement in the repo
+#: died this way). Separating the bind from the cast with ONE space restores
+#: binding; PostgreSQL parses ``x ::jsonb`` and ``x::jsonb`` identically. The
+#: lookbehind mirrors SQLAlchemy's own bind-start rule, so chained casts
+#: (``::text::jsonb``) and quoted literals (``'{}'::jsonb``) stay untouched.
+_CAST_ADJACENCY_RE = re.compile(r"(?<![:\w$\\]):(\w+)::")
+
+
+def _to_named_binds(sql: str) -> str:
+    """Raw pyformat SQL -> SQL that ``sqlalchemy.text`` actually binds.
+
+    Step 1 rewrites DBAPI ``%(name)s`` placeholders to ``:name``; step 2
+    separates a bind from an immediately-following ``::cast`` so SQLAlchemy's
+    bind regex recognises it (see _CAST_ADJACENCY_RE). Idempotent: applying
+    the rewrite twice equals applying it once - already-spaced ``:name ::cast``
+    text passes through byte-identical.
+    """
+    sql = _PYFORMAT_RE.sub(r":\1", sql)
+    return _CAST_ADJACENCY_RE.sub(r":\1 ::", sql)
+
 
 def coerce_metadata_dict(raw: Any) -> Optional[Dict[str, Any]]:
     """Coerce a generation-job ``metadata`` payload into a plain dict.
@@ -3776,22 +3801,28 @@ class PostgreSQLAdapter:
     ) -> Any:
         """Execute a database query.
 
-        Row-producing statements return fetched rows; DML is committed
-        and returns None.
+        Row-producing statements return the fetched rows; the transaction is
+        ALWAYS committed afterwards. Row-producing DML
+        (INSERT/UPDATE/DELETE ... RETURNING) must PERSIST, not merely be
+        fetched: the old shape returned rows without committing, so the
+        session close rolled the write back and callers like POST
+        /api/cm/{pid}/bindings answered ``persisted: true`` for a row that
+        vanished (kanban t_07be00c0, caught by the live integration test).
+        Pure DML returns None.
         """
         if not self._is_initialized:
             return None
         from sqlalchemy import text
 
-        # Convert DBAPI pyformat placeholders to SQLAlchemy named binds (text() ignores %(...)s).
-        query = _PYFORMAT_RE.sub(r":\1", query)
+        # Convert DBAPI pyformat placeholders to SQLAlchemy named binds (text()
+        # ignores %(...)s) and keep ::casts off the bind name (kanban t_07be00c0).
+        query = _to_named_binds(query)
 
         async with AsyncSession(self.async_engine) as session:
             result = await session.execute(text(query), params or {})
-            if result.returns_rows:
-                return result.fetchall()
+            rows = result.fetchall() if result.returns_rows else None
             await session.commit()
-            return None
+            return rows
 
     async def execute_command(
         self, command: str, params: Optional[Dict[str, Any]] = None
