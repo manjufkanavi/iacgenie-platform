@@ -403,8 +403,17 @@ def written_payload(deps: SimpleNamespace) -> Dict[str, Any]:
 
     The merge happens SQL-side, so the patch carries ONLY the writer's own
     keys — pre-existing row keys survive without being resent.
+
+    BUG 6 note: the approve route now performs TWO atomic merges — the
+    decision stamp, then the resume_dispatched_at marker after a successful
+    .delay(). Pin the DECISION-STAMP patch rather than the last call.
     """
-    args, _kwargs = deps.provider.merge_generation_job_metadata.await_args
+    stamp_calls = [
+        c for c in deps.provider.merge_generation_job_metadata.await_args_list
+        if "human_review_decision" in c.args[1]
+    ]
+    assert len(stamp_calls) == 1
+    args, _kwargs = stamp_calls[0]
     assert args[0] == JOB_ID
     return args[1]
 

@@ -203,6 +203,10 @@ const PHASE_LABELS: Record<string, string> = {
 /** BUG 1 — hard cap on the pre-question clarification waiting window. */
 const AWAIT_CLARIFY_TIMEOUT_MS = 60_000;
 
+/** BUG 6 — post-approve REST reconciliation budget. */
+const RECONCILE_INTERVAL_MS = 5_000;
+const RECONCILE_MAX_TICKS = 30; // immediate tick + ~2.5 minutes
+
 /** Defensive submit fallback: the textarea now starts EMPTY (starter chips),
  *  but a blank submit must never fire an empty job — fall back to the historic
  *  default example prompt instead of sending nothing. */
@@ -299,6 +303,10 @@ const GeneratorUI: React.FC = () => {
   // clarification window owns the screen (its built-in "Thinking…" state)
   // until the first question arrives or the job observably progresses.
   const [awaitingClarify, setAwaitingClarify] = useState(false);
+  // BUG 6 — approved latch: once the approve POST resolves successfully for a
+  // job, the review screen is left optimistically and Approve can never re-fire
+  // for the same job (client-side half of the duplicate-dispatch guard).
+  const [approvedJobId, setApprovedJobId] = useState<string | null>(null);
   // P5.1 — in-flight "save elected CM tool as project default" from the review gate.
   const [electingCmTool, setElectingCmTool] = useState(false);
 
@@ -546,6 +554,25 @@ const GeneratorUI: React.FC = () => {
     const timer = setTimeout(() => setAwaitingClarify(false), AWAIT_CLARIFY_TIMEOUT_MS);
     return () => clearTimeout(timer);
   }, [jobId, awaitingClarify]);
+
+  // BUG 6 — release the latch when the session genuinely RETURNS to human
+  // review AFTER coding started (escalation), so the gate can reappear. The
+  // ref ignores the pre-approval HUMAN_REVIEW window (the backend's CODING
+  // broadcast may lag the POST resolution by milliseconds).
+  const sawProgressPastReviewRef = useRef(false);
+  useEffect(() => {
+    if (!approvedJobId) {
+      sawProgressPastReviewRef.current = false;
+      return;
+    }
+    const preProgress =
+      wsRawStatus === 'IDLE' || wsRawStatus === 'PENDING' || wsRawStatus === '' || wsRawStatus === 'HUMAN_REVIEW';
+    if (!preProgress) sawProgressPastReviewRef.current = true;
+    else if (wsRawStatus === 'HUMAN_REVIEW' && sawProgressPastReviewRef.current) {
+      sawProgressPastReviewRef.current = false;
+      setApprovedJobId(null);
+    }
+  }, [wsRawStatus, approvedJobId]);
 
   // Fetch clarification questions when status transitions to CLARIFY or HUMAN_REVIEW
   useEffect(() => {
@@ -894,6 +921,8 @@ const GeneratorUI: React.FC = () => {
       // the generating checklist while the worker dials in. Resumed/adopted
       // sessions never pass through here, so they keep their derived stage.
       setAwaitingClarify(true);
+      // BUG 6 — new job = new lifecycle: clear any stale approved latch.
+      setApprovedJobId(null);
       addLog({ stage: 'generate', status: 'success', message: `Job queued successfully with ID: ${job_id}` });
     } catch (err: any) {
       console.error("Failed to start generation job:", err);
@@ -960,6 +989,95 @@ const GeneratorUI: React.FC = () => {
     }
   };
 
+  // BUG 6 — post-approve REST reconciliation. The approve transition emits no
+  // phase frame of its own from the API process, and the resume task shares
+  // the 'generations' queue with slow diagram tasks, so the UI polls the job
+  // status directly: an immediate tick plus every 5s, bounded to ~2.5 minutes.
+  // Terminal states are surfaced honestly; 'running'/'pending' just keeps the
+  // optimistic screen alive while the worker catches up.
+  const approvalReconcileRef = useRef({
+    jobId: '',
+    timer: null as ReturnType<typeof setInterval> | null,
+    ticks: 0,
+  });
+
+  const stopApprovalReconciliation = useCallback(() => {
+    const rec = approvalReconcileRef.current;
+    if (rec.timer) clearInterval(rec.timer);
+    rec.timer = null;
+    rec.jobId = '';
+    rec.ticks = 0;
+  }, []);
+
+  const runApprovalReconcileTick = useCallback(async (id: string) => {
+    const rec = approvalReconcileRef.current;
+    if (rec.jobId !== id || activeJobIdRef.current !== id) {
+      stopApprovalReconciliation();
+      return;
+    }
+    rec.ticks += 1;
+    try {
+      const status = await pollGenerationStatus(id);
+      if (approvalReconcileRef.current.jobId !== id) return; // superseded
+      if (status.status === 'failed') {
+        stopApprovalReconciliation();
+        const lastLog = status.logs?.[status.logs.length - 1];
+        setError(lastLog?.message || 'Code generation failed after approval.');
+        setGenerationStatus('failed');
+        setApprovedJobId(null);
+        setJobId(null);
+        return;
+      }
+      if (status.status === 'completed') {
+        const files = await fetchPersistedCode(id);
+        if (files.length > 0) {
+          stopApprovalReconciliation();
+          setGeneratedCode(files);
+          setSelectedFile(files[0] ?? null);
+          setGenerationStatus('completed');
+          setLastCompletedJobId(id);
+          setApprovedJobId(null);
+          setJobId(null);
+          addLog({ stage: 'finalize', status: 'success', message: `✅ All files generated successfully (${files.length} files). Ready for deployment or download.` });
+          return;
+        }
+        if (rec.ticks >= RECONCILE_MAX_TICKS) {
+          stopApprovalReconciliation();
+          setError('Generation completed but no code was returned.');
+          setGenerationStatus('failed');
+          setApprovedJobId(null);
+          setJobId(null);
+        }
+        return; // keep polling for the file list until the budget runs out
+      }
+      if (rec.ticks >= RECONCILE_MAX_TICKS) {
+        // Bounded honesty: stop the timer; the live WS stream still owns
+        // progress from here (and the backend now broadcasts the CODING
+        // transition at approve time).
+        stopApprovalReconciliation();
+        addLog({
+          stage: 'generate',
+          status: 'running',
+          message: 'Still waiting for the first generation event — the worker may be busy with another job. This page keeps listening.',
+        });
+      }
+    } catch {
+      // Transient poll failures are ignored; the tick budget bounds the loop.
+    }
+  }, [stopApprovalReconciliation, addLog]);
+
+  const startApprovalReconciliation = useCallback((id: string) => {
+    stopApprovalReconciliation();
+    const rec = approvalReconcileRef.current;
+    rec.jobId = id;
+    void runApprovalReconcileTick(id); // immediate first tick (snappy UX + tests)
+    rec.timer = setInterval(() => {
+      void runApprovalReconcileTick(id);
+    }, RECONCILE_INTERVAL_MS);
+  }, [stopApprovalReconciliation, runApprovalReconcileTick]);
+
+  useEffect(() => stopApprovalReconciliation, [stopApprovalReconciliation]);
+
   // Action: Approval Resumption (human review approve)
   const handleApproveResumption = async () => {
     if (!jobId) return;
@@ -973,7 +1091,13 @@ const GeneratorUI: React.FC = () => {
         toast.error('Approval failed: ' + (res.error?.message ?? 'Server error'));
         return;
       }
-      toast.success('Generation approved. Resuming pipeline...');
+      // BUG 6 — latch FIRST: the review screen leaves immediately (stage
+      // derivation forces 'generating') and the button can never re-fire for
+      // this job. The backend replay guard is the second line of defense.
+      const approvedFor = jobId;
+      setApprovedJobId(approvedFor);
+      startApprovalReconciliation(approvedFor);
+      toast.success('Approved — starting code generation…');
       // Reset the UI to show the generating progress state
       setGenerationStatus('running');
       setGeneratedCode(null);
@@ -1206,7 +1330,10 @@ const GeneratorUI: React.FC = () => {
   // catch-all guarantees a jobId-owned screen is never blank.
   let stage: 'landing' | 'clarifying' | 'review' | 'generating' | 'results';
   if (jobId) {
-    if (clarifyQuestions.length > 0 && (wsRawStatus === 'CLARIFY' || wsRawStatus === 'HUMAN_REVIEW')) {
+    if (approvedJobId === jobId) {
+      // BUG 6 — optimistic exit: approve resolved, leave the review screen now.
+      stage = 'generating';
+    } else if (clarifyQuestions.length > 0 && (wsRawStatus === 'CLARIFY' || wsRawStatus === 'HUMAN_REVIEW')) {
       stage = 'clarifying';
     } else if (
       awaitingClarify &&

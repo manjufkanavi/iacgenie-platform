@@ -1311,12 +1311,38 @@ async def approve_review(
 
         job = await db_provider.get_generation_job(session_id)
 
+        from db.adapters.postgres_adapter import coerce_metadata_dict
+
+        current_meta = (coerce_metadata_dict(job.get("metadata")) or {}) if job else {}
+
+        # ------------------------------------------------------------------
+        # BUG 6 — idempotency guard. A second approve for an already-approved,
+        # already-dispatched session must NOT queue a duplicate generate_code
+        # task (double-click / retry storm). Re-approve stays allowed when the
+        # session is BACK in HUMAN_REVIEW (post-run escalation) or when the
+        # dispatch marker is missing (a previous .delay() failed broker-side —
+        # the 503 below tells the reviewer to approve again, safely).
+        # ------------------------------------------------------------------
+        raw_status = getattr(session, "status", None)
+        session_state = str(getattr(raw_status, "value", raw_status) or "").upper()
+        already_approved = current_meta.get("human_review_decision") == "approved"
+        already_dispatched = bool(current_meta.get("resume_dispatched_at"))
+        if already_approved and already_dispatched and session_state != "HUMAN_REVIEW":
+            return create_success_response(
+                data=session.to_dict(),
+                message="Already approved — code generation already dispatched",
+            )
+
         # Fail-loud CM gate (card P0.1 §3) MUST run before the session leaves
         # human review: on rejection the session stays parked at HUMAN_REVIEW
         # and no Celery task is dispatched.
         if job:
             await _enforce_cm_tool_gate(session_id, job)
 
+        # BUG 6 — capture the pre-transition state for the phase-transition
+        # broadcast below (the approve route was silent on the websocket).
+        pre_status = getattr(session, "status", None)
+        from_state = str(getattr(pre_status, "value", pre_status) or "") or "HUMAN_REVIEW"
         session = await session_manager.transition_session(
             session_id=session_id,
             to_state=SessionState.CODING,
@@ -1370,16 +1396,74 @@ async def approve_review(
 
             from celery_worker import generate_code_as_celery_task
 
-            generate_code_as_celery_task.delay(
-                job_id=session_id,
-                prompt=job.get("prompt", ""),
-                model=job.get("model", ""),
-                provider=job.get("provider", "aws"),
-                project_id=job.get("project_id"),
-                user_id=user_id,
-                base_job_id=None,
-                model_config_id=job.get("model_config_id"),
-            )
+            # BUG 6 — dispatch-failure safety: a broker outage must produce an
+            # ACTIONABLE error and leave the session recoverable. The decision
+            # stamp is already recorded; because resume_dispatched_at is only
+            # written AFTER a successful .delay(), the idempotency guard above
+            # lets the reviewer approve again (CODING->CODING is a legal retry
+            # transition) and the task queues for real this time.
+            try:
+                generate_code_as_celery_task.delay(
+                    job_id=session_id,
+                    prompt=job.get("prompt", ""),
+                    model=job.get("model", ""),
+                    provider=job.get("provider", "aws"),
+                    project_id=job.get("project_id"),
+                    user_id=user_id,
+                    base_job_id=None,
+                    model_config_id=job.get("model_config_id"),
+                )
+            except Exception as dispatch_error:
+                logger.error(
+                    "Resume dispatch failed for session %s: %s",
+                    session_id,
+                    str(dispatch_error),
+                )
+                raise HTTPException(
+                    status_code=503,
+                    detail=error_handler.create_error_response(
+                        message=(
+                            "Approval recorded, but the code-generation task could "
+                            "not be queued (task broker unreachable). Approve again "
+                            "to retry — the platform will not double-dispatch."
+                        ),
+                        error_code="RESUME_DISPATCH_FAILED",
+                        status_code=503,
+                    ),
+                )
+
+            # Dispatch marker (best-effort): closes the idempotency window.
+            try:
+                from datetime import datetime, timezone
+
+                await db_provider.merge_generation_job_metadata(
+                    session_id,
+                    {"resume_dispatched_at": datetime.now(timezone.utc).isoformat()},
+                )
+            except Exception as marker_error:
+                logger.warning(
+                    "Failed to persist resume-dispatch marker for session %s: %s",
+                    session_id,
+                    str(marker_error),
+                )
+
+            # BUG 6 — the approve transition itself broadcasts NOTHING over the
+            # websocket, so clients sat parked on the review screen until the
+            # worker's first phase event (minutes later, if ever). Emit the
+            # transition frame HERE (best-effort, re-export-route precedent):
+            # every listener advances to CODING immediately.
+            try:
+                from main import global_broadcast
+
+                global_broadcast.broadcast_phase_transition(
+                    session_id, from_state, "CODING"
+                )
+            except Exception as broadcast_error:
+                logger.warning(
+                    "Failed to broadcast approve transition for session %s: %s",
+                    session_id,
+                    str(broadcast_error),
+                )
 
         return create_success_response(
             data=session.to_dict(),

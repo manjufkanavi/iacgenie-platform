@@ -883,7 +883,14 @@ class TestApproveDiagramStamping:
         )
         with stubbed_approve_deps(job) as deps:
             response = await post_approve()
-        args, _kwargs = deps.provider.merge_generation_job_metadata.await_args
+        # BUG 6 note: the route now ALSO writes a resume_dispatched_at marker
+        # after dispatch — pin the decision-stamp merge call, not the last one.
+        stamp_calls = [
+            c for c in deps.provider.merge_generation_job_metadata.await_args_list
+            if "human_review_decision" in c.args[1]
+        ]
+        assert len(stamp_calls) == 1
+        args, _kwargs = stamp_calls[0]
         stamp_patch = args[1]
         assert stamp_patch["approved_diagram_key"] == ARTIFACT_KEY
         # The atomic merge never resends pre-existing keys — diagram_artifact_key
@@ -896,7 +903,14 @@ class TestApproveDiagramStamping:
         job = dict(BASE_JOB, metadata={"foo": 1})
         with stubbed_approve_deps(job) as deps:
             await post_approve()
-        args, _kwargs = deps.provider.merge_generation_job_metadata.await_args
+        # BUG 6 note: pin the decision-stamp merge call (the route now also
+        # writes a resume_dispatched_at marker after dispatch).
+        stamp_calls = [
+            c for c in deps.provider.merge_generation_job_metadata.await_args_list
+            if "human_review_decision" in c.args[1]
+        ]
+        assert len(stamp_calls) == 1
+        args, _kwargs = stamp_calls[0]
         stamp_patch = args[1]
         assert "approved_diagram_key" not in stamp_patch
         # Atomic-merge contract: pre-existing keys survive SQL-side, never
