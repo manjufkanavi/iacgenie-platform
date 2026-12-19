@@ -2,11 +2,14 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import toast from 'react-hot-toast';
-import { DraftingCompass, ExternalLink, Upload, Maximize2 } from 'lucide-react';
+import { DraftingCompass, ExternalLink, Upload, Maximize2, Pencil, CheckCircle2 } from 'lucide-react';
 import Card from '../ui/Card';
 import Button from '../ui/Button';
 import Spinner from '../ui/Spinner';
 import { workflowService } from '../services/workflowService';
+import { buildEditorUrl } from './editorUrl';
+import DiagramEditModal from './DiagramEditModal';
+import { diffDiagrams, type DiagramDiffSummary } from './diagramDiff';
 import type { DiagramInfo } from '../types';
 
 export interface DesignReviewPanelProps {
@@ -27,43 +30,6 @@ const DEFAULT_EDITOR_URL =
 const MAX_REEXPORT_BYTES = 5 * 1024 * 1024;
 const PREVIEW_LINE_LIMIT = 200;
 
-/**
- * Build a read-only draw.io editor deep link for the given diagram XML.
- *
- * The sidecar bundles the full draw.io engine (with the AWS4 stencil/icon
- * libraries), so embedding its editor page renders the diagram with real
- * AWS logos — the raw backend SVG cannot do that. The ``#R`` fragment is
- * raw-deflate + standard base64 of the mxfile XML (the format draw.io's
- * own URL loader expects). Returns null when CompressionStream is missing
- * (very old browsers) so the caller can fall back to the XML view.
- */
-async function buildEditorPreviewUrl(
-  xml: string,
-  editorBase: string,
-): Promise<string | null> {
-  try {
-    if (typeof CompressionStream === 'undefined' || !xml.trim()) return null;
-    const cs = new CompressionStream('deflate-raw');
-    const stream = new Blob([new TextEncoder().encode(xml)])
-      .stream()
-      .pipeThrough(cs);
-    const buf = new Uint8Array(await new Response(stream).arrayBuffer());
-    let binary = '';
-    const CHUNK = 0x8000;
-    for (let i = 0; i < buf.length; i += CHUNK) {
-      binary += String.fromCharCode(...buf.subarray(i, i + CHUNK));
-    }
-    const base = editorBase.replace(/\/+$/, '');
-    // lightbox=1 selects draw.io's chromeless viewer, which auto-fits AND
-    // centres the diagram in the frame (chromelessResize). Without it the
-    // full editor renders at the content's native top-left origin, so the
-    // diagram sits off-centre whenever the LLM places it away from (0,0).
-    return `${base}/drawio/index.html?splash=0&chrome=0&edit=_none&lightbox=1#R${btoa(binary)}`;
-  } catch {
-    return null;
-  }
-}
-
 const DesignReviewPanel: React.FC<DesignReviewPanelProps> = ({
   sessionId,
   diagram,
@@ -79,6 +45,43 @@ const DesignReviewPanel: React.FC<DesignReviewPanelProps> = ({
   const advancedRef = useRef<HTMLDetailsElement>(null);
   const xmlDraftRef = useRef<HTMLTextAreaElement>(null);
 
+  // BUG 5 — edit modal + deterministic change summary. The baseline XML is
+  // latched when the editor opens; after a successful re-export the host
+  // refetches and the NEW diagram.xml prop lands here — diff against baseline,
+  // render the summary card, consume the baseline.
+  const [editorOpen, setEditorOpen] = useState(false);
+  const [editUrl, setEditUrl] = useState<string | null>(null);
+  const [reexportDiff, setReexportDiff] = useState<DiagramDiffSummary | null>(null);
+  const baselineXmlRef = useRef<string | null>(null);
+  const savedRef = useRef(false);
+
+  const openEditor = async () => {
+    const xml = diagram.xml ?? '';
+    baselineXmlRef.current = xml || null;
+    savedRef.current = false;
+    setReexportDiff(null);
+    const url = await buildEditorUrl(xml, editorUrl, { editable: true });
+    setEditUrl(url);
+    setEditorOpen(true);
+  };
+
+  const handleEditorClose = () => {
+    setEditorOpen(false);
+    // Cancel without saving -> drop the baseline; a save keeps it until the
+    // refetched XML lands and the diff effect consumes it.
+    if (!savedRef.current && baselineXmlRef.current !== null && (diagram.xml ?? null) === baselineXmlRef.current) {
+      baselineXmlRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    const baseline = baselineXmlRef.current;
+    const next = diagram.xml ?? null;
+    if (baseline === null || next === null || baseline === next) return;
+    setReexportDiff(diffDiagrams(baseline, next));
+    baselineXmlRef.current = null; // consume
+  }, [diagram.xml]);
+
   // Visual preview: embed the sidecar's read-only draw.io editor with the
   // diagram loaded via its #R deep-link fragment — renders real AWS icons.
   useEffect(() => {
@@ -88,7 +91,7 @@ const DesignReviewPanel: React.FC<DesignReviewPanelProps> = ({
       setPreviewUrl(null);
       return;
     }
-    buildEditorPreviewUrl(xml, editorUrl).then((url) => {
+    buildEditorUrl(xml, editorUrl).then((url) => {
       if (!cancelled) setPreviewUrl(url);
     });
     return () => {
@@ -202,6 +205,73 @@ const DesignReviewPanel: React.FC<DesignReviewPanelProps> = ({
         <p className="text-sm text-gray-600 dark:text-gray-400 mt-1 mb-3">
           Review the generated infrastructure design below, then approve to start code generation.
         </p>
+
+        {reexportDiff && (
+          <div
+            data-testid="diagram-diff-card"
+            className="mb-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/70 dark:bg-slate-800/50 p-4"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h4 className="flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-white">
+                <CheckCircle2 size={15} className="text-emerald-600 dark:text-emerald-400" />
+                Diagram changes applied
+              </h4>
+              <button
+                type="button"
+                onClick={() => setReexportDiff(null)}
+                className="text-xs font-semibold text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200"
+              >
+                Dismiss
+              </button>
+            </div>
+            {reexportDiff.unparseable ? (
+              <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
+                The updated diagram could not be summarized automatically — the raw XML above is authoritative.
+              </p>
+            ) : (
+              <>
+                <ul className="mt-2 space-y-1 text-xs">
+                  {reexportDiff.added.map((label) => (
+                    <li key={`add-${label}`} className="font-medium text-emerald-700 dark:text-emerald-400">
+                      + Added: {label}
+                    </li>
+                  ))}
+                  {reexportDiff.removed.map((label) => (
+                    <li key={`del-${label}`} className="font-medium text-red-700 dark:text-red-400">
+                      − Removed: {label}
+                    </li>
+                  ))}
+                  {reexportDiff.renamed.map(({ from, to }) => (
+                    <li key={`ren-${from}-${to}`} className="font-medium text-amber-700 dark:text-amber-400">
+                      → Renamed: {from} → {to}
+                    </li>
+                  ))}
+                  {(reexportDiff.edgesAdded > 0 || reexportDiff.edgesRemoved > 0) && (
+                    <li className="text-slate-600 dark:text-slate-300">
+                      Connections: +{reexportDiff.edgesAdded} / −{reexportDiff.edgesRemoved}
+                    </li>
+                  )}
+                  {reexportDiff.added.length === 0 &&
+                    reexportDiff.removed.length === 0 &&
+                    reexportDiff.renamed.length === 0 &&
+                    reexportDiff.edgesAdded === 0 &&
+                    reexportDiff.edgesRemoved === 0 && (
+                      <li className="italic text-slate-500 dark:text-slate-400">
+                        No structural differences detected (layout-only edits).
+                      </li>
+                    )}
+                </ul>
+                <p className="mt-3 text-xs text-slate-500 dark:text-slate-400">
+                  <strong className="text-slate-700 dark:text-slate-300">How this affects generation:</strong>{' '}
+                  code generation follows the updated diagram — the approved design XML is injected into the
+                  coder&apos;s prompt, so the generated infrastructure matches what you see here. The
+                  specification JSON is not rewritten by diagram edits; where an edit conflicts with the spec,
+                  the diagram wins for code generation (iterate on the spec afterwards if needed).
+                </p>
+              </>
+            )}
+          </div>
+        )}
 
         {hasXml && previewUrl ? (
           <div className="w-full">
@@ -320,16 +390,31 @@ const DesignReviewPanel: React.FC<DesignReviewPanelProps> = ({
           </span>
 
           <div className="w-full space-y-2 pt-2">
-            <a
-              href={editorUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              data-testid="diagram-editor-link"
-              className="h-9 px-3 rounded-lg text-[13px] font-semibold border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:border-brand-primary-border hover:text-brand-primary-hover inline-flex items-center gap-2 transition-colors w-full justify-center"
-            >
-              <ExternalLink size={15} />
-              Open diagram editor
-            </a>
+            {diagram.status === 'ready' && (diagram.xml ?? '').trim().length > 0 ? (
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => {
+                  void openEditor();
+                }}
+                data-testid="diagram-edit-button"
+                className="w-full justify-center"
+              >
+                <Pencil size={15} className="mr-2" />
+                Edit diagram
+              </Button>
+            ) : (
+              <a
+                href={editorUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                data-testid="diagram-editor-link"
+                className="h-9 px-3 rounded-lg text-[13px] font-semibold border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:border-brand-primary-border hover:text-brand-primary-hover inline-flex items-center gap-2 transition-colors w-full justify-center"
+              >
+                <ExternalLink size={15} />
+                Open diagram editor
+              </a>
+            )}
 
             {diagram.status === 'ready' && (
               <button
@@ -364,8 +449,25 @@ const DesignReviewPanel: React.FC<DesignReviewPanelProps> = ({
     </Card>
   );
 
+  const panelWithModal = (
+    <>
+      {panelCard}
+      <DiagramEditModal
+        isOpen={editorOpen}
+        onClose={handleEditorClose}
+        sessionId={sessionId}
+        currentXml={diagram.xml ?? ''}
+        editUrl={editUrl}
+        onSaved={() => {
+          savedRef.current = true;
+          onReexported?.();
+        }}
+      />
+    </>
+  );
+
   if (embedded) {
-    return <div className="w-full">{panelCard}</div>;
+    return <div className="w-full">{panelWithModal}</div>;
   }
 
   return (
@@ -376,7 +478,7 @@ const DesignReviewPanel: React.FC<DesignReviewPanelProps> = ({
       transition={{ type: 'spring', stiffness: 300, damping: 30 }}
       className="w-full overflow-hidden"
     >
-      {panelCard}
+      {panelWithModal}
     </motion.div>
   );
 };

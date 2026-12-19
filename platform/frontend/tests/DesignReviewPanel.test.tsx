@@ -7,7 +7,7 @@
  * link-out + validated re-export (5 MB guard), and the error warning.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import DesignReviewPanel from '../pipeline/DesignReviewPanel';
 import type { DiagramInfo } from '../types';
 
@@ -72,7 +72,7 @@ describe('DesignReviewPanel — pending / ready / error states', () => {
     expect(screen.getByTestId('diagram-pending-spinner')).toBeInTheDocument();
   });
 
-  it('ready — renders the XML code view and the editor link-out', () => {
+  it('ready — renders the XML code view and the in-app edit entry', () => {
     const { container } = renderPanel({
       status: 'ready',
       artifactKey: `artifacts/diagrams/${SESSION_ID}/design.drawio`,
@@ -84,10 +84,43 @@ describe('DesignReviewPanel — pending / ready / error states', () => {
     expect(container.textContent).toContain('<mxGraphModel>');
     expect(container.textContent).toContain('mxCell id="vpc"');
 
-    const link = screen.getByTestId('diagram-editor-link');
-    expect(link.getAttribute('href')).toBe('http://localhost:6002');
-    expect(link.getAttribute('target')).toBe('_blank');
-    expect(link.getAttribute('rel')).toContain('noopener');
+    // BUG 5 — ready+xml offers the in-app EDIT button (carries the diagram),
+    // not a bare link to a fresh empty canvas.
+    const editButton = screen.getByTestId('diagram-edit-button');
+    expect(editButton).toBeInTheDocument();
+    expect(screen.queryByTestId('diagram-editor-link')).not.toBeInTheDocument();
+  });
+
+  it('ready — clicking Edit diagram opens the modal carrying the current XML', async () => {
+    renderPanel({ status: 'ready', artifactKey: 'artifacts/k', xml: XML_SNIPPET });
+    fireEvent.click(screen.getByTestId('diagram-edit-button'));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(screen.getByTestId('diagram-edit-modal')).toBeInTheDocument();
+    // Fallback textarea is prefilled with the CURRENT xml whenever the bridge
+    // is unavailable (jsdom: CompressionStream may be absent -> editUrl null).
+    const draft = screen.queryByTestId('diagram-edit-draft') as HTMLTextAreaElement | null;
+    if (draft) expect(draft.value).toBe(XML_SNIPPET);
+  });
+
+  it('ready — a changed diagram.xml after re-export renders the diff summary card', async () => {
+    const edited = '<mxfile><diagram><mxGraphModel><root><mxCell id="v2" value="New Service" vertex="1" parent="0"/></root></mxGraphModel></diagram></mxfile>';
+    const view = renderPanel({ status: 'ready', artifactKey: 'artifacts/k', xml: XML_SNIPPET });
+    fireEvent.click(screen.getByTestId('diagram-edit-button'));
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    // Simulate: modal saved, host refetched -> new prop lands.
+    view.rerender(
+      <DesignReviewPanel
+        sessionId={SESSION_ID}
+        diagram={{ status: 'ready', artifactKey: 'artifacts/k', xml: edited }}
+        onReexported={vi.fn()}
+      />,
+    );
+    // Baseline was latched at open; the refetched XML differs -> card renders.
+    // (If the modal was never "saved", close-without-save drops the baseline;
+    //  this test drives the prop change directly after opening.)
+    await waitFor(() => expect(screen.getByTestId('diagram-diff-card')).toBeInTheDocument());
   });
 
   it('ready with null xml — preview unavailable but editor/re-export offered', () => {
