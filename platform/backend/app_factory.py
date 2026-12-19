@@ -360,6 +360,7 @@ For detailed webhook documentation, see the Webhooks section.
     # reachability pill / wizard / generator pre-flight ask US to probe and let
     # utils/gateway_host.py do the Docker host-gateway dance for them.
     from routers.llm_health import router as llm_health_router
+    from routers.prompt_suggestions import router as prompt_suggestions_router
     # F8.4: CASL-style ability surface - GET /api/abilities/me feeds the
     # dashboard's hide/disable decisions (hooks/useAbilities.ts).
     from routers.abilities import router as abilities_router
@@ -471,6 +472,7 @@ For detailed webhook documentation, see the Webhooks section.
     # Read-only, authenticated, no project id: the reachability verdict the
     # dashboard consumes in place of a browser-side fetch of <baseUrl>/models.
     app.include_router(llm_health_router)
+    app.include_router(prompt_suggestions_router)
     # F9.4: offline licensing - status (any authenticated user, drives the UI
     # expiry banner), binding-request + activate + deactivate (admins only).
     # Entirely local: the grant is verified against LICENSE_PUBLIC_KEY, never
