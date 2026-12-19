@@ -14,6 +14,8 @@ export interface DesignReviewPanelProps {
   diagram: DiagramInfo; // non-null guaranteed by caller
   onReexported?: () => void; // host refetches XML after successful re-export
   editorUrl?: string; // default below
+  /** T6 — true when nested inside InlineReviewPanel's merged review card. */
+  embedded?: boolean;
 }
 
 const DEFAULT_EDITOR_URL =
@@ -67,6 +69,7 @@ const DesignReviewPanel: React.FC<DesignReviewPanelProps> = ({
   diagram,
   onReexported,
   editorUrl = DEFAULT_EDITOR_URL,
+  embedded = false,
 }) => {
   const [xmlDraft, setXmlDraft] = useState('');
   const [isUploading, setIsUploading] = useState(false);
@@ -294,6 +297,73 @@ const DesignReviewPanel: React.FC<DesignReviewPanelProps> = ({
     );
   };
 
+  const panelCard = (
+    <Card
+      className={embedded ? 'w-full p-6 rounded-2xl' : 'w-full p-6 mb-6 rounded-2xl'}
+      id="design-review-panel"
+      data-testid="design-review-panel"
+    >
+      <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_300px] gap-6">
+        {/* LEFT — preview + advanced tools */}
+        {renderPreviewColumn()}
+
+        {/* RIGHT rail — status + actions beside the artifact */}
+        <div className="w-full space-y-2 lg:sticky lg:top-4 self-start">
+          <span
+            className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-bold uppercase tracking-wide border ${statusChip}`}
+          >
+            {diagram.status === 'ready'
+              ? 'Diagram ready'
+              : diagram.status === 'pending'
+                ? 'Rendering'
+                : 'Diagram failed'}
+          </span>
+
+          <div className="w-full space-y-2 pt-2">
+            <a
+              href={editorUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              data-testid="diagram-editor-link"
+              className="h-9 px-3 rounded-lg text-[13px] font-semibold border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:border-brand-primary-border hover:text-brand-primary-hover inline-flex items-center gap-2 transition-colors w-full justify-center"
+            >
+              <ExternalLink size={15} />
+              Open diagram editor
+            </a>
+
+            {diagram.status === 'ready' && (
+              <button
+                type="button"
+                onClick={openAdvanced}
+                className="w-full h-9 px-3 rounded-lg text-[13px] font-semibold text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors"
+              >
+                Replace diagram…
+              </button>
+            )}
+
+            {diagram.status === 'error' && (
+              <button
+                type="button"
+                onClick={() => onReexported?.()}
+                className="w-full h-9 px-3 rounded-lg text-[13px] font-semibold text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors"
+              >
+                Try again
+              </button>
+            )}
+          </div>
+
+          <p className="text-xs font-normal text-slate-400">
+            Approving continues generation even while the diagram renders.
+          </p>
+        </div>
+      </div>
+    </Card>
+  );
+
+  if (embedded) {
+    return <div className="w-full">{panelCard}</div>;
+  }
+
   return (
     <motion.div
       initial={{ opacity: 0, height: 0 }}
@@ -302,66 +372,7 @@ const DesignReviewPanel: React.FC<DesignReviewPanelProps> = ({
       transition={{ type: 'spring', stiffness: 300, damping: 30 }}
       className="w-full overflow-hidden"
     >
-      <Card
-        className="w-full p-6 mb-6 rounded-2xl"
-        id="design-review-panel"
-        data-testid="design-review-panel"
-      >
-        <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_300px] gap-6">
-          {/* LEFT — preview + advanced tools */}
-          {renderPreviewColumn()}
-
-          {/* RIGHT rail — status + actions beside the artifact */}
-          <div className="w-full space-y-2 lg:sticky lg:top-4 self-start">
-            <span
-              className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-bold uppercase tracking-wide border ${statusChip}`}
-            >
-              {diagram.status === 'ready'
-                ? 'Diagram ready'
-                : diagram.status === 'pending'
-                  ? 'Rendering'
-                  : 'Diagram failed'}
-            </span>
-
-            <div className="w-full space-y-2 pt-2">
-              <a
-                href={editorUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                data-testid="diagram-editor-link"
-                className="h-9 px-3 rounded-lg text-[13px] font-semibold border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:border-brand-primary-border hover:text-brand-primary-hover inline-flex items-center gap-2 transition-colors w-full justify-center"
-              >
-                <ExternalLink size={15} />
-                Open diagram editor
-              </a>
-
-              {diagram.status === 'ready' && (
-                <button
-                  type="button"
-                  onClick={openAdvanced}
-                  className="w-full h-9 px-3 rounded-lg text-[13px] font-semibold text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors"
-                >
-                  Replace diagram…
-                </button>
-              )}
-
-              {diagram.status === 'error' && (
-                <button
-                  type="button"
-                  onClick={() => onReexported?.()}
-                  className="w-full h-9 px-3 rounded-lg text-[13px] font-semibold text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors"
-                >
-                  Try again
-                </button>
-              )}
-            </div>
-
-            <p className="text-xs font-normal text-slate-400">
-              Approving continues generation even while the diagram renders.
-            </p>
-          </div>
-        </div>
-      </Card>
+      {panelCard}
     </motion.div>
   );
 };

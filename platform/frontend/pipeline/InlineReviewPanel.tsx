@@ -7,12 +7,19 @@ import Spinner from '../ui/Spinner';
 import CompositeSpecCards from './CompositeSpecCards';
 import { parseSpecPayload, isCompositeSpec } from './compositeSpec';
 import { ShieldCheck, CheckCircle2, XCircle, Loader2, ArrowUp } from 'lucide-react';
+import DesignReviewPanel from './DesignReviewPanel';
+import type { DiagramInfo } from '../types';
 
 export interface InlineReviewPanelProps {
   onApprove: () => void;
   onAbort: () => void;
   isLoading?: boolean;
   refinedSpec?: any;
+  /** T6 — when non-null, the architecture diagram embeds inside this card. */
+  diagram?: DiagramInfo | null;
+  sessionId?: string;
+  onReexported?: () => void;
+  editorUrl?: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -193,6 +200,10 @@ const InlineReviewPanel: React.FC<InlineReviewPanelProps> = ({
   onAbort,
   isLoading = false,
   refinedSpec,
+  diagram,
+  sessionId,
+  onReexported,
+  editorUrl,
 }) => {
   const [confirmingAbort, setConfirmingAbort] = useState(false);
   const { parsed, rawText } = useMemo(() => parseSpecPayload(refinedSpec), [refinedSpec]);
@@ -244,21 +255,33 @@ const InlineReviewPanel: React.FC<InlineReviewPanelProps> = ({
               </div>
             )}
 
-            <a
-              href="#design-review-panel"
-              onClick={(event) => {
-                event.preventDefault();
-                document
-                  .getElementById('design-review-panel')
-                  ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-              }}
-              className="mt-3 inline-flex items-center gap-1.5 text-xs font-semibold text-amber-700 dark:text-amber-400 hover:underline"
-            >
-              <ArrowUp size={14} />
-              View architecture diagram
-            </a>
+            {diagram == null && (
+              <a
+                href="#design-review-panel"
+                onClick={(event) => {
+                  event.preventDefault();
+                  document
+                    .getElementById('design-review-panel')
+                    ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                }}
+                className="mt-3 inline-flex items-center gap-1.5 text-xs font-semibold text-amber-700 dark:text-amber-400 hover:underline"
+              >
+                <ArrowUp size={14} />
+                View architecture diagram
+              </a>
+            )}
           </div>
         </div>
+
+        {diagram != null && (
+          <DesignReviewPanel
+            sessionId={sessionId ?? ''}
+            diagram={diagram}
+            onReexported={onReexported}
+            editorUrl={editorUrl}
+            embedded
+          />
+        )}
 
         <div className="border-t border-amber-100 dark:border-amber-900/30 pt-4 mt-6 flex items-center justify-end gap-3">
           {!confirmingAbort ? (

@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: MPL-2.0
 /**
- * T4 — GeneratorUI × DesignReviewPanel integration (plan §7).
+ * T6 — GeneratorUI × merged review card wiring (prop-capture strategy).
  *
- * Clones the wsHarness pattern from tests/GeneratorUI.restCodeFallback.test.tsx:
- *   (a) panel hidden before HUMAN_REVIEW;
- *   (b) visible pending → ready once GET /diagram resolves;
- *   (c) InlineReviewPanel still renders with a working Approve (regression pin);
+ * The standalone DesignReviewPanel render was folded INTO InlineReviewPanel,
+ * which this suite mocks — so panel TEXT assertions are vacuous here (they
+ * live in the untouched tests/DesignReviewPanel.test.tsx). Instead we assert
+ * WIRING by capturing the props passed to the mocked InlineReviewPanel:
+ *   (a) review gate hidden before HUMAN_REVIEW;
+ *   (b)+(d) diagram prop flows pending → ready after the refetch (prop capture);
+ *   (c) InlineReviewPanel still renders with a working Approve even when the
+ *       diagram errors (regression pin);
  *   (d) the poll fires on the HUMAN_REVIEW transition (getDiagram called).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -54,10 +58,12 @@ const wsHarness = vi.hoisted(() => {
 const captures = vi.hoisted(() => ({
   panel: undefined as { files: GeneratedFile[] } | undefined,
   reviewVisible: false,
+  reviewProps: undefined as undefined | { diagram?: any; sessionId?: string; onReexported?: () => void },
   approve: undefined as undefined | (() => void),
   reset: () => {
     captures.panel = undefined;
     captures.reviewVisible = false;
+    captures.reviewProps = undefined;
     captures.approve = undefined;
   },
 }));
@@ -146,8 +152,9 @@ vi.mock('../pipeline/InlineReviewPanel', async () => {
   const { createElement } = await import('react');
   return {
     __esModule: true,
-    default: (props: { onApprove: () => void; onAbort: () => void }) => {
+    default: (props: any) => {
       captures.reviewVisible = true;
+      captures.reviewProps = props;
       captures.approve = props.onApprove;
       return createElement(
         'button',
@@ -248,11 +255,11 @@ describe('GeneratorUI — DesignReviewPanel wiring (T4)', () => {
   it('(a) panel stays hidden before HUMAN_REVIEW', async () => {
     await mountAndStart();
 
-    expect(screen.queryByTestId('design-review-panel')).toBeNull();
+    expect(captures.reviewVisible).toBe(false);
     expect(svcMocks.getDiagram).not.toHaveBeenCalled();
   });
 
-  it('(b)+(d) panel appears pending at HUMAN_REVIEW and flips ready after the refetch', async () => {
+  it('(b)+(d) review panel receives the pending diagram prop and flips to ready after the refetch (prop capture)', async () => {
     wsHarness.snapshot.rawStatus = 'HUMAN_REVIEW';
     wsHarness.snapshot.status = 'paused';
 
@@ -261,9 +268,9 @@ describe('GeneratorUI — DesignReviewPanel wiring (T4)', () => {
     // (d) The transition fired the poll fallback exactly once (t=0s rung).
     expect(svcMocks.getDiagram).toHaveBeenCalledWith(SESSION_ID);
 
-    // Pending state — spinner + never-blocks note.
-    expect(screen.getByTestId('design-review-panel')).toBeInTheDocument();
-    expect(screen.getByText(/Generating architecture diagram…/)).toBeInTheDocument();
+    // Pending state — diagram prop captured on the mocked review panel.
+    expect(captures.reviewProps?.sessionId).toBe(SESSION_ID);
+    expect(captures.reviewProps?.diagram?.status).toBe('pending');
 
     // A diagram_ready WS frame triggers an immediate refetch; serve `ready`.
     svcMocks.getDiagram.mockResolvedValue({
@@ -281,8 +288,8 @@ describe('GeneratorUI — DesignReviewPanel wiring (T4)', () => {
     });
 
     expect(svcMocks.getDiagram).toHaveBeenCalledTimes(2);
-    expect(screen.getByText('Architecture Design Ready')).toBeInTheDocument();
-    expect(screen.queryByText(/Generating architecture diagram…/)).toBeNull();
+    expect(captures.reviewProps?.diagram?.status).toBe('ready');
+    expect(captures.reviewProps?.diagram?.xml).toBe(DIAGRAM_XML);
   });
 
   it('(c) InlineReviewPanel still renders and Approve remains wired (regression pin)', async () => {
@@ -298,7 +305,7 @@ describe('GeneratorUI — DesignReviewPanel wiring (T4)', () => {
 
     expect(screen.getByTestId('inline-review-panel')).toBeInTheDocument();
     expect(captures.reviewVisible).toBe(true);
-    expect(screen.getByText('Diagram generation failed')).toBeInTheDocument();
+    expect(captures.reviewProps?.diagram?.status).toBe('error');
 
     await act(async () => {
       fireEvent.click(screen.getByTestId('inline-review-panel'));

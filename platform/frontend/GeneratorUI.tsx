@@ -21,7 +21,6 @@ import { parseSpecPayload, type SpecCmTool } from './pipeline/compositeSpec';
 // P5.1 — proactive CM-tool election at the review gate (mixed-request UX).
 import CmToolElectionHint, { electionNeeded } from './pipeline/CmToolElectionHint';
 import { projectService } from './services/projectService';
-import DesignReviewPanel from './pipeline/DesignReviewPanel';
 import UnifiedAgentLog from './pipeline/UnifiedAgentLog';
 import { motion } from 'framer-motion';
 import {
@@ -1383,15 +1382,6 @@ ${errorLog}`);
                     onOpenSettings={() => useAppStore.getState().navigate('settings')}
                   />
                 )}
-                {/* T4 — Design review panel (additive; approval works in every diagram state) */}
-                {diagramInfo && (
-                  <DesignReviewPanel
-                    key="design-review"
-                    sessionId={jobId!}
-                    diagram={diagramInfo}
-                    onReexported={() => { void fetchDiagram(jobId!); }}
-                  />
-                )}
                 {/* Draft code stays visible through review when the REST fallback
                     already delivered files (F1 pin). */}
                 {generatedCode && generatedCode.length > 0 && (
@@ -1426,6 +1416,9 @@ ${errorLog}`);
                     onAbort={handleAbortResumption}
                     isLoading={loadingApproval}
                     refinedSpec={refinedSpec}
+                    diagram={diagramInfo}
+                    sessionId={jobId!}
+                    onReexported={() => { void fetchDiagram(jobId!); }}
                   />
                 )}
               </>
