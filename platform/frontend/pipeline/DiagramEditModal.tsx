@@ -42,6 +42,8 @@ export interface DiagramEditModalProps {
   editUrl: string | null;
   /** Fired after a successful re-export POST (host refetches the diagram). */
   onSaved?: () => void;
+  /** Test seam: shortened init-degrade timeout (default 15 s). */
+  initTimeoutMs?: number;
 }
 
 /** The bundle answers xml-export via .xml (png/svg also set .data) — accept both. */
@@ -72,13 +74,15 @@ const maybeDecompress = async (value: string): Promise<string> => {
 
 const DiagramEditModal: React.FC<DiagramEditModalProps> = ({
   isOpen,
-  onClose,
   sessionId,
   currentXml,
   editUrl,
+  onClose,
   onSaved,
+  initTimeoutMs = INIT_TIMEOUT_MS,
 }) => {
   const iframeRef = useRef<HTMLIFrameElement>(null);
+  const initTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const exportWaitRef = useRef<{
     resolve: (value: string | null) => void;
     timer: ReturnType<typeof setTimeout> | null;
@@ -115,6 +119,13 @@ const DiagramEditModal: React.FC<DiagramEditModalProps> = ({
       if (!msg || typeof msg !== 'object') return;
       const record = msg as Record<string, unknown>;
       if (record.event === 'init') {
+        // Healthy bridge — DISARM the degrade timer. Leaving it armed used to
+        // force a healthy editor into the textarea fallback 15 s in (observed
+        // live: Save vanished mid-edit while the canvas was fine).
+        if (initTimerRef.current) {
+          clearTimeout(initTimerRef.current);
+          initTimerRef.current = null;
+        }
         setBridgeReady(true);
         return;
       }
@@ -127,17 +138,20 @@ const DiagramEditModal: React.FC<DiagramEditModalProps> = ({
     };
     window.addEventListener('message', onMessage);
     // No init within the budget -> the bridge cannot be trusted; degrade now.
-    const initTimer = setTimeout(() => {
+    initTimerRef.current = setTimeout(() => {
       setBridgeFailed(true);
       setFallbackOpen(true);
-    }, INIT_TIMEOUT_MS);
+    }, initTimeoutMs);
     return () => {
       window.removeEventListener('message', onMessage);
-      clearTimeout(initTimer);
+      if (initTimerRef.current) {
+        clearTimeout(initTimerRef.current);
+        initTimerRef.current = null;
+      }
       if (exportWaitRef.current?.timer) clearTimeout(exportWaitRef.current.timer);
       exportWaitRef.current = null;
     };
-  }, [isOpen, editUrl]);
+  }, [isOpen, editUrl, initTimeoutMs]);
 
   const submitXml = async (raw: string): Promise<boolean> => {
     const xml = await maybeDecompress(raw);

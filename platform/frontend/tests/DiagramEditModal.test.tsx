@@ -27,7 +27,7 @@ vi.mock('react-hot-toast', () => ({
 const SESSION = 'sess-edit-modal';
 const CURRENT_XML = '<mxfile><diagram><mxGraphModel><root><mxCell id="v1" value="Old" vertex="1" parent="0"/></root></mxGraphModel></diagram></mxfile>';
 const EDITED_XML = '<mxfile><diagram><mxGraphModel><root><mxCell id="v1" value="New" vertex="1" parent="0"/><mxCell id="v2" value="Added" vertex="1" parent="0"/></root></mxGraphModel></diagram></mxfile>';
-const EDIT_URL = 'http://localhost:6002/drawio/index.html?splash=0&chrome=0&proto=json#Rabc';
+const EDIT_URL = 'http://localhost:6002/drawio/index.html?splash=0&chrome=0&embed=1&proto=json#Rabc';
 
 const renderModal = (props: Partial<React.ComponentProps<typeof DiagramEditModal>> = {}) => {
   const onClose = vi.fn();
@@ -131,5 +131,35 @@ describe('DiagramEditModal (BUG 5)', () => {
     });
     await waitFor(() => expect(toastMocks.error).toHaveBeenCalledWith(expect.stringContaining('minio down')));
     expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('a HEALTHY bridge cancels the degrade timer — Save stays enabled past INIT_TIMEOUT', async () => {
+    // Regression: the init-timeout timer used to stay armed after {event:"init"}
+    // arrived, so a perfectly healthy editor was force-degraded to the textarea
+    // fallback 15 s into the session (observed live: Save vanished mid-edit).
+    renderModal({ initTimeoutMs: 400 });
+    const frame = screen.getByTestId('diagram-edit-frame') as HTMLIFrameElement;
+
+    await act(async () => {
+      postFromFrame(frame, { event: 'init' }); // handshake at ~t0
+    });
+    // Outlive the (shortened) init timeout by a wide margin.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 900));
+    });
+
+    expect(screen.queryByTestId('diagram-edit-draft')).not.toBeInTheDocument(); // never degraded
+    const save = screen.getByTestId('diagram-save-editor');
+    expect(save).not.toBeDisabled();
+  });
+
+  it('an UNANSWERED bridge still degrades to the fallback textarea', async () => {
+    // The timer must keep its protective job when init NEVER arrives.
+    renderModal({ initTimeoutMs: 300 });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 700));
+    });
+    expect(screen.getByTestId('diagram-edit-draft')).toBeInTheDocument();
+    expect(screen.getByTestId('diagram-save-fallback')).toBeInTheDocument();
   });
 });

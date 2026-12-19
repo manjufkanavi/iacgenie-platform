@@ -6,11 +6,15 @@
  *
  * Read-only (preview):  ?splash=0&chrome=0&edit=_none&lightbox=1#R<frag>
  *   lightbox=1 selects draw.io's chromeless viewer (auto-fit + centre).
- * Editable (BUG 5):     ?splash=0&chrome=0&proto=json#R<frag>
+ * Editable (BUG 5):     ?splash=0&chrome=0&embed=1&proto=json#R<frag>
  *   proto=json switches the bundled editor into the JSON postMessage protocol:
  *   it posts {"event":"init"} on load and answers {"action":"export",
  *   "format":"xml"} with {"event":"export","format":"xml","xml":…}
  *   (semantics pinned from /app/public/drawio/js/app.min.js).
+ *   embed=1 is MANDATORY alongside proto=json: the bundle's export/save
+ *   paths are gated on "1"==urlParams.embed && "json"==urlParams.proto —
+ *   without embed=1 the editor never posts init and never answers export
+ *   (verified live against the running sidecar, 2026-12-19).
  *
  * Returns null when CompressionStream is missing (very old browsers) or the
  * XML is empty, so callers can fall back (XML view / paste textarea).
@@ -39,7 +43,7 @@ export async function buildEditorUrl(
     }
     const base = editorBase.replace(/\/+$/, '');
     const query = options.editable
-      ? 'splash=0&chrome=0&proto=json'
+      ? 'splash=0&chrome=0&embed=1&proto=json'
       : 'splash=0&chrome=0&edit=_none&lightbox=1';
     return `${base}/drawio/index.html?${query}#R${btoa(binary)}`;
   } catch {
