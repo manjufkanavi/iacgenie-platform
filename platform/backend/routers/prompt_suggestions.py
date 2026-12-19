@@ -5,6 +5,8 @@ Endpoint contract (§4.1):
   Request: {"prompt": str (1–500 chars), "project_id": Optional[str], "model_config_id": Optional[str], "provider": Optional[str] (aws|gcp|azure), "cm_tool": Optional[str] (none|ansible|chef|puppet), "output_type": Optional[str] (opentofu|docker|kubernetes)}
   Response 200: {"suggestions": [...], "degraded": null|"no_model_config"|"model_error"|"timeout"|"malformed_json"}
   Errors: 401 unauthenticated · 422 prompt missing/empty/>500 chars (Pydantic)
+  Instant tier (card T5): POST /api/prompt-suggestions/instant — zero-LLM suggestions from the local catalog
+    (platform/data/catalog/services.json). Response 200: {"suggestions": [...], "degraded": null|"no_catalog"}
 
 Design decisions (§4.1):
   - 200 + degraded reason instead of 503 for no-model/model-error/timeout/malformed: frontend's local-catalog
@@ -270,3 +272,18 @@ async def create_prompt_suggestions(body: PromptSuggestionRequest, user: Current
     )
 
     return PromptSuggestionResponse(suggestions=suggestions, degraded=degraded_reason)
+
+
+@router.post("/api/prompt-suggestions/instant", response_model=PromptSuggestionResponse)
+async def create_instant_prompt_suggestions(body: PromptSuggestionRequest, user: CurrentUser) -> PromptSuggestionResponse:
+    """Zero-LLM tier-1 suggestions from the catalog. degraded='no_catalog' when the artifact is missing/corrupt."""
+    prompt = body.prompt.strip()
+    if not prompt:
+        return PromptSuggestionResponse(suggestions=[], degraded=None)   # same lenient step as T1
+    prefs = await _resolve_preferences(                                   # D4 — same semantics as T1
+        provider_hint=body.provider, cm_tool_hint=body.cm_tool,
+        output_type_hint=body.output_type, project_id=body.project_id,
+    )
+    from services.suggestion_index import suggest_instant                 # lazy: keeps router import-light, matches house style
+    items, reason = suggest_instant(prompt, provider=prefs["provider"], cm_tool=prefs["cm_tool"])
+    return PromptSuggestionResponse(suggestions=[PromptSuggestion(**i) for i in items], degraded=reason)
