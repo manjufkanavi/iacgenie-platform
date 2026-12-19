@@ -294,15 +294,49 @@ describe('PromptCanvas suggestion dropdown', () => {
 
     const chipLabels = [
       'VPC with public/private subnets',
-      'EKS cluster with Redis',
-      'S3 static site with CloudFront',
+      'VPC + NAT gateways',
+      'ALB with target group',
     ];
     for (const label of chipLabels) {
       expect(screen.getByText(label)).toBeInTheDocument();
     }
 
-    fireEvent.click(screen.getByText('EKS cluster with Redis'));
-    expect(setPrompt).toHaveBeenCalledWith('EKS cluster with Redis');
+    fireEvent.click(screen.getByText('VPC with public/private subnets'));
+    expect(setPrompt).toHaveBeenCalledWith('VPC with public/private subnets');
+  });
+
+  it('renders provider-specific starter chips', () => {
+    const first = render(<PromptCanvas {...baseProps} provider="gcp" prompt="" />);
+
+    expect(screen.getByText('Compute Engine instance')).toBeInTheDocument();
+    expect(screen.getByText('GKE cluster')).toBeInTheDocument();
+    expect(screen.getByText('Cloud Run service')).toBeInTheDocument();
+    expect(screen.queryByText('VPC with public/private subnets')).not.toBeInTheDocument();
+    first.unmount();
+
+    const second = render(<PromptCanvas {...baseProps} provider="azure" prompt="" />);
+
+    expect(screen.getByText('Virtual Machines')).toBeInTheDocument();
+    expect(screen.getByText('AKS cluster')).toBeInTheDocument();
+    expect(screen.getByText('App Service plan')).toBeInTheDocument();
+    expect(screen.queryByText('Compute Engine instance')).not.toBeInTheDocument();
+    second.unmount();
+  });
+
+  it('filters the local dropdown by selected provider', () => {
+    // gcp selection: 'ec2' has zero local matches -> no listbox at all.
+    const first = render(<PromptCanvas {...baseProps} provider="gcp" prompt="ec2" />);
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+    first.unmount();
+
+    // Same provider, GCP-relevant query -> instant local matches include GCE.
+    render(<PromptCanvas {...baseProps} provider="gcp" prompt="compute engine" />);
+    const listbox = screen.getByRole('listbox');
+    expect(listbox).toBeInTheDocument();
+    const options = screen.getAllByRole('option');
+    expect(
+      options.some((option) => (option.textContent ?? '').includes('Compute Engine instance'))
+    ).toBe(true);
   });
 
   it('forwards projectId/modelConfigId into the fetch body as project_id/model_config_id', async () => {

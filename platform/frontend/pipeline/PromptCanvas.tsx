@@ -6,7 +6,7 @@ import {
   matchSuggestions,
   fetchPromptSuggestions,
   mergeSuggestions,
-  STATIC_PROMPT_SUGGESTIONS,
+  getFeaturedStarters,
 } from './promptSuggestions';
 import type { PromptSuggestion } from './promptSuggestions';
 
@@ -28,14 +28,6 @@ interface PromptCanvasProps {
   /** Optional project CM-tool hint forwarded to the LLM suggestion endpoint (none|ansible|chef|puppet). */
   cmTool?: string;
 }
-
-// Recognition-over-recall starters — derived from the frozen catalog so the
-// chips and the autocomplete share ONE source of truth. Shown while the
-// textarea is empty so a first-time user never faces delete-first friction
-// or a blank-page anxiety.
-const FEATURED_STARTERS = STATIC_PROMPT_SUGGESTIONS.filter(
-  (entry) => entry.featured
-).map((entry) => entry.label);
 
 /** Stable listbox identity for the aria-controls / aria-activedescendant wiring. */
 const LISTBOX_ID = 'prompt-suggestions-listbox';
@@ -71,6 +63,11 @@ const PromptCanvas: React.FC<PromptCanvasProps> = ({
   const lastQueryRef = useRef('');
   // Escape (or accepting a suggestion) suppresses reopen until the query moves.
   const dismissedQueryRef = useRef<string | null>(null);
+
+  // Recognition-over-recall starter chips — first 3 non-combo entries of the
+  // selected provider from the shared catalog (single source of truth with
+  // the matcher). Cheap 61-entry filter; no memo needed.
+  const starterChips = getFeaturedStarters(provider);
 
   useEffect(() => {
     if (textareaRef.current) {
@@ -136,7 +133,7 @@ const PromptCanvas: React.FC<PromptCanvasProps> = ({
       return;
     }
 
-    const localMatches = matchSuggestions(trimmed, 5);
+    const localMatches = matchSuggestions(trimmed, 5, provider);
     setSuggestions(localMatches);
     setShowDropdown(localMatches.length > 0);
 
@@ -161,7 +158,7 @@ const PromptCanvas: React.FC<PromptCanvasProps> = ({
         if (result && !result.degraded && result.suggestions.length > 0) {
           const merged = mergeSuggestions(
             result.suggestions,
-            matchSuggestions(trimmed, 5),
+            matchSuggestions(trimmed, 5, provider),
             5
           );
           setSuggestions(merged);
@@ -372,9 +369,9 @@ const PromptCanvas: React.FC<PromptCanvasProps> = ({
       </div>
 
       {/* Starter chips — only while the surface is empty. */}
-      {!prompt.trim() && FEATURED_STARTERS.length > 0 && (
+      {!prompt.trim() && starterChips.length > 0 && (
         <div className="flex flex-wrap justify-center gap-2 mt-3">
-          {FEATURED_STARTERS.map((starter) => (
+          {starterChips.map((starter) => (
             <button
               key={starter}
               type="button"

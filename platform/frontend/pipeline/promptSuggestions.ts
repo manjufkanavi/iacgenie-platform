@@ -7,7 +7,8 @@
  * IS (types), what the built-in starter prompts ARE (STATIC_PROMPT_SUGGESTIONS),
  * and how suggestions flow from the backend `POST /api/prompt-suggestions`
  * route into the UI: `matchSuggestions` answers instantly from the frozen
- * catalog, `fetchPromptSuggestions` asks the LLM-backed endpoint (never
+ * multi-cloud catalog (AWS/GCP/Azure singles + senior-engineer combo stacks,
+ * provider-filtered), `fetchPromptSuggestions` asks the LLM-backed endpoint (never
  * throws; cached, abortable, deduped), and `mergeSuggestions` interleaves
  * both sources with cross-source dedupe. Conventions mirror
  * services/llmHealth.ts (cache/inFlight Maps, invalidate*Cache export,
@@ -41,7 +42,12 @@ export interface PromptSuggestion {
 export interface StaticPromptSuggestion extends PromptSuggestion {
   id: string;          // stable kebab-case, derived from label
   keywords: string[];  // lowercase match tokens
-  featured?: boolean;  // starter-chip subset
+  /** KEPT on the original 3 AWS entries (shape intact); no longer drives chips. */
+  featured?: boolean;
+  /** Cloud provider this entry belongs to; omitted = provider-agnostic (always matches). */
+  provider?: 'aws' | 'gcp' | 'azure';
+  /** Senior-engineer combo pattern (multi-service stack). */
+  combos?: boolean;
 }
 
 /** Input for the (future) local matcher. */
@@ -83,6 +89,7 @@ export const STATIC_PROMPT_SUGGESTIONS: readonly StaticPromptSuggestion[] =
         'Deploy a VPC with public and private subnets across two AZs with NAT gateway',
       keywords: ['vpc', 'subnet', 'network', 'nat'],
       featured: true,
+      provider: 'aws',
     },
     {
       id: 'vpc-nat-gateways',
@@ -90,6 +97,7 @@ export const STATIC_PROMPT_SUGGESTIONS: readonly StaticPromptSuggestion[] =
       label: 'VPC + NAT gateways',
       template: 'VPC with isolated subnets and NAT gateways per AZ',
       keywords: ['vpc', 'nat', 'gateway', 'network'],
+      provider: 'aws',
     },
     {
       id: 'alb-with-target-group',
@@ -97,6 +105,7 @@ export const STATIC_PROMPT_SUGGESTIONS: readonly StaticPromptSuggestion[] =
       label: 'ALB with target group',
       template: 'Application load balancer with HTTPS listener and target group',
       keywords: ['alb', 'load-balancer', 'https', 'target-group'],
+      provider: 'aws',
     },
     {
       id: 'eip-nat-for-private-hosts',
@@ -104,6 +113,7 @@ export const STATIC_PROMPT_SUGGESTIONS: readonly StaticPromptSuggestion[] =
       label: 'EIP + NAT for private hosts',
       template: 'Static EIP attached to a NAT gateway for private subnet egress',
       keywords: ['eip', 'elastic-ip', 'nat', 'private-subnet', 'egress'],
+      provider: 'aws',
     },
     {
       id: 'eks-cluster-with-redis',
@@ -113,6 +123,7 @@ export const STATIC_PROMPT_SUGGESTIONS: readonly StaticPromptSuggestion[] =
         'EKS cluster with Redis and install OpenLiteSpeed with Helm and cert-manager in us-west-2',
       keywords: ['eks', 'kubernetes', 'redis', 'helm', 'cert-manager', 'openlitespeed'],
       featured: true,
+      provider: 'aws',
     },
     {
       id: 'eks-fargate-profiles',
@@ -120,6 +131,7 @@ export const STATIC_PROMPT_SUGGESTIONS: readonly StaticPromptSuggestion[] =
       label: 'EKS + Fargate profiles',
       template: 'EKS cluster with Fargate profile for namespace isolation',
       keywords: ['eks', 'kubernetes', 'fargate', 'namespace'],
+      provider: 'aws',
     },
     {
       id: 'ec2-auto-scaling-group',
@@ -127,6 +139,7 @@ export const STATIC_PROMPT_SUGGESTIONS: readonly StaticPromptSuggestion[] =
       label: 'EC2 auto-scaling group',
       template: 'EC2 auto-scaling group behind an ALB with launch template',
       keywords: ['ec2', 'autoscaling', 'asg', 'alb', 'launch-template'],
+      provider: 'aws',
     },
     {
       id: 'lambda-api-gateway',
@@ -134,6 +147,7 @@ export const STATIC_PROMPT_SUGGESTIONS: readonly StaticPromptSuggestion[] =
       label: 'Lambda + API Gateway',
       template: 'Lambda function behind API Gateway with DynamoDB trigger',
       keywords: ['lambda', 'serverless', 'api-gateway', 'dynamodb'],
+      provider: 'aws',
     },
     {
       id: 's3-static-site-with-cloudfront',
@@ -142,6 +156,7 @@ export const STATIC_PROMPT_SUGGESTIONS: readonly StaticPromptSuggestion[] =
       template: 'S3 static website with CloudFront and Origin Access Control',
       keywords: ['s3', 'static-site', 'cloudfront', 'oac', 'hosting'],
       featured: true,
+      provider: 'aws',
     },
     {
       id: 's3-versioned-bucket-lifecycle',
@@ -149,6 +164,7 @@ export const STATIC_PROMPT_SUGGESTIONS: readonly StaticPromptSuggestion[] =
       label: 'S3 versioned bucket + lifecycle',
       template: 'Versioned S3 bucket with lifecycle rules to Glacier',
       keywords: ['s3', 'versioning', 'lifecycle', 'glacier', 'bucket'],
+      provider: 'aws',
     },
     {
       id: 'rds-postgresql',
@@ -156,6 +172,7 @@ export const STATIC_PROMPT_SUGGESTIONS: readonly StaticPromptSuggestion[] =
       label: 'RDS PostgreSQL',
       template: 'RDS PostgreSQL instance with read replica and performance insights',
       keywords: ['rds', 'postgresql', 'postgres', 'read-replica'],
+      provider: 'aws',
     },
     {
       id: 'efs-shared-volume',
@@ -163,6 +180,7 @@ export const STATIC_PROMPT_SUGGESTIONS: readonly StaticPromptSuggestion[] =
       label: 'EFS shared volume',
       template: 'EFS file system mounted across a compute fleet',
       keywords: ['efs', 'file-system', 'nfs', 'shared-storage'],
+      provider: 'aws',
     },
     {
       id: 'dynamodb-table-gsi',
@@ -170,6 +188,7 @@ export const STATIC_PROMPT_SUGGESTIONS: readonly StaticPromptSuggestion[] =
       label: 'DynamoDB table + GSI',
       template: 'DynamoDB table with pay-per-request billing and a GSI',
       keywords: ['dynamodb', 'gsi', 'nosql', 'table'],
+      provider: 'aws',
     },
     {
       id: 'elasticache-redis-cluster',
@@ -177,6 +196,7 @@ export const STATIC_PROMPT_SUGGESTIONS: readonly StaticPromptSuggestion[] =
       label: 'ElastiCache Redis cluster',
       template: 'ElastiCache Redis cluster with failover',
       keywords: ['elasticache', 'redis', 'cache', 'failover'],
+      provider: 'aws',
     },
     {
       id: 'iam-role-instance-profile',
@@ -184,6 +204,7 @@ export const STATIC_PROMPT_SUGGESTIONS: readonly StaticPromptSuggestion[] =
       label: 'IAM role + instance profile',
       template: 'Least-privilege IAM role and instance profile for web servers',
       keywords: ['iam', 'role', 'instance-profile', 'least-privilege'],
+      provider: 'aws',
     },
     {
       id: 'kms-encryption-everywhere',
@@ -191,6 +212,7 @@ export const STATIC_PROMPT_SUGGESTIONS: readonly StaticPromptSuggestion[] =
       label: 'KMS encryption everywhere',
       template: 'KMS customer-managed key encrypting S3, EBS and RDS',
       keywords: ['kms', 'encryption', 'customer-managed-key', 's3', 'ebs', 'rds'],
+      provider: 'aws',
     },
     {
       id: 'waf-on-cloudfront',
@@ -198,6 +220,7 @@ export const STATIC_PROMPT_SUGGESTIONS: readonly StaticPromptSuggestion[] =
       label: 'WAF on CloudFront',
       template: 'AWS WAF web ACL with rate limiting attached to CloudFront',
       keywords: ['waf', 'cloudfront', 'acl', 'rate-limiting'],
+      provider: 'aws',
     },
     {
       id: 'cloudwatch-dashboards-alarms',
@@ -205,6 +228,7 @@ export const STATIC_PROMPT_SUGGESTIONS: readonly StaticPromptSuggestion[] =
       label: 'CloudWatch dashboards + alarms',
       template: 'CloudWatch dashboard and alarm set for CPU, 5xx and latency',
       keywords: ['cloudwatch', 'dashboard', 'alarm', 'monitoring', 'metrics'],
+      provider: 'aws',
     },
     {
       id: 'ansible-managed-web-tier',
@@ -212,6 +236,7 @@ export const STATIC_PROMPT_SUGGESTIONS: readonly StaticPromptSuggestion[] =
       label: 'Ansible-managed web tier',
       template: 'Ansible playbook configuring Nginx on the web tier',
       keywords: ['ansible', 'nginx', 'configuration-management', 'web-tier'],
+      provider: 'aws',
     },
     {
       id: 'three-tier-web-app',
@@ -220,6 +245,387 @@ export const STATIC_PROMPT_SUGGESTIONS: readonly StaticPromptSuggestion[] =
       template:
         'Three-tier architecture: ALB, ECS service, RDS MySQL, ElastiCache Redis',
       keywords: ['three-tier', 'architecture', 'alb', 'ecs', 'rds', 'mysql', 'redis'],
+      provider: 'aws',
+    },
+    {
+      id: 'gcp-compute-engine-instance',
+      category: 'compute',
+      label: 'Compute Engine instance',
+      template:
+        'Provision a Compute Engine instance with a custom machine type, startup script and IAP TCP tunnel access',
+      keywords: ['compute-engine', 'gce', 'vm', 'instance', 'machine-type'],
+      provider: 'gcp',
+    },
+    {
+      id: 'gcp-gke-cluster',
+      category: 'compute',
+      label: 'GKE cluster',
+      template:
+        'Create a regional GKE cluster with dedicated node pools, Workload Identity and Artifact Registry integration',
+      keywords: ['gke', 'kubernetes', 'google-kubernetes-engine', 'node-pool', 'workload-identity'],
+      provider: 'gcp',
+    },
+    {
+      id: 'gcp-cloud-run-service',
+      category: 'compute',
+      label: 'Cloud Run service',
+      template:
+        'Deploy a containerized service to Cloud Run with min-instances, concurrency tuning and Serverless VPC egress',
+      keywords: ['cloud-run', 'serverless', 'container', 'revision', 'min-instances'],
+      provider: 'gcp',
+    },
+    {
+      id: 'gcp-cloud-storage-bucket',
+      category: 'storage',
+      label: 'Cloud Storage bucket',
+      template:
+        'Create a Cloud Storage bucket with uniform bucket-level access, lifecycle rules and customer-managed encryption',
+      keywords: ['cloud-storage', 'gcs', 'bucket', 'object-storage', 'lifecycle'],
+      provider: 'gcp',
+    },
+    {
+      id: 'gcp-bigquery-dataset',
+      category: 'database',
+      label: 'BigQuery dataset',
+      template:
+        'Provision a BigQuery dataset with partitioned tables, row-level security and reserved slot capacity',
+      keywords: ['bigquery', 'warehouse', 'analytics', 'partitioned-tables', 'reserved-slots'],
+      provider: 'gcp',
+    },
+    {
+      id: 'gcp-cloud-sql-postgresql',
+      category: 'database',
+      label: 'Cloud SQL PostgreSQL',
+      template:
+        'Stand up a Cloud SQL PostgreSQL instance with high availability, point-in-time recovery and a private IP connection',
+      keywords: ['cloud-sql', 'postgresql', 'postgres', 'high-availability', 'private-ip'],
+      provider: 'gcp',
+    },
+    {
+      id: 'gcp-pubsub-topic',
+      category: 'network',
+      label: 'Pub/Sub topic',
+      template:
+        'Create a Pub/Sub topic with push subscriptions, a dead-letter topic and exactly-once delivery semantics',
+      keywords: ['pubsub', 'topic', 'subscription', 'push-delivery', 'events'],
+      provider: 'gcp',
+    },
+    {
+      id: 'gcp-cloud-functions',
+      category: 'compute',
+      label: 'Cloud Functions',
+      template:
+        'Deploy a second-generation Cloud Function triggered by Pub/Sub behind a least-privilege service account',
+      keywords: ['cloud-functions', 'serverless', 'event-driven', 'trigger', 'gen2'],
+      provider: 'gcp',
+    },
+    {
+      id: 'gcp-cloud-load-balancing',
+      category: 'network',
+      label: 'Cloud Load Balancing',
+      template:
+        'Configure a global external Application Load Balancer with Cloud CDN, SSL policy and health checks',
+      keywords: ['load-balancing', 'forwarding-rule', 'https', 'ssl-policy', 'cloud-cdn'],
+      provider: 'gcp',
+    },
+    {
+      id: 'gcp-vpc-network',
+      category: 'network',
+      label: 'VPC network',
+      template:
+        'Create a VPC with regional subnets, custom firewall rules and Private Google Access enabled',
+      keywords: ['vpc', 'network', 'subnet', 'private-google-access', 'firewall-rules'],
+      provider: 'gcp',
+    },
+    {
+      id: 'gcp-iam-custom-roles',
+      category: 'security',
+      label: 'IAM custom roles',
+      template:
+        'Define custom IAM roles and grant least-privilege bindings through groups rather than individual principals',
+      keywords: ['iam', 'custom-role', 'bindings', 'least-privilege', 'permissions'],
+      provider: 'gcp',
+    },
+    {
+      id: 'gcp-cloud-armor-policy',
+      category: 'security',
+      label: 'Cloud Armor policy',
+      template:
+        'Attach a Cloud Armor policy with adaptive protection and rate limiting to an external load balancer',
+      keywords: ['cloud-armor', 'waf', 'ddos', 'adaptive-protection', 'preconfigured-rules'],
+      provider: 'gcp',
+    },
+    {
+      id: 'gcp-cloud-logging-monitoring',
+      category: 'observability',
+      label: 'Cloud Logging and Monitoring',
+      template:
+        'Enable Cloud Logging routed through sinks and a Cloud Monitoring dashboard with SLO-based alerting policies',
+      keywords: ['cloud-logging', 'monitoring', 'dashboard', 'slo', 'alerting-policy'],
+      provider: 'gcp',
+    },
+    {
+      id: 'gcp-secret-manager',
+      category: 'security',
+      label: 'Secret Manager secrets',
+      template:
+        'Store application secrets in Secret Manager with automatic rotation, IAM gating and audit logging',
+      keywords: ['secret-manager', 'secrets', 'rotation', 'audit-logging', 'iam-gating'],
+      provider: 'gcp',
+    },
+    {
+      id: 'gcp-memorystore-redis',
+      category: 'database',
+      label: 'Memorystore for Redis',
+      template:
+        'Provision a Memorystore for Redis replica instance inside a VPC with in-transit encryption option',
+      keywords: ['memorystore', 'redis', 'cache', 'replica', 'basic-tier'],
+      provider: 'gcp',
+    },
+    {
+      id: 'azure-virtual-machines',
+      category: 'compute',
+      label: 'Virtual Machines',
+      template:
+        'Create a Virtual Machine with managed disks, an availability zone placement and striped data disks',
+      keywords: ['virtual-machines', 'vm', 'managed-disks', 'availability-zone', 'data-disk'],
+      provider: 'azure',
+    },
+    {
+      id: 'azure-aks-cluster',
+      category: 'compute',
+      label: 'AKS cluster',
+      template:
+        'Deploy an AKS cluster separating system and user node pools with Azure CNI and workload identity',
+      keywords: ['aks', 'kubernetes', 'container', 'azure-cni', 'workload-identity'],
+      provider: 'azure',
+    },
+    {
+      id: 'azure-app-service-plan',
+      category: 'compute',
+      label: 'App Service plan',
+      template:
+        'Create a Linux App Service plan with deployment slots, autoscale rules and managed certificates',
+      keywords: ['app-service', 'web-app', 'deployment-slots', 'autoscale', 'linux'],
+      provider: 'azure',
+    },
+    {
+      id: 'azure-blob-storage',
+      category: 'storage',
+      label: 'Blob Storage account',
+      template:
+        'Create a Storage Account with Blob containers, immutable versioning and private endpoints',
+      keywords: ['blob', 'storage-account', 'containers', 'immutable-versioning', 'private-endpoint'],
+      provider: 'azure',
+    },
+    {
+      id: 'azure-sql-database',
+      category: 'database',
+      label: 'Azure SQL Database',
+      template:
+        'Provision Azure SQL Database on a serverless vCore tier with short-retain backups and auditing',
+      keywords: ['azure-sql', 'sql-database', 'vcore', 'short-retain-backup', 'auditing'],
+      provider: 'azure',
+    },
+    {
+      id: 'azure-function-app',
+      category: 'compute',
+      label: 'Function Apps',
+      template:
+        'Host a Function App on a Consumption plan with managed identity and Application Insights tracing',
+      keywords: ['function-app', 'serverless', 'consumption-plan', 'managed-identity', 'application-insights'],
+      provider: 'azure',
+    },
+    {
+      id: 'azure-api-management',
+      category: 'network',
+      label: 'API Management',
+      template:
+        'Publish APIs through API Management with product tiers, throttling policies and JWT validation',
+      keywords: ['api-management', 'apim', 'gateway', 'throttling', 'jwt-validation'],
+      provider: 'azure',
+    },
+    {
+      id: 'azure-vnet',
+      category: 'network',
+      label: 'Virtual Network (VNet)',
+      template:
+        'Design a VNet with segregated subnets, NSG associations and hub-and-spoke peering',
+      keywords: ['vnet', 'virtual-network', 'subnet', 'peering', 'address-space'],
+      provider: 'azure',
+    },
+    {
+      id: 'azure-nsg',
+      category: 'security',
+      label: 'Network Security Group',
+      template:
+        'Apply a Network Security Group with least-privilege rules and flow log enablement',
+      keywords: ['nsg', 'network-security-group', 'rules', 'flow-logs', 'least-privilege'],
+      provider: 'azure',
+    },
+    {
+      id: 'azure-entra-id',
+      category: 'security',
+      label: 'Entra ID',
+      template:
+        'Configure Entra ID service principals, app registrations and periodic access reviews',
+      keywords: ['entra', 'entra-id', 'service-principal', 'app-registration', 'access-reviews'],
+      provider: 'azure',
+    },
+    {
+      id: 'azure-key-vault',
+      category: 'security',
+      label: 'Key Vault',
+      template:
+        'Create a Key Vault with RBAC authorization, soft-delete and purge protection',
+      keywords: ['key-vault', 'secrets', 'rbac', 'soft-delete', 'purge-protection'],
+      provider: 'azure',
+    },
+    {
+      id: 'azure-monitor',
+      category: 'observability',
+      label: 'Azure Monitor',
+      template:
+        'Enable Azure Monitor with metric alerts, autoscale settings and a shared workbook dashboard',
+      keywords: ['azure-monitor', 'metrics', 'metric-alerts', 'workbook', 'autoscale-settings'],
+      provider: 'azure',
+    },
+    {
+      id: 'azure-log-analytics',
+      category: 'observability',
+      label: 'Log Analytics workspace',
+      template:
+        'Create a Log Analytics workspace with retention policies, alert rules and saved queries',
+      keywords: ['log-analytics', 'logs', 'retention-policy', 'alert-rules', 'queries'],
+      provider: 'azure',
+    },
+    {
+      id: 'azure-container-registry',
+      category: 'storage',
+      label: 'Container Registry',
+      template:
+        'Create an Azure Container Registry with geo-replication, content trust and managed-identity pull',
+      keywords: ['container-registry', 'acr', 'images', 'geo-replication', 'content-trust'],
+      provider: 'azure',
+    },
+    {
+      id: 'azure-front-door',
+      category: 'network',
+      label: 'Front Door',
+      template:
+        'Place Front Door in front of web apps with a WAF policy, health probes and custom domains',
+      keywords: ['front-door', 'cdn', 'edge', 'waf-policy', 'health-probes', 'custom-domain'],
+      provider: 'azure',
+    },
+    {
+      id: 'combo-aws-ec2-nginx',
+      category: 'config-mgmt',
+      label: 'EC2 + Nginx web server',
+      template:
+        'EC2 instance running Nginx provisioned via configuration management (Ansible/Chef/Puppet as configured) with a security group allowing 80/443',
+      keywords: ['ec2', 'nginx', 'web-server', 'security-group', 'configuration-management'],
+      provider: 'aws',
+      combos: true,
+    },
+    {
+      id: 'combo-aws-ec2-cron-jobs',
+      category: 'config-mgmt',
+      label: 'EC2 + scheduled cron jobs',
+      template:
+        'EC2 fleet with logrotate and backup cron jobs applied by a configuration management role (Ansible/Chef/Puppet as configured)',
+      keywords: ['ec2', 'cron', 'logrotate', 'backup', 'scheduled-jobs'],
+      provider: 'aws',
+      combos: true,
+    },
+    {
+      id: 'combo-aws-ec2-cloudwatch-agent',
+      category: 'observability',
+      label: 'EC2 + CloudWatch agent',
+      template:
+        'EC2 instances streaming metrics and logs to CloudWatch through the unified CloudWatch agent',
+      keywords: ['ec2', 'cloudwatch', 'agent', 'metrics', 'logs'],
+      provider: 'aws',
+      combos: true,
+    },
+    {
+      id: 'combo-aws-eks-ingress-redis',
+      category: 'compute',
+      label: 'EKS + ingress + Redis',
+      template:
+        'EKS cluster with an ingress controller and ElastiCache Redis reachable from the application namespace',
+      keywords: ['eks', 'ingress', 'redis', 'kubernetes', 'app-namespace'],
+      provider: 'aws',
+      combos: true,
+    },
+    {
+      id: 'combo-aws-lambda-dynamodb-eventbridge',
+      category: 'mixed',
+      label: 'Lambda + DynamoDB + EventBridge',
+      template:
+        'Serverless pipeline with Lambda writing to DynamoDB while EventBridge rules fan events out to subscribers',
+      keywords: ['lambda', 'dynamodb', 'eventbridge', 'serverless', 'fan-out'],
+      provider: 'aws',
+      combos: true,
+    },
+    {
+      id: 'combo-aws-s3-cloudfront-hosting',
+      category: 'storage',
+      label: 'S3 + CloudFront hosting combo',
+      template:
+        'S3 bucket and CloudFront distribution serving a hosted website with Origin Access Control and HTTPS-only',
+      keywords: ['s3', 'cloudfront', 'hosting', 'combo', 'https-only'],
+      provider: 'aws',
+      combos: true,
+    },
+    {
+      id: 'combo-gcp-gce-nginx',
+      category: 'config-mgmt',
+      label: 'GCE + Nginx behind Cloud LB',
+      template:
+        'Compute Engine instances running Nginx via a Chef cookbook behind Cloud Load Balancing (Ansible/Puppet as configured)',
+      keywords: ['gce', 'nginx', 'chef', 'cookbook', 'cloud-load-balancing'],
+      provider: 'gcp',
+      combos: true,
+    },
+    {
+      id: 'combo-gcp-gce-cron-baseline',
+      category: 'config-mgmt',
+      label: 'GCE + cron baseline',
+      template:
+        'Compute Engine baseline with cron maintenance jobs applied by a Puppet class (Ansible/Chef as configured)',
+      keywords: ['gce', 'cron', 'puppet', 'baseline', 'maintenance-jobs'],
+      provider: 'gcp',
+      combos: true,
+    },
+    {
+      id: 'combo-gcp-cloud-run-sql-proxy',
+      category: 'compute',
+      label: 'Cloud Run + Cloud SQL Proxy',
+      template:
+        'Cloud Run service connecting to Cloud SQL through the Cloud SQL Auth Proxy over a Serverless VPC connector',
+      keywords: ['cloud-run', 'cloud-sql', 'auth-proxy', 'connector', 'private-ip'],
+      provider: 'gcp',
+      combos: true,
+    },
+    {
+      id: 'combo-azure-vm-nginx',
+      category: 'config-mgmt',
+      label: 'Azure VM + Nginx',
+      template:
+        'Azure Virtual Machine running Nginx provisioned via configuration management (Ansible playbook; Chef/Puppet as configured) with NSG rules for 80/443',
+      keywords: ['vm', 'nginx', 'ansible', 'playbook', 'nsg'],
+      provider: 'azure',
+      combos: true,
+    },
+    {
+      id: 'combo-azure-vm-cron-baseline',
+      category: 'config-mgmt',
+      label: 'Azure VM + cron baseline',
+      template:
+        'Azure Linux VM with a cron baseline (logrotate, tmpfiles, backup windows) applied via configuration management (Ansible/Chef/Puppet as configured)',
+      keywords: ['vm', 'cron', 'baseline', 'logrotate', 'linux'],
+      provider: 'azure',
+      combos: true,
     },
   ]);
 
@@ -282,12 +688,25 @@ export function invalidatePromptSuggestionsCache(): void {
  *  two-key sort). Empty — or punctuation-only — queries match nothing; the
  *  starter chips take over.
  */
-export function matchSuggestions(query: string, limit = 5): SuggestionMatcherOutput {
+export function matchSuggestions(
+  query: string,
+  limit = 5,
+  provider?: string
+): SuggestionMatcherOutput {
   const normalizedQuery = normalizeSuggestionLabel(query);
   const tokens = normalizedQuery.split(' ').filter(Boolean);
   if (tokens.length === 0) return [];
 
-  const scored = STATIC_PROMPT_SUGGESTIONS.map((entry, index) => {
+  // Provider filter: entries WITHOUT a provider always match; entries WITH a
+  // provider match only when equal to the normalized selection. Unset/empty
+  // selection -> no filtering (pool === full catalog, index order preserved).
+  // Unknown provider strings match nothing tagged (strict equality).
+  const selected = provider ? normalizeSuggestionLabel(provider) : '';
+  const pool = STATIC_PROMPT_SUGGESTIONS.filter((entry) =>
+    !entry.provider || !selected || entry.provider === selected
+  );
+
+  const scored = pool.map((entry, index) => {
     const labelTokens = normalizeSuggestionLabel(entry.label).split(' ').filter(Boolean);
     let score = 0;
     for (const token of tokens) {
@@ -309,6 +728,25 @@ export function matchSuggestions(query: string, limit = 5): SuggestionMatcherOut
     .sort((a, b) => b.score - a.score || a.index - b.index)
     .slice(0, Math.max(0, limit))
     .map((candidate) => candidate.entry);
+}
+
+/** Starter chips for the empty textarea: first 3 non-combo entries of the
+ *  selected provider in catalog order; falls back to the original featured
+ *  starters when fewer than 3 qualify. Unset provider → unfiltered head
+ *  (AWS-first by catalog order). */
+export function getFeaturedStarters(provider?: string): string[] {
+  const selected = provider ? normalizeSuggestionLabel(provider) : '';
+  const pool = STATIC_PROMPT_SUGGESTIONS.filter((entry) => {
+    if (entry.combos) return false;
+    if (!entry.provider) return true;
+    if (!selected) return true;
+    return entry.provider === selected;
+  });
+  const chips = pool.slice(0, 3).map((entry) => entry.label);
+  if (chips.length >= 3) return chips;
+  return STATIC_PROMPT_SUGGESTIONS.filter((entry) => entry.featured)
+    .slice(0, 3)
+    .map((entry) => entry.label);
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {

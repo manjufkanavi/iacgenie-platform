@@ -13,6 +13,7 @@ import {
   SUGGESTION_CATEGORIES,
   SUGGESTION_TIMEOUT_MS,
   fetchPromptSuggestions,
+  getFeaturedStarters,
   invalidatePromptSuggestionsCache,
   matchSuggestions,
   mergeSuggestions,
@@ -72,12 +73,12 @@ afterEach(() => {
 });
 
 describe('STATIC_PROMPT_SUGGESTIONS \u2014 catalog shape', () => {
-  it('carries exactly 20 entries with unique labels and templates', () => {
-    expect(STATIC_PROMPT_SUGGESTIONS).toHaveLength(20);
+  it('carries exactly 61 entries with unique labels and templates', () => {
+    expect(STATIC_PROMPT_SUGGESTIONS).toHaveLength(61);
     const labels = STATIC_PROMPT_SUGGESTIONS.map((entry) => entry.label);
     const templates = STATIC_PROMPT_SUGGESTIONS.map((entry) => entry.template);
-    expect(new Set(labels).size).toBe(20);
-    expect(new Set(templates).size).toBe(20);
+    expect(new Set(labels).size).toBe(61);
+    expect(new Set(templates).size).toBe(61);
   });
 
   it('gives every entry a non-empty label/template/category and lowercase keywords', () => {
@@ -99,29 +100,27 @@ describe('STATIC_PROMPT_SUGGESTIONS \u2014 catalog shape', () => {
       counts[entry.category] = (counts[entry.category] ?? 0) + 1;
     }
     expect(counts).toEqual({
-      network: 4,
-      compute: 4,
-      storage: 4,
-      database: 2,
-      security: 3,
-      observability: 1,
-      'config-mgmt': 1,
-      mixed: 1,
+      network: 10,
+      compute: 14,
+      storage: 8,
+      database: 6,
+      security: 9,
+      observability: 5,
+      'config-mgmt': 7,
+      mixed: 2,
     });
   });
 
-  it('marks exactly the three PromptCanvas starter chips as featured', () => {
-    // Kept in sync with STARTER_PROMPTS in pipeline/PromptCanvas.tsx (single-source-of-truth pin).
-    const STARTER_PROMPTS = [
-      'EKS cluster with Redis',
+  it('keeps the featured flag on the original three AWS entries (historical — chips are derived per-provider now)', () => {
+    const FEATURED_TRIO = [
       'VPC with public/private subnets',
+      'EKS cluster with Redis',
       'S3 static site with CloudFront',
     ];
     const featured = STATIC_PROMPT_SUGGESTIONS.filter((entry) => entry.featured === true).map(
       (entry) => entry.label
     );
-    expect(featured).toHaveLength(3);
-    expect([...featured].sort()).toEqual([...STARTER_PROMPTS].sort());
+    expect(featured).toEqual(FEATURED_TRIO);
   });
 
   it('pins the EKS template verbatim (parasol transcription guard)', () => {
@@ -179,6 +178,102 @@ describe('matchSuggestions', () => {
 
   it('is deterministic across repeated calls', () => {
     expect(matchSuggestions('cluster')).toEqual(matchSuggestions('cluster'));
+  });
+});
+
+describe('matchSuggestions \u2014 provider filtering', () => {
+  it('hides AWS-only rows when gcp is selected', () => {
+    const gcpMatches = matchSuggestions('ec2', 5, 'gcp');
+    expect(
+      gcpMatches.some((match) => /EC2|EKS|Lambda|S3|RDS/i.test(match.label))
+    ).toBe(false);
+    // Positive control: the same query under aws still finds the ASG entry.
+    const awsMatches = matchSuggestions('ec2', 5, 'aws');
+    expect(awsMatches.map((match) => match.label)).toContain('EC2 auto-scaling group');
+  });
+
+  it('hides GCP-only rows when aws is selected', () => {
+    const awsMatches = matchSuggestions('compute engine', 5, 'aws');
+    expect(awsMatches.some((match) => /Compute Engine/i.test(match.label))).toBe(false);
+    // Positive control: the same query under gcp finds the Compute Engine entry.
+    const gcpMatches = matchSuggestions('compute engine', 5, 'gcp');
+    expect(gcpMatches.map((match) => match.label)).toContain('Compute Engine instance');
+  });
+
+  it('shows ALL entries when no provider is selected, and filters by provider when set', () => {
+    const unfiltered = matchSuggestions('nginx', 5).map((match) => match.label);
+    expect(unfiltered).toContain('EC2 + Nginx web server');
+    expect(unfiltered).toContain('Azure VM + Nginx');
+    const gcpMatches = matchSuggestions('nginx', 5, 'gcp').map((match) => match.label);
+    expect(gcpMatches).toContain('GCE + Nginx behind Cloud LB');
+    expect(gcpMatches).not.toContain('EC2 + Nginx web server');
+    expect(gcpMatches).not.toContain('Azure VM + Nginx');
+  });
+});
+
+describe('matchSuggestions \u2014 combos', () => {
+  it("ranks 'EC2 + Nginx web server' first for 'ec2 nginx' (multi-token bonus)", () => {
+    const matches = matchSuggestions('ec2 nginx');
+    expect(matches[0]?.label).toBe('EC2 + Nginx web server');
+  });
+
+  it("surfaces exactly the three cron combos for 'cron'", () => {
+    const labels = matchSuggestions('cron').map((match) => match.label);
+    expect(labels).toContain('EC2 + scheduled cron jobs');
+    expect(labels).toContain('GCE + cron baseline');
+    expect(labels).toContain('Azure VM + cron baseline');
+    const cronCombos = STATIC_PROMPT_SUGGESTIONS.filter(
+      (entry) => entry.combos === true && entry.label.toLowerCase().includes('cron')
+    ).map((entry) => entry.label);
+    expect(cronCombos.sort()).toEqual(labels.slice().sort());
+  });
+});
+
+describe('getFeaturedStarters', () => {
+  it('returns the catalog-head aws trio (first 3 non-combo aws entries)', () => {
+    expect(getFeaturedStarters('aws')).toEqual([
+      'VPC with public/private subnets',
+      'VPC + NAT gateways',
+      'ALB with target group',
+    ]);
+  });
+
+  it('returns the catalog-head gcp trio', () => {
+    expect(getFeaturedStarters('gcp')).toEqual([
+      'Compute Engine instance',
+      'GKE cluster',
+      'Cloud Run service',
+    ]);
+  });
+
+  it('returns the catalog-head azure trio', () => {
+    expect(getFeaturedStarters('azure')).toEqual([
+      'Virtual Machines',
+      'AKS cluster',
+      'App Service plan',
+    ]);
+  });
+
+  it('falls back to the catalog head (aws-first) when the provider is unset; combos never appear', () => {
+    expect(getFeaturedStarters()).toEqual([
+      'VPC with public/private subnets',
+      'VPC + NAT gateways',
+      'ALB with target group',
+    ]);
+    for (const provider of [undefined, 'aws', 'gcp', 'azure']) {
+      for (const label of getFeaturedStarters(provider)) {
+        const entry = STATIC_PROMPT_SUGGESTIONS.find((candidate) => candidate.label === label);
+        expect(entry?.combos).toBeUndefined();
+      }
+    }
+  });
+
+  it('falls back to the three featured labels for an unknown provider', () => {
+    expect(getFeaturedStarters('oci')).toEqual([
+      'VPC with public/private subnets',
+      'EKS cluster with Redis',
+      'S3 static site with CloudFront',
+    ]);
   });
 });
 
