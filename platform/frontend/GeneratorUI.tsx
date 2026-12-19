@@ -200,6 +200,9 @@ const PHASE_LABELS: Record<string, string> = {
   verify: 'Verification',
 };
 
+/** BUG 1 — hard cap on the pre-question clarification waiting window. */
+const AWAIT_CLARIFY_TIMEOUT_MS = 60_000;
+
 /** Defensive submit fallback: the textarea now starts EMPTY (starter chips),
  *  but a blank submit must never fire an empty job — fall back to the historic
  *  default example prompt instead of sending nothing. */
@@ -292,6 +295,10 @@ const GeneratorUI: React.FC = () => {
   const [phaseStartTimes, setPhaseStartTimes] = useState<Record<string, number>>({});
 
   const [loadingApproval, setLoadingApproval] = useState(false);
+  // BUG 1 — honest waiting latch: set when a FRESH prompt is submitted; the
+  // clarification window owns the screen (its built-in "Thinking…" state)
+  // until the first question arrives or the job observably progresses.
+  const [awaitingClarify, setAwaitingClarify] = useState(false);
   // P5.1 — in-flight "save elected CM tool as project default" from the review gate.
   const [electingCmTool, setElectingCmTool] = useState(false);
 
@@ -513,6 +520,33 @@ const GeneratorUI: React.FC = () => {
     return () => clearTimeout(timeoutId);
   }, [jobId, wsRawStatus, addLog]);
 
+  // BUG 1 — fall through as soon as the job observably progresses past the
+  // pre-clarify status set (IDLE/PENDING/''/CLARIFY). HUMAN_REVIEW without
+  // questions lands on the review branch below; GENERATING/CODING/… land on
+  // the generating branch.
+  useEffect(() => {
+    if (!jobId || !awaitingClarify) return;
+    const progressed =
+      wsRawStatus !== 'IDLE' &&
+      wsRawStatus !== 'PENDING' &&
+      wsRawStatus !== '' &&
+      wsRawStatus !== 'CLARIFY';
+    // Code landing is unambiguous progress past clarify too — the draft
+    // workspace (REST fallback lane) must stay reachable even when no status
+    // frame ever arrives.
+    const codeLanded =
+      (Array.isArray(generatedCode) && generatedCode.length > 0) ||
+      (Array.isArray(wsGeneratedCode) && (wsGeneratedCode as GeneratedCode).length > 0);
+    if (progressed || codeLanded) setAwaitingClarify(false);
+  }, [jobId, awaitingClarify, wsRawStatus, generatedCode, wsGeneratedCode]);
+
+  // BUG 1 — hard 60s cap keyed to the job (not restarted by status churn).
+  useEffect(() => {
+    if (!jobId || !awaitingClarify) return;
+    const timer = setTimeout(() => setAwaitingClarify(false), AWAIT_CLARIFY_TIMEOUT_MS);
+    return () => clearTimeout(timer);
+  }, [jobId, awaitingClarify]);
+
   // Fetch clarification questions when status transitions to CLARIFY or HUMAN_REVIEW
   useEffect(() => {
     if ((wsRawStatus !== 'CLARIFY' && wsRawStatus !== 'HUMAN_REVIEW') || !jobId) return;
@@ -662,7 +696,6 @@ const GeneratorUI: React.FC = () => {
           // Note: we don't need to manually set options here as it will come from the WebSocket event,
           // but the backend API response might also include them. The WS will trigger a state update.
           addLog({ stage: 'clarify', status: 'running', message: `Round ${clarifyRound + 1}: Received AI response.` });
-          toast(`Round ${clarifyRound + 1}: New question received.`);
         }
 
       } else if (response.status === 'review' || response.status === 'coding') {
@@ -857,6 +890,10 @@ const GeneratorUI: React.FC = () => {
       const modelConfigId = selectedCfg ? selectedCfg.id : undefined;
       const { job_id } = await startGeneration(activePrompt, model, provider, projectId, baseJobId, modelConfigId);
       setJobId(job_id);
+      // BUG 1 — land DIRECTLY on the clarification window instead of flashing
+      // the generating checklist while the worker dials in. Resumed/adopted
+      // sessions never pass through here, so they keep their derived stage.
+      setAwaitingClarify(true);
       addLog({ stage: 'generate', status: 'success', message: `Job queued successfully with ID: ${job_id}` });
     } catch (err: any) {
       console.error("Failed to start generation job:", err);
@@ -1170,6 +1207,13 @@ const GeneratorUI: React.FC = () => {
   let stage: 'landing' | 'clarifying' | 'review' | 'generating' | 'results';
   if (jobId) {
     if (clarifyQuestions.length > 0 && (wsRawStatus === 'CLARIFY' || wsRawStatus === 'HUMAN_REVIEW')) {
+      stage = 'clarifying';
+    } else if (
+      awaitingClarify &&
+      (wsRawStatus === 'IDLE' || wsRawStatus === 'PENDING' || wsRawStatus === '' || wsRawStatus === 'CLARIFY')
+    ) {
+      // BUG 1 — fresh submission: the clarification window owns the screen
+      // from the first paint (its "Thinking…" state) until the first question.
       stage = 'clarifying';
     } else if (wsRawStatus === 'HUMAN_REVIEW' && clarifyQuestions.length === 0) {
       stage = 'review';

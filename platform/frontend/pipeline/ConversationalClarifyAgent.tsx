@@ -332,7 +332,7 @@ const ConversationalClarifyAgent: React.FC<ConversationalClarifyAgentProps> = ({
                 placeholder={
                   waitingForFirstQuestion || isLoading ? 'Waiting for the agent…' : 'Type your answer…'
                 }
-                disabled={isLoading}
+                disabled={isLoading || waitingForFirstQuestion}
                 className="w-full max-h-32 bg-transparent border-0 focus:ring-0 resize-none py-3 px-4 text-sm"
               />
             </div>
