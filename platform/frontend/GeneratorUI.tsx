@@ -14,19 +14,18 @@ import PromptCanvas from './pipeline/PromptCanvas';
 const MonacoWorkspacePanel = React.lazy(() => import('./ui/MonacoWorkspacePanel'));
 import { LABELS } from './hooks/useTofuStages';
 import AiChatPromptBar from './ui/AiChatPromptBar';
-import PipelineRail, { RailPhaseState } from './pipeline/PipelineRail';
+import { RailPhaseState } from './pipeline/PipelineRail';
 import ConversationalClarifyAgent from './pipeline/ConversationalClarifyAgent';
 import InlineReviewPanel from './pipeline/InlineReviewPanel';
-import { parseSpecPayload, isCompositeSpec, primaryCmTool, type SpecCmTool } from './pipeline/compositeSpec';
+import { parseSpecPayload, type SpecCmTool } from './pipeline/compositeSpec';
 // P5.1 — proactive CM-tool election at the review gate (mixed-request UX).
 import CmToolElectionHint, { electionNeeded } from './pipeline/CmToolElectionHint';
 import { projectService } from './services/projectService';
 import DesignReviewPanel from './pipeline/DesignReviewPanel';
 import UnifiedAgentLog from './pipeline/UnifiedAgentLog';
-import { motion, AnimatePresence } from 'framer-motion';
+import { motion } from 'framer-motion';
 import {
-  GitBranch, X, AlertTriangle, MessageSquareText, BookOpen, Compass, Upload,
-  CircleAlert, Check,
+  AlertTriangle, CircleAlert, Check,
 } from 'lucide-react';
 import GeneratingPlaceholder from './pipeline/GeneratingPlaceholder';
 import { workflowService } from './services/workflowService';
@@ -212,39 +211,6 @@ const FALLBACK_STARTER_PROMPT =
 const compactTokenCount = (value: number): string =>
   value >= 1000 ? `${(value / 1000).toFixed(1)}k` : String(value);
 
-/** Sticky mini-rail — compact 32px-high phase progress bar. Rendered while
- *  the full PipelineRail is scrolled out of view; dots mirror the rail's
- *  per-phase state (done=green, active=brand pulse, pending=slate). */
-const StickyMiniRail: React.FC<{
-  phases: string[];
-  states: Record<string, RailPhaseState>;
-  labels: Record<string, string>;
-}> = ({ phases, states, labels }) => (
-  <div
-    data-testid="sticky-mini-rail"
-    role="progressbar"
-    aria-label="Pipeline progress"
-    className="sticky top-0 z-20 h-8 flex items-center gap-2 px-3 bg-white/95 dark:bg-slate-900/95 backdrop-blur border-b border-slate-200 dark:border-slate-700 rounded-lg"
-  >
-    {phases.map((phase) => {
-      const state = states[phase] ?? 'pending';
-      const dotClass =
-        state === 'completed' ? 'bg-emerald-500'
-        : state === 'failed' ? 'bg-red-500'
-        : state === 'needs_input' ? 'bg-amber-500'
-        : state === 'active' ? 'bg-brand-primary animate-pulse'
-        : 'bg-slate-300 dark:bg-slate-600';
-      return (
-        <span
-          key={phase}
-          title={labels[phase] ?? phase}
-          className={`w-2.5 h-2.5 rounded-full shrink-0 ${dotClass}`}
-        />
-      );
-    })}
-  </div>
-);
-
 const GeneratorUI: React.FC = () => {
   const {
     generatorConfig,
@@ -267,30 +233,20 @@ const GeneratorUI: React.FC = () => {
   const [lastCompletedJobId, setLastCompletedJobId] = useState<string | null>(null);
   const [generationElapsedMs, setGenerationElapsedMs] = useState(0);
   const [jobId, setJobId] = useState<string | null>(null);
-  const [_isLogConsoleOpen, setIsLogConsoleOpen] = useState(false);
   const [_loadingConfigs, setLoadingConfigs] = useState(false);
 
   const [selectedFile, setSelectedFile] = useState<GeneratedFile | null>(null);
 
   const [gitRepos, setGitRepos] = useState<any[]>([]);
-  const [loadingGitRepos, setLoadingGitRepos] = useState(false);
-  // Slim-banner progressive disclosure: one dismissal per session.
-  const [gitBannerDismissed, setGitBannerDismissed] = useState<boolean>(() => {
-    try {
-      return sessionStorage.getItem('iacgenie_git_banner_dismissed') === '1';
-    } catch {
-      return false;
-    }
-  });
   const [promptValue, setPromptValue] = useState('');
 
   // Deploy Now — inline confirmation panel (no reusable deployment modal exists).
   const [deployConfirmOpen, setDeployConfirmOpen] = useState(false);
   const [deploySubmitting, setDeploySubmitting] = useState(false);
 
-  // Sticky mini-rail: pinned once the full PipelineRail scrolls out of view.
-  const railSectionRef = useRef<HTMLDivElement | null>(null);
-  const [railScrolledPast, setRailScrolledPast] = useState(false);
+  // Terminal dock: null follows the stage default (expanded while generating);
+  // an explicit user toggle wins over the stage default.
+  const [terminalOverride, setTerminalOverride] = useState<boolean | null>(null);
 
   const addLog = useCallback((newLog: Omit<LogEntry, 'timestamp'>) => {
     const timestamp = new Date().toISOString();
@@ -336,8 +292,6 @@ const GeneratorUI: React.FC = () => {
   const [currentPhase, setCurrentPhase] = useState<PipelinePhase | null>(null);
   const [phaseStartTimes, setPhaseStartTimes] = useState<Record<string, number>>({});
 
-  // Interrupt modal state
-  const [_interruptModalOpen, setInterruptModalOpen] = useState(false);
   const [loadingApproval, setLoadingApproval] = useState(false);
   // P5.1 — in-flight "save elected CM tool as project default" from the review gate.
   const [electingCmTool, setElectingCmTool] = useState(false);
@@ -420,20 +374,6 @@ const GeneratorUI: React.FC = () => {
       setTimeout(() => { setCurrentPhase(null); setPhaseStartTimes({}); }, 5000);
     }
   }, [wsStatus, jobId, currentPhase, phaseStartTimes, wsToPipelinePhase]);
-
-  // Auto-trigger interrupt modal on human review or escalate
-  useEffect(() => {
-    // Check if this is a clarification question versus a final plan review
-    const isClarification = wsClarifyQuestions && wsClarifyQuestions.length > 0;
-    
-    if (wsRawStatus === 'HUMAN_REVIEW') {
-      if (!isClarification) {
-        setInterruptModalOpen(true);
-      }
-    } else if (wsStatus === 'completed' && validationLogs.some(l => l.message.toLowerCase().includes('human review'))) {
-      setInterruptModalOpen(true);
-    }
-  }, [wsStatus, wsRawStatus, validationLogs, wsClarifyQuestions]);
 
   // F1 — REST fallback for generated code.
   // Fires once when a job id appears and again whenever the raw WS status
@@ -877,7 +817,6 @@ const GeneratorUI: React.FC = () => {
   useEffect(() => {
     const fetchGitRepos = async () => {
       if (!currentProjectId) return;
-      setLoadingGitRepos(true);
       try {
         const token = localStorage.getItem('iacgenie_token');
         const res = await fetch(`/api/git-repositories/${currentProjectId}`, {
@@ -892,8 +831,6 @@ const GeneratorUI: React.FC = () => {
         }
       } catch (err) {
         console.error('Failed to load git repositories:', err);
-      } finally {
-        setLoadingGitRepos(false);
       }
     };
     fetchGitRepos();
@@ -910,7 +847,6 @@ const GeneratorUI: React.FC = () => {
     setGeneratedCode(null);
     setSelectedFile(null);
     setValidationLogs([]);
-    setIsLogConsoleOpen(true);
 
     const activePrompt = (iterationPrompt || prompt).trim() || FALLBACK_STARTER_PROMPT;
     const modelName = AVAILABLE_MODELS.find(m => m.id === model)?.name || 'AI model';
@@ -1002,7 +938,6 @@ const GeneratorUI: React.FC = () => {
         return;
       }
       toast.success('Generation approved. Resuming pipeline...');
-      setInterruptModalOpen(false);
       // Reset the UI to show the generating progress state
       setGenerationStatus('running');
       setGeneratedCode(null);
@@ -1054,7 +989,6 @@ const GeneratorUI: React.FC = () => {
     try {
       await workflowService.abortSession(jobId);
       toast.success('Pipeline execution aborted.');
-      setInterruptModalOpen(false);
       setGenerationStatus('failed');
       setJobId(null);
     } catch (err: any) {
@@ -1107,26 +1041,6 @@ const GeneratorUI: React.FC = () => {
 
   const isLoading = generationStatus === 'running';
 
-  // Whether the full PipelineRail is on screen at all (same gate as its render).
-  const railVisible =
-    (isLoading || generationStatus === 'failed' || generationStatus === 'completed') &&
-    phaseHistory.length > 0;
-
-  // Sticky mini-rail observer — flips `railScrolledPast` when the full rail
-  // leaves the viewport so the compact 32px progress bar can take its place.
-  useEffect(() => {
-    const node = railSectionRef.current;
-    if (!node || typeof IntersectionObserver === 'undefined') return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        const entry = entries[0];
-        setRailScrolledPast(entry ? !entry.isIntersecting : false);
-      },
-      { threshold: 0 }
-    );
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, [railVisible]);
   
   // Validate if the model selection is local or if we have a custom configuration
   const isLocalModel = model && model.startsWith('ollama-');
@@ -1185,14 +1099,11 @@ const GeneratorUI: React.FC = () => {
     return order;
   }, [phaseHistory]);
 
-  // Composite detection for the dual-track rail labels (P2.2). Legacy flat or
-  // opentofu-only specs leave `composite` false -> tracks stays undefined.
+  // Spec payload shared by the CM-election hint (P5.1) below.
   const parsedRefinedSpec = React.useMemo(
     () => parseSpecPayload(refinedSpec).parsed,
     [refinedSpec]
   );
-  const isCompositeRun = isCompositeSpec(parsedRefinedSpec);
-  const cmTool = primaryCmTool(parsedRefinedSpec);
 
   // P5.1: proactive election hint — renders only when the spec declares a CM
   // component AND the project default is still 'none' (flat/legacy specs never
@@ -1252,189 +1163,39 @@ const GeneratorUI: React.FC = () => {
     agentLogRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
   };
 
+  // T4 — derive ONE stage, evaluated top-down, first match wins, off
+  // EXISTING state only. Branch on `jobId` first: results/landing only occur
+  // while the job id is null (completion/failure null it), while
+  // clarifying/review/generating require a live session. The `generating`
+  // catch-all guarantees a jobId-owned screen is never blank.
+  let stage: 'landing' | 'clarifying' | 'review' | 'generating' | 'results';
+  if (jobId) {
+    if (clarifyQuestions.length > 0 && (wsRawStatus === 'CLARIFY' || wsRawStatus === 'HUMAN_REVIEW')) {
+      stage = 'clarifying';
+    } else if (wsRawStatus === 'HUMAN_REVIEW' && clarifyQuestions.length === 0) {
+      stage = 'review';
+    } else {
+      stage = 'generating';
+    }
+  } else {
+    stage = generationStatus === 'completed' ? 'results' : 'landing';
+  }
+
+  // Terminal dock: expanded by default ONLY while generating; an explicit user
+  // toggle (terminalOverride) wins over the stage default.
+  const terminalOpen = terminalOverride ?? (stage === 'generating');
+
+  // Mirrors handleGenerate's lookup so PromptCanvas can persist modelConfigId.
+  const selectedCfg = modelConfigs.find(cfg => (cfg.model_name || (cfg as any).model) === model);
+
   return (
-    <div className="space-y-6 pb-32 relative">
-      {/* Floating Live Update Connection Indicator — honest, low-noise: a
-          single soft pulse, no ping halos, no decorative latency ring. */}
-      {jobId && (
-        <div
-          role="status"
-          aria-live="polite"
-          className="absolute top-4 right-4 z-50 rounded-full border border-slate-200/80 dark:border-slate-700 bg-white/95 dark:bg-slate-800/95 backdrop-blur px-3 py-1.5 shadow-md flex items-center gap-2"
-        >
-          <span
-            className={`w-2 h-2 rounded-full animate-pulse ${wsConnected ? 'bg-emerald-500' : 'bg-amber-500'}`}
-          />
-          <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">
-            {wsConnected ? 'Live' : 'Reconnecting…'}
-          </span>
-          <span className="text-xs font-mono text-slate-500 tabular-nums">
-            {Math.floor(generationElapsedMs / 60000)}:{String(Math.floor((generationElapsedMs % 60000) / 1000)).padStart(2, '0')}
-          </span>
-        </div>
-      )}
-
-      <div className="text-center mt-10 mb-6 max-w-2xl mx-auto">
-        <h1 className="text-3xl font-bold tracking-tight text-slate-900 dark:text-slate-50">Design your infrastructure</h1>
-        <p className="mt-2 text-base font-normal text-slate-500">Describe the infrastructure you want — IaCGenie plans, generates, and validates it.</p>
-      </div>
-
-      {/* P3.1 — ways to start a build. Prompt is the CURRENT surface (aria-current);
-          the others SPA-navigate via the router bridge (no Router needed in tests). */}
-      <div className="flex justify-center mb-6">
-        <div className="inline-flex items-center gap-1 rounded-full border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-1 shadow-sm" data-testid="generator-entry-modes" role="group" aria-label="Ways to start a build">
-          <span aria-current="page" data-testid="generator-entry-prompt"
-            className="h-9 px-4 rounded-full text-[13px] inline-flex items-center gap-1.5 bg-brand-primary text-white font-semibold">
-            <MessageSquareText size={15} />
-            Prompt
-          </span>
-          <button type="button" data-testid="generator-entry-recipes" onClick={() => navigateInternal('/recipes')}
-            className="h-9 px-4 rounded-full text-[13px] font-medium inline-flex items-center gap-1.5 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors">
-            <BookOpen size={15} />
-            Recipes
-          </button>
-          <button type="button" data-testid="generator-entry-architect" onClick={() => navigateInternal('/architect')}
-            className="h-9 px-4 rounded-full text-[13px] font-medium inline-flex items-center gap-1.5 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors">
-            <Compass size={15} />
-            Architect
-          </button>
-          <button type="button" data-testid="generator-entry-import" onClick={() => navigateInternal('/import')}
-            className="h-9 px-4 rounded-full text-[13px] font-medium inline-flex items-center gap-1.5 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors">
-            <Upload size={15} />
-            Import
-          </button>
-        </div>
-      </div>
-
-      {/* Merged context bar — ONE dismissible strip above the workspace.
-          Priority: model config (blocks generation) outranks the git suggestion.
-          Dismissing hides the whole bar for the session. */}
-      {(() => {
-        if (gitBannerDismissed) return null;
-        const showModelConfig = !canGenerate;
-        const showGitSuggestion = !showModelConfig && !loadingGitRepos && gitRepos.length === 0;
-        if (!showModelConfig && !showGitSuggestion) return null;
-        return (
-          <div
-            role="status"
-            data-testid="generator-context-bar"
-            className="max-w-3xl mx-auto flex items-center gap-3 bg-slate-50 dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 px-4 py-2 text-sm animate-fadeIn"
-          >
-            {showModelConfig ? (
-              <>
-                <AlertTriangle size={16} className="shrink-0 text-amber-500" />
-                <p className="flex-1 font-medium text-amber-800 dark:text-amber-300 truncate">
-                  Model configuration required — configure an AI model or pick a local Ollama model to generate.
-                </p>
-                <button
-                  type="button"
-                  onClick={() => {
-                    window.location.hash = 'model-config';
-                    useAppStore.getState().navigate('settings');
-                  }}
-                  className="shrink-0 font-semibold text-brand-primary hover:underline"
-                >
-                  Configure model
-                </button>
-              </>
-            ) : (
-              <>
-                <GitBranch size={16} className="shrink-0 text-slate-500 dark:text-slate-400" />
-                <p className="flex-1 font-medium text-slate-600 dark:text-slate-300 truncate">
-                  Connect a Git repository to version, review, and sync generated code.
-                </p>
-                <button
-                  type="button"
-                  onClick={() => {
-                    window.location.hash = 'git';
-                    useAppStore.getState().navigate('settings');
-                  }}
-                  className="shrink-0 font-semibold text-brand-primary hover:underline"
-                >
-                  Connect
-                </button>
-              </>
-            )}
-            <button
-              type="button"
-              aria-label="Dismiss context bar"
-              onClick={() => {
-                try {
-                  sessionStorage.setItem('iacgenie_git_banner_dismissed', '1');
-                } catch {
-                  // Storage unavailable — dismissal stays in-memory for this mount.
-                }
-                setGitBannerDismissed(true);
-              }}
-              className="shrink-0 text-slate-400 hover:text-slate-500 dark:hover:text-slate-300 transition-colors"
-            >
-              <X size={15} />
-            </button>
-          </div>
-        );
-      })()}
-
-      {generationStatus === 'pending' || generationStatus === 'failed' ? (
-        <PromptCanvas
-          prompt={prompt}
-          setPrompt={setPrompt}
-          model={model}
-          setModel={(val) => {
-            const selectedCfg = modelConfigs.find(cfg => (cfg.model_name || (cfg as any).model) === val);
-            if (selectedCfg) {
-              setGeneratorConfig({ model: val, provider: selectedCfg.provider as any });
-            } else if (val === 'ollama-llama3' || val === 'ollama-mixtral') {
-              setGeneratorConfig({ model: val, provider: 'Ollama' as any });
-            } else {
-              setGeneratorConfig({ model: val });
-            }
-          }}
-          provider={provider}
-          setProvider={(val) => setGeneratorConfig({ provider: val as CloudProvider })}
-          onSubmit={requestGeneration}
-          isLoading={isLoading}
-          modelOptions={[
-            ...modelConfigs.map(cfg => {
-              const mName = cfg.model_name || (cfg as any).model;
-              return { value: mName, label: `${mName} (${cfg.provider})` };
-            }),
-            { value: 'ollama-llama3', label: 'Ollama Llama 3 (Local)' },
-            { value: 'ollama-mixtral', label: 'Ollama Mixtral (Local)' }
-          ]}
-          providerOptions={[
-            { value: CloudProvider.AWS, label: 'AWS' },
-            { value: CloudProvider.GCP, label: 'Google Cloud' },
-            { value: CloudProvider.AZURE, label: 'Azure' }
-          ]}
-        />
-      ) : (
-        <div className="flex justify-center mb-8">
-          <PromptCanvas
-            prompt={prompt}
-            setPrompt={setPrompt}
-            model={model}
-            setModel={() => {}}
-            provider={provider}
-            setProvider={() => {}}
-            onSubmit={() => {}}
-            isLoading={isLoading}
-            modelOptions={[]}
-            providerOptions={[]}
-            isCompact={true}
-          />
-        </div>
-      )}
-
-      {/* Split-pane workspace — below lg a single vertical stack (mobile-friendly);
-          at lg+ the editor + chat own the left 60% and the activity feed (rail,
-          review/clarify prompts, reasoning stream) the right 40%, each pane
-          scrolling independently. */}
-      <div className="flex flex-col lg:flex-row gap-6 w-full max-w-7xl mx-auto min-h-0 relative">
-        {/* LEFT PANE — Monaco workspace + AI chat prompt bar */}
-        <div className="lg:w-3/5 flex flex-col min-h-0 gap-6 lg:overflow-y-auto">
-        <AnimatePresence>
+    <div className="space-y-6 pb-32">
+      {stage === 'results' ? (
+        /* FULL-WIDTH payoff screen — editor + chat bar + success banner +
+           deploy confirm, de-split from the old 60/40 layout. */
+        <div className="w-full space-y-6">
           {/* Monaco Editor Workspace */}
-          {((isLoading && currentPhase !== 'clarify') || generationStatus === 'failed' || generationStatus === 'completed') && (
+          {generatedCode && generatedCode.length > 0 && (
             <motion.div
               layout
               key="workspace"
@@ -1442,87 +1203,33 @@ const GeneratorUI: React.FC = () => {
               animate={{ opacity: 1, y: 0 }}
               className="h-[calc(100vh-240px)] min-h-[520px] max-h-[860px] w-full overflow-hidden rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm bg-slate-50 dark:bg-gray-900 flex flex-col"
             >
-              {generatedCode && generatedCode.length > 0 ? (
-                <React.Suspense fallback={<div className="flex-1 flex items-center justify-center p-8"><span className="text-sm text-slate-500">Loading editor…</span></div>}>
+              <React.Suspense fallback={<div className="flex-1 flex items-center justify-center p-8"><span className="text-sm text-slate-500">Loading editor…</span></div>}>
                 <MonacoWorkspacePanel
                   files={generatedCode}
                   selectedFile={selectedFile}
                   onFileSelect={setSelectedFile}
-                  // GT-3 session-binding note: `jobId` IS the tofu workspace/session id.
-                  // Chain (verified end-to-end): POST /api/workflow/start returns data.id,
-                  // which equals the backend build_id AND the session_id; geminiService's
-                  // startGeneration maps that value onto `job_id` (also exposed as
-                  // `session_id`) and GeneratorUI parks it in `jobId`; GT-2 writes the
-                  // session-ownership meta keyed by that very id. On completion `jobId` is
-                  // cleared into `lastCompletedJobId`, which simply carries the same id
-                  // forward so the panel keeps talking to /api/tofu/<sid>/* for the live
-                  // session instead of minting a second, ownerless one.
+                  // GT-3 session-binding note: `jobId` IS the tofu workspace/session id;
+                  // after completion it is carried forward via `lastCompletedJobId` so
+                  // the panel keeps talking to /api/tofu/<sid>/* for the same session.
                   workspaceId={jobId || lastCompletedJobId || undefined}
                   onAddLog={addLog}
-                  // GT-3 closes the spec-section-7 gap: the pre-fill used to drop `stageId`
-                  // and always said "validation error". Name the failing stage so the repair
-                  // prompt carries stage context; loop mechanics are unchanged (AiChatPromptBar
-                  // pre-fill -> handleIterate).
+                  // GT-3 closes the spec-section-7 gap: name the failing stage so the
+                  // repair prompt carries stage context (AiChatPromptBar pre-fill ->
+                  // handleIterate).
                   onFixWithAi={(stageId, errorLog) => {
                     const knownStage = stageId as keyof typeof LABELS;
                     const label = (LABELS[knownStage] ?? stageId).toLowerCase();
-                    setPromptValue(`Fix the OpenTofu ${label} error in ${selectedFile?.name || 'active file'}:\n\n${errorLog}`);
+                    setPromptValue(`Fix the OpenTofu ${label} error in ${selectedFile?.name || 'active file'}:
+
+${errorLog}`);
                   }}
                   gitRepos={gitRepos}
                 />
-                </React.Suspense>
-              ) : (generationStatus === 'failed' || (generationStatus === 'completed' && (!generatedCode || generatedCode.length === 0))) ? (
-                <div className="flex-1 flex flex-col items-center justify-center text-slate-500 dark:text-slate-400 p-8 text-center overflow-auto">
-                  <div className="w-16 h-16 bg-red-500/10 text-red-500 rounded-2xl flex items-center justify-center mb-4">
-                    <CircleAlert size={20} className="text-red-500" />
-                  </div>
-                  <h2 className="text-lg font-bold text-slate-800 dark:text-slate-200">Generation Failed</h2>
-                  {lastErrorDetail && (
-                    <>
-                      <p className="mt-3 text-xs font-bold uppercase tracking-wide text-slate-400">Last error</p>
-                      <div className="max-w-lg w-full mt-2 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 p-3 text-left font-mono text-xs leading-relaxed text-red-700 dark:text-red-400 max-h-28 overflow-auto whitespace-pre-wrap">
-                        {lastErrorDetail}
-                      </div>
-                    </>
-                  )}
-                  <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
-                    <button
-                      type="button"
-                      onClick={requestGeneration}
-                      className="h-9 px-4 rounded-lg bg-brand-primary hover:bg-brand-primary-hover text-white text-[13px] font-semibold shadow-sm transition-colors"
-                    >
-                      Try again
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleIterateFocus}
-                      className="h-9 px-4 rounded-lg border border-slate-200 dark:border-slate-700 text-[13px] font-semibold text-slate-600 dark:text-slate-300 hover:border-brand-primary-border hover:text-brand-primary-hover transition-colors"
-                    >
-                      Iterate with AI
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleViewReasoningStream}
-                      className="text-xs underline text-slate-500 hover:text-slate-600 dark:hover:text-slate-400 ml-1"
-                    >
-                      View reasoning stream
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <div className="flex-1 flex flex-col items-center justify-center p-8 bg-slate-50 dark:bg-gray-900">
-                  <GeneratingPlaceholder
-                    stages={generatingStages}
-                    elapsedMs={generationElapsedMs}
-                  />
-                </div>
-              )}
+              </React.Suspense>
             </motion.div>
           )}
-        </AnimatePresence>
-          <AnimatePresence>
           {/* AI Chat Prompt Bar */}
-          {((isLoading && currentPhase !== 'clarify') || generationStatus === 'failed' || generationStatus === 'completed') && generatedCode && generatedCode.length > 0 && (
+          {generatedCode && generatedCode.length > 0 && (
             <motion.div
               layout
               ref={aiBarRef}
@@ -1543,7 +1250,6 @@ const GeneratorUI: React.FC = () => {
               />
             </motion.div>
           )}
-          </AnimatePresence>
           {/* Success banner + metadata */}
           {generationStatus === 'completed' && generatedCode && (
             <motion.div
@@ -1647,123 +1353,240 @@ const GeneratorUI: React.FC = () => {
             </div>
           )}
         </div>
-
-        {/* RIGHT PANE — pipeline activity feed: sticky mini-rail, full rail,
-            review/clarify prompts and the unified reasoning log. */}
-        <div className="lg:w-2/5 flex flex-col min-h-0 gap-6 lg:overflow-y-auto">
-          {/* Sticky mini-rail — compact 32px phase progress pinned while the
-              user scrolls past the full PipelineRail. */}
-          {railVisible && railScrolledPast && (
-            <StickyMiniRail
-              phases={pipelinePhaseOrder.filter(
-                (phase) => railPhaseStates[phase] !== undefined || phase === currentPhase
-              )}
-              states={railPhaseStates}
-              labels={PHASE_LABELS}
-            />
-          )}
-      {/* AnimatePresence Block for PipelineRail */}
-      <AnimatePresence>
-        {(isLoading || generationStatus === 'failed' || generationStatus === 'completed') && phaseHistory.length > 0 && (
-          <motion.div
-            ref={railSectionRef}
-            layout
-            initial={{ opacity: 0, height: 0 }}
-            animate={{ opacity: 1, height: 'auto' }}
-            exit={{ opacity: 0, height: 0 }}
-            className="w-full max-w-6xl mx-auto"
-          >
-            <PipelineRail
-              phases={pipelinePhaseOrder}
-              currentPhase={currentPhase}
-              phaseStates={railPhaseStates}
-              tracks={
-                isCompositeRun && cmTool
-                  ? {
-                      provisioningLabel: 'Provisioning · OpenTofu',
-                      configurationLabel: `Configuration · ${cmTool}`,
-                    }
-                  : undefined
-              }
-            />
-          </motion.div>
-        )}
-      </AnimatePresence>
-        <AnimatePresence>
-          {/* Clarification UI */}
-          {(wsRawStatus === 'CLARIFY' || (wsRawStatus === 'HUMAN_REVIEW' && clarifyQuestions.length > 0)) && clarifyQuestions.length > 0 && (
-            <ConversationalClarifyAgent
-              key="clarify"
-              questions={clarifyQuestions}
-              options={wsClarifyOptions}
-              onSubmit={handleClarifySubmit}
-              onCancel={handleClarifyCancel}
-              isLoading={submittingClarification}
-            />
-          )}
-
-          {/* T4 — Design review panel (additive; approval works in every diagram state) */}
-          {wsRawStatus === 'HUMAN_REVIEW' && clarifyQuestions.length === 0 && diagramInfo && (
-            <DesignReviewPanel
-              key="design-review"
-              sessionId={jobId!}
-              diagram={diagramInfo}
-              onReexported={() => { void fetchDiagram(jobId!); }}
-            />
-          )}
-
-          {/* Human Review UI */}
-          {/* F2: gated purely on the OBSERVED status. `interruptModalOpen` is
-              driven by an effect that watches the same status flip, so it is
-              redundant here and fatal when the frame precedes the subscription
-              or gets coalesced away — the review gate then never appeared. */}
-          {/* P5.1: mixed-request election hint — legacy zero-diff: absent unless
-              the spec is composite, declares a CM tool, and the project default
-              is 'none'. Rendered ABOVE the unchanged review panel. */}
-          {electionTool && wsRawStatus === 'HUMAN_REVIEW' && clarifyQuestions.length === 0 && (
-            <CmToolElectionHint
-              key="cm-election-hint"
-              declaredTool={electionTool}
-              canEdit={Boolean(currentProjectId) && hasProjectEditAccess(currentProjectId!)}
-              saving={electingCmTool}
-              onElect={(tool) => { void handleElectCmTool(tool); }}
-              onOpenSettings={() => useAppStore.getState().navigate('settings')}
-            />
-          )}
-          {wsRawStatus === 'HUMAN_REVIEW' && clarifyQuestions.length === 0 && (
-            <InlineReviewPanel
-              key="review"
-              onApprove={handleApproveResumption}
-              onAbort={handleAbortResumption}
-              isLoading={loadingApproval}
-              refinedSpec={refinedSpec}
-            />
-          )}
-        </AnimatePresence>
-          <AnimatePresence>
-          {/* Unified Agent Log */}
-          {((isLoading && currentPhase !== 'clarify') || generationStatus === 'failed' || generationStatus === 'completed') && (
-            <motion.div
-              layout
-              ref={agentLogRef}
-              key="agent-log"
-              initial={{ opacity: 0, y: 20 }}
-              animate={{ opacity: 1, y: 0 }}
-              className="w-full"
-            >
-              <UnifiedAgentLog
-                logs={validationLogs.map((log) => ({
-                  timestamp: log.timestamp || new Date().toISOString(),
-                  stage: log.stage,
-                  status: log.status,
-                  message: log.message,
-                }))}
-                isExpanded={!(generatedCode && generatedCode.length > 0) || generationStatus === 'failed'}
+      ) : (
+        /* Centered single-column stage: clarifying / review / generating / landing. */
+        <div className="min-h-[calc(100vh-14rem)] flex items-center justify-center">
+          <div className="w-full max-w-3xl space-y-4">
+            {stage === 'clarifying' && (
+              <ConversationalClarifyAgent
+                key="clarify"
+                questions={clarifyQuestions}
+                options={wsClarifyOptions}
+                onSubmit={handleClarifySubmit}
+                onCancel={handleClarifyCancel}
+                isLoading={submittingClarification}
               />
-            </motion.div>
-          )}
-          </AnimatePresence>
+            )}
+
+            {stage === 'review' && (
+              <>
+                {/* P5.1: mixed-request election hint — legacy zero-diff: absent unless
+                    the spec is composite, declares a CM tool, and the project default
+                    is 'none'. Rendered ABOVE the unchanged review panel. */}
+                {electionTool && (
+                  <CmToolElectionHint
+                    key="cm-election-hint"
+                    declaredTool={electionTool}
+                    canEdit={Boolean(currentProjectId) && hasProjectEditAccess(currentProjectId!)}
+                    saving={electingCmTool}
+                    onElect={(tool) => { void handleElectCmTool(tool); }}
+                    onOpenSettings={() => useAppStore.getState().navigate('settings')}
+                  />
+                )}
+                {/* T4 — Design review panel (additive; approval works in every diagram state) */}
+                {diagramInfo && (
+                  <DesignReviewPanel
+                    key="design-review"
+                    sessionId={jobId!}
+                    diagram={diagramInfo}
+                    onReexported={() => { void fetchDiagram(jobId!); }}
+                  />
+                )}
+                {/* Draft code stays visible through review when the REST fallback
+                    already delivered files (F1 pin). */}
+                {generatedCode && generatedCode.length > 0 && (
+                  <div className="h-[60vh] min-h-[320px] w-full overflow-hidden rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm bg-slate-50 dark:bg-gray-900 flex flex-col">
+                    <React.Suspense fallback={<div className="flex-1 flex items-center justify-center p-8"><span className="text-sm text-slate-500">Loading editor…</span></div>}>
+                      <MonacoWorkspacePanel
+                        files={generatedCode}
+                        selectedFile={selectedFile}
+                        onFileSelect={setSelectedFile}
+                        workspaceId={jobId || lastCompletedJobId || undefined}
+                        onAddLog={addLog}
+                        onFixWithAi={(stageId, errorLog) => {
+                          const knownStage = stageId as keyof typeof LABELS;
+                          const label = (LABELS[knownStage] ?? stageId).toLowerCase();
+                          setPromptValue(`Fix the OpenTofu ${label} error in ${selectedFile?.name || 'active file'}:
+
+${errorLog}`);
+                        }}
+                        gitRepos={gitRepos}
+                      />
+                    </React.Suspense>
+                  </div>
+                )}
+                {/* Human Review UI */}
+                {/* F2: gated purely on the OBSERVED status — never on an effect-derived
+                    flag, which is fatal when the frame precedes the subscription or
+                    gets coalesced away (the review gate then never appeared). */}
+                {wsRawStatus === 'HUMAN_REVIEW' && clarifyQuestions.length === 0 && (
+                  <InlineReviewPanel
+                    key="review"
+                    onApprove={handleApproveResumption}
+                    onAbort={handleAbortResumption}
+                    isLoading={loadingApproval}
+                    refinedSpec={refinedSpec}
+                  />
+                )}
+              </>
+            )}
+
+            {stage === 'generating' && (
+              <>
+                <GeneratingPlaceholder
+                  stages={generatingStages}
+                  elapsedMs={generationElapsedMs}
+                />
+                {/* sessionBinding pin: Monaco mounts ONLY once files exist — never a
+                    NULL stub mid-run before the first delivery. */}
+                {generatedCode && generatedCode.length > 0 && (
+                  <div className="h-[60vh] min-h-[320px] w-full overflow-hidden rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm bg-slate-50 dark:bg-gray-900 flex flex-col">
+                    <React.Suspense fallback={<div className="flex-1 flex items-center justify-center p-8"><span className="text-sm text-slate-500">Loading editor…</span></div>}>
+                      <MonacoWorkspacePanel
+                        files={generatedCode}
+                        selectedFile={selectedFile}
+                        onFileSelect={setSelectedFile}
+                        workspaceId={jobId || lastCompletedJobId || undefined}
+                        onAddLog={addLog}
+                        onFixWithAi={(stageId, errorLog) => {
+                          const knownStage = stageId as keyof typeof LABELS;
+                          const label = (LABELS[knownStage] ?? stageId).toLowerCase();
+                          setPromptValue(`Fix the OpenTofu ${label} error in ${selectedFile?.name || 'active file'}:
+
+${errorLog}`);
+                        }}
+                        gitRepos={gitRepos}
+                      />
+                    </React.Suspense>
+                  </div>
+                )}
+              </>
+            )}
+
+            {stage === 'landing' && (
+              <>
+                <PromptCanvas
+                  prompt={prompt}
+                  setPrompt={setPrompt}
+                  model={model}
+                  setModel={(val) => {
+                    const cfg = modelConfigs.find(cfg => (cfg.model_name || (cfg as any).model) === val);
+                    if (cfg) {
+                      setGeneratorConfig({ model: val, provider: cfg.provider as any });
+                    } else if (val === 'ollama-llama3' || val === 'ollama-mixtral') {
+                      setGeneratorConfig({ model: val, provider: 'Ollama' as any });
+                    } else {
+                      setGeneratorConfig({ model: val });
+                    }
+                  }}
+                  provider={provider}
+                  setProvider={(val) => setGeneratorConfig({ provider: val as CloudProvider })}
+                  onSubmit={requestGeneration}
+                  isLoading={isLoading}
+                  modelOptions={[
+                    ...modelConfigs.map(cfg => {
+                      const mName = cfg.model_name || (cfg as any).model;
+                      return { value: mName, label: `${mName} (${cfg.provider})` };
+                    }),
+                    { value: 'ollama-llama3', label: 'Ollama Llama 3 (Local)' },
+                    { value: 'ollama-mixtral', label: 'Ollama Mixtral (Local)' }
+                  ]}
+                  providerOptions={[
+                    { value: CloudProvider.AWS, label: 'AWS' },
+                    { value: CloudProvider.GCP, label: 'Google Cloud' },
+                    { value: CloudProvider.AZURE, label: 'Azure' }
+                  ]}
+                  projectId={currentProjectId}
+                  modelConfigId={selectedCfg?.id}
+                />
+                {/* R4 — slim non-dismissible inline hint (was a dismissible banner). */}
+                {!canGenerate && (
+                  <div
+                    role="status"
+                    className="flex items-center gap-2 px-3 py-2 text-xs text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900 rounded-lg"
+                  >
+                    <AlertTriangle size={14} className="shrink-0 text-amber-500" />
+                    <p className="flex-1 font-medium">
+                      Model configuration required — configure an AI model or pick a local Ollama model to generate.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        window.location.hash = 'model-config';
+                        useAppStore.getState().navigate('settings');
+                      }}
+                      className="shrink-0 font-semibold text-brand-primary hover:underline"
+                    >
+                      Configure model
+                    </button>
+                  </div>
+                )}
+                {generationStatus === 'failed' && lastErrorDetail && (
+                  <div className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 shadow-sm">
+                    <div className="flex flex-col items-center justify-center text-slate-500 dark:text-slate-400 p-8 text-center overflow-auto">
+                      <div className="w-16 h-16 bg-red-500/10 text-red-500 rounded-2xl flex items-center justify-center mb-4">
+                        <CircleAlert size={20} className="text-red-500" />
+                      </div>
+                      <h2 className="text-lg font-bold text-slate-800 dark:text-slate-200">Generation Failed</h2>
+                      <p className="mt-3 text-xs font-bold uppercase tracking-wide text-slate-400">Last error</p>
+                      <div className="max-w-lg w-full mt-2 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 p-3 text-left font-mono text-xs leading-relaxed text-red-700 dark:text-red-400 max-h-28 overflow-auto whitespace-pre-wrap">
+                        {lastErrorDetail}
+                      </div>
+                      <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                        <button
+                          type="button"
+                          onClick={requestGeneration}
+                          className="h-9 px-4 rounded-lg bg-brand-primary hover:bg-brand-primary-hover text-white text-[13px] font-semibold shadow-sm transition-colors"
+                        >
+                          Try again
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleIterateFocus}
+                          className="h-9 px-4 rounded-lg border border-slate-200 dark:border-slate-700 text-[13px] font-semibold text-slate-600 dark:text-slate-300 hover:border-brand-primary-border hover:text-brand-primary-hover transition-colors"
+                        >
+                          Iterate with AI
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleViewReasoningStream}
+                          className="text-xs underline text-slate-500 hover:text-slate-600 dark:hover:text-slate-400 ml-1"
+                        >
+                          View reasoning stream
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </>
+            )}
+          </div>
         </div>
+      )}
+
+      {/* TERMINAL DOCK — one docked log pane beneath every active stage;
+          controlled expand (default: expanded while generating). */}
+      {(jobId || isLoading || generationStatus === 'completed' || generationStatus === 'failed') && (
+        <motion.div
+          layout
+          ref={agentLogRef}
+          key="agent-log"
+          initial={{ opacity: 0, y: 20 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="w-full"
+        >
+          <UnifiedAgentLog
+            logs={validationLogs.map((log) => ({
+              timestamp: log.timestamp || new Date().toISOString(),
+              stage: log.stage,
+              status: log.status,
+              message: log.message,
+            }))}
+            isExpanded={terminalOpen}
+            onToggleExpand={(v) => setTerminalOverride(v)}
+          />
+        </motion.div>
+      )}
 
       {/* U1.2 — provider reachability gate (blocking, but skippable) */}
       <ProviderUnreachableDialog
@@ -1775,7 +1598,6 @@ const GeneratorUI: React.FC = () => {
         onContinueAnyway={generationPreflight.continueAnyway}
         onCancel={generationPreflight.cancel}
       />
-      </div>
     </div>
   );
 };
