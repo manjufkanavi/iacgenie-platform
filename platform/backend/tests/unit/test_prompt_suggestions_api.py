@@ -22,13 +22,15 @@ import json
 import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+from unittest.mock import AsyncMock
 
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))  # platform/backend
 
+import routers.pipeline  # noqa: E402  (imported eagerly so patches land on the same module object)
 import routers.prompt_suggestions as prompt_suggestions  # noqa: E402
 from middleware.auth_middleware import verify_access_token  # noqa: E402
 
@@ -85,6 +87,17 @@ class FakeCompletionResponse:
 
     def __init__(self, content: str):
         self.choices = [type("Choice", (), {"message": type("Message", (), {"content": content})})()]
+
+
+class _CapturingService:
+    """AsyncMock-style stand-in for routers.prompt_suggestions.generate_prompt_suggestions."""
+
+    def __init__(self):
+        self.calls = []
+
+    async def __call__(self, prompt, model_config, provider="aws", cm_tool="none", output_type="opentofu"):
+        self.calls.append({"prompt": prompt, "provider": provider, "cm_tool": cm_tool, "output_type": output_type})
+        return ([{"label": "X", "template": "T", "category": "compute"}], None)
 
 
 # ---------------------------------------------------------------------------
@@ -150,8 +163,8 @@ def test_happy_path_returns_valid_suggestions(client_with_auth: TestClient, monk
 
     # Assert acompletion kwargs (§4.4 params)
     assert captured_kwargs["temperature"] == 0.2
-    assert captured_kwargs["max_tokens"] == 300
-    assert captured_kwargs["timeout"] == 20.0
+    assert captured_kwargs["max_tokens"] == 200
+    assert captured_kwargs["timeout"] == 4.0
     assert captured_kwargs["num_retries"] == 0
     assert captured_kwargs["chat_template_kwargs"] == {"enable_thinking": False}
     # response_format deliberately ABSENT: json_object mode conflicts with the
@@ -437,3 +450,349 @@ def test_resolution_order_get_then_list(client_with_auth: TestClient, monkeypatc
     assert len(fake_db_b.list_calls) == 1
     assert fake_db_b.list_calls[0] == {"uid": TEST_USER["uid"], "project_id": "proj-123"}
     assert fake_db_b.get_calls == []
+
+
+# ---------------------------------------------------------------------------
+# Card T1: preference-aware suggestions (provider / cm_tool / output_type)
+# ---------------------------------------------------------------------------
+
+
+def _wire_happy(monkeypatch) -> TestClient:
+    """Auth'd client whose FakeDbProvider resolves exactly one valid model config."""
+    monkeypatch.setattr("app_factory.db_provider", FakeDbProvider(model_configs=[VALID_MODEL_CONFIG]))
+    return TestClient(_build_app())
+
+
+def test_backward_compatible_old_body_defaults(monkeypatch):
+    """New test 1: OLD body (no new fields) behaves as today — defaults aws/none/opentofu."""
+    client = _wire_happy(monkeypatch)
+
+    captured: Dict[str, Any] = {}
+
+    async def fake_acompletion(**kwargs):
+        captured.update(kwargs)
+        return FakeCompletionResponse(VALID_SUGGESTIONS_JSON)
+
+    monkeypatch.setattr("litellm.acompletion", fake_acompletion)
+
+    response = client.post(
+        "/api/prompt-suggestions",
+        json={"prompt": "eks", "project_id": "proj-123"},
+    )
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["degraded"] is None
+    assert len(body["suggestions"]) == 2
+
+    user_msg = captured["messages"][1]["content"]
+    assert "Cloud provider: aws" in user_msg
+    assert "Configuration management: none" in user_msg
+    assert "Output type: opentofu" in user_msg
+
+    system_msg = captured["messages"][0]["content"]
+    assert "multi-cloud" in system_msg
+    # The 'none' persona forbids CM jargon. (Tool NAMES appear inside the prohibition
+    # clause itself, so assert on distinctive CM vocabulary instead of the raw names.)
+    assert "NO configuration-management tool elected" in system_msg
+    for token in ("playbook", "cookbook", "recipe", "handler"):
+        assert token not in system_msg.lower(), f"{token} leaked into the none-persona"
+
+
+def test_new_optional_fields_accepted_and_forwarded(monkeypatch):
+    """New test 2: provider/cm_tool/output_type hints flow through to the messages."""
+    client = _wire_happy(monkeypatch)
+
+    captured: Dict[str, Any] = {}
+
+    async def fake_acompletion(**kwargs):
+        captured.update(kwargs)
+        return FakeCompletionResponse(VALID_SUGGESTIONS_JSON)
+
+    monkeypatch.setattr("litellm.acompletion", fake_acompletion)
+
+    response = client.post(
+        "/api/prompt-suggestions",
+        json={
+            "prompt": "  eks cluster  ",
+            "project_id": "proj-123",
+            "provider": "gcp",
+            "cm_tool": "ansible",
+            "output_type": "kubernetes",
+        },
+    )
+
+    assert response.status_code == 200, response.text
+    user_msg = captured["messages"][1]["content"]
+    assert "Cloud provider: gcp" in user_msg
+    assert "Configuration management: ansible" in user_msg
+    assert "Output type: kubernetes" in user_msg
+    assert "eks cluster" in user_msg  # stripped prompt reaches the USER message
+
+    system_msg = captured["messages"][0]["content"]
+    assert "Compute Engine" in system_msg  # GCP whitelist
+    assert "Ansible" in system_msg  # CM vocabulary
+
+
+def test_cm_tool_client_hint_wins_over_project_row(client_with_auth: TestClient, monkeypatch):
+    """New test 3: precedence — client cm_tool hint beats the project row; helper NOT called."""
+    monkeypatch.setattr("app_factory.db_provider", FakeDbProvider(model_configs=[VALID_MODEL_CONFIG]))
+    mock_resolve = AsyncMock(return_value="chef")
+    monkeypatch.setattr("routers.pipeline._resolve_project_cm_tool", mock_resolve)
+    svc = _CapturingService()
+    monkeypatch.setattr("routers.prompt_suggestions.generate_prompt_suggestions", svc)
+
+    response = client_with_auth.post(
+        "/api/prompt-suggestions",
+        json={"prompt": "eks", "project_id": "proj-123", "cm_tool": "puppet"},
+    )
+
+    assert response.status_code == 200
+    assert svc.calls[-1]["cm_tool"] == "puppet"
+    mock_resolve.assert_not_awaited()
+
+
+def test_cm_tool_resolved_from_project_when_absent(client_with_auth: TestClient, monkeypatch):
+    """New test 4: no cm_tool hint → project row fills in via _resolve_project_cm_tool."""
+    monkeypatch.setattr("app_factory.db_provider", FakeDbProvider(model_configs=[VALID_MODEL_CONFIG]))
+    mock_resolve = AsyncMock(return_value="ansible")
+    monkeypatch.setattr("routers.pipeline._resolve_project_cm_tool", mock_resolve)
+    svc = _CapturingService()
+    monkeypatch.setattr("routers.prompt_suggestions.generate_prompt_suggestions", svc)
+
+    response = client_with_auth.post(
+        "/api/prompt-suggestions",
+        json={"prompt": "eks", "project_id": "proj-123"},
+    )
+
+    assert response.status_code == 200
+    assert svc.calls[-1]["cm_tool"] == "ansible"
+    mock_resolve.assert_awaited_once_with("proj-123")
+
+
+def test_cm_tool_resolution_failure_degrades_to_none(client_with_auth: TestClient, monkeypatch):
+    """New test 5: HTTPException 422 from a corrupt election is swallowed → cm_tool 'none', never 422 out."""
+    monkeypatch.setattr("app_factory.db_provider", FakeDbProvider(model_configs=[VALID_MODEL_CONFIG]))
+    mock_resolve = AsyncMock(
+        side_effect=HTTPException(
+            status_code=422,
+            detail={"error": "VALIDATION_ERROR", "code": "UNSUPPORTED_CM_TOOL"},
+        )
+    )
+    monkeypatch.setattr("routers.pipeline._resolve_project_cm_tool", mock_resolve)
+    svc = _CapturingService()
+    monkeypatch.setattr("routers.prompt_suggestions.generate_prompt_suggestions", svc)
+
+    response = client_with_auth.post(
+        "/api/prompt-suggestions",
+        json={"prompt": "eks", "project_id": "proj-123"},
+    )
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["degraded"] is None
+    assert svc.calls[-1]["cm_tool"] == "none"
+
+
+def test_provider_from_project_row(client_with_auth: TestClient, monkeypatch):
+    """New test 6: projects.cloud wins over an absent hint; azure persona applied."""
+    monkeypatch.setattr("app_factory.db_provider", FakeDbProvider(model_configs=[VALID_MODEL_CONFIG]))
+    monkeypatch.setattr(
+        "routers.prompt_suggestions._resolve_project_cloud", AsyncMock(return_value="azure")
+    )
+
+    captured: Dict[str, Any] = {}
+
+    async def fake_acompletion(**kwargs):
+        captured.update(kwargs)
+        return FakeCompletionResponse(VALID_SUGGESTIONS_JSON)
+
+    monkeypatch.setattr("litellm.acompletion", fake_acompletion)
+
+    response = client_with_auth.post(
+        "/api/prompt-suggestions",
+        json={"prompt": "vm", "project_id": "proj-123"},
+    )
+
+    assert response.status_code == 200
+    assert "- Cloud provider: azure" in captured["messages"][1]["content"]
+    assert "Virtual Machines" in captured["messages"][0]["content"]  # Azure whitelist
+
+
+def test_provider_hint_fallback_when_project_unreadable(client_with_auth: TestClient, monkeypatch):
+    """New test 7: unreadable project row → client hint fills in; no hint → default 'aws'."""
+    monkeypatch.setattr("app_factory.db_provider", FakeDbProvider(model_configs=[VALID_MODEL_CONFIG]))
+    monkeypatch.setattr(
+        "routers.prompt_suggestions._resolve_project_cloud", AsyncMock(return_value=None)
+    )
+    svc = _CapturingService()
+    monkeypatch.setattr("routers.prompt_suggestions.generate_prompt_suggestions", svc)
+
+    response_a = client_with_auth.post(
+        "/api/prompt-suggestions",
+        json={"prompt": "eks", "project_id": "proj-123", "provider": "gcp"},
+    )
+    assert response_a.status_code == 200
+    assert svc.calls[-1]["provider"] == "gcp"
+
+    response_b = client_with_auth.post(
+        "/api/prompt-suggestions",
+        json={"prompt": "eks", "project_id": "proj-123"},
+    )
+    assert response_b.status_code == 200
+    assert svc.calls[-1]["provider"] == "aws"
+
+
+def test_invalid_hints_normalized_or_ignored(client_with_auth: TestClient, monkeypatch):
+    """New test 8: hints are strip()+lower()'d; invalid hints are ignored leniently (never 422)."""
+    monkeypatch.setattr("app_factory.db_provider", FakeDbProvider(model_configs=[VALID_MODEL_CONFIG]))
+    svc = _CapturingService()
+    monkeypatch.setattr("routers.prompt_suggestions.generate_prompt_suggestions", svc)
+    # No adapter in the unit-test env → both project reads degrade to hints/defaults.
+
+    response = client_with_auth.post(
+        "/api/prompt-suggestions",
+        json={"prompt": "eks", "project_id": "proj-123", "provider": "GCP "},
+    )
+    assert response.status_code == 200
+    assert svc.calls[-1]["provider"] == "gcp"
+
+    response = client_with_auth.post(
+        "/api/prompt-suggestions",
+        json={"prompt": "eks", "project_id": "proj-123", "provider": "oracle"},
+    )
+    assert response.status_code == 200
+    assert svc.calls[-1]["provider"] == "aws"
+
+    response = client_with_auth.post(
+        "/api/prompt-suggestions",
+        json={"prompt": "eks", "project_id": "proj-123", "cm_tool": "Chef"},
+    )
+    assert response.status_code == 200
+    assert svc.calls[-1]["cm_tool"] == "chef"
+
+    response = client_with_auth.post(
+        "/api/prompt-suggestions",
+        json={"prompt": "eks", "project_id": "proj-123", "cm_tool": "cfengine"},
+    )
+    assert response.status_code == 200
+    assert svc.calls[-1]["cm_tool"] == "none"
+
+
+@pytest.mark.parametrize(
+    "provider,token",
+    [("aws", "EC2"), ("gcp", "Compute Engine"), ("azure", "Virtual Machines")],
+)
+async def test_persona_mentions_all_three_providers(provider: str, token: str, monkeypatch):
+    """New test 9: each provider persona names real services + the multi-cloud role phrase."""
+    captured: Dict[str, Any] = {}
+
+    async def fake_acompletion(**kwargs):
+        captured.update(kwargs)
+        return FakeCompletionResponse(VALID_SUGGESTIONS_JSON)
+
+    monkeypatch.setattr("litellm.acompletion", fake_acompletion)
+
+    from services.prompt_suggestions import generate_prompt_suggestions
+
+    suggestions, degraded = await generate_prompt_suggestions(
+        "test", VALID_MODEL_CONFIG, provider=provider, cm_tool="none", output_type="opentofu"
+    )
+
+    assert degraded is None
+    assert len(suggestions) == 2
+    system_msg = captured["messages"][0]["content"]
+    assert token in system_msg
+    assert "configuration-management engineer" in system_msg
+
+
+@pytest.mark.parametrize(
+    "cm_tool,tokens",
+    [
+        ("ansible", ["ansible", "playbook"]),
+        ("chef", ["chef", "cookbook", "recipe"]),
+        ("puppet", ["puppet", "module", "class"]),
+    ],
+)
+async def test_persona_cm_tool_vocabulary(cm_tool: str, tokens: List[str], monkeypatch):
+    """New test 10: each CM persona carries its tool's distinctive vocabulary."""
+    captured: Dict[str, Any] = {}
+
+    async def fake_acompletion(**kwargs):
+        captured.update(kwargs)
+        return FakeCompletionResponse(VALID_SUGGESTIONS_JSON)
+
+    monkeypatch.setattr("litellm.acompletion", fake_acompletion)
+
+    from services.prompt_suggestions import generate_prompt_suggestions
+
+    suggestions, degraded = await generate_prompt_suggestions(
+        "test", VALID_MODEL_CONFIG, provider="aws", cm_tool=cm_tool, output_type="opentofu"
+    )
+
+    assert degraded is None
+    system_lower = captured["messages"][0]["content"].lower()
+    for token in tokens:
+        assert token.lower() in system_lower, f"{token} missing from {cm_tool} persona"
+
+
+async def test_persona_none_carries_no_cm_jargon(monkeypatch):
+    """New test 10b: the 'none' persona pushes plain OS-level setup and no CM vocabulary.
+
+    (Raw tool names ARE named in the prohibition clause of the byte-stable persona,
+    so this asserts on distinctive CM vocabulary markers instead.)
+    """
+    captured: Dict[str, Any] = {}
+
+    async def fake_acompletion(**kwargs):
+        captured.update(kwargs)
+        return FakeCompletionResponse(VALID_SUGGESTIONS_JSON)
+
+    monkeypatch.setattr("litellm.acompletion", fake_acompletion)
+
+    from services.prompt_suggestions import generate_prompt_suggestions
+
+    suggestions, degraded = await generate_prompt_suggestions(
+        "test", VALID_MODEL_CONFIG, provider="aws", cm_tool="none", output_type="opentofu"
+    )
+
+    assert degraded is None
+    system_lower = captured["messages"][0]["content"].lower()
+    assert "cloud-init" in system_lower
+    for token in ("playbook", "cookbook", "recipe", "handler"):
+        assert token not in system_lower, f"{token} leaked into the none-persona"
+
+
+def test_system_prompt_byte_stable_per_combo():
+    """New test 11: SYSTEM prompt is deterministic per (provider, cm_tool); unknown falls back."""
+    from services.prompt_suggestions import _build_system_prompt
+
+    assert _build_system_prompt("aws", "ansible") == _build_system_prompt("aws", "ansible")
+    assert _build_system_prompt("aws", "ansible") != _build_system_prompt("aws", "chef")
+    assert _build_system_prompt("oracle", "none") == _build_system_prompt("aws", "none")
+
+
+def test_user_message_tail_layout(client_with_auth: TestClient, monkeypatch):
+    """New test 12: SYSTEM first, USER second; dynamic prefs tail lives AFTER the prompt."""
+    client = _wire_happy(monkeypatch)
+
+    captured: Dict[str, Any] = {}
+
+    async def fake_acompletion(**kwargs):
+        captured.update(kwargs)
+        return FakeCompletionResponse(VALID_SUGGESTIONS_JSON)
+
+    monkeypatch.setattr("litellm.acompletion", fake_acompletion)
+
+    response = client.post(
+        "/api/prompt-suggestions",
+        json={"prompt": "eks", "project_id": "proj-123"},
+    )
+
+    assert response.status_code == 200
+    messages = captured["messages"]
+    assert messages[0]["role"] == "system"
+    assert messages[1]["role"] == "user"
+    user_content = messages[1]["content"]
+    assert user_content.startswith("eks")
+    assert user_content.index("eks") < user_content.index("[Resolved preferences]")

@@ -2,7 +2,7 @@
 """POST /api/prompt-suggestions — LLM-backed autocomplete for the GeneratorUI landing.
 
 Endpoint contract (§4.1):
-  Request: {"prompt": str (1–500 chars), "project_id": Optional[str], "model_config_id": Optional[str]}
+  Request: {"prompt": str (1–500 chars), "project_id": Optional[str], "model_config_id": Optional[str], "provider": Optional[str] (aws|gcp|azure), "cm_tool": Optional[str] (none|ansible|chef|puppet), "output_type": Optional[str] (opentofu|docker|kubernetes)}
   Response 200: {"suggestions": [...], "degraded": null|"no_model_config"|"model_error"|"timeout"|"malformed_json"}
   Errors: 401 unauthenticated · 422 prompt missing/empty/>500 chars (Pydantic)
 
@@ -14,6 +14,12 @@ Design decisions (§4.1):
     per-user AND per-project (postgres_adapter.py:1171–1174), no user-global default exists. GeneratorUI always
     has currentProjectId on the landing screen (:1153 guard), so happy path always sends it.
   - Category enum is closed Literal — invalid model output dropped item-wise, never surfaced.
+  - Preference resolution (card T1 / campaign doc §4.3): provider/cm_tool/output_type are optional UX hints.
+    Precedence (first wins): cm_tool = client hint > project row (routers.pipeline._resolve_project_cm_tool) > 'none';
+    provider = project row (projects.cloud) > client hint > 'aws'; output_type = client hint > 'opentofu' (no
+    server-side source exists). Hints normalized via strip().lower(); values outside the allowed set are treated as
+    ABSENT (lenient — never 422 on a typo). Project-row reads degrade to hint/default on ANY fault (including the
+    HTTPException 422 from a corrupt cm election) and happen only after model-config resolution succeeds.
 
 Auth: CurrentUser Annotated pattern (llm_health.py:232) → 401 automatic without token.
 Model config resolution: verbatim copy of workflow.py:304–335 pattern with lazy db_provider import.
@@ -41,6 +47,9 @@ class PromptSuggestionRequest(BaseModel):
     prompt: str = Field(..., min_length=1, max_length=500, description="User's partial infrastructure prompt")
     project_id: Optional[str] = Field(None, description="Project ID (scopes model-config lookup)")
     model_config_id: Optional[str] = Field(None, description="Pin a specific model config row")
+    provider: Optional[str] = Field(None, description="Cloud provider UX hint: aws|gcp|azure (project row projects.cloud wins when readable)")
+    cm_tool: Optional[str] = Field(None, description="Configuration-management UX hint: none|ansible|chef|puppet (resolved from project row when absent)")
+    output_type: Optional[str] = Field(None, description="Output type UX hint: opentofu|docker|kubernetes")
 
 
 class PromptSuggestion(BaseModel):
@@ -56,6 +65,116 @@ class PromptSuggestionResponse(BaseModel):
 
     suggestions: list[PromptSuggestion]
     degraded: Optional[str] = Field(None, description="null | 'no_model_config' | 'model_error' | 'timeout' | 'malformed_json'")
+
+
+# ============================================================================
+# Preference resolution (card T1 / campaign doc §4.3)
+# ============================================================================
+
+_VALID_PROVIDERS = ("aws", "gcp", "azure")                # mirrors projects.cloud CHECK (migration 013) + frontend CloudProvider
+_VALID_CM_TOOLS = ("none", "ansible", "chef", "puppet")   # mirrors projects.cm_tool (migration 019) + cm_runner.SUPPORTED_CM_TYPES + 'none'
+_VALID_OUTPUT_TYPES = ("opentofu", "docker", "kubernetes")  # mirrors frontend OutputType
+DEFAULT_PROVIDER_CLOUD = "aws"
+DEFAULT_CM_TOOL = "none"
+DEFAULT_OUTPUT_TYPE = "opentofu"
+
+_PROJECT_CLOUD_SQL = "SELECT cloud FROM projects WHERE id = %(project_id)s"
+
+
+def _valid_hint(value: Optional[str], allowed: tuple[str, ...]) -> Optional[str]:
+    """Strip+lowercase a client hint; None when absent or not in `allowed` (lenient: typos are ignored, never 422)."""
+    if not isinstance(value, str):
+        return None
+    v = value.strip().lower()
+    return v if v in allowed else None
+
+
+async def _resolve_project_cloud(project_id: str) -> Optional[str]:
+    """Read projects.cloud ('aws'|'gcp'|'azure'); None when unreadable or unknown.
+
+    Mirrors routers.pipeline._resolve_project_cm_tool: shared _current_adapter()
+    acquisition + cm_runner.row_to_dict row-shape mapping, degrading to None on ANY
+    fault (no DB, pre-migration-013 column, unknown project, driver surprise).
+    """
+    import logging
+
+    try:
+        from routers.pipeline import _current_adapter  # lazy: keeps this router import-light
+        from services.cm_runner import row_to_dict      # lazy: driver-shape mapper
+
+        adapter = _current_adapter()
+        if adapter is None:
+            return None
+
+        result = adapter.execute_query(_PROJECT_CLOUD_SQL, {"project_id": project_id})
+        if hasattr(result, "__await__"):
+            result = await result
+
+        rows: list[Any] = []
+        if result is None:
+            pass
+        elif isinstance(result, (list, tuple)):
+            rows = list(result)
+        else:
+            fetch_all = getattr(result, "fetchall", None)
+            if callable(fetch_all):
+                try:
+                    rows = list(fetch_all())
+                except TypeError:
+                    rows = []
+            else:
+                rows = [result]
+
+        if not rows:
+            return None
+        value = row_to_dict(rows[0], ("cloud",)).get("cloud")
+        value = str(value or "").strip().lower()
+        return value if value in _VALID_PROVIDERS else None
+    except Exception as e:  # noqa: BLE001 - a preference read must never break suggestions
+        logging.getLogger(__name__).warning(f"projects.cloud resolution failed for {project_id}: {e}")
+        return None
+
+
+async def _resolve_preferences(
+    provider_hint: Optional[str],
+    cm_tool_hint: Optional[str],
+    output_type_hint: Optional[str],
+    project_id: Optional[str],
+) -> dict[str, str]:
+    """Resolve (provider, cm_tool, output_type) for the suggestion persona.
+
+    Precedence (card T1): cm_tool = client hint > project row > 'none';
+    provider = project row (projects.cloud) > client hint > 'aws';
+    output_type = client hint > 'opentofu'. Project-row reads never raise.
+    """
+    import logging
+
+    provider = _valid_hint(provider_hint, _VALID_PROVIDERS)
+    cm_tool = _valid_hint(cm_tool_hint, _VALID_CM_TOOLS)
+    output_type = _valid_hint(output_type_hint, _VALID_OUTPUT_TYPES) or DEFAULT_OUTPUT_TYPE
+
+    # cm_tool: client hint wins; the project row fills in when the hint is absent.
+    if cm_tool is None and project_id:
+        try:
+            from routers.pipeline import _resolve_project_cm_tool  # lazy: same style as app_factory.db_provider below
+
+            resolved = await _resolve_project_cm_tool(project_id)
+            if resolved in _VALID_CM_TOOLS:
+                cm_tool = resolved
+        except Exception as e:  # noqa: BLE001 - includes HTTPException 422 from a corrupt election: degrade, never surface
+            logging.getLogger(__name__).warning(f"cm_tool resolution failed for {project_id}: {e}")
+
+    # provider: the project row wins when readable; the client hint fills in otherwise.
+    if project_id:
+        cloud = await _resolve_project_cloud(project_id)
+        if cloud:
+            provider = cloud
+
+    return {
+        "provider": provider or DEFAULT_PROVIDER_CLOUD,
+        "cm_tool": cm_tool or DEFAULT_CM_TOOL,
+        "output_type": output_type,
+    }
 
 
 # ============================================================================
@@ -80,7 +199,10 @@ async def create_prompt_suggestions(body: PromptSuggestionRequest, user: Current
          - else project_id → list_model_configs(uid=user_id, project_id=...) → first row → normalize
          - wrap each in try/except → warning log (workflow.py:319–322 style)
       3. No config resolved (or normalize yields no base_url/model_name) → 200 {"suggestions": [], "degraded": "no_model_config"}
-      4. Else suggestions, reason = await generate_prompt_suggestions(prompt, model_config) → 200 {"suggestions": suggestions, "degraded": reason}
+      4. Resolve user preferences (provider / cm_tool / output_type) — client hints vs project row per the
+         precedence table in the module docstring; project-row reads never raise (degrade to hint/default)
+      5. Else suggestions, reason = await generate_prompt_suggestions(prompt, model_config, provider=..., cm_tool=...,
+         output_type=...) → 200 {"suggestions": suggestions, "degraded": reason}
     """
     from middleware.auth_middleware import get_user_id
 
@@ -130,7 +252,21 @@ async def create_prompt_suggestions(body: PromptSuggestionRequest, user: Current
     if not model_config:
         return PromptSuggestionResponse(suggestions=[], degraded="no_model_config")
 
-    # Step 4: Call service (top-level import above enables test patching of router-namespace name)
-    suggestions, degraded_reason = await generate_prompt_suggestions(prompt, model_config)
+    # Step 4: Resolve user preferences (cloud provider, CM tool, output type)
+    prefs = await _resolve_preferences(
+        provider_hint=body.provider,
+        cm_tool_hint=body.cm_tool,
+        output_type_hint=body.output_type,
+        project_id=body.project_id,
+    )
+
+    # Step 5: Call service (top-level import above enables test patching of router-namespace name)
+    suggestions, degraded_reason = await generate_prompt_suggestions(
+        prompt,
+        model_config,
+        provider=prefs["provider"],
+        cm_tool=prefs["cm_tool"],
+        output_type=prefs["output_type"],
+    )
 
     return PromptSuggestionResponse(suggestions=suggestions, degraded=degraded_reason)
