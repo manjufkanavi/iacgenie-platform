@@ -1135,7 +1135,25 @@ async def workflow_websocket(
     broadcast = global_broadcast
 
     async def _forward_to_client(channel: str, raw_payload: str) -> None:
-        """Send incoming Redis message to WebSocket client."""
+        """Send incoming Redis message to WebSocket client.
+
+        Session-scoped filtering (cross-session leak fix): this forwarder is
+        subscribed to BOTH ``workflow:{session_id}`` and ``workflow:global``,
+        and every broadcast fans out to both channels — without filtering,
+        another session's frames tear down THIS client's UI (observed live:
+        an unrelated cm_verify run's SESSION_FAILED surfaced as a phantom
+        "Generation Failed / exit_5" in a healthy clarify session). Every
+        WorkflowEvent carries ``session_id``; drop mismatched frames and
+        forward own-session + session-less platform frames.
+        """
+        try:
+            parsed = json.loads(raw_payload)
+        except Exception:
+            parsed = None
+        if isinstance(parsed, dict):
+            sid = parsed.get("session_id")
+            if sid is not None and str(sid) != str(session_id):
+                return
         try:
             await websocket.send_text(raw_payload)
         except Exception:
