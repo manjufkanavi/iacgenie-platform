@@ -79,8 +79,8 @@ describe('InlineReviewPanel — embedded diagram (T6)', () => {
     expect(captures.props.onReexported).toBe(onReexported);
     expect(captures.props.embedded).toBe(true);
 
-    // DOCUMENT ORDER: spec text → diagram stub → Approve button.
-    const specNode = screen.getAllByText('provider')[0];
+    // DOCUMENT ORDER: spec block → diagram stub → Approve button.
+    const specNode = screen.getByTestId('services-plan-cards');
     const approveButton = screen.getByRole('button', { name: /Approve & Continue/ });
     expect(follows(specNode, stub)).toBe(true);
     expect(follows(stub, approveButton)).toBe(true);

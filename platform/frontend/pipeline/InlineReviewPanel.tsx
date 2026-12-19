@@ -4,8 +4,8 @@ import { motion } from 'framer-motion';
 import Card from '../ui/Card';
 import Button from '../ui/Button';
 import Spinner from '../ui/Spinner';
-import CompositeSpecCards from './CompositeSpecCards';
-import { parseSpecPayload, isCompositeSpec } from './compositeSpec';
+import ServicesPlanCards from './ServicesPlanCards';
+import { parseSpecPayload } from './compositeSpec';
 import { ShieldCheck, CheckCircle2, XCircle, Loader2, ArrowUp } from 'lucide-react';
 import DesignReviewPanel from './DesignReviewPanel';
 import type { DiagramInfo } from '../types';
@@ -27,179 +27,6 @@ export interface InlineReviewPanelProps {
 /** BUG 3 — pending-diagram gate window; after it expires Approve unlocks
  *  with an honest warning (dropped diagram tasks must never block forever). */
 const DEFAULT_GATE_WINDOW_MS = 8 * 60_000;
-
-// ---------------------------------------------------------------------------
-// SpecSummary — structured, defensive rendering of the review payload.
-// `refinedSpec` arrives as string-or-object (untyped seam); EVERY access is
-// optional and nothing here may throw — a parse failure falls through to the
-// raw JSON escape hatch instead of blanking the highest-stakes gate.
-// ---------------------------------------------------------------------------
-
-const MAX_DEPTH = 3;
-const VISIBLE_LINE_LIMIT = 24;
-const RESOURCE_ARRAY_KEYS = ['resources', 'services', 'modules', 'components'];
-const FACT_KEYS = ['provider', 'region', 'model'] as const;
-
-/** Walk a bounded tree looking for the first scalar value under any key. */
-const findFact = (node: unknown, key: string, depth = 0): string | null => {
-  if (!node || typeof node !== 'object' || depth > MAX_DEPTH) return null;
-  const record = node as Record<string, unknown>;
-  const direct = record[key];
-  if (typeof direct === 'string' || typeof direct === 'number') return String(direct);
-  for (const value of Object.values(record)) {
-    const found = findFact(value, key, depth + 1);
-    if (found !== null) return found;
-  }
-  return null;
-};
-
-/** Sum lengths of arrays named resources/services/modules/components (never fabricated). */
-const countResources = (node: unknown, depth = 0): number | null => {
-  if (!node || typeof node !== 'object' || depth > MAX_DEPTH) return null;
-  if (Array.isArray(node)) {
-    let total = 0;
-    for (const item of node) {
-      const nested = countResources(item, depth + 1);
-      if (nested !== null) total += nested;
-    }
-    return total;
-  }
-  const record = node as Record<string, unknown>;
-  let total: number | null = null;
-  for (const [key, value] of Object.entries(record)) {
-    if (RESOURCE_ARRAY_KEYS.includes(key) && Array.isArray(value)) {
-      total = (total ?? 0) + value.length;
-    }
-    const nested = countResources(value, depth + 1);
-    if (nested !== null) total = (total ?? 0) + nested;
-  }
-  return total;
-};
-
-const isPlainObject = (value: unknown): value is Record<string, unknown> =>
-  Boolean(value) && typeof value === 'object' && !Array.isArray(value);
-
-const SpecEntryValue: React.FC<{ value: unknown; depth: number }> = ({ value, depth }) => {
-  if (Array.isArray(value)) {
-    const scalars = value.filter(
-      (item) => typeof item === 'string' || typeof item === 'number' || typeof item === 'boolean',
-    );
-    if (scalars.length === value.length) {
-      return (
-        <div className="flex flex-wrap gap-1.5 mt-1">
-          {scalars.map((item, idx) => (
-            <span
-              key={idx}
-              className="rounded-full bg-slate-100 dark:bg-slate-700 px-2.5 py-1 text-xs font-medium text-slate-600 dark:text-slate-300"
-            >
-              {String(item)}
-            </span>
-          ))}
-        </div>
-      );
-    }
-    return (
-      <ul className="mt-1 space-y-1 list-disc pl-4">
-        {value.map((item, idx) => (
-          <li key={idx} className="text-sm text-slate-800 dark:text-slate-200">
-            {isPlainObject(item) ? <SpecEntryValue value={item} depth={depth} /> : String(item)}
-          </li>
-        ))}
-      </ul>
-    );
-  }
-  if (isPlainObject(value)) {
-    if (depth >= MAX_DEPTH) {
-      return (
-        <p className="text-sm text-slate-800 dark:text-slate-200 mt-1">{JSON.stringify(value)}</p>
-      );
-    }
-    return (
-      <dl className="border-l-2 border-amber-200 dark:border-amber-900/50 pl-3 mt-1">
-        {Object.entries(value).map(([key, child]) => (
-          <div key={key} className="mt-1.5">
-            <dt className="text-xs font-semibold text-slate-500 dark:text-slate-400">{key}</dt>
-            <dd>
-              <SpecEntryValue value={child} depth={depth + 1} />
-            </dd>
-          </div>
-        ))}
-      </dl>
-    );
-  }
-  return <p className="text-sm text-slate-800 dark:text-slate-200 mt-0.5">{String(value)}</p>;
-};
-
-const SpecSummary: React.FC<{ spec: Record<string, unknown>; rawText: string }> = ({ spec, rawText }) => {
-  const [showFull, setShowFull] = useState(false);
-
-  const facts = useMemo(
-    () =>
-      FACT_KEYS.map((key) => ({ label: key as string, value: findFact(spec, key) })).filter(
-        (fact) => fact.value !== null,
-      ) as Array<{ label: string; value: string }>, 
-    [spec],
-  );
-  const resourceCount = useMemo(() => countResources(spec), [spec]);
-  const entries = Object.entries(spec);
-  const truncated = !showFull && entries.length > VISIBLE_LINE_LIMIT;
-  const visibleEntries = truncated ? entries.slice(0, VISIBLE_LINE_LIMIT) : entries;
-
-  return (
-    <div className="w-full">
-      {(facts.length > 0 || resourceCount !== null) && (
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-          {facts.map((fact) => (
-            <div
-              key={fact.label}
-              className="rounded-xl border border-amber-200/60 dark:border-amber-900/40 bg-white/70 dark:bg-slate-800/60 p-3"
-            >
-              <p className="text-xs font-bold uppercase tracking-wide text-amber-700">{fact.label}</p>
-              <p className="text-sm font-semibold text-slate-900 dark:text-white truncate">{fact.value}</p>
-            </div>
-          ))}
-          {resourceCount !== null && (
-            <div className="rounded-xl border border-amber-200/60 dark:border-amber-900/40 bg-white/70 dark:bg-slate-800/60 p-3">
-              <p className="text-xs font-bold uppercase tracking-wide text-amber-700">Resources</p>
-              <p className="text-sm font-semibold text-slate-900 dark:text-white">{resourceCount}</p>
-            </div>
-          )}
-        </div>
-      )}
-
-      <dl className="mt-2">
-        {visibleEntries.map(([key, value]) => (
-          <div key={key}>
-            <dt className="text-xs font-bold uppercase tracking-wide text-amber-800 dark:text-amber-300 mt-4">
-              {key}
-            </dt>
-            <dd>
-              <SpecEntryValue value={value} depth={0} />
-            </dd>
-          </div>
-        ))}
-      </dl>
-      {truncated && (
-        <button
-          type="button"
-          onClick={() => setShowFull(true)}
-          className="mt-3 text-xs font-semibold text-brand-primary-hover hover:underline"
-        >
-          Show full specification
-        </button>
-      )}
-
-      <details className="mt-4 w-full">
-        <summary className="cursor-pointer select-none text-xs font-semibold text-slate-500 dark:text-slate-400 hover:text-slate-600 dark:hover:text-slate-300">
-          View raw JSON
-        </summary>
-        <pre className="mt-2 bg-slate-900 rounded-lg p-3 text-xs font-mono text-slate-200 max-h-64 overflow-auto whitespace-pre-wrap break-words">
-          {rawText}
-        </pre>
-      </details>
-    </div>
-  );
-};
 
 const InlineReviewPanel: React.FC<InlineReviewPanelProps> = ({
   onApprove,
@@ -284,12 +111,9 @@ const InlineReviewPanel: React.FC<InlineReviewPanelProps> = ({
                   Specification is still loading…
                 </span>
               </div>
-            ) : parsed && isCompositeSpec(parsed) ? (
-              // P2.2: composite sessions get the two labeled cards instead of
-              // the generic key/value dump. Legacy flat specs NEVER land here.
-              <CompositeSpecCards spec={parsed} />
             ) : parsed ? (
-              <SpecSummary spec={parsed} rawText={rawText} />
+              // BUG 4 — ONE services-first view for flat AND composite specs.
+              <ServicesPlanCards spec={parsed} rawText={rawText} />
             ) : (
               // Parse failure escape hatch — show the payload verbatim.
               <div className="bg-slate-900 rounded-lg p-3 max-h-64 overflow-y-auto w-full">
