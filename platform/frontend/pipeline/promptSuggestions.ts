@@ -230,8 +230,8 @@ export function normalizeSuggestionLabel(label: string): string {
 /** Backend route (platform/backend/routers/prompt_suggestions.py). */
 export const PROMPT_SUGGESTIONS_PATH = '/api/prompt-suggestions';
 
-/** Hard ceiling on one suggestion request — strictly above the server's 8s litellm timeout. */
-export const SUGGESTION_TIMEOUT_MS = 9_000;
+/** Hard ceiling on one suggestion request — strictly above the server's 20s litellm timeout. */
+export const SUGGESTION_TIMEOUT_MS = 22_000;
 
 /** Cached-suggestion lifetime (ms). */
 export const SUGGESTION_CACHE_TTL_MS = 300_000;

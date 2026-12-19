@@ -149,8 +149,8 @@ def test_happy_path_returns_valid_suggestions(client_with_auth: TestClient, monk
 
     # Assert acompletion kwargs (§4.4 params)
     assert captured_kwargs["temperature"] == 0.2
-    assert captured_kwargs["max_tokens"] == 400
-    assert captured_kwargs["timeout"] == 8.0
+    assert captured_kwargs["max_tokens"] == 300
+    assert captured_kwargs["timeout"] == 20.0
     assert captured_kwargs["num_retries"] == 0
     assert captured_kwargs["chat_template_kwargs"] == {"enable_thinking": False}
     assert captured_kwargs["response_format"] == {"type": "json_object"}

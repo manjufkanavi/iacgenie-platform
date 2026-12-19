@@ -70,7 +70,7 @@ async def generate_prompt_suggestions(
           - degraded_reason: None if success, else one of:
             * "no_model_config" — caller should not invoke this function (router checks first)
             * "model_error" — model unreachable/auth rejected/5xx
-            * "timeout" — generation exceeded 8s
+            * "timeout" — generation exceeded 20s
             * "malformed_json" — model returned non-parseable output
 
     NEVER RAISES — all exceptions caught and mapped to degraded reasons.
@@ -103,8 +103,8 @@ async def generate_prompt_suggestions(
                 {"role": "user", "content": prompt},
             ],
             "temperature": 0.2,
-            "max_tokens": 400,
-            "timeout": 8.0,
+            "max_tokens": 300,
+            "timeout": 20.0,
             "num_retries": 0,
             "chat_template_kwargs": {"enable_thinking": False},
         }
