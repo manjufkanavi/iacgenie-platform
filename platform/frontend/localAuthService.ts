@@ -302,6 +302,35 @@ class LocalAuthService {
     return token;
   }
 
+  /**
+   * Persist an ALREADY-OBTAINED fresh JWT (proactive refresh path — see
+   * services/tokenRefresh.ts). Writes the internal cache, the bare storage
+   * key and the persisted zustand blob consistently so every consumer
+   * (apiClient headers, WS hook, page reloads) picks up the new token.
+   * Never throws; never clears anything on a bad payload.
+   */
+  applyRefreshedToken(token: string): void {
+    if (!token) return;
+    this.authToken = token;
+    try {
+      localStorage.setItem('iacgenie_token', token);
+    } catch {
+      /* storage unavailable */
+    }
+    try {
+      const raw = localStorage.getItem('iacgenie-auth');
+      if (raw) {
+        const blob = JSON.parse(raw);
+        if (blob && blob.state && typeof blob.state === 'object') {
+          blob.state.token = token;
+          localStorage.setItem('iacgenie-auth', JSON.stringify(blob));
+        }
+      }
+    } catch {
+      /* corrupt blob — leave it alone */
+    }
+  }
+
   isAuthenticated(): boolean {
     return !!this.currentUser && !!this.authToken;
   }

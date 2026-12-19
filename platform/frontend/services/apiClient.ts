@@ -6,6 +6,7 @@
 
 import { API_BASE } from '../apiBase';
 import { getAuthHeaders } from "./authHeaders";
+import { ensureFreshToken } from './tokenRefresh';
 
 export interface ApiResponse<T = any> {
   success: boolean;
@@ -131,6 +132,12 @@ class ApiClient {
     timeoutMs: number = 10000 // 10 seconds default
   ): Promise<ApiResponse<T>> {
     const url = `${this.baseUrl}${endpoint}`;
+    // Proactive token lifecycle: refresh BEFORE the request when the stored
+    // JWT is near expiry — an EXPIRED token can no longer be refreshed
+    // (TOKEN_EXPIRED), which used to log users out mid-generation exactly
+    // when they pressed Approve. See services/tokenRefresh.ts. Cheap no-op
+    // while the token is comfortably valid.
+    await ensureFreshToken();
     let headers = getAuthHeaders();
 
     // Validate token before use
