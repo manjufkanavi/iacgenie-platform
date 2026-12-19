@@ -214,3 +214,156 @@ export const STATIC_PROMPT_SUGGESTIONS: readonly StaticPromptSuggestion[] =
 export function normalizeSuggestionLabel(label: string): string {
   return label.trim().toLowerCase().replace(/\s+/g, ' ');
 }
+
+// ---------------------------------------------------------------------------
+// Local matcher + merge helpers
+// ---------------------------------------------------------------------------
+
+/** Split a normalized query into match tokens: lowercase alphanumeric runs
+ *  of at least 3 characters (shorter fragments are treated as noise). */
+function tokenizeQuery(nq: string): string[] {
+  return nq.split(/[^a-z0-9]+/).filter((t) => t.length >= 3);
+}
+
+/** True when `needle` occurs in `haystack` as a whole word.
+ *  Regex-safety invariant: needles are either [a-z0-9]+ tokens by construction
+ *  or frozen-catalog keywords/categories ([a-z0-9-], hyphen regex-literal);
+ *  raw user text never lands inside the pattern. */
+function containsAsWord(haystack: string, needle: string): boolean {
+  return new RegExp('\\b' + needle + '\\b').test(haystack);
+}
+
+/** Score the static catalog against a free-text query and return the best
+ *  matches as plain PromptSuggestion rows (source: 'local').
+ *
+ *  Scoring factors (additive ACROSS groups; exclusivity WITHIN (b) and (d)):
+ *   (a) TOKEN OVERLAP: +1 for every query token (3+ chars, [a-z0-9]+) that
+ *       appears as a whole word in the normalized label + template text.
+ *   (b) KEYWORD AFFINITY, exclusive per keyword:
+ *         (b1) exact token equality (query tokens includes the normalized
+ *              keyword) => +3; ELSE IF
+ *         (b2) keyword appears as a whole word in the query => +2.
+ *   (c) CATEGORY AFFINITY: +2 when the entry's category appears as a whole
+ *       word in the query ('networking' does NOT match 'network';
+ *       'config-mgmt' requires the literal hyphenated word).
+ *   (d) PREFIX/EXACT BOOSTS — exclusive else-if cascade:
+ *         query === normalized label => +10; ELSE IF label startsWith query
+ *         => +6; ELSE IF query startsWith normalized label => +4.
+ *
+ *  Entries scoring 0 are excluded entirely, so irrelevant queries yield [].
+ *  Ordering: score descending; ties broken deterministically by original
+ *  catalog index ascending. Limit: clamp(input.limit ?? 5, min 1, max
+ *  catalog length). A trimmed query shorter than 2 characters yields [].
+ *
+ *  Output shape: NEW objects { label, template, category, source: 'local' }
+ *  built from the ORIGINAL (non-normalized) strings; id/keywords/featured
+ *  are stripped. Pure and deterministic: no Date, no Math.random, no I/O,
+ *  and no mutation of inputs or of the frozen catalog. */
+export function matchSuggestions(input: SuggestionMatcherInput): SuggestionMatcherOutput {
+  const nq = normalizeSuggestionLabel(input.query);
+  if (nq.length < 2) return []; // empty/whitespace/<2 chars => []
+
+  const tokens = tokenizeQuery(nq);
+  const limit = Math.max(1, Math.min(input.limit ?? 5, STATIC_PROMPT_SUGGESTIONS.length));
+
+  interface ScoredEntry {
+    entry: StaticPromptSuggestion;
+    index: number;
+    score: number;
+  }
+  const scored: ScoredEntry[] = [];
+
+  for (let i = 0; i < STATIC_PROMPT_SUGGESTIONS.length; i += 1) {
+    const entry = STATIC_PROMPT_SUGGESTIONS[i];
+    const normLabel = normalizeSuggestionLabel(entry.label);
+    const text = normLabel + ' ' + normalizeSuggestionLabel(entry.template);
+    let score = 0;
+
+    // (a) TOKEN OVERLAP: +1 per token found as a whole word in label + template.
+    for (const t of tokens) {
+      if (containsAsWord(text, t)) score += 1;
+    }
+
+    // (b) KEYWORD AFFINITY, exclusive per keyword: exact token +3, else in-query +2.
+    for (const kw of entry.keywords) {
+      const nkw = normalizeSuggestionLabel(kw);
+      if (tokens.includes(nkw)) {
+        score += 3;
+      } else if (containsAsWord(nq, nkw)) {
+        score += 2;
+      }
+    }
+
+    // (c) CATEGORY AFFINITY: whole-word category match in the query => +2.
+    if (containsAsWord(nq, entry.category)) {
+      score += 2;
+    }
+
+    // (d) PREFIX/EXACT BOOSTS — exclusive else-if cascade (+10 / +6 / +4).
+    if (nq === normLabel) {
+      score += 10;
+    } else if (normLabel.startsWith(nq)) {
+      score += 6;
+    } else if (nq.startsWith(normLabel)) {
+      score += 4;
+    }
+
+    // Zero-score entries are excluded, so irrelevant queries yield [].
+    if (score > 0) {
+      scored.push({ entry, index: i, score });
+    }
+  }
+
+  // Score desc, ties broken deterministically by original catalog index asc.
+  scored.sort((x, y) => (y.score - x.score) || (x.index - y.index));
+
+  return scored.slice(0, limit).map(({ entry }) => ({
+    label: entry.label,
+    template: entry.template,
+    category: entry.category,
+    source: 'local' as const,
+  }));
+}
+
+/** Coerce unknown input to a readonly suggestion array (Array.isArray check);
+ *  null/undefined/non-array values become an empty array. */
+function asRows(v: unknown): readonly PromptSuggestion[] {
+  return Array.isArray(v) ? (v as readonly PromptSuggestion[]) : [];
+}
+
+/** Merge LLM-backed suggestions over local catalog matches.
+ *
+ *  Purpose: produce the final suggestion list shown to the user — typically
+ *  mergeSuggestions(rows from POST /api/prompt-suggestions,
+ *  matchSuggestions(query) output).
+ *
+ *  Rules:
+ *   - LLM rows come FIRST (in input order), then catalog rows.
+ *   - Rows that are not non-null objects, or that lack string label/template,
+ *     are skipped.
+ *   - Dedupe by normalizeSuggestionLabel(label); FIRST OCCURRENCE WINS.
+ *   - Capped at 5 rows total.
+ *   - null/undefined/non-array arguments are treated as empty arrays.
+ *   - Inputs are never mutated; surviving rows pass through BY REFERENCE
+ *     (no copying, no source stamping). Pure and deterministic. */
+export function mergeSuggestions(
+  llmSuggestions: readonly PromptSuggestion[] | null | undefined,
+  catalogMatches: readonly PromptSuggestion[] | null | undefined
+): PromptSuggestion[] {
+  const llmRows = asRows(llmSuggestions);
+  const catalogRows = asRows(catalogMatches);
+
+  const seen = new Set<string>();
+  const out: PromptSuggestion[] = [];
+  for (const row of [...llmRows, ...catalogRows]) {
+    if (typeof row !== 'object' || row === null) continue;
+    const candidate = row as Partial<PromptSuggestion>;
+    if (typeof candidate.label !== 'string' || typeof candidate.template !== 'string') continue;
+    const key = normalizeSuggestionLabel(candidate.label);
+    if (seen.has(key)) continue; // first occurrence wins
+    seen.add(key);
+    out.push(row);
+    if (out.length >= 5) break;
+  }
+  return out;
+}
