@@ -21,7 +21,6 @@ interface PromptCanvasProps {
   isLoading: boolean;
   modelOptions: { value: string; label: string }[];
   providerOptions: { value: string; label: string }[];
-  isCompact?: boolean;
   /** Optional project context forwarded to the LLM suggestion endpoint. */
   projectId?: string;
   /** Optional model-config pin forwarded to the LLM suggestion endpoint. */
@@ -53,7 +52,6 @@ const PromptCanvas: React.FC<PromptCanvasProps> = ({
   isLoading,
   modelOptions,
   providerOptions,
-  isCompact = false,
   projectId,
   modelConfigId,
 }) => {
@@ -226,27 +224,6 @@ const PromptCanvas: React.FC<PromptCanvasProps> = ({
         break;
     }
   };
-
-  if (isCompact) {
-    // Running-state pill — same width as the entry card (no jump between
-    // states) and keeps BOTH facts visible: provider AND model.
-    return (
-      <div className="w-full max-w-3xl mx-auto bg-white dark:bg-slate-900 rounded-full px-6 py-3 border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4">
-        <div className="flex items-center gap-3 flex-1 min-w-0">
-          <span className="w-2 h-2 rounded-full bg-brand-primary animate-pulse shrink-0" />
-          <span className="text-[13px] text-slate-600 dark:text-slate-400 truncate">{prompt}</span>
-        </div>
-        <div className="flex gap-2 shrink-0">
-          <span className="rounded-full bg-slate-100 dark:bg-slate-700 px-2.5 py-0.5 text-xs font-semibold text-slate-600 dark:text-slate-400">
-            {provider}
-          </span>
-          <span className="rounded-full bg-slate-100 dark:bg-slate-700 px-2.5 py-0.5 text-xs font-semibold text-slate-600 dark:text-slate-400">
-            {model}
-          </span>
-        </div>
-      </div>
-    );
-  }
 
   return (
     <div className="w-full max-w-3xl mx-auto">
