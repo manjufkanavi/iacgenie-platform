@@ -13,8 +13,11 @@ response_format json_object for openai-family providers).
 import json
 import logging
 import re
+import threading
+import time
+from collections import OrderedDict
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 from llm.error_classification import classify_llm_error
 from services.suggestion_index import default_catalog_path, load_catalog, reset_catalog_cache  # noqa: F401  (reset_catalog_cache kept per plan T6 reuse contract)
@@ -104,7 +107,7 @@ def _build_system_prompt(provider: str, cm_tool: str) -> str:
     """
     provider = provider if provider in _PROVIDER_RULES else "aws"
     cm_tool = cm_tool if cm_tool in _CM_RULES else "none"
-    return f"""You are a senior multi-cloud cloud architect AND configuration-management engineer helping users describe infrastructure in one sentence. The user is typing a prompt into an infrastructure generator; suggest up to 5 complete, concrete infrastructure definitions they could ask for, inspired by what they started typing.
+    base = f"""You are a senior multi-cloud cloud architect AND configuration-management engineer helping users describe infrastructure in one sentence. The user is typing a prompt into an infrastructure generator; suggest up to 5 complete, concrete infrastructure definitions they could ask for, inspired by what they started typing.
 
 RULES:
 1. Return ONLY a valid JSON array. No markdown fences, no code blocks, no text before or after. Your first character must be "[" and your last character must be "]".
@@ -121,6 +124,11 @@ RULES:
 
 EXAMPLES
 {_PROVIDER_EXAMPLES[provider]}"""
+
+    digest = _get_catalog_digest(provider, cm_tool)   # AFTER provider/cm_tool normalization
+    if digest:
+        base += "\n\n" + digest
+    return base
 
 
 def _build_user_message(prompt: str, provider: str, cm_tool: str, output_type: str) -> str:
@@ -307,6 +315,129 @@ def _guardrail_filter(
 
 
 # ============================================================================
+# T7 Change 1 — deterministic catalog digest in the byte-stable SYSTEM prefix
+# ============================================================================
+# Top services + combo patterns for the (provider, cm_tool) combo, embedded in
+# the SYSTEM message so vLLM-style automatic-prefix-caching sees a stable, rich
+# shared prefix. Byte-identical to pre-T7 whenever the digest is empty (e.g.
+# catalog unavailable). Selection rule (supervisor): popularity desc, id asc —
+# the id tiebreak is load-bearing for byte-stability (real popularity ties).
+
+_DIGEST_SERVICE_LIMIT = 40
+_DIGEST_PATTERN_LIMIT = 10
+
+
+def _render_digest(provider: str, entries: list[dict]) -> str:
+    def _rank(kind: str) -> list[dict]:
+        sel = [e for e in entries
+               if isinstance(e, dict) and e.get("kind") == kind
+               and e.get("provider") == provider]
+        sel.sort(key=lambda e: (-(e.get("popularity") or 0.0), str(e.get("id") or "")))
+        return sel
+    svcs = _rank("service")[:_DIGEST_SERVICE_LIMIT]
+    pats = _rank("pattern")[:_DIGEST_PATTERN_LIMIT]
+    if not svcs and not pats:
+        return ""
+    clean = lambda e: " ".join(str(e.get("name") or "").split())
+    lines = [f"CATALOG DIGEST (verified {provider.upper()} services and stack combos — prefer naming these):"]
+    if svcs:
+        lines.append("Services: " + ", ".join(clean(e) for e in svcs))
+    if pats:
+        lines.append("Combos: " + "; ".join(clean(e) for e in pats))
+    return "\n".join(lines)
+
+
+_DIGEST_CACHE: dict[tuple[str, str], str] = {}   # (provider, cm_tool) -> digest
+
+
+def _get_catalog_digest(provider: str, cm_tool: str) -> str:
+    key = (provider, cm_tool)
+    cached = _DIGEST_CACHE.get(key)
+    if cached is not None:
+        return cached
+    try:
+        entries = load_catalog()          # module-global name → test-patchable
+    except Exception as e:                # noqa: BLE001
+        logger.warning(f"T7 digest: catalog load raised ({e}) — digest omitted (fail-open)")
+        return ""                          # NOT cached — retry next request
+    if entries is None:
+        return ""                          # catalog unavailable — NOT cached
+    digest = _render_digest(provider, entries)   # may be "" (no matching entries)
+    _DIGEST_CACHE[key] = digest               # cache even "" when catalog loaded fine
+    return digest
+
+
+def reset_digest_cache() -> None:
+    _DIGEST_CACHE.clear()
+
+
+# ============================================================================
+# T7 Change 2 — prefix-bucket response cache (in-process, bounded LRU + TTL)
+# ============================================================================
+# Repeated typing bursts that share a prompt prefix + combo hit warm results
+# without calling the model. Key = (bucket, provider, cm_tool) per card spec
+# (output_type/model_config deliberately excluded — Q1/Q7). OrderedDict gives
+# O(1) true LRU; Lock makes ops safe off-event-loop; monotonic clock is immune
+# to wall-clock/NTP jumps (_CACHE_CLOCK is the monkeypatchable test seam).
+# TTL expiry is lazy (checked on get). Failures and fail-open (guardrail index
+# None) results are NEVER cached (Q2/Q5).
+
+_PREFIX_CACHE_TTL_SECONDS = 600.0    # ~10 min
+_PREFIX_CACHE_MAX_ENTRIES = 200      # LRU bound
+
+_CACHE_CLOCK: Callable[[], float] = time.monotonic   # test seam
+
+
+def _prompt_bucket(prompt: str) -> str:
+    """First ≤4 alphanumeric chars of the lowercased prompt; '' when none."""
+    return "".join(ch for ch in prompt.lower() if ch.isalnum())[:4]
+
+
+class _PrefixBucketCache:
+    def __init__(self, ttl_seconds: float = _PREFIX_CACHE_TTL_SECONDS,
+                 max_entries: int = _PREFIX_CACHE_MAX_ENTRIES):
+        self._ttl = ttl_seconds
+        self._max = max_entries
+        self._data: "OrderedDict[tuple[str, str, str], tuple[float, list[dict]]]" = OrderedDict()
+        self._lock = threading.Lock()
+
+    def get(self, key: tuple[str, str, str]) -> Optional[list[dict]]:
+        with self._lock:
+            entry = self._data.get(key)
+            if entry is None:
+                return None
+            ts, value = entry
+            if _CACHE_CLOCK() - ts >= self._ttl:
+                del self._data[key]
+                return None
+            self._data.move_to_end(key)
+            return value
+
+    def put(self, key: tuple[str, str, str], value: list[dict]) -> None:
+        now = _CACHE_CLOCK()
+        with self._lock:
+            self._data[key] = (now, list(value))
+            self._data.move_to_end(key)
+            while len(self._data) > self._max:
+                self._data.popitem(last=False)
+
+    def clear(self) -> None:
+        with self._lock:
+            self._data.clear()
+
+    def __len__(self) -> int:
+        with self._lock:
+            return len(self._data)
+
+
+_PREFIX_CACHE = _PrefixBucketCache()
+
+
+def reset_prefix_cache() -> None:
+    _PREFIX_CACHE.clear()
+
+
+# ============================================================================
 # Main Service Function
 # ============================================================================
 
@@ -339,6 +470,16 @@ async def generate_prompt_suggestions(
     NEVER RAISES — all exceptions caught and mapped to degraded reasons.
     """
     try:
+        # T7: prefix-bucket response cache — warm hit skips the LLM entirely.
+        # '' bucket (zero alnum chars, e.g. "!!!") bypasses the cache entirely.
+        cache_key: Optional[tuple[str, str, str]] = None
+        bucket = _prompt_bucket(prompt)
+        if bucket:
+            cache_key = (bucket, provider, cm_tool)
+            cached = _PREFIX_CACHE.get(cache_key)
+            if cached is not None:
+                return (list(cached), None)   # hit: no litellm call, degraded null
+
         # Lazy import so tests can monkeypatch litellm.acompletion
         import litellm
 
@@ -401,13 +542,19 @@ async def generate_prompt_suggestions(
         if len(suggestions) == 0:
             return ([], "malformed_json")
 
-        # T6: silent catalog-backed anti-hallucination filter (fail-open, never
-        # raises). Runs BEFORE the cap so dropped hallucinations don't consume slots.
-        suggestions = _guardrail_filter(suggestions, provider)
+        # T6 guardrail — capture the index so we can gate caching on it (T7)
+        guardrail_index = _get_guardrail_index()
+        if guardrail_index is not None:
+            suggestions = _guardrail_filter(suggestions, provider, index=guardrail_index)
+        final = suggestions[:5]
 
-        # Cap at 5 (service contract); empty-after-filter -> ([], None) silently
-        # (degraded enum unchanged; frontend falls back to local/index tiers on empty)
-        return (suggestions[:5], None)
+        # T7: cache ONLY fully-valid post-filter results. When the guardrail index
+        # is None (catalog missing/corrupt → fail-open), items bypassed T6
+        # verification → never cached (Q2).
+        if cache_key is not None and guardrail_index is not None:
+            _PREFIX_CACHE.put(cache_key, final)
+
+        return (final, None)
 
     except Exception as e:  # noqa: BLE001 - never raises, maps to degraded reason
         # Classify for logging only (no retry loop here)

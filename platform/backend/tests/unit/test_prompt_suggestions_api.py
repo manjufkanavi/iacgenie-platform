@@ -61,6 +61,17 @@ def _disable_catalog_guardrail(monkeypatch):
     ps.reset_guardrail_index_cache()
 
 
+@pytest.fixture(autouse=True)
+def _reset_t7_caches():
+    """T7 hygiene: prefix/digest caches never leak across tests in this file."""
+    import services.prompt_suggestions as ps
+    ps.reset_prefix_cache()
+    ps.reset_digest_cache()
+    yield
+    ps.reset_prefix_cache()
+    ps.reset_digest_cache()
+
+
 # ---------------------------------------------------------------------------
 # Doubles
 # ---------------------------------------------------------------------------
