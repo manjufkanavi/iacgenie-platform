@@ -9,6 +9,9 @@ import {
   mergeSuggestions,
   getFeaturedStarters,
   normalizeSuggestionLabel,
+  sendSuggestionTelemetry,
+  hashSuggestionLabel,
+  clearShownTelemetryDedupe,
 } from './promptSuggestions';
 import type { PromptSuggestion } from './promptSuggestions';
 
@@ -61,6 +64,14 @@ function mergeInstantInto(
     if (merged.length >= limit) break;
   }
   return merged;
+}
+
+/** Telemetry tier for a rendered row: Tier-1 instant-lane rows are 'index',
+ *  stamped LLM rows are 'llm', unstamped catalog rows are 'local'. */
+function telemetryTierForRow(row: PromptSuggestion): 'local' | 'index' | 'llm' {
+  if (row.source === 'instant') return 'index';
+  if (row.source === 'llm') return 'llm';
+  return 'local';
 }
 
 const PromptCanvas: React.FC<PromptCanvasProps> = ({
@@ -236,7 +247,7 @@ const PromptCanvas: React.FC<PromptCanvasProps> = ({
 
         if (result && !result.degraded && result.suggestions.length > 0) {
           const merged = mergeSuggestions(
-            result.suggestions,
+            result.suggestions.map((row) => ({ ...row, source: 'llm' as const })),
             [...matchSuggestions(trimmed, 5, provider), ...instantRowsRef.current],
             5
           );
@@ -267,7 +278,36 @@ const PromptCanvas: React.FC<PromptCanvasProps> = ({
     };
   }, [prompt, projectId, modelConfigId, provider, cmTool]);
 
+  // Telemetry (T9): report impressions when rows render into the open dropdown.
+  // 'shown' dedupes per (label_hash, tier) via the sender's module-level Set; the Set
+  // clears whenever the dropdown closes (EVERY close path funnels through
+  // showDropdown=false), so a reopen re-reports. Failures invisible.
+  useEffect(() => {
+    if (!showDropdown || suggestions.length === 0) {
+      clearShownTelemetryDedupe();
+      return;
+    }
+    for (const row of suggestions) {
+      sendSuggestionTelemetry({
+        event: 'shown',
+        tier: telemetryTierForRow(row),
+        category: row.category,
+        provider,
+        cm_tool: cmTool,
+        label_hash: hashSuggestionLabel(row.label),
+      });
+    }
+  }, [suggestions, showDropdown, provider, cmTool]);
+
   const acceptSuggestion = (suggestion: PromptSuggestion): void => {
+    sendSuggestionTelemetry({
+      event: 'accepted',
+      tier: telemetryTierForRow(suggestion),
+      category: suggestion.category,
+      provider,
+      cm_tool: cmTool,
+      label_hash: hashSuggestionLabel(suggestion.label),
+    });
     setPrompt(suggestion.template);
     // Suppress the dropdown for the accepted template until the user edits.
     dismissedQueryRef.current = suggestion.template;
@@ -318,13 +358,24 @@ const PromptCanvas: React.FC<PromptCanvasProps> = ({
         }
         break;
 
-      case 'Escape':
+      case 'Escape': {
         e.preventDefault();
+        const dismissedRow =
+          highlightedIndex >= 0 ? suggestions[highlightedIndex] : suggestions[0];
+        sendSuggestionTelemetry({
+          event: 'dismissed',
+          tier: telemetryTierForRow(dismissedRow),
+          category: dismissedRow.category,
+          provider,
+          cm_tool: cmTool,
+          label_hash: hashSuggestionLabel(dismissedRow.label),
+        });
         setShowDropdown(false);
         setHighlightedIndex(-1);
         // Suppress reopening until the query changes to a different value.
         dismissedQueryRef.current = prompt.trim();
         break;
+      }
 
       case 'Tab':
         // Close without accepting.

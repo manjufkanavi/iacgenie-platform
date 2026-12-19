@@ -690,6 +690,7 @@ export function invalidatePromptSuggestionsCache(): void {
   suggestionInFlight.clear();
   instantCache.clear();
   instantInFlight.clear();
+  shownTelemetryDedupe.clear();
 }
 
 /** Levenshtein edit distance (standard two-row DP; module-private). */
@@ -1148,4 +1149,68 @@ export function mergeSuggestions(
     if (merged.length >= limit) break;
   }
   return merged;
+}
+
+
+// --- Suggestion telemetry (card T9) ---
+
+/** Telemetry route (backend routers/suggestion_telemetry.py). */
+export const SUGGESTION_TELEMETRY_PATH = '/api/suggestion-telemetry';
+
+/** Impression tiers — mirror backend Literal["local","index","llm"]. */
+export type SuggestionTelemetryTier = 'local' | 'index' | 'llm';
+
+export interface SuggestionTelemetryPayload {
+  event: 'shown' | 'accepted' | 'dismissed';
+  tier: SuggestionTelemetryTier;
+  category: string;
+  provider: string;
+  cm_tool: string;
+  /** base36 hash of the NORMALIZED label — raw label text never leaves the client. */
+  label_hash: string;
+}
+
+/** Stable short hash (djb2 → base36) of the normalized label. Deterministic;
+ *  collision-tolerant is fine for analytics; guarantees no raw label leaks. */
+export function hashSuggestionLabel(label: string): string {
+  const normalized = normalizeSuggestionLabel(label);
+  let h = 5381;
+  for (let i = 0; i < normalized.length; i++) {
+    h = ((h << 5) + h + normalized.charCodeAt(i)) | 0;
+  }
+  return Math.abs(h).toString(36);
+}
+
+/** 'shown' dedupe: (label_hash|tier) keys, cleared on dropdown close/reopen. */
+const shownTelemetryDedupe = new Set<string>();
+
+export function clearShownTelemetryDedupe(): void {
+  shownTelemetryDedupe.clear();
+}
+
+/** Fire-and-forget telemetry POST. NEVER throws, NEVER blocks the UI; every failure
+ *  is invisible. 'shown' events dedupe per (label_hash, tier) until the Set is cleared.
+ *  Async so tests can await; call sites intentionally do NOT await (fire-and-forget). */
+export async function sendSuggestionTelemetry(
+  payload: SuggestionTelemetryPayload
+): Promise<void> {
+  if (payload.event === 'shown') {
+    const key = `${payload.label_hash}|${payload.tier}`;
+    if (shownTelemetryDedupe.has(key)) return;
+    shownTelemetryDedupe.add(key);
+  }
+  try {
+    const authHeaders = getAuthHeaders();
+    await fetch(`${API_BASE}${SUGGESTION_TELEMETRY_PATH}`, {
+      method: 'POST',
+      headers: {
+        ...authHeaders,
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify(payload),
+    });
+  } catch {
+    // Telemetry failures are invisible by design (D4): signed out, offline, 4xx/5xx — all silent.
+  }
 }

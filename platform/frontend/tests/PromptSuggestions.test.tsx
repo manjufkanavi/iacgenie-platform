@@ -18,13 +18,17 @@ import {
   SUGGESTION_CACHE_TTL_MS,
   SUGGESTION_CATEGORIES,
   SUGGESTION_TIMEOUT_MS,
+  SUGGESTION_TELEMETRY_PATH,
+  clearShownTelemetryDedupe,
   fetchInstantSuggestions,
   fetchPromptSuggestions,
   getFeaturedStarters,
+  hashSuggestionLabel,
   invalidatePromptSuggestionsCache,
   matchSuggestions,
   mergeSuggestions,
   normalizeSuggestionLabel,
+  sendSuggestionTelemetry,
 } from '../pipeline/promptSuggestions';
 import type { PromptSuggestion } from '../pipeline/promptSuggestions';
 
@@ -866,5 +870,75 @@ describe('fetchInstantSuggestions', () => {
     expect(await fetchInstantSuggestions('flaky prompt')).toBeNull();
     expect(await fetchInstantSuggestions('flaky prompt')).toBeNull();
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+});
+
+
+describe('T9 \u2014 sendSuggestionTelemetry / hashSuggestionLabel', () => {
+  const telemetryPayload = {
+    event: 'shown' as const,
+    tier: 'local' as const,
+    category: 'network',
+    provider: 'aws',
+    cm_tool: 'none',
+    label_hash: 'abc123',
+  };
+
+  it('posts the payload with auth headers', async () => {
+    const fetchMock = vi.fn(async () => jsonResponse({ ok: true }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await sendSuggestionTelemetry(telemetryPayload);
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe(`${API_BASE}${SUGGESTION_TELEMETRY_PATH}`);
+    expect(init.method).toBe('POST');
+    expect(JSON.parse(String(init.body))).toEqual(telemetryPayload);
+    const headers = init.headers as Record<string, string>;
+    expect(headers.Authorization).toBe('Bearer test-token');
+    expect(headers['Content-Type']).toBe('application/json');
+    expect(headers.Accept).toBe('application/json');
+  });
+
+  it('never throws \u2014 fetch rejection AND getAuthHeaders failure resolve silently', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        throw new Error('offline');
+      })
+    );
+    authHeadersMock.mockImplementation(() => {
+      throw new Error('no session');
+    });
+
+    await expect(
+      sendSuggestionTelemetry({ ...telemetryPayload, event: 'accepted' })
+    ).resolves.toBeUndefined();
+  });
+
+  it("dedupes 'shown' per (label_hash, tier) until cleared", async () => {
+    const fetchMock = vi.fn(async () => jsonResponse({ ok: true }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await sendSuggestionTelemetry(telemetryPayload);
+    await sendSuggestionTelemetry(telemetryPayload);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    clearShownTelemetryDedupe();
+    await sendSuggestionTelemetry(telemetryPayload);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('hashes labels deterministically without leaking the raw text', () => {
+    // Deterministic + normalization applied.
+    expect(hashSuggestionLabel('EKS Cluster')).toBe(hashSuggestionLabel('eks cluster'));
+    expect(hashSuggestionLabel('VPC!')).toBe(hashSuggestionLabel('vpc'));
+    // Different labels differ.
+    expect(hashSuggestionLabel('eks cluster')).not.toBe(hashSuggestionLabel('s3 bucket'));
+    // base36 output shape; no substring of the raw label leaks through.
+    expect(hashSuggestionLabel('eks cluster')).toMatch(/^[a-z0-9]+$/);
+    expect(hashSuggestionLabel('vpc')).not.toContain('vpc');
+    expect(hashSuggestionLabel('secrets36')).not.toContain('secrets');
   });
 });

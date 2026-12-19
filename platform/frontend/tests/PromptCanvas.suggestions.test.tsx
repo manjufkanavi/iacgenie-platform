@@ -18,7 +18,11 @@ import { useState } from 'react';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, screen, fireEvent, act } from '@testing-library/react';
 import PromptCanvas from '../pipeline/PromptCanvas';
-import { invalidatePromptSuggestionsCache } from '../pipeline/promptSuggestions';
+import {
+  invalidatePromptSuggestionsCache,
+  matchSuggestions,
+  hashSuggestionLabel,
+} from '../pipeline/promptSuggestions';
 
 // fetchPromptSuggestions returns null when getAuthHeaders throws — pin auth
 // so the fetch path is actually exercised.
@@ -26,9 +30,10 @@ vi.mock('../services/authHeaders', () => ({
   getAuthHeaders: vi.fn(() => ({ Authorization: 'Bearer test-token' })),
 }));
 
-const { fetchSuggestionsSpy, fetchInstantSpy } = vi.hoisted(() => ({
+const { fetchSuggestionsSpy, fetchInstantSpy, sendTelemetrySpy } = vi.hoisted(() => ({
   fetchSuggestionsSpy: vi.fn(),
   fetchInstantSpy: vi.fn(),
+  sendTelemetrySpy: vi.fn(async (..._args: unknown[]) => {}),
 }));
 
 vi.mock('../pipeline/promptSuggestions', async (importOriginal) => {
@@ -45,6 +50,12 @@ vi.mock('../pipeline/promptSuggestions', async (importOriginal) => {
     // resolve(null) → the lane is inert unless a test opts in.
     fetchInstantSuggestions: (...args: Parameters<typeof actual.fetchInstantSuggestions>) =>
       fetchInstantSpy(...args),
+    // T9: MODULE-MOCK the telemetry sender file-wide (same technique as the T8
+    // instant lane) — inert by default so the raw-fetch call-count assertions
+    // pinned by the pre-existing tests stay valid (no /api/suggestion-telemetry
+    // POSTs leak into the stubbed global fetch).
+    sendSuggestionTelemetry: sendTelemetrySpy,
+    clearShownTelemetryDedupe: vi.fn(),
   };
 });
 
@@ -111,6 +122,8 @@ beforeEach(() => {
   // case overrides it.
   fetchInstantSpy.mockReset();
   fetchInstantSpy.mockResolvedValue(null);
+  // T9: telemetry sender spy is inert-by-default (resolved promise) for every test.
+  sendTelemetrySpy.mockClear();
 });
 
 afterEach(() => {
@@ -738,5 +751,100 @@ describe('PromptCanvas dropdown — Tier-1 instant rows', () => {
 
     const firstAfter = screen.getAllByRole('option')[0]?.textContent ?? '';
     expect(firstAfter).toBe(firstBefore);
+  });
+});
+
+
+describe('T9 \u2014 suggestion impression telemetry', () => {
+  const shownCalls = (): Record<string, unknown>[] =>
+    sendTelemetrySpy.mock.calls.map(([payload]) => payload as Record<string, unknown>);
+
+  it('fires shown once per row when the dropdown opens', () => {
+    render(<PromptCanvas {...baseProps} prompt="eks" />);
+    expect(screen.getByRole('listbox')).toBeInTheDocument();
+
+    const rows = matchSuggestions('eks', 5, 'aws');
+    expect(rows.length).toBeGreaterThan(1);
+    expect(shownCalls()).toEqual(
+      rows.map((row) => ({
+        event: 'shown',
+        tier: 'local',
+        category: row.category,
+        provider: 'aws',
+        cm_tool: 'none',
+        label_hash: hashSuggestionLabel(row.label),
+      }))
+    );
+  });
+
+  it('shown does not re-fire for the same rows while open', () => {
+    const { rerender } = render(<PromptCanvas {...baseProps} prompt="eks" />);
+    const callsAfterOpen = shownCalls().length;
+    expect(callsAfterOpen).toBeGreaterThan(0);
+
+    // Re-render that keeps the rows (prop change only) \u2014 the shown effect's
+    // dependencies are untouched, so no additional impressions fire.
+    rerender(
+      <PromptCanvas
+        {...baseProps}
+        prompt="eks"
+        modelOptions={[{ value: 'claude-sonnet', label: 'Claude Sonnet v2' }]}
+      />
+    );
+    expect(shownCalls().length).toBe(callsAfterOpen);
+  });
+
+  it('fires accepted on click', () => {
+    render(<PromptCanvas {...baseProps} prompt="eks" />);
+    const rows = matchSuggestions('eks', 5, 'aws');
+
+    fireEvent.click(screen.getAllByRole('option')[0]);
+
+    expect(sendTelemetrySpy).toHaveBeenCalledWith({
+      event: 'accepted',
+      tier: 'local',
+      category: rows[0].category,
+      provider: 'aws',
+      cm_tool: 'none',
+      label_hash: hashSuggestionLabel(rows[0].label),
+    });
+  });
+
+  it('fires accepted on Enter with highlight', () => {
+    render(<PromptCanvas {...baseProps} prompt="eks" />);
+    const textarea = getTextarea();
+    const rows = matchSuggestions('eks', 5, 'aws');
+
+    fireEvent.keyDown(textarea, { key: 'ArrowDown' });
+    fireEvent.keyDown(textarea, { key: 'Enter' });
+
+    expect(sendTelemetrySpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        event: 'accepted',
+        tier: 'local',
+        category: rows[0].category,
+        provider: 'aws',
+        cm_tool: 'none',
+        label_hash: hashSuggestionLabel(rows[0].label),
+      })
+    );
+  });
+
+  it('fires dismissed on Escape with the highlighted-or-first row context', () => {
+    render(<PromptCanvas {...baseProps} prompt="eks" />);
+    const textarea = getTextarea();
+    const rows = matchSuggestions('eks', 5, 'aws');
+
+    fireEvent.keyDown(textarea, { key: 'Escape' });
+
+    expect(sendTelemetrySpy).toHaveBeenCalledWith({
+      event: 'dismissed',
+      tier: 'local',
+      category: rows[0].category,
+      provider: 'aws',
+      cm_tool: 'none',
+      label_hash: hashSuggestionLabel(rows[0].label),
+    });
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
   });
 });
