@@ -58,6 +58,12 @@ export interface PromptSuggestionFetchOptions {
   projectId?: string;
   modelConfigId?: string;
   signal?: AbortSignal;
+  /** Cloud-provider UX hint (aws|gcp|azure) — mirrors backend PromptSuggestionRequest.provider. */
+  provider?: string;
+  /** Configuration-management UX hint (none|ansible|chef|puppet) — mirrors backend cm_tool. */
+  cmTool?: string;
+  /** Output-type UX hint (opentofu|docker|kubernetes) — mirrors backend output_type. */
+  outputType?: string;
 }
 
 /** Success payload of the (future) fetch client. The client itself returns
@@ -340,6 +346,9 @@ async function runSuggestionRequest(
         prompt: prompt.slice(0, MAX_PROMPT_LENGTH),
         project_id: opts.projectId,
         model_config_id: opts.modelConfigId,
+        provider: opts.provider,
+        cm_tool: opts.cmTool,
+        output_type: opts.outputType,
       }),
       signal: controller.signal,
     });
@@ -376,10 +385,12 @@ async function runSuggestionRequest(
  *  Contract: `null` = transport/contract failure (signed out, empty prompt,
  *  offline, timeout, unexpected body). Null is NOT cached — one blip must not
  *  kill autocomplete for the whole TTL. Successful results are cached for
- *  SUGGESTION_CACHE_TTL_MS under the normalized query (project/model-config
+ *  SUGGESTION_CACHE_TTL_MS under the normalized query PLUS the normalized
+ *  (provider|cm_tool|output_type) preference tuple (project/model-config still
  *  intentionally share the entry — suggestions are persona-driven and
- *  model-agnostic), capped at SUGGESTION_CACHE_MAX_ENTRIES entries (LRU), and
- *  one in-flight request is shared between concurrent identical callers.
+ *  model-agnostic; differing prefs get separate entries), capped at
+ *  SUGGESTION_CACHE_MAX_ENTRIES entries (LRU), and one in-flight request is
+ *  shared between concurrent identical callers.
  *  Documented consequence of the shared in-flight promise: one sharer's abort
  *  cancels the request for all sharers ("abort either way").
  */
@@ -398,7 +409,8 @@ export async function fetchPromptSuggestions(
     return null;
   }
 
-  const key = normalizeSuggestionLabel(trimmed);
+  const prefPart = (value?: string): string => (value ? normalizeSuggestionLabel(value) : '');
+  const key = `${normalizeSuggestionLabel(trimmed)}|${prefPart(opts.provider)}|${prefPart(opts.cmTool)}|${prefPart(opts.outputType)}`;
   const cached = suggestionCache.get(key);
   if (cached) {
     if (cached.expiresAt > Date.now()) {

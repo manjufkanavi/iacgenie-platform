@@ -1491,6 +1491,7 @@ ${errorLog}`);
                   ]}
                   projectId={currentProjectId}
                   modelConfigId={selectedCfg?.id}
+                  cmTool={projectCmTool}
                 />
                 {/* R4 — slim non-dismissible inline hint (was a dismissible banner). */}
                 {!canGenerate && (

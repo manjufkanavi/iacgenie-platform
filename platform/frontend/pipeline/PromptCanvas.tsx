@@ -25,6 +25,8 @@ interface PromptCanvasProps {
   projectId?: string;
   /** Optional model-config pin forwarded to the LLM suggestion endpoint. */
   modelConfigId?: string;
+  /** Optional project CM-tool hint forwarded to the LLM suggestion endpoint (none|ansible|chef|puppet). */
+  cmTool?: string;
 }
 
 // Recognition-over-recall starters — derived from the frozen catalog so the
@@ -54,6 +56,7 @@ const PromptCanvas: React.FC<PromptCanvasProps> = ({
   providerOptions,
   projectId,
   modelConfigId,
+  cmTool = 'none',
 }) => {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const [suggestions, setSuggestions] = useState<PromptSuggestion[]>([]);
@@ -76,10 +79,39 @@ const PromptCanvas: React.FC<PromptCanvasProps> = ({
     }
   }, [prompt]);
 
-  // Hybrid suggestion engine: instant local matches + debounced LLM fetch
-  // merged on top. Degrades silently — any fetch failure keeps local rows.
+  // Hybrid suggestion engine: instant local matches + ungated debounced LLM
+  // fetch merged on top (every query >= 2 chars schedules the LLM lane), with
+  // a re-anchor fast path so typing through a visible suggestion never
+  // flickers or refetches. Degrades silently — any fetch failure keeps local rows.
   useEffect(() => {
     const trimmed = prompt.trim();
+
+    // Re-anchor: the user typed further characters that still prefix-match a
+    // VISIBLE suggestion (label or template, case-insensitive). Keep the list
+    // exactly as-is — no rebuild, no refetch, no abort, no highlight churn —
+    // so typing through a suggestion never flickers. The existing cleanup of
+    // the previous run already cleared any pending debounce timer; a fetch
+    // already in flight is left to land (staleness untouched).
+    const prevQuery = lastQueryRef.current;
+    const isForwardExtension =
+      trimmed.length > prevQuery.length && trimmed.startsWith(prevQuery);
+    if (
+      isForwardExtension &&
+      trimmed.length >= 2 &&
+      showDropdown &&
+      suggestions.length > 0 &&
+      trimmed !== dismissedQueryRef.current &&
+      suggestions.some((row) => {
+        const needle = trimmed.toLowerCase();
+        return (
+          row.label.toLowerCase().startsWith(needle) ||
+          row.template.toLowerCase().startsWith(needle)
+        );
+      })
+    ) {
+      lastQueryRef.current = trimmed;
+      return;
+    }
 
     if (trimmed !== lastQueryRef.current) {
       lastQueryRef.current = trimmed;
@@ -108,11 +140,6 @@ const PromptCanvas: React.FC<PromptCanvasProps> = ({
     setSuggestions(localMatches);
     setShowDropdown(localMatches.length > 0);
 
-    if (localMatches.length === 0) {
-      setIsFetching(false);
-      return;
-    }
-
     debounceRef.current = setTimeout(async () => {
       const currentStaleness = ++stalenessCounterRef.current;
       const controller = new AbortController();
@@ -123,6 +150,8 @@ const PromptCanvas: React.FC<PromptCanvasProps> = ({
         const result = await fetchPromptSuggestions(trimmed, {
           projectId,
           modelConfigId,
+          provider,
+          cmTool,
           signal: controller.signal,
         });
 
@@ -136,7 +165,7 @@ const PromptCanvas: React.FC<PromptCanvasProps> = ({
             5
           );
           setSuggestions(merged);
-          if (merged.length > 0 && trimmed !== dismissedQueryRef.current) {
+          if (merged.length > 0 && lastQueryRef.current !== dismissedQueryRef.current) {
             setShowDropdown(true);
           }
         }
@@ -156,7 +185,7 @@ const PromptCanvas: React.FC<PromptCanvasProps> = ({
         debounceRef.current = null;
       }
     };
-  }, [prompt, projectId, modelConfigId]);
+  }, [prompt, projectId, modelConfigId, provider, cmTool]);
 
   const acceptSuggestion = (suggestion: PromptSuggestion): void => {
     setPrompt(suggestion.template);

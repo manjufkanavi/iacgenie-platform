@@ -371,6 +371,44 @@ describe('fetchPromptSuggestions', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
+  it('keys the cache on query AND preferences — pref changes miss, normalized equivalents hit', async () => {
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => jsonResponse(okPayload));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await fetchPromptSuggestions('eks cluster', { provider: 'aws', cmTool: 'none' });
+    await fetchPromptSuggestions('eks cluster', { provider: 'aws', cmTool: 'none' });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // Provider differs -> different persona -> miss.
+    await fetchPromptSuggestions('eks cluster', { provider: 'gcp', cmTool: 'none' });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    // Normalization-equivalent query AND prefs share the entry.
+    await fetchPromptSuggestions('EKS  Cluster!', { provider: 'AWS', cmTool: ' NONE ' });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    // cm_tool differs -> miss.
+    await fetchPromptSuggestions('eks cluster', { provider: 'aws', cmTool: 'ansible' });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it('posts provider/cm_tool/output_type hints in snake_case when given', async () => {
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => jsonResponse(okPayload));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await fetchPromptSuggestions('deploy a vpc', {
+      provider: 'gcp',
+      cmTool: 'puppet',
+      outputType: 'docker',
+    });
+
+    const body = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body)) as Record<string, unknown>;
+    expect(body.prompt).toBe('deploy a vpc');
+    expect(body.provider).toBe('gcp');
+    expect(body.cm_tool).toBe('puppet');
+    expect(body.output_type).toBe('docker');
+  });
+
   it('does not cache null results \u2014 a retry after failure refetches', async () => {
     const fetchMock = vi.fn(async () => jsonResponse({}));
     vi.stubGlobal('fetch', fetchMock);

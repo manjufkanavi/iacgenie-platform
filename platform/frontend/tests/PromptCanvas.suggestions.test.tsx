@@ -20,6 +20,19 @@ vi.mock('../services/authHeaders', () => ({
   getAuthHeaders: vi.fn(() => ({ Authorization: 'Bearer test-token' })),
 }));
 
+const { fetchSuggestionsSpy } = vi.hoisted(() => ({ fetchSuggestionsSpy: vi.fn() }));
+
+vi.mock('../pipeline/promptSuggestions', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../pipeline/promptSuggestions')>();
+  return {
+    ...actual,
+    fetchPromptSuggestions: (...args: Parameters<typeof actual.fetchPromptSuggestions>) => {
+      fetchSuggestionsSpy(...args);
+      return actual.fetchPromptSuggestions(...args);
+    },
+  };
+});
+
 const LISTBOX_ID = 'prompt-suggestions-listbox';
 
 const baseProps = {
@@ -64,6 +77,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   invalidatePromptSuggestionsCache();
   vi.stubGlobal('fetch', vi.fn());
+  fetchSuggestionsSpy.mockClear();
 });
 
 afterEach(() => {
@@ -329,5 +343,105 @@ describe('PromptCanvas suggestion dropdown', () => {
     const body = JSON.parse(init.body);
     expect(body.project_id).toBeUndefined();
     expect(body.model_config_id).toBeUndefined();
+  });
+
+  it('fires the LLM fetch for a query with NO local catalog hits (ungated)', async () => {
+    (globalThis.fetch as ReturnType<typeof vi.fn>).mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        suggestions: [
+          { label: 'Quantum Mesh', template: 'Stand up a quantum mesh network', category: 'network' },
+        ],
+        degraded: null,
+      }),
+    });
+
+    render(<PromptCanvas {...baseProps} prompt="zzzqqq" />);
+    await settleDebounce();
+
+    expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+    const [, init] = (globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls[0];
+    expect(JSON.parse(init.body).prompt).toBe('zzzqqq');
+    expect(fetchSuggestionsSpy).toHaveBeenCalledWith(
+      'zzzqqq',
+      expect.objectContaining({ signal: expect.any(AbortSignal) })
+    );
+    // The LLM row alone opens the dropdown.
+    expect(screen.getByRole('listbox')).toBeInTheDocument();
+    expect(screen.getByText('Quantum Mesh')).toBeInTheDocument();
+  });
+
+  it('carries provider/cm_tool preferences into the fetch and wire body; cmTool defaults to none', async () => {
+    (globalThis.fetch as ReturnType<typeof vi.fn>).mockResolvedValue({
+      ok: true,
+      json: async () => ({ suggestions: [], degraded: null }),
+    });
+
+    const first = render(<PromptCanvas {...baseProps} provider="gcp" cmTool="ansible" prompt="eks" />);
+    await settleDebounce();
+    expect(fetchSuggestionsSpy).toHaveBeenCalledWith(
+      'eks',
+      expect.objectContaining({ provider: 'gcp', cmTool: 'ansible' })
+    );
+    let body = JSON.parse((globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls[0][1].body);
+    expect(body.provider).toBe('gcp');
+    expect(body.cm_tool).toBe('ansible');
+    expect(body.output_type).toBeUndefined();
+    first.unmount();
+
+    const second = render(<PromptCanvas {...baseProps} prompt="eks" />);
+    await settleDebounce();
+    expect(fetchSuggestionsSpy).toHaveBeenLastCalledWith(
+      'eks',
+      expect.objectContaining({ provider: 'aws', cmTool: 'none' })
+    );
+    const calls = (globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls;
+    body = JSON.parse(calls[calls.length - 1][1].body);
+    expect(body.cm_tool).toBe('none');
+  });
+
+  it('re-anchors typing into a visible suggestion without refetching', async () => {
+    const Harness = ({ initial }: { initial: string }) => {
+      const [value, setValue] = useState(initial);
+      return <PromptCanvas {...baseProps} prompt={value} setPrompt={setValue} />;
+    };
+    (globalThis.fetch as ReturnType<typeof vi.fn>).mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        suggestions: [
+          {
+            label: 'Deploy API Gateway',
+            template: 'Deploy an API gateway with request throttling',
+            category: 'compute',
+          },
+        ],
+        degraded: null,
+      }),
+    });
+
+    render(<Harness initial="" />);
+    const textarea = getTextarea();
+
+    typeInto(textarea, 'dep'); // no local hits — ungated LLM lane
+    await settleDebounce();
+    expect(screen.getByText('Deploy API Gateway')).toBeInTheDocument();
+
+    typeInto(textarea, 'deplo'); // still a prefix of the template — re-anchor
+    await flushMicrotasks();
+    expect(screen.getByText('Deploy API Gateway')).toBeInTheDocument(); // remainder stays visible
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(800); // well past the 400ms debounce
+    });
+    expect(fetchSuggestionsSpy).toHaveBeenCalledTimes(1); // no refetch while anchored
+    expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+    expect(screen.getByText('Deploy API Gateway')).toBeInTheDocument();
+
+    typeInto(textarea, 'deployx'); // prefix broken — normal flow resumes
+    await settleDebounce();
+    expect(fetchSuggestionsSpy).toHaveBeenCalledTimes(2);
+    expect(fetchSuggestionsSpy).toHaveBeenLastCalledWith(
+      'deployx',
+      expect.objectContaining({ signal: expect.any(AbortSignal) })
+    );
   });
 });
