@@ -1,0 +1,6313 @@
+{
+  "schema_version": 1,
+  "generated_by": "build_service_catalog.py",
+  "entries": [
+    {
+      "id": "aws-acm",
+      "provider": "aws",
+      "kind": "service",
+      "name": "ACM",
+      "aliases": [
+        "acm",
+        "certificate manager",
+        "tls certificate",
+        "private ca"
+      ],
+      "category": "security",
+      "one_liner": "Provision and renew TLS certificates",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.8
+    },
+    {
+      "id": "aws-api-gateway",
+      "provider": "aws",
+      "kind": "service",
+      "name": "API Gateway",
+      "aliases": [
+        "api gateway",
+        "apigw",
+        "rest api"
+      ],
+      "category": "network",
+      "one_liner": "Create and manage HTTP and WebSocket APIs",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [
+        "aws-lambda"
+      ],
+      "popularity": 0.85
+    },
+    {
+      "id": "aws-app-runner",
+      "provider": "aws",
+      "kind": "service",
+      "name": "App Runner",
+      "aliases": [
+        "app runner",
+        "aws app runner"
+      ],
+      "category": "compute",
+      "one_liner": "Build and deploy containers directly from source",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.55
+    },
+    {
+      "id": "aws-appstream",
+      "provider": "aws",
+      "kind": "service",
+      "name": "AppStream 2.0",
+      "aliases": [
+        "appstream",
+        "app stream 2.0",
+        "app streaming"
+      ],
+      "category": "mixed",
+      "one_liner": "Application streaming to any browser",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.5
+    },
+    {
+      "id": "aws-appsync",
+      "provider": "aws",
+      "kind": "service",
+      "name": "AppSync",
+      "aliases": [
+        "appsync",
+        "graphql"
+      ],
+      "category": "network",
+      "one_liner": "Managed GraphQL API with offline sync",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.55
+    },
+    {
+      "id": "aws-athena",
+      "provider": "aws",
+      "kind": "service",
+      "name": "Athena",
+      "aliases": [
+        "athena",
+        "serverless sql"
+      ],
+      "category": "database",
+      "one_liner": "Query data in S3 with standard SQL",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.8
+    },
+    {
+      "id": "aws-aurora",
+      "provider": "aws",
+      "kind": "service",
+      "name": "Aurora",
+      "aliases": [
+        "aurora",
+        "aurora postgresql",
+        "aurora mysql",
+        "global database"
+      ],
+      "category": "database",
+      "one_liner": "Cloud-native relational database, MySQL and PostgreSQL compatible",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.88
+    },
+    {
+      "id": "aws-autoscaling",
+      "provider": "aws",
+      "kind": "service",
+      "name": "Auto Scaling",
+      "aliases": [
+        "auto scaling",
+        "autoscaling group",
+        "asg",
+        "scaling"
+      ],
+      "category": "compute",
+      "one_liner": "Automatically scale capacity to match demand",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [
+        "aws-ec2",
+        "aws-elb"
+      ],
+      "popularity": 0.85
+    },
+    {
+      "id": "aws-backup",
+      "provider": "aws",
+      "kind": "service",
+      "name": "Backup",
+      "aliases": [
+        "backup",
+        "aws backup"
+      ],
+      "category": "storage",
+      "one_liner": "Centralized automated backup across AWS services",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.7
+    },
+    {
+      "id": "aws-batch",
+      "provider": "aws",
+      "kind": "service",
+      "name": "Batch",
+      "aliases": [
+        "batch",
+        "aws batch"
+      ],
+      "category": "compute",
+      "one_liner": "Managed batch computing at any scale",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.6
+    },
+    {
+      "id": "aws-beanstalk",
+      "provider": "aws",
+      "kind": "service",
+      "name": "Elastic Beanstalk",
+      "aliases": [
+        "beanstalk",
+        "elastic beanstalk",
+        "eb"
+      ],
+      "category": "compute",
+      "one_liner": "Deploy and scale applications without managing infra",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.6
+    },
+    {
+      "id": "aws-bedrock",
+      "provider": "aws",
+      "kind": "service",
+      "name": "Bedrock",
+      "aliases": [
+        "bedrock",
+        "foundation models",
+        "llm api",
+        "claude on bedrock"
+      ],
+      "category": "mixed",
+      "one_liner": "Foundation models via a managed API",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.7
+    },
+    {
+      "id": "aws-cloudformation",
+      "provider": "aws",
+      "kind": "service",
+      "name": "CloudFormation",
+      "aliases": [
+        "cloudformation",
+        "cfn",
+        "iac templates",
+        "stacksets"
+      ],
+      "category": "config-mgmt",
+      "one_liner": "Infrastructure as code with declarative AWS templates",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.8
+    },
+    {
+      "id": "aws-cloudfront",
+      "provider": "aws",
+      "kind": "service",
+      "name": "CloudFront",
+      "aliases": [
+        "cloudfront",
+        "cdn",
+        "edge delivery"
+      ],
+      "category": "network",
+      "one_liner": "Global CDN for low-latency content delivery",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [
+        "aws-s3"
+      ],
+      "popularity": 0.88
+    },
+    {
+      "id": "aws-cloudhsm",
+      "provider": "aws",
+      "kind": "service",
+      "name": "CloudHSM",
+      "aliases": [
+        "cloudhsm",
+        "hsm"
+      ],
+      "category": "security",
+      "one_liner": "Hardware security modules in the cloud",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.6
+    },
+    {
+      "id": "aws-cloudtrail",
+      "provider": "aws",
+      "kind": "service",
+      "name": "CloudTrail",
+      "aliases": [
+        "cloudtrail",
+        "audit trail",
+        "api audit"
+      ],
+      "category": "security",
+      "one_liner": "Audit trail of API activity across the account",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.78
+    },
+    {
+      "id": "aws-cloudwatch",
+      "provider": "aws",
+      "kind": "service",
+      "name": "CloudWatch",
+      "aliases": [
+        "cloudwatch",
+        "metrics",
+        "logs",
+        "alarms"
+      ],
+      "category": "observability",
+      "one_liner": "Metrics, logs, alarms, and dashboards for AWS resources",
+      "iac": {
+        "terraform": [
+          "aws_cloudwatch_metric_alarm"
+        ],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.9
+    },
+    {
+      "id": "aws-codebuild",
+      "provider": "aws",
+      "kind": "service",
+      "name": "CodeBuild",
+      "aliases": [
+        "codebuild",
+        "managed build"
+      ],
+      "category": "config-mgmt",
+      "one_liner": "Managed build service for compile and test steps",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.65
+    },
+    {
+      "id": "aws-codedeploy",
+      "provider": "aws",
+      "kind": "service",
+      "name": "CodeDeploy",
+      "aliases": [
+        "codedeploy",
+        "deployment automation"
+      ],
+      "category": "config-mgmt",
+      "one_liner": "Automated deployments to EC2, Lambda, and ECS",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.6
+    },
+    {
+      "id": "aws-codepipeline",
+      "provider": "aws",
+      "kind": "service",
+      "name": "CodePipeline",
+      "aliases": [
+        "codepipeline",
+        "ci cd pipeline"
+      ],
+      "category": "config-mgmt",
+      "one_liner": "Model CI/CD release pipelines",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.65
+    },
+    {
+      "id": "aws-cognito",
+      "provider": "aws",
+      "kind": "service",
+      "name": "Cognito",
+      "aliases": [
+        "cognito",
+        "user pools",
+        "federated identity"
+      ],
+      "category": "security",
+      "one_liner": "User authentication for mobile and web apps",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.7
+    },
+    {
+      "id": "aws-combo-aurora--global-accelerator",
+      "provider": "aws",
+      "kind": "pattern",
+      "name": "Aurora + Global Accelerator",
+      "aliases": [],
+      "category": "mixed",
+      "one_liner": "Co-occurs across production architectures (Multi-Region Distributed): deploy Aurora together with Global Accelerator.",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [
+        "aws-aurora",
+        "aws-global-accelerator"
+      ],
+      "popularity": 0.42
+    },
+    {
+      "id": "aws-combo-aurora--route53",
+      "provider": "aws",
+      "kind": "pattern",
+      "name": "Aurora + Route 53",
+      "aliases": [],
+      "category": "mixed",
+      "one_liner": "Co-occurs across production architectures (Multi-Region Distributed): deploy Aurora together with Route 53.",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [
+        "aws-aurora",
+        "aws-route53"
+      ],
+      "popularity": 0.5
+    },
+    {
+      "id": "aws-combo-batch--ec2",
+      "provider": "aws",
+      "kind": "pattern",
+      "name": "Batch + EC2",
+      "aliases": [],
+      "category": "compute",
+      "one_liner": "Co-occurs across production architectures (HPC / Grid Compute): deploy Batch together with EC2.",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [
+        "aws-batch",
+        "aws-ec2"
+      ],
+      "popularity": 0.4
+    },
+    {
+      "id": "aws-combo-batch--fsx",
+      "provider": "aws",
+      "kind": "pattern",
+      "name": "Batch + FSx",
+      "aliases": [],
+      "category": "mixed",
+      "one_liner": "Co-occurs across production architectures (HPC / Grid Compute): deploy Batch together with FSx.",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [
+        "aws-batch",
+        "aws-fsx"
+      ],
+      "popularity": 0.53
+    },
+    {
+      "id": "aws-combo-cloudfront--iot-greengrass",
+      "provider": "aws",
+      "kind": "pattern",
+      "name": "CloudFront + IoT Greengrass",
+      "aliases": [],
+      "category": "mixed",
+      "one_liner": "Co-occurs across production architectures (Edge-Cloud Hybrid): deploy CloudFront together with IoT Greengrass.",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [
+        "aws-cloudfront",
+        "aws-iot-greengrass"
+      ],
+      "popularity": 0.71
+    },
+    {
+      "id": "aws-combo-cloudfront--lambda",
+      "provider": "aws",
+      "kind": "pattern",
+      "name": "CloudFront + Lambda",
+      "aliases": [],
+      "category": "mixed",
+      "one_liner": "Co-occurs across production architectures (Edge-Cloud Hybrid): deploy CloudFront together with Lambda.",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [
+        "aws-cloudfront",
+        "aws-lambda"
+      ],
+      "popularity": 0.9
+    },
+    {
+      "id": "aws-combo-cloudfront--s3",
+      "provider": "aws",
+      "kind": "pattern",
+      "name": "CloudFront + S3",
+      "aliases": [],
+      "category": "mixed",
+      "one_liner": "Co-occurs across production architectures (Edge-Cloud Hybrid): deploy CloudFront together with S3.",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [
+        "aws-cloudfront",
+        "aws-s3"
+      ],
+      "popularity": 0.49
+    },
+    {
+      "id": "aws-combo-cloudhsm--kms",
+      "provider": "aws",
+      "kind": "pattern",
+      "name": "CloudHSM + KMS",
+      "aliases": [],
+      "category": "security",
+      "one_liner": "Co-occurs across production architectures (Confidential Computing): deploy CloudHSM together with KMS.",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [
+        "aws-cloudhsm",
+        "aws-kms"
+      ],
+      "popularity": 0.42
+    },
+    {
+      "id": "aws-combo-cloudhsm--nitro-enclaves",
+      "provider": "aws",
+      "kind": "pattern",
+      "name": "CloudHSM + Nitro Enclaves",
+      "aliases": [],
+      "category": "security",
+      "one_liner": "Co-occurs across production architectures (Confidential Computing): deploy CloudHSM together with Nitro Enclaves.",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [
+        "aws-cloudhsm",
+        "aws-nitro-enclaves"
+      ],
+      "popularity": 0.42
+    },
+    {
+      "id": "aws-combo-container-platform",
+      "provider": "aws",
+      "kind": "pattern",
+      "name": "Kubernetes container platform",
+      "aliases": [],
+      "category": "mixed",
+      "one_liner": "Kubernetes container platform: EKS cluster with an ingress/load balancer and ElastiCache Redis for application caching.",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [
+        "aws-eks",
+        "aws-elb",
+        "aws-elasticache"
+      ],
+      "popularity": 0.8
+    },
+    {
+      "id": "aws-combo-data-lake",
+      "provider": "aws",
+      "kind": "pattern",
+      "name": "Data lake foundation",
+      "aliases": [],
+      "category": "mixed",
+      "one_liner": "Data lake foundation: S3 raw/curated zones with Glue crawlers/catalog and Athena SQL queries.",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [
+        "aws-s3",
+        "aws-glue",
+        "aws-athena"
+      ],
+      "popularity": 0.7
+    },
+    {
+      "id": "aws-combo-datazone--glue",
+      "provider": "aws",
+      "kind": "pattern",
+      "name": "DataZone + Glue",
+      "aliases": [],
+      "category": "mixed",
+      "one_liner": "Co-occurs across production architectures (Modern Data Mesh): deploy DataZone together with Glue.",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [
+        "aws-datazone",
+        "aws-glue"
+      ],
+      "popularity": 0.41
+    },
+    {
+      "id": "aws-combo-datazone--lake-formation",
+      "provider": "aws",
+      "kind": "pattern",
+      "name": "DataZone + Lake Formation",
+      "aliases": [],
+      "category": "database",
+      "one_liner": "Co-occurs across production architectures (Modern Data Mesh): deploy DataZone together with Lake Formation.",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [
+        "aws-datazone",
+        "aws-lake-formation"
+      ],
+      "popularity": 0.41
+    },
+    {
+      "id": "aws-combo-db-cache",
+      "provider": "aws",
+      "kind": "pattern",
+      "name": "Relational database + cache",
+      "aliases": [],
+      "category": "database",
+      "one_liner": "Read-heavy relational workload: RDS or Aurora fronted by ElastiCache for in-memory caching.",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [
+        "aws-rds",
+        "aws-elasticache"
+      ],
+      "popularity": 0.8
+    },
+    {
+      "id": "aws-combo-direct-connect--transit-gateway",
+      "provider": "aws",
+      "kind": "pattern",
+      "name": "Direct Connect + Transit Gateway",
+      "aliases": [],
+      "category": "network",
+      "one_liner": "Co-occurs across production architectures (Hybrid Enterprise): deploy Direct Connect together with Transit Gateway.",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [
+        "aws-direct-connect",
+        "aws-transit-gateway"
+      ],
+      "popularity": 0.4
+    },
+    {
+      "id": "aws-combo-direct-connect--vpc",
+      "provider": "aws",
+      "kind": "pattern",
+      "name": "Direct Connect + VPC",
+      "aliases": [],
+      "category": "network",
+      "one_liner": "Co-occurs across production architectures (Hybrid Enterprise): deploy Direct Connect together with VPC.",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [
+        "aws-direct-connect",
+        "aws-vpc"
+      ],
+      "popularity": 0.4
+    },
+    {
+      "id": "aws-combo-dynamodb--lambda",
+      "provider": "aws",
+      "kind": "pattern",
+      "name": "DynamoDB + Lambda",
+      "aliases": [],
+      "category": "mixed",
+      "one_liner": "Co-occurs across production architectures (Serverless (Event-Driven)): deploy DynamoDB together with Lambda.",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [
+        "aws-dynamodb",
+        "aws-lambda"
+      ],
+      "popularity": 0.69
+    },
+    {
+      "id": "aws-combo-ec2--fsx",
+      "provider": "aws",
+      "kind": "pattern",
+      "name": "EC2 + FSx",
+      "aliases": [],
+      "category": "mixed",
+      "one_liner": "Co-occurs across production architectures (HPC / Grid Compute): deploy EC2 together with FSx.",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [
+        "aws-ec2",
+        "aws-fsx"
+      ],
+      "popularity": 0.46
+    },
+    {
+      "id": "aws-combo-eks--network-firewall",
+      "provider": "aws",
+      "kind": "pattern",
+      "name": "EKS + Network Firewall",
+      "aliases": [],
+      "category": "mixed",
+      "one_liner": "Co-occurs across production architectures (Cell-Based Architecture): deploy EKS together with Network Firewall.",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [
+        "aws-eks",
+        "aws-network-firewall"
+      ],
+      "popularity": 0.42
+    },
+    {
+      "id": "aws-combo-eks--route53",
+      "provider": "aws",
+      "kind": "pattern",
+      "name": "EKS + Route 53",
+      "aliases": [],
+      "category": "mixed",
+      "one_liner": "Co-occurs across production architectures (Cell-Based Architecture): deploy EKS together with Route 53.",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [
+        "aws-eks",
+        "aws-route53"
+      ],
+      "popularity": 0.44
+    },
+    {
+      "id": "aws-combo-eks-fargate",
+      "provider": "aws",
+      "kind": "pattern",
+      "name": "Serverless Kubernetes",
+      "aliases": [],
+      "category": "compute",
+      "one_liner": "Serverless Kubernetes: EKS with Fargate compute — no node groups to patch, pods scale on demand.",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [
+        "aws-eks",
+        "aws-fargate"
+      ],
+      "popularity": 0.7
+    },
+    {
+      "id": "aws-combo-eventbridge--lambda",
+      "provider": "aws",
+      "kind": "pattern",
+      "name": "EventBridge + Lambda",
+      "aliases": [],
+      "category": "mixed",
+      "one_liner": "Co-occurs across production architectures (Serverless (Event-Driven)): deploy EventBridge together with Lambda.",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [
+        "aws-eventbridge",
+        "aws-lambda"
+      ],
+      "popularity": 0.73
+    },
+    {
+      "id": "aws-combo-eventbridge--step-functions",
+      "provider": "aws",
+      "kind": "pattern",
+      "name": "EventBridge + Step Functions",
+      "aliases": [],
+      "category": "mixed",
+      "one_liner": "Co-occurs across production architectures (Serverless (Event-Driven)): deploy EventBridge together with Step Functions.",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [
+        "aws-eventbridge",
+        "aws-step-functions"
+      ],
+      "popularity": 0.51
+    },
+    {
+      "id": "aws-combo-flink--kinesis-data-streams",
+      "provider": "aws",
+      "kind": "pattern",
+      "name": "Managed Flink + Kinesis Data Streams",
+      "aliases": [],
+      "category": "mixed",
+      "one_liner": "Co-occurs across production architectures (Real-Time Streaming): deploy Managed Flink together with Kinesis Data Streams.",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [
+        "aws-flink",
+        "aws-kinesis-data-streams"
+      ],
+      "popularity": 0.54
+    },
+    {
+      "id": "aws-combo-flink--msk",
+      "provider": "aws",
+      "kind": "pattern",
+      "name": "Managed Flink + MSK",
+      "aliases": [],
+      "category": "mixed",
+      "one_liner": "Co-occurs across production architectures (Real-Time Streaming): deploy Managed Flink together with MSK.",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [
+        "aws-flink",
+        "aws-msk"
+      ],
+      "popularity": 0.4
+    },
+    {
+      "id": "aws-combo-global-accelerator--route53",
+      "provider": "aws",
+      "kind": "pattern",
+      "name": "Global Accelerator + Route 53",
+      "aliases": [],
+      "category": "network",
+      "one_liner": "Co-occurs across production architectures (Multi-Region Distributed): deploy Global Accelerator together with Route 53.",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [
+        "aws-global-accelerator",
+        "aws-route53"
+      ],
+      "popularity": 0.42
+    },
+    {
+      "id": "aws-combo-glue--lake-formation",
+      "provider": "aws",
+      "kind": "pattern",
+      "name": "Glue + Lake Formation",
+      "aliases": [],
+      "category": "mixed",
+      "one_liner": "Co-occurs across production architectures (Modern Data Mesh): deploy Glue together with Lake Formation.",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [
+        "aws-glue",
+        "aws-lake-formation"
+      ],
+      "popularity": 0.48
+    },
+    {
+      "id": "aws-combo-iac-pipeline",
+      "provider": "aws",
+      "kind": "pattern",
+      "name": "Infrastructure delivery pipeline",
+      "aliases": [],
+      "category": "config-mgmt",
+      "one_liner": "Infrastructure delivery pipeline: CodePipeline → CodeBuild → CloudFormation StackSets deploying across accounts/regions.",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [
+        "aws-codepipeline",
+        "aws-codebuild",
+        "aws-cloudformation"
+      ],
+      "popularity": 0.65
+    },
+    {
+      "id": "aws-combo-iot-greengrass--lambda",
+      "provider": "aws",
+      "kind": "pattern",
+      "name": "IoT Greengrass + Lambda",
+      "aliases": [],
+      "category": "compute",
+      "one_liner": "Co-occurs across production architectures (Edge-Cloud Hybrid): deploy IoT Greengrass together with Lambda.",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [
+        "aws-iot-greengrass",
+        "aws-lambda"
+      ],
+      "popularity": 0.78
+    },
+    {
+      "id": "aws-combo-kinesis-data-streams--msk",
+      "provider": "aws",
+      "kind": "pattern",
+      "name": "Kinesis Data Streams + MSK",
+      "aliases": [],
+      "category": "mixed",
+      "one_liner": "Co-occurs across production architectures (Real-Time Streaming): deploy Kinesis Data Streams together with MSK.",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [
+        "aws-kinesis-data-streams",
+        "aws-msk"
+      ],
+      "popularity": 0.46
+    },
+    {
+      "id": "aws-combo-kms--lambda",
+      "provider": "aws",
+      "kind": "pattern",
+      "name": "KMS + Lambda",
+      "aliases": [],
+      "category": "mixed",
+      "one_liner": "Co-occurs across production architectures (Confidential Computing): deploy KMS together with Lambda.",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [
+        "aws-kms",
+        "aws-lambda"
+      ],
+      "popularity": 0.43
+    },
+    {
+      "id": "aws-combo-kms--nitro-enclaves",
+      "provider": "aws",
+      "kind": "pattern",
+      "name": "KMS + Nitro Enclaves",
+      "aliases": [],
+      "category": "security",
+      "one_liner": "Co-occurs across production architectures (Confidential Computing): deploy KMS together with Nitro Enclaves.",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [
+        "aws-kms",
+        "aws-nitro-enclaves"
+      ],
+      "popularity": 0.42
+    },
+    {
+      "id": "aws-combo-lambda--s3",
+      "provider": "aws",
+      "kind": "pattern",
+      "name": "Lambda + S3",
+      "aliases": [],
+      "category": "mixed",
+      "one_liner": "Co-occurs across production architectures (Edge-Cloud Hybrid): deploy Lambda together with S3.",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [
+        "aws-lambda",
+        "aws-s3"
+      ],
+      "popularity": 0.61
+    },
+    {
+      "id": "aws-combo-lambda--step-functions",
+      "provider": "aws",
+      "kind": "pattern",
+      "name": "Lambda + Step Functions",
+      "aliases": [],
+      "category": "compute",
+      "one_liner": "Co-occurs across production architectures (Serverless (Event-Driven)): deploy Lambda together with Step Functions.",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [
+        "aws-lambda",
+        "aws-step-functions"
+      ],
+      "popularity": 0.57
+    },
+    {
+      "id": "aws-combo-ml-inference",
+      "provider": "aws",
+      "kind": "pattern",
+      "name": "ML inference service",
+      "aliases": [],
+      "category": "mixed",
+      "one_liner": "ML inference service: a SageMaker endpoint or Bedrock model invocation fed by API Gateway with S3 artifact storage.",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [
+        "aws-sagemaker",
+        "aws-bedrock",
+        "aws-api-gateway"
+      ],
+      "popularity": 0.65
+    },
+    {
+      "id": "aws-combo-multiregion-active-active",
+      "provider": "aws",
+      "kind": "pattern",
+      "name": "Multi-region active-active",
+      "aliases": [],
+      "category": "mixed",
+      "one_liner": "Multi-region active-active: Aurora Global Database with Route 53 latency/failover routing behind CloudFront.",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [
+        "aws-aurora",
+        "aws-route53",
+        "aws-cloudfront"
+      ],
+      "popularity": 0.65
+    },
+    {
+      "id": "aws-combo-network-firewall--route53",
+      "provider": "aws",
+      "kind": "pattern",
+      "name": "Network Firewall + Route 53",
+      "aliases": [],
+      "category": "mixed",
+      "one_liner": "Co-occurs across production architectures (Cell-Based Architecture): deploy Network Firewall together with Route 53.",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [
+        "aws-network-firewall",
+        "aws-route53"
+      ],
+      "popularity": 0.42
+    },
+    {
+      "id": "aws-combo-private-network",
+      "provider": "aws",
+      "kind": "pattern",
+      "name": "Private connectivity baseline",
+      "aliases": [],
+      "category": "network",
+      "one_liner": "Private connectivity baseline: VPC with transit-gateway hub-and-spoke routing plus VPN / Direct Connect edges.",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [
+        "aws-vpc",
+        "aws-transit-gateway",
+        "aws-direct-connect",
+        "aws-vpn"
+      ],
+      "popularity": 0.65
+    },
+    {
+      "id": "aws-combo-queue-workers",
+      "provider": "aws",
+      "kind": "pattern",
+      "name": "Queue + workers",
+      "aliases": [],
+      "category": "mixed",
+      "one_liner": "Asynchronous processing: an SQS queue drained by Lambda (or EC2) workers with a dead-letter queue for failures.",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [
+        "aws-sqs",
+        "aws-lambda"
+      ],
+      "popularity": 0.75
+    },
+    {
+      "id": "aws-combo-serverless-api",
+      "provider": "aws",
+      "kind": "pattern",
+      "name": "Serverless REST API",
+      "aliases": [],
+      "category": "mixed",
+      "one_liner": "Serverless REST API: Lambda functions behind Amazon API Gateway persisting to DynamoDB.",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [
+        "aws-lambda",
+        "aws-api-gateway",
+        "aws-dynamodb"
+      ],
+      "popularity": 0.85
+    },
+    {
+      "id": "aws-combo-serverless-events",
+      "provider": "aws",
+      "kind": "pattern",
+      "name": "Event-driven backbone",
+      "aliases": [],
+      "category": "mixed",
+      "one_liner": "Event-driven backbone: an EventBridge rule bus fanning out to Lambda functions and Step Functions workflows.",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [
+        "aws-eventbridge",
+        "aws-lambda",
+        "aws-step-functions"
+      ],
+      "popularity": 0.7
+    },
+    {
+      "id": "aws-combo-static-site",
+      "provider": "aws",
+      "kind": "pattern",
+      "name": "Static site on S3 + CloudFront",
+      "aliases": [],
+      "category": "mixed",
+      "one_liner": "Static site hosting: an S3 bucket serving website content behind CloudFront with HTTPS and a custom domain.",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [
+        "aws-s3",
+        "aws-cloudfront"
+      ],
+      "popularity": 0.8
+    },
+    {
+      "id": "aws-combo-stream-processing",
+      "provider": "aws",
+      "kind": "pattern",
+      "name": "Real-time stream processing",
+      "aliases": [],
+      "category": "mixed",
+      "one_liner": "Real-time pipeline: Kinesis Data Streams ingesting events, processed by Flink or Lambda into a data store.",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [
+        "aws-kinesis-data-streams",
+        "aws-flink"
+      ],
+      "popularity": 0.6
+    },
+    {
+      "id": "aws-combo-web-tier",
+      "provider": "aws",
+      "kind": "pattern",
+      "name": "Classic web tier",
+      "aliases": [],
+      "category": "mixed",
+      "one_liner": "Classic web tier: load balancer in front of an Auto Scaling group of EC2 web servers.",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [
+        "aws-elb",
+        "aws-autoscaling",
+        "aws-ec2"
+      ],
+      "popularity": 0.9
+    },
+    {
+      "id": "aws-config",
+      "provider": "aws",
+      "kind": "service",
+      "name": "Config",
+      "aliases": [
+        "config",
+        "aws config",
+        "compliance rules"
+      ],
+      "category": "config-mgmt",
+      "one_liner": "Track resource inventory and compliance configuration",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.6
+    },
+    {
+      "id": "aws-datasync",
+      "provider": "aws",
+      "kind": "service",
+      "name": "DataSync",
+      "aliases": [
+        "datasync",
+        "data sync"
+      ],
+      "category": "storage",
+      "one_liner": "Move large amounts of data between storage services",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.5
+    },
+    {
+      "id": "aws-datazone",
+      "provider": "aws",
+      "kind": "service",
+      "name": "DataZone",
+      "aliases": [
+        "datazone",
+        "data governance portal"
+      ],
+      "category": "database",
+      "one_liner": "Managed data catalog and governance for data portals",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.5
+    },
+    {
+      "id": "aws-direct-connect",
+      "provider": "aws",
+      "kind": "service",
+      "name": "Direct Connect",
+      "aliases": [
+        "direct connect",
+        "dx",
+        "dedicated connection"
+      ],
+      "category": "network",
+      "one_liner": "Dedicated private network connections to AWS",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.72
+    },
+    {
+      "id": "aws-documentdb",
+      "provider": "aws",
+      "kind": "service",
+      "name": "DocumentDB",
+      "aliases": [
+        "documentdb",
+        "mongodb"
+      ],
+      "category": "database",
+      "one_liner": "MongoDB-compatible document database on Aurora storage",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.6
+    },
+    {
+      "id": "aws-dynamodb",
+      "provider": "aws",
+      "kind": "service",
+      "name": "DynamoDB",
+      "aliases": [
+        "dynamodb",
+        "dax"
+      ],
+      "category": "database",
+      "one_liner": "Serverless NoSQL key-value and document database",
+      "iac": {
+        "terraform": [
+          "aws_dynamodb_table"
+        ],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [
+        "aws-lambda",
+        "aws-appsync"
+      ],
+      "popularity": 0.9
+    },
+    {
+      "id": "aws-ebs",
+      "provider": "aws",
+      "kind": "service",
+      "name": "EBS",
+      "aliases": [
+        "ebs",
+        "elastic block store",
+        "block volume"
+      ],
+      "category": "storage",
+      "one_liner": "Block storage volumes attached to EC2",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [
+        "aws-ec2"
+      ],
+      "popularity": 0.85
+    },
+    {
+      "id": "aws-ec2",
+      "provider": "aws",
+      "kind": "service",
+      "name": "EC2",
+      "aliases": [
+        "ec2",
+        "elastic compute cloud",
+        "virtual machine",
+        "vm"
+      ],
+      "category": "compute",
+      "one_liner": "Scalable virtual servers in the cloud",
+      "iac": {
+        "terraform": [
+          "aws_instance",
+          "aws_launch_template"
+        ],
+        "ansible": [
+          "community.aws.ec2_instance"
+        ],
+        "chef": [
+          "aws_opsworks"
+        ],
+        "puppet": [
+          "puppetlabs-aws"
+        ]
+      },
+      "pairs_with": [
+        "aws-ebs",
+        "aws-vpc",
+        "cm-nginx"
+      ],
+      "popularity": 0.98
+    },
+    {
+      "id": "aws-ecr",
+      "provider": "aws",
+      "kind": "service",
+      "name": "ECR",
+      "aliases": [
+        "ecr",
+        "container registry",
+        "docker registry"
+      ],
+      "category": "storage",
+      "one_liner": "Managed container image registry",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [
+        "aws-eks"
+      ],
+      "popularity": 0.8
+    },
+    {
+      "id": "aws-ecs",
+      "provider": "aws",
+      "kind": "service",
+      "name": "ECS",
+      "aliases": [
+        "ecs",
+        "elastic container service"
+      ],
+      "category": "compute",
+      "one_liner": "Managed container orchestration for Docker workloads",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [
+        "aws-fargate",
+        "aws-elb"
+      ],
+      "popularity": 0.85
+    },
+    {
+      "id": "aws-efs",
+      "provider": "aws",
+      "kind": "service",
+      "name": "EFS",
+      "aliases": [
+        "efs",
+        "elastic file system",
+        "nfs"
+      ],
+      "category": "storage",
+      "one_liner": "Shared elastic file storage for Linux workloads",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.78
+    },
+    {
+      "id": "aws-eks",
+      "provider": "aws",
+      "kind": "service",
+      "name": "EKS",
+      "aliases": [
+        "eks",
+        "elastic kubernetes service",
+        "kubernetes"
+      ],
+      "category": "compute",
+      "one_liner": "Managed Kubernetes control plane",
+      "iac": {
+        "terraform": [
+          "aws_eks_cluster"
+        ],
+        "ansible": [
+          "community.aws.eks"
+        ],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [
+        "aws-elb",
+        "aws-fargate"
+      ],
+      "popularity": 0.92
+    },
+    {
+      "id": "aws-elasticache",
+      "provider": "aws",
+      "kind": "service",
+      "name": "ElastiCache",
+      "aliases": [
+        "elasticache",
+        "redis",
+        "memcached"
+      ],
+      "category": "database",
+      "one_liner": "Managed in-memory caching with Redis or Memcached",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [
+        "aws-rds"
+      ],
+      "popularity": 0.85
+    },
+    {
+      "id": "aws-elb",
+      "provider": "aws",
+      "kind": "service",
+      "name": "ELB",
+      "aliases": [
+        "elb",
+        "load balancer",
+        "alb",
+        "nlb",
+        "application load balancer"
+      ],
+      "category": "network",
+      "one_liner": "Load balancing with ALB, NLB, and GWLB variants",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [
+        "aws-ec2",
+        "aws-autoscaling"
+      ],
+      "popularity": 0.88
+    },
+    {
+      "id": "aws-elemental-mediaconvert",
+      "provider": "aws",
+      "kind": "service",
+      "name": "Elemental MediaConvert",
+      "aliases": [
+        "mediaconvert",
+        "media convert",
+        "transcoding"
+      ],
+      "category": "mixed",
+      "one_liner": "File-based video transcoding at broadcast scale",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.5
+    },
+    {
+      "id": "aws-elemental-medialive",
+      "provider": "aws",
+      "kind": "service",
+      "name": "Elemental MediaLive",
+      "aliases": [
+        "medialive",
+        "media live",
+        "live encoding"
+      ],
+      "category": "mixed",
+      "one_liner": "Live video encoding for broadcast channels",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.5
+    },
+    {
+      "id": "aws-elemental-mediapackage",
+      "provider": "aws",
+      "kind": "service",
+      "name": "Elemental MediaPackage",
+      "aliases": [
+        "mediapackage",
+        "media package",
+        "video origin"
+      ],
+      "category": "mixed",
+      "one_liner": "Origin packaging for just-in-time video delivery",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.5
+    },
+    {
+      "id": "aws-emr",
+      "provider": "aws",
+      "kind": "service",
+      "name": "EMR",
+      "aliases": [
+        "emr",
+        "elastic mapreduce"
+      ],
+      "category": "compute",
+      "one_liner": "Managed Hadoop/Spark big-data clusters",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.78
+    },
+    {
+      "id": "aws-eventbridge",
+      "provider": "aws",
+      "kind": "service",
+      "name": "EventBridge",
+      "aliases": [
+        "eventbridge",
+        "event bus",
+        "rules bus"
+      ],
+      "category": "mixed",
+      "one_liner": "Bus for event routing between services and applications",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.85
+    },
+    {
+      "id": "aws-fargate",
+      "provider": "aws",
+      "kind": "service",
+      "name": "Fargate",
+      "aliases": [
+        "fargate",
+        "aws fargate"
+      ],
+      "category": "compute",
+      "one_liner": "Serverless compute runtime for containers",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.8
+    },
+    {
+      "id": "aws-firewall-manager",
+      "provider": "aws",
+      "kind": "service",
+      "name": "Firewall Manager",
+      "aliases": [
+        "firewall manager"
+      ],
+      "category": "security",
+      "one_liner": "Centralize firewall rules across accounts and regions",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.5
+    },
+    {
+      "id": "aws-flink",
+      "provider": "aws",
+      "kind": "service",
+      "name": "Managed Flink",
+      "aliases": [
+        "flink",
+        "managed flink",
+        "amazon managed service for apache flink"
+      ],
+      "category": "compute",
+      "one_liner": "Managed streaming processing with Apache Flink",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.65
+    },
+    {
+      "id": "aws-fsx",
+      "provider": "aws",
+      "kind": "service",
+      "name": "FSx",
+      "aliases": [
+        "fsx",
+        "lustre",
+        "netapp"
+      ],
+      "category": "storage",
+      "one_liner": "Optimized filesystems (Lustre, NetApp, Windows) in the cloud",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.6
+    },
+    {
+      "id": "aws-gamelift",
+      "provider": "aws",
+      "kind": "service",
+      "name": "GameLift",
+      "aliases": [
+        "gamelift",
+        "game servers"
+      ],
+      "category": "mixed",
+      "one_liner": "Managed game server hosting with matchmaking",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.5
+    },
+    {
+      "id": "aws-global-accelerator",
+      "provider": "aws",
+      "kind": "service",
+      "name": "Global Accelerator",
+      "aliases": [
+        "global accelerator"
+      ],
+      "category": "network",
+      "one_liner": "Anycast IP routing over the AWS global network",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.6
+    },
+    {
+      "id": "aws-glue",
+      "provider": "aws",
+      "kind": "service",
+      "name": "Glue",
+      "aliases": [
+        "glue",
+        "aws glue",
+        "glue data catalog"
+      ],
+      "category": "compute",
+      "one_liner": "Serverless data integration and ETL with a central catalog",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.8
+    },
+    {
+      "id": "aws-guardduty",
+      "provider": "aws",
+      "kind": "service",
+      "name": "GuardDuty",
+      "aliases": [
+        "guardduty",
+        "threat detection"
+      ],
+      "category": "security",
+      "one_liner": "Threat detection using flow and DNS logs",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.78
+    },
+    {
+      "id": "aws-healthlake",
+      "provider": "aws",
+      "kind": "service",
+      "name": "HealthLake",
+      "aliases": [
+        "healthlake",
+        "fhir store"
+      ],
+      "category": "database",
+      "one_liner": "Store and analyze FHIR-formatted health data",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.5
+    },
+    {
+      "id": "aws-healthomics",
+      "provider": "aws",
+      "kind": "service",
+      "name": "HealthOmics",
+      "aliases": [
+        "healthomics",
+        "genomics"
+      ],
+      "category": "mixed",
+      "one_liner": "Secure analytics for genomic and health data",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.5
+    },
+    {
+      "id": "aws-iam",
+      "provider": "aws",
+      "kind": "service",
+      "name": "IAM",
+      "aliases": [
+        "iam",
+        "identity and access management",
+        "roles",
+        "policies"
+      ],
+      "category": "security",
+      "one_liner": "Identity and access control for AWS principals",
+      "iac": {
+        "terraform": [
+          "aws_iam_role"
+        ],
+        "ansible": [
+          "community.aws.iam_role"
+        ],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [
+        "aws-ec2",
+        "aws-s3"
+      ],
+      "popularity": 0.95
+    },
+    {
+      "id": "aws-inspector",
+      "provider": "aws",
+      "kind": "service",
+      "name": "Inspector",
+      "aliases": [
+        "inspector",
+        "vulnerability scanner"
+      ],
+      "category": "security",
+      "one_liner": "Automated vulnerability scanning for workloads",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.55
+    },
+    {
+      "id": "aws-iot-core",
+      "provider": "aws",
+      "kind": "service",
+      "name": "IoT Core",
+      "aliases": [
+        "iot core",
+        "aws iot"
+      ],
+      "category": "compute",
+      "one_liner": "Cloud ingest and message routing for IoT devices",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.75
+    },
+    {
+      "id": "aws-iot-greengrass",
+      "provider": "aws",
+      "kind": "service",
+      "name": "IoT Greengrass",
+      "aliases": [
+        "greengrass",
+        "iot greengrass"
+      ],
+      "category": "compute",
+      "one_liner": "Local edge runtime for IoT device fleets",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.6
+    },
+    {
+      "id": "aws-iot-sitewise",
+      "provider": "aws",
+      "kind": "service",
+      "name": "IoT SiteWise",
+      "aliases": [
+        "sitewise",
+        "iot sitewise"
+      ],
+      "category": "compute",
+      "one_liner": "Industrial IoT data modeling and dashboards",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.5
+    },
+    {
+      "id": "aws-ivs",
+      "provider": "aws",
+      "kind": "service",
+      "name": "IVS (Interactive Video Service)",
+      "aliases": [
+        "ivs",
+        "interactive video service",
+        "live streaming"
+      ],
+      "category": "mixed",
+      "one_liner": "Low-latency live streaming for viewers",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.5
+    },
+    {
+      "id": "aws-kendra",
+      "provider": "aws",
+      "kind": "service",
+      "name": "Kendra",
+      "aliases": [
+        "kendra",
+        "enterprise search"
+      ],
+      "category": "mixed",
+      "one_liner": "Intelligent enterprise search",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.5
+    },
+    {
+      "id": "aws-kinesis-data-streams",
+      "provider": "aws",
+      "kind": "service",
+      "name": "Kinesis Data Streams",
+      "aliases": [
+        "kinesis data streams",
+        "kinesis streams",
+        "kds"
+      ],
+      "category": "mixed",
+      "one_liner": "Real-time streaming of data records for replay",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.75
+    },
+    {
+      "id": "aws-kinesis-firehose",
+      "provider": "aws",
+      "kind": "service",
+      "name": "Kinesis Data Firehose",
+      "aliases": [
+        "kinesis firehose",
+        "data firehose"
+      ],
+      "category": "mixed",
+      "one_liner": "Deliver streaming data to storage and analytics",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.6
+    },
+    {
+      "id": "aws-kinesis-video-streams",
+      "provider": "aws",
+      "kind": "service",
+      "name": "Kinesis Video Streams",
+      "aliases": [
+        "kinesis video streams",
+        "video streams"
+      ],
+      "category": "mixed",
+      "one_liner": "Capture and process live video streams",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.5
+    },
+    {
+      "id": "aws-kms",
+      "provider": "aws",
+      "kind": "service",
+      "name": "KMS",
+      "aliases": [
+        "kms",
+        "encryption keys",
+        "customer managed keys"
+      ],
+      "category": "security",
+      "one_liner": "Managed encryption keys for data at rest",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.85
+    },
+    {
+      "id": "aws-lake-formation",
+      "provider": "aws",
+      "kind": "service",
+      "name": "Lake Formation",
+      "aliases": [
+        "lake formation",
+        "data lake"
+      ],
+      "category": "database",
+      "one_liner": "Set up and secure data lakes with fine-grained permissions",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.6
+    },
+    {
+      "id": "aws-lambda",
+      "provider": "aws",
+      "kind": "service",
+      "name": "Lambda",
+      "aliases": [
+        "lambda",
+        "aws lambda",
+        "serverless function"
+      ],
+      "category": "compute",
+      "one_liner": "Run code without servers on event triggers",
+      "iac": {
+        "terraform": [
+          "aws_lambda_function"
+        ],
+        "ansible": [
+          "community.aws.lambda"
+        ],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [
+        "aws-api-gateway",
+        "aws-dynamodb",
+        "aws-s3"
+      ],
+      "popularity": 0.97
+    },
+    {
+      "id": "aws-license-manager",
+      "provider": "aws",
+      "kind": "service",
+      "name": "License Manager",
+      "aliases": [
+        "license manager"
+      ],
+      "category": "config-mgmt",
+      "one_liner": "Track reservations and licenses for commercial software",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.5
+    },
+    {
+      "id": "aws-lightsail",
+      "provider": "aws",
+      "kind": "service",
+      "name": "Lightsail",
+      "aliases": [
+        "lightsail",
+        "amazon lightsail"
+      ],
+      "category": "compute",
+      "one_liner": "Simple virtual servers for small workloads",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.55
+    },
+    {
+      "id": "aws-location",
+      "provider": "aws",
+      "kind": "service",
+      "name": "Location Service",
+      "aliases": [
+        "location service",
+        "geospatial"
+      ],
+      "category": "mixed",
+      "one_liner": "Location services for tracking and routing apps",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.5
+    },
+    {
+      "id": "aws-lookout-for-equipment",
+      "provider": "aws",
+      "kind": "service",
+      "name": "Lookout for Equipment",
+      "aliases": [
+        "lookout for equipment",
+        "predictive maintenance ml"
+      ],
+      "category": "mixed",
+      "one_liner": "Detect abnormal equipment behavior with ML",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.5
+    },
+    {
+      "id": "aws-macie",
+      "provider": "aws",
+      "kind": "service",
+      "name": "Macie",
+      "aliases": [
+        "macie",
+        "data discovery"
+      ],
+      "category": "security",
+      "one_liner": "Discover and protect sensitive data in S3",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.5
+    },
+    {
+      "id": "aws-managed-grafana",
+      "provider": "aws",
+      "kind": "service",
+      "name": "Managed Grafana",
+      "aliases": [
+        "managed grafana",
+        "grafana",
+        "amg"
+      ],
+      "category": "observability",
+      "one_liner": "Managed Grafana dashboards for metrics visualization",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.6
+    },
+    {
+      "id": "aws-managed-prometheus",
+      "provider": "aws",
+      "kind": "service",
+      "name": "Managed Prometheus",
+      "aliases": [
+        "managed prometheus",
+        "prometheus",
+        "amp"
+      ],
+      "category": "observability",
+      "one_liner": "Managed Prometheus for container metrics",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.6
+    },
+    {
+      "id": "aws-memorydb",
+      "provider": "aws",
+      "kind": "service",
+      "name": "MemoryDB",
+      "aliases": [
+        "memorydb",
+        "memory db"
+      ],
+      "category": "database",
+      "one_liner": "Redis-compatible in-memory database with durability",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.55
+    },
+    {
+      "id": "aws-msk",
+      "provider": "aws",
+      "kind": "service",
+      "name": "MSK",
+      "aliases": [
+        "msk",
+        "kafka",
+        "managed kafka"
+      ],
+      "category": "mixed",
+      "one_liner": "Managed Apache Kafka for streaming",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.75
+    },
+    {
+      "id": "aws-neptune",
+      "provider": "aws",
+      "kind": "service",
+      "name": "Neptune",
+      "aliases": [
+        "neptune",
+        "graph database"
+      ],
+      "category": "database",
+      "one_liner": "Fully managed graph database",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.55
+    },
+    {
+      "id": "aws-network-firewall",
+      "provider": "aws",
+      "kind": "service",
+      "name": "Network Firewall",
+      "aliases": [
+        "network firewall",
+        "vpc firewall"
+      ],
+      "category": "security",
+      "one_liner": "Managed VPC firewall with deep packet inspection",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.6
+    },
+    {
+      "id": "aws-nitro-enclaves",
+      "provider": "aws",
+      "kind": "service",
+      "name": "Nitro Enclaves",
+      "aliases": [
+        "nitro enclaves",
+        "enclaves"
+      ],
+      "category": "security",
+      "one_liner": "Isolated compute environments for highly sensitive data",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.5
+    },
+    {
+      "id": "aws-opensearch",
+      "provider": "aws",
+      "kind": "service",
+      "name": "OpenSearch",
+      "aliases": [
+        "opensearch",
+        "elastic search",
+        "elasticsearch"
+      ],
+      "category": "database",
+      "one_liner": "Managed search and log analytics with OpenSearch",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.7
+    },
+    {
+      "id": "aws-organizations",
+      "provider": "aws",
+      "kind": "service",
+      "name": "Organizations",
+      "aliases": [
+        "organizations",
+        "aws organizations",
+        "ous"
+      ],
+      "category": "config-mgmt",
+      "one_liner": "Scale policy-based governance across multiple accounts",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.6
+    },
+    {
+      "id": "aws-outposts",
+      "provider": "aws",
+      "kind": "service",
+      "name": "Outposts",
+      "aliases": [
+        "outposts",
+        "aws outposts"
+      ],
+      "category": "compute",
+      "one_liner": "AWS infrastructure running in your own facility",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.55
+    },
+    {
+      "id": "aws-parallelcluster",
+      "provider": "aws",
+      "kind": "service",
+      "name": "ParallelCluster",
+      "aliases": [
+        "parallelcluster",
+        "hpc cluster"
+      ],
+      "category": "compute",
+      "one_liner": "Managed HPC clusters on AWS",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.5
+    },
+    {
+      "id": "aws-personalize",
+      "provider": "aws",
+      "kind": "service",
+      "name": "Personalize",
+      "aliases": [
+        "personalize",
+        "recommendations"
+      ],
+      "category": "mixed",
+      "one_liner": "Real-time recommendation personalization",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.5
+    },
+    {
+      "id": "aws-pinpoint",
+      "provider": "aws",
+      "kind": "service",
+      "name": "Pinpoint",
+      "aliases": [
+        "pinpoint",
+        "campaign messaging"
+      ],
+      "category": "mixed",
+      "one_liner": "Targeted outbound marketing communications",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.5
+    },
+    {
+      "id": "aws-privatelink",
+      "provider": "aws",
+      "kind": "service",
+      "name": "PrivateLink",
+      "aliases": [
+        "privatelink",
+        "vpc endpoint"
+      ],
+      "category": "network",
+      "one_liner": "Private connectivity to services without VPC peering",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.7
+    },
+    {
+      "id": "aws-proton",
+      "provider": "aws",
+      "kind": "service",
+      "name": "Proton",
+      "aliases": [
+        "proton",
+        "developer self service"
+      ],
+      "category": "config-mgmt",
+      "one_liner": "Deploy infrastructure and applications via curated templates",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.5
+    },
+    {
+      "id": "aws-quicksight",
+      "provider": "aws",
+      "kind": "service",
+      "name": "QuickSight",
+      "aliases": [
+        "quicksight",
+        "bi",
+        "business intelligence",
+        "dashboards"
+      ],
+      "category": "mixed",
+      "one_liner": "Serverless business intelligence and dashboards",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.65
+    },
+    {
+      "id": "aws-rds",
+      "provider": "aws",
+      "kind": "service",
+      "name": "RDS",
+      "aliases": [
+        "rds",
+        "relational database service"
+      ],
+      "category": "database",
+      "one_liner": "Managed relational SQL databases",
+      "iac": {
+        "terraform": [
+          "aws_db_instance"
+        ],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [
+        "aws-elasticache"
+      ],
+      "popularity": 0.95
+    },
+    {
+      "id": "aws-redshift",
+      "provider": "aws",
+      "kind": "service",
+      "name": "Redshift",
+      "aliases": [
+        "redshift",
+        "data warehouse"
+      ],
+      "category": "database",
+      "one_liner": "Petabyte-scale cloud data warehouse",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.8
+    },
+    {
+      "id": "aws-rekognition",
+      "provider": "aws",
+      "kind": "service",
+      "name": "Rekognition",
+      "aliases": [
+        "rekognition",
+        "image analysis",
+        "video analysis"
+      ],
+      "category": "mixed",
+      "one_liner": "Image and video analysis",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.5
+    },
+    {
+      "id": "aws-route53",
+      "provider": "aws",
+      "kind": "service",
+      "name": "Route 53",
+      "aliases": [
+        "route 53",
+        "dns",
+        "hosted zone"
+      ],
+      "category": "network",
+      "one_liner": "Scalable DNS with health-checked failover routing",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.85
+    },
+    {
+      "id": "aws-s3",
+      "provider": "aws",
+      "kind": "service",
+      "name": "S3",
+      "aliases": [
+        "s3",
+        "simple storage service",
+        "object storage",
+        "buckets"
+      ],
+      "category": "storage",
+      "one_liner": "Object storage for any volume of data",
+      "iac": {
+        "terraform": [
+          "aws_s3_bucket"
+        ],
+        "ansible": [
+          "community.aws.s3_bucket"
+        ],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [
+        "aws-cloudfront",
+        "aws-iam",
+        "aws-glue"
+      ],
+      "popularity": 0.98
+    },
+    {
+      "id": "aws-sagemaker",
+      "provider": "aws",
+      "kind": "service",
+      "name": "SageMaker",
+      "aliases": [
+        "sagemaker",
+        "ml platform",
+        "machine learning platform"
+      ],
+      "category": "mixed",
+      "one_liner": "Build, train, and deploy machine learning models",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.75
+    },
+    {
+      "id": "aws-secrets-manager",
+      "provider": "aws",
+      "kind": "service",
+      "name": "Secrets Manager",
+      "aliases": [
+        "secrets manager",
+        "secret rotation"
+      ],
+      "category": "security",
+      "one_liner": "Store and rotate database credentials and API keys",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.8
+    },
+    {
+      "id": "aws-securityhub",
+      "provider": "aws",
+      "kind": "service",
+      "name": "Security Hub",
+      "aliases": [
+        "security hub",
+        "security posture"
+      ],
+      "category": "security",
+      "one_liner": "Centralized security posture and compliance dashboard",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.65
+    },
+    {
+      "id": "aws-ses",
+      "provider": "aws",
+      "kind": "service",
+      "name": "SES",
+      "aliases": [
+        "ses",
+        "email sending",
+        "transactional email"
+      ],
+      "category": "mixed",
+      "one_liner": "Cloud email sending and receiving service",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.6
+    },
+    {
+      "id": "aws-shield",
+      "provider": "aws",
+      "kind": "service",
+      "name": "Shield",
+      "aliases": [
+        "shield",
+        "ddos protection"
+      ],
+      "category": "security",
+      "one_liner": "DDoS protection for applications on AWS",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.6
+    },
+    {
+      "id": "aws-snowball",
+      "provider": "aws",
+      "kind": "service",
+      "name": "Snowball",
+      "aliases": [
+        "snowball",
+        "data transfer appliance"
+      ],
+      "category": "storage",
+      "one_liner": "Petabyte-scale physical data transfer appliances",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.5
+    },
+    {
+      "id": "aws-sns",
+      "provider": "aws",
+      "kind": "service",
+      "name": "SNS",
+      "aliases": [
+        "sns",
+        "pub sub",
+        "topics",
+        "notifications"
+      ],
+      "category": "mixed",
+      "one_liner": "Pub/sub messaging and notifications",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.82
+    },
+    {
+      "id": "aws-sqs",
+      "provider": "aws",
+      "kind": "service",
+      "name": "SQS",
+      "aliases": [
+        "sqs",
+        "queue",
+        "message queue",
+        "fifo queue"
+      ],
+      "category": "mixed",
+      "one_liner": "Managed message queue for decoupled workloads",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [
+        "aws-lambda"
+      ],
+      "popularity": 0.85
+    },
+    {
+      "id": "aws-sso",
+      "provider": "aws",
+      "kind": "service",
+      "name": "IAM Identity Center",
+      "aliases": [
+        "sso",
+        "identity center",
+        "aws sso",
+        "single sign on"
+      ],
+      "category": "security",
+      "one_liner": "Single sign-on for AWS accounts and business apps",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.65
+    },
+    {
+      "id": "aws-step-functions",
+      "provider": "aws",
+      "kind": "service",
+      "name": "Step Functions",
+      "aliases": [
+        "step functions",
+        "state machines"
+      ],
+      "category": "compute",
+      "one_liner": "Coordinate serverless workflows as state machines",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.85
+    },
+    {
+      "id": "aws-storage-gateway",
+      "provider": "aws",
+      "kind": "service",
+      "name": "Storage Gateway",
+      "aliases": [
+        "storage gateway",
+        "aws storage gateway"
+      ],
+      "category": "storage",
+      "one_liner": "Hybrid storage bridging on-prem apps to S3",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.5
+    },
+    {
+      "id": "aws-systems-manager",
+      "provider": "aws",
+      "kind": "service",
+      "name": "Systems Manager",
+      "aliases": [
+        "systems manager",
+        "ssm",
+        "parameter store",
+        "patch manager"
+      ],
+      "category": "config-mgmt",
+      "one_liner": "Operate resources at scale with patching, automation, and Parameter Store",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.7
+    },
+    {
+      "id": "aws-timestream",
+      "provider": "aws",
+      "kind": "service",
+      "name": "Timestream",
+      "aliases": [
+        "timestream",
+        "time series database"
+      ],
+      "category": "database",
+      "one_liner": "Serverless time-series database at scale",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.55
+    },
+    {
+      "id": "aws-transit-gateway",
+      "provider": "aws",
+      "kind": "service",
+      "name": "Transit Gateway",
+      "aliases": [
+        "transit gateway",
+        "tgw"
+      ],
+      "category": "network",
+      "one_liner": "Hub-and-spoke network backbone across VPCs and on-prem",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.72
+    },
+    {
+      "id": "aws-trusted-advisor",
+      "provider": "aws",
+      "kind": "service",
+      "name": "Trusted Advisor",
+      "aliases": [
+        "trusted advisor"
+      ],
+      "category": "config-mgmt",
+      "one_liner": "Real-time guidance on cost, performance, and security",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.55
+    },
+    {
+      "id": "aws-verified-access",
+      "provider": "aws",
+      "kind": "service",
+      "name": "Verified Access",
+      "aliases": [
+        "verified access",
+        "zero trust access"
+      ],
+      "category": "security",
+      "one_liner": "Zero-trust conditional access to internal applications",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.5
+    },
+    {
+      "id": "aws-vpc",
+      "provider": "aws",
+      "kind": "service",
+      "name": "VPC",
+      "aliases": [
+        "vpc",
+        "virtual private cloud",
+        "network"
+      ],
+      "category": "network",
+      "one_liner": "Private virtual network for AWS resources",
+      "iac": {
+        "terraform": [
+          "aws_vpc",
+          "aws_subnet"
+        ],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [
+        "aws-ec2",
+        "aws-transit-gateway"
+      ],
+      "popularity": 0.9
+    },
+    {
+      "id": "aws-vpn",
+      "provider": "aws",
+      "kind": "service",
+      "name": "VPN",
+      "aliases": [
+        "vpn",
+        "site to site vpn",
+        "site-to-site"
+      ],
+      "category": "network",
+      "one_liner": "Encrypted site-to-site and client VPN connections",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.7
+    },
+    {
+      "id": "aws-waf",
+      "provider": "aws",
+      "kind": "service",
+      "name": "WAF",
+      "aliases": [
+        "waf",
+        "web application firewall"
+      ],
+      "category": "security",
+      "one_liner": "Web application firewall with managed rule sets",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [
+        "aws-cloudfront",
+        "aws-elb"
+      ],
+      "popularity": 0.78
+    },
+    {
+      "id": "aws-wavelength",
+      "provider": "aws",
+      "kind": "service",
+      "name": "Wavelength",
+      "aliases": [
+        "wavelength",
+        "5g edge"
+      ],
+      "category": "network",
+      "one_liner": "AWS compute at the edge of 5G networks",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.5
+    },
+    {
+      "id": "aws-well-architected-tool",
+      "provider": "aws",
+      "kind": "service",
+      "name": "Well-Architected Tool",
+      "aliases": [
+        "well architected tool",
+        "wellarchitected"
+      ],
+      "category": "config-mgmt",
+      "one_liner": "Review workloads against the well-architected pillars",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.5
+    },
+    {
+      "id": "aws-xray",
+      "provider": "aws",
+      "kind": "service",
+      "name": "X-Ray",
+      "aliases": [
+        "xray",
+        "tracing",
+        "distributed tracing",
+        "adot",
+        "aws distro for opentelemetry"
+      ],
+      "category": "observability",
+      "one_liner": "Trace calls across distributed applications",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.72
+    },
+    {
+      "id": "azure-activity-log",
+      "provider": "azure",
+      "kind": "service",
+      "name": "Activity Log",
+      "aliases": [
+        "activity log",
+        "azure activity log"
+      ],
+      "category": "observability",
+      "one_liner": "Subscription-level audit history of control-plane events",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.6
+    },
+    {
+      "id": "azure-ai-search",
+      "provider": "azure",
+      "kind": "service",
+      "name": "AI Search",
+      "aliases": [
+        "ai search",
+        "cognitive search",
+        "vector search azure"
+      ],
+      "category": "mixed",
+      "one_liner": "GenAI-ready vector and hybrid search",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.6
+    },
+    {
+      "id": "azure-aks",
+      "provider": "azure",
+      "kind": "service",
+      "name": "AKS",
+      "aliases": [
+        "aks",
+        "azure kubernetes service"
+      ],
+      "category": "compute",
+      "one_liner": "Managed Kubernetes service",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [
+        "azure-monitor"
+      ],
+      "popularity": 0.88
+    },
+    {
+      "id": "azure-api-management",
+      "provider": "azure",
+      "kind": "service",
+      "name": "API Management",
+      "aliases": [
+        "api management",
+        "apim"
+      ],
+      "category": "network",
+      "one_liner": "Publish and govern APIs with policies and quotas",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.65
+    },
+    {
+      "id": "azure-app-configuration",
+      "provider": "azure",
+      "kind": "service",
+      "name": "App Configuration",
+      "aliases": [
+        "app configuration",
+        "feature flags azure"
+      ],
+      "category": "config-mgmt",
+      "one_liner": "Centralized feature flags and app settings",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.55
+    },
+    {
+      "id": "azure-app-service",
+      "provider": "azure",
+      "kind": "service",
+      "name": "App Service",
+      "aliases": [
+        "app service",
+        "web app",
+        "azure web apps"
+      ],
+      "category": "compute",
+      "one_liner": "Managed platform for web apps and APIs",
+      "iac": {
+        "terraform": [
+          "azurerm_linux_web_app"
+        ],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.85
+    },
+    {
+      "id": "azure-application-gateway",
+      "provider": "azure",
+      "kind": "service",
+      "name": "Application Gateway",
+      "aliases": [
+        "application gateway",
+        "app gateway",
+        "agw"
+      ],
+      "category": "network",
+      "one_liner": "Layer-7 reverse proxy and web application firewall",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.75
+    },
+    {
+      "id": "azure-application-insights",
+      "provider": "azure",
+      "kind": "service",
+      "name": "Application Insights",
+      "aliases": [
+        "application insights",
+        "app insights",
+        "apm azure"
+      ],
+      "category": "observability",
+      "one_liner": "APM with request tracing and failure analytics",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.75
+    },
+    {
+      "id": "azure-arc",
+      "provider": "azure",
+      "kind": "service",
+      "name": "Azure Arc",
+      "aliases": [
+        "azure arc",
+        "arc enabled servers"
+      ],
+      "category": "config-mgmt",
+      "one_liner": "Manage hybrid and multicloud resources as Azure",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.55
+    },
+    {
+      "id": "azure-automation",
+      "provider": "azure",
+      "kind": "service",
+      "name": "Automation",
+      "aliases": [
+        "automation account",
+        "azure automation",
+        "update management"
+      ],
+      "category": "config-mgmt",
+      "one_liner": "Runbooks and update management at scale",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.6
+    },
+    {
+      "id": "azure-autoscale",
+      "provider": "azure",
+      "kind": "service",
+      "name": "Autoscale",
+      "aliases": [
+        "autoscale",
+        "auto scale azure"
+      ],
+      "category": "compute",
+      "one_liner": "Scale VM and service capacity on schedules or metrics",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.65
+    },
+    {
+      "id": "azure-backup",
+      "provider": "azure",
+      "kind": "service",
+      "name": "Backup",
+      "aliases": [
+        "azure backup",
+        "backup vault"
+      ],
+      "category": "storage",
+      "one_liner": "Centralized backup for Azure workloads",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.7
+    },
+    {
+      "id": "azure-bastion",
+      "provider": "azure",
+      "kind": "service",
+      "name": "Bastion",
+      "aliases": [
+        "bastion",
+        "azure bastion",
+        "jump host"
+      ],
+      "category": "security",
+      "one_liner": "Just-in-time SSH/RDP access without public IPs",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.65
+    },
+    {
+      "id": "azure-batch",
+      "provider": "azure",
+      "kind": "service",
+      "name": "Azure Batch",
+      "aliases": [
+        "azure batch",
+        "cloud batch"
+      ],
+      "category": "compute",
+      "one_liner": "Managed large-scale parallel and batch jobs",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.5
+    },
+    {
+      "id": "azure-blob-storage",
+      "provider": "azure",
+      "kind": "service",
+      "name": "Blob Storage",
+      "aliases": [
+        "blob storage",
+        "blobs",
+        "azure object storage"
+      ],
+      "category": "storage",
+      "one_liner": "Object storage for unstructured data",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.9
+    },
+    {
+      "id": "azure-combo-aks-monitor",
+      "provider": "azure",
+      "kind": "pattern",
+      "name": "AKS with Azure Monitor",
+      "aliases": [],
+      "category": "mixed",
+      "one_liner": "AKS cluster with Azure Monitor Container Insights, log-analytics alerts, and managed Grafana/Prometheus dashboards.",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [
+        "azure-aks",
+        "azure-monitor"
+      ],
+      "popularity": 0.7
+    },
+    {
+      "id": "azure-combo-appservice-tls",
+      "provider": "azure",
+      "kind": "pattern",
+      "name": "App Service TLS via Front Door",
+      "aliases": [],
+      "category": "mixed",
+      "one_liner": "Web app in Azure App Service with a managed TLS certificate and global routing through Front Door.",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [
+        "azure-app-service",
+        "azure-front-door"
+      ],
+      "popularity": 0.65
+    },
+    {
+      "id": "azure-combo-function-blob-trigger",
+      "provider": "azure",
+      "kind": "pattern",
+      "name": "Blob-triggered Function",
+      "aliases": [],
+      "category": "mixed",
+      "one_liner": "Event-driven serverless: a blob-storage upload trigger firing an Azure Function.",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [
+        "azure-functions",
+        "azure-blob-storage"
+      ],
+      "popularity": 0.65
+    },
+    {
+      "id": "azure-combo-vm-nginx",
+      "provider": "azure",
+      "kind": "pattern",
+      "name": "Azure VM + nginx",
+      "aliases": [],
+      "category": "compute",
+      "one_liner": "Azure Virtual Machine running nginx behind an Azure Load Balancer with Network Security Group rules for 80/443.",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [
+        "azure-virtual-machines",
+        "cm-nginx"
+      ],
+      "popularity": 0.75
+    },
+    {
+      "id": "azure-combo-vmss-nginx-web",
+      "provider": "azure",
+      "kind": "pattern",
+      "name": "VM Scale Set nginx web fleet",
+      "aliases": [],
+      "category": "mixed",
+      "one_liner": "Scale-set web fleet: VM Scale Set behind a Load Balancer with autoscale rules and nginx applied by CM.",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [
+        "azure-vm-scale-sets",
+        "azure-load-balancer",
+        "cm-nginx"
+      ],
+      "popularity": 0.6
+    },
+    {
+      "id": "azure-container-instances",
+      "provider": "azure",
+      "kind": "service",
+      "name": "Container Instances",
+      "aliases": [
+        "container instances",
+        "aci"
+      ],
+      "category": "compute",
+      "one_liner": "Run containers without managing servers",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.6
+    },
+    {
+      "id": "azure-container-registry",
+      "provider": "azure",
+      "kind": "service",
+      "name": "Container Registry",
+      "aliases": [
+        "container registry",
+        "acr",
+        "azure cr"
+      ],
+      "category": "storage",
+      "one_liner": "Private container image registry (ACR)",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.75
+    },
+    {
+      "id": "azure-cosmos-db",
+      "provider": "azure",
+      "kind": "service",
+      "name": "Cosmos DB",
+      "aliases": [
+        "cosmos db",
+        "cosmosdb"
+      ],
+      "category": "database",
+      "one_liner": "Multi-model globally distributed NoSQL database",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.8
+    },
+    {
+      "id": "azure-data-factory",
+      "provider": "azure",
+      "kind": "service",
+      "name": "Data Factory",
+      "aliases": [
+        "data factory",
+        "adf",
+        "etl azure"
+      ],
+      "category": "compute",
+      "one_liner": "Managed ETL and data integration pipelines",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.7
+    },
+    {
+      "id": "azure-data-lake-gen2",
+      "provider": "azure",
+      "kind": "service",
+      "name": "Data Lake Gen2",
+      "aliases": [
+        "data lake gen2",
+        "data lake storage",
+        "adls"
+      ],
+      "category": "storage",
+      "one_liner": "Storage-gen2 data lake with hierarchical namespaces",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.6
+    },
+    {
+      "id": "azure-database-for-mysql",
+      "provider": "azure",
+      "kind": "service",
+      "name": "Database for MySQL",
+      "aliases": [
+        "database for mysql",
+        "azure mysql"
+      ],
+      "category": "database",
+      "one_liner": "Managed MySQL in Azure",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.6
+    },
+    {
+      "id": "azure-database-for-postgresql",
+      "provider": "azure",
+      "kind": "service",
+      "name": "Database for PostgreSQL",
+      "aliases": [
+        "database for postgresql",
+        "azure postgresql",
+        "postgres flexible"
+      ],
+      "category": "database",
+      "one_liner": "Managed PostgreSQL with hyperscale option",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.7
+    },
+    {
+      "id": "azure-databricks",
+      "provider": "azure",
+      "kind": "service",
+      "name": "Azure Databricks",
+      "aliases": [
+        "azure databricks",
+        "databricks azure"
+      ],
+      "category": "compute",
+      "one_liner": "Managed Spark lakehouse analytics platform",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.6
+    },
+    {
+      "id": "azure-ddos-protection",
+      "provider": "azure",
+      "kind": "service",
+      "name": "DDoS Protection",
+      "aliases": [
+        "ddos protection",
+        "ddos mitigation"
+      ],
+      "category": "security",
+      "one_liner": "Automated DDoS attack mitigation",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.55
+    },
+    {
+      "id": "azure-defender-for-cloud",
+      "provider": "azure",
+      "kind": "service",
+      "name": "Defender for Cloud",
+      "aliases": [
+        "defender for cloud",
+        "cspm azure",
+        "azure defender"
+      ],
+      "category": "security",
+      "one_liner": "CSPM and workload threat protection",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.65
+    },
+    {
+      "id": "azure-disk-storage",
+      "provider": "azure",
+      "kind": "service",
+      "name": "Disk Storage",
+      "aliases": [
+        "disk storage",
+        "managed disk",
+        "os disk"
+      ],
+      "category": "storage",
+      "one_liner": "Managed disks for Azure virtual machines",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.75
+    },
+    {
+      "id": "azure-dns-zones",
+      "provider": "azure",
+      "kind": "service",
+      "name": "DNS Zones",
+      "aliases": [
+        "dns zones",
+        "azure dns",
+        "private dns zone"
+      ],
+      "category": "network",
+      "one_liner": "Private and public DNS domains",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.7
+    },
+    {
+      "id": "azure-entra-id",
+      "provider": "azure",
+      "kind": "service",
+      "name": "Entra ID",
+      "aliases": [
+        "entra id",
+        "azure ad",
+        "azure active directory",
+        "microsoft entra"
+      ],
+      "category": "security",
+      "one_liner": "Identity and access management (formerly Azure AD)",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.85
+    },
+    {
+      "id": "azure-event-grid",
+      "provider": "azure",
+      "kind": "service",
+      "name": "Event Grid",
+      "aliases": [
+        "event grid",
+        "event routing azure"
+      ],
+      "category": "mixed",
+      "one_liner": "Event routing between Azure first-party services",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.7
+    },
+    {
+      "id": "azure-event-hubs",
+      "provider": "azure",
+      "kind": "service",
+      "name": "Event Hubs",
+      "aliases": [
+        "event hubs",
+        "telemetry ingestion"
+      ],
+      "category": "mixed",
+      "one_liner": "Ingest big streaming telemetry in real time",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.7
+    },
+    {
+      "id": "azure-expressroute",
+      "provider": "azure",
+      "kind": "service",
+      "name": "ExpressRoute",
+      "aliases": [
+        "expressroute",
+        "express route"
+      ],
+      "category": "network",
+      "one_liner": "Dedicated private circuits to Azure",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.65
+    },
+    {
+      "id": "azure-file-storage",
+      "provider": "azure",
+      "kind": "service",
+      "name": "File Storage",
+      "aliases": [
+        "file storage",
+        "azure files",
+        "smb share azure"
+      ],
+      "category": "storage",
+      "one_liner": "Managed SMB file shares",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.7
+    },
+    {
+      "id": "azure-firewall",
+      "provider": "azure",
+      "kind": "service",
+      "name": "Azure Firewall",
+      "aliases": [
+        "azure firewall",
+        "managed firewall"
+      ],
+      "category": "security",
+      "one_liner": "Managed stateful network firewall",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.7
+    },
+    {
+      "id": "azure-front-door",
+      "provider": "azure",
+      "kind": "service",
+      "name": "Front Door",
+      "aliases": [
+        "front door",
+        "azure front door",
+        "afd"
+      ],
+      "category": "network",
+      "one_liner": "Global Layer-7 routing with anycast and TLS",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.7
+    },
+    {
+      "id": "azure-functions",
+      "provider": "azure",
+      "kind": "service",
+      "name": "Functions",
+      "aliases": [
+        "azure functions",
+        "serverless functions azure"
+      ],
+      "category": "compute",
+      "one_liner": "Event-driven serverless functions",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.8
+    },
+    {
+      "id": "azure-key-vault",
+      "provider": "azure",
+      "kind": "service",
+      "name": "Key Vault",
+      "aliases": [
+        "key vault",
+        "azure keyvault",
+        "kv secrets"
+      ],
+      "category": "security",
+      "one_liner": "Secrets, keys, and certificates under managed HSMs",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.85
+    },
+    {
+      "id": "azure-load-balancer",
+      "provider": "azure",
+      "kind": "service",
+      "name": "Load Balancer",
+      "aliases": [
+        "load balancer",
+        "azure lb"
+      ],
+      "category": "network",
+      "one_liner": "Layer-4 load balancing for VM fleets",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.8
+    },
+    {
+      "id": "azure-log-analytics",
+      "provider": "azure",
+      "kind": "service",
+      "name": "Log Analytics",
+      "aliases": [
+        "log analytics",
+        "kql workspace",
+        "azure logs"
+      ],
+      "category": "observability",
+      "one_liner": "Query and visualize logs with KQL",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.8
+    },
+    {
+      "id": "azure-logic-apps",
+      "provider": "azure",
+      "kind": "service",
+      "name": "Logic Apps",
+      "aliases": [
+        "logic apps",
+        "workflow automation azure"
+      ],
+      "category": "compute",
+      "one_liner": "Visual workflows integrating SaaS and enterprise apps",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.6
+    },
+    {
+      "id": "azure-machine-learning",
+      "provider": "azure",
+      "kind": "service",
+      "name": "Machine Learning",
+      "aliases": [
+        "azure machine learning",
+        "azureml",
+        "aml"
+      ],
+      "category": "mixed",
+      "one_liner": "Studio and pipelines for ML lifecycle",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.6
+    },
+    {
+      "id": "azure-managed-identities",
+      "provider": "azure",
+      "kind": "service",
+      "name": "Managed Identities",
+      "aliases": [
+        "managed identities",
+        "managed identity",
+        "system assigned identity"
+      ],
+      "category": "security",
+      "one_liner": "Password-less identity for Azure resources",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.75
+    },
+    {
+      "id": "azure-monitor",
+      "provider": "azure",
+      "kind": "service",
+      "name": "Azure Monitor",
+      "aliases": [
+        "azure monitor",
+        "monitor azure"
+      ],
+      "category": "observability",
+      "one_liner": "Metrics, alerts, and autoscale signals",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.85
+    },
+    {
+      "id": "azure-nat-gateway",
+      "provider": "azure",
+      "kind": "service",
+      "name": "NAT Gateway",
+      "aliases": [
+        "nat gateway",
+        "outbound azure"
+      ],
+      "category": "network",
+      "one_liner": "Static outbound connectivity for subnets",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.6
+    },
+    {
+      "id": "azure-network-security-groups",
+      "provider": "azure",
+      "kind": "service",
+      "name": "Network Security Groups",
+      "aliases": [
+        "network security groups",
+        "nsg",
+        "nsgr"
+      ],
+      "category": "security",
+      "one_liner": "Layer-4 filtering rules for subnet and NIC traffic",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.8
+    },
+    {
+      "id": "azure-notification-hubs",
+      "provider": "azure",
+      "kind": "service",
+      "name": "Notification Hubs",
+      "aliases": [
+        "notification hubs",
+        "push notifications azure"
+      ],
+      "category": "mixed",
+      "one_liner": "Push notifications to mobile platforms",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.5
+    },
+    {
+      "id": "azure-openai",
+      "provider": "azure",
+      "kind": "service",
+      "name": "Azure OpenAI",
+      "aliases": [
+        "azure openai",
+        "openai azure"
+      ],
+      "category": "mixed",
+      "one_liner": "Hosted OpenAI models with enterprise controls",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.75
+    },
+    {
+      "id": "azure-policy",
+      "provider": "azure",
+      "kind": "service",
+      "name": "Azure Policy",
+      "aliases": [
+        "azure policy",
+        "policy definitions"
+      ],
+      "category": "config-mgmt",
+      "one_liner": "Governance rules enforced at scale",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.65
+    },
+    {
+      "id": "azure-private-endpoint",
+      "provider": "azure",
+      "kind": "service",
+      "name": "Private Endpoint",
+      "aliases": [
+        "private endpoint",
+        "private link azure"
+      ],
+      "category": "network",
+      "one_liner": "Private NIC access to PaaS services",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.7
+    },
+    {
+      "id": "azure-redis-cache",
+      "provider": "azure",
+      "kind": "service",
+      "name": "Redis Cache",
+      "aliases": [
+        "redis cache",
+        "azure redis",
+        "cache redis"
+      ],
+      "category": "database",
+      "one_liner": "Managed in-memory Redis caching",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.75
+    },
+    {
+      "id": "azure-sentinel",
+      "provider": "azure",
+      "kind": "service",
+      "name": "Sentinel",
+      "aliases": [
+        "sentinel",
+        "siem azure",
+        "microsoft sentinel"
+      ],
+      "category": "security",
+      "one_liner": "SIEM and SOAR for threat detection and response",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.65
+    },
+    {
+      "id": "azure-service-bus",
+      "provider": "azure",
+      "kind": "service",
+      "name": "Service Bus",
+      "aliases": [
+        "service bus",
+        "queues topics azure"
+      ],
+      "category": "mixed",
+      "one_liner": "Enterprise messaging with queues and topics",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.7
+    },
+    {
+      "id": "azure-service-fabric",
+      "provider": "azure",
+      "kind": "service",
+      "name": "Service Fabric",
+      "aliases": [
+        "service fabric",
+        "sf cluster"
+      ],
+      "category": "compute",
+      "one_liner": "Microservices orchestration platform",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.5
+    },
+    {
+      "id": "azure-site-recovery",
+      "provider": "azure",
+      "kind": "service",
+      "name": "Site Recovery",
+      "aliases": [
+        "site recovery",
+        "disaster recovery azure"
+      ],
+      "category": "storage",
+      "one_liner": "Disaster recovery orchestration between sites",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.55
+    },
+    {
+      "id": "azure-sql-database",
+      "provider": "azure",
+      "kind": "service",
+      "name": "SQL Database",
+      "aliases": [
+        "sql database",
+        "azure sql",
+        "managed sql server"
+      ],
+      "category": "database",
+      "one_liner": "Managed relational SQL Server database",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.85
+    },
+    {
+      "id": "azure-sql-managed-instance",
+      "provider": "azure",
+      "kind": "service",
+      "name": "SQL Managed Instance",
+      "aliases": [
+        "sql managed instance",
+        "managed instance"
+      ],
+      "category": "database",
+      "one_liner": "Lift-and-shift SQL Server in a managed instance",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.55
+    },
+    {
+      "id": "azure-static-web-apps",
+      "provider": "azure",
+      "kind": "service",
+      "name": "Static Web Apps",
+      "aliases": [
+        "static web apps",
+        "static sites azure"
+      ],
+      "category": "compute",
+      "one_liner": "Full-stack static sites with built-in CI/CD",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.6
+    },
+    {
+      "id": "azure-stream-analytics",
+      "provider": "azure",
+      "kind": "service",
+      "name": "Stream Analytics",
+      "aliases": [
+        "stream analytics",
+        "complex event processing"
+      ],
+      "category": "mixed",
+      "one_liner": "Complex event processing over live streams",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.5
+    },
+    {
+      "id": "azure-synapse",
+      "provider": "azure",
+      "kind": "service",
+      "name": "Synapse Analytics",
+      "aliases": [
+        "synapse",
+        "synapse analytics",
+        "synapse sql"
+      ],
+      "category": "database",
+      "one_liner": "Unified analytics platform with SQL pools",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.65
+    },
+    {
+      "id": "azure-traffic-manager",
+      "provider": "azure",
+      "kind": "service",
+      "name": "Traffic Manager",
+      "aliases": [
+        "traffic manager",
+        "dns routing azure"
+      ],
+      "category": "network",
+      "one_liner": "DNS-based global traffic routing",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.6
+    },
+    {
+      "id": "azure-virtual-machines",
+      "provider": "azure",
+      "kind": "service",
+      "name": "Virtual Machines",
+      "aliases": [
+        "virtual machines",
+        "azure vm",
+        "iaas vm"
+      ],
+      "category": "compute",
+      "one_liner": "IaaS virtual machines in Azure regions",
+      "iac": {
+        "terraform": [
+          "azurerm_linux_virtual_machine"
+        ],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [
+        "azure-load-balancer",
+        "cm-nginx"
+      ],
+      "popularity": 0.92
+    },
+    {
+      "id": "azure-virtual-wan",
+      "provider": "azure",
+      "kind": "service",
+      "name": "Virtual WAN",
+      "aliases": [
+        "virtual wan",
+        "vwan"
+      ],
+      "category": "network",
+      "one_liner": "Hub-and-spoke network backbone across regions",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.55
+    },
+    {
+      "id": "azure-vm-scale-sets",
+      "provider": "azure",
+      "kind": "service",
+      "name": "VM Scale Sets",
+      "aliases": [
+        "vm scale sets",
+        "vmss",
+        "scale set",
+        "virtual machine scale set"
+      ],
+      "category": "compute",
+      "one_liner": "Autoscaling fleets of identical VMs",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.75
+    },
+    {
+      "id": "azure-vnet",
+      "provider": "azure",
+      "kind": "service",
+      "name": "Virtual Network",
+      "aliases": [
+        "virtual network",
+        "vnet",
+        "azure vnet"
+      ],
+      "category": "network",
+      "one_liner": "Private network boundary in Azure",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.85
+    },
+    {
+      "id": "azure-vpn-gateway",
+      "provider": "azure",
+      "kind": "service",
+      "name": "VPN Gateway",
+      "aliases": [
+        "vpn gateway",
+        "site to site azure"
+      ],
+      "category": "network",
+      "one_liner": "Encrypted VPN tunnels into the virtual network",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.7
+    },
+    {
+      "id": "cm-backup",
+      "provider": "shared",
+      "kind": "cm-module",
+      "name": "backups",
+      "aliases": [
+        "backup",
+        "backups",
+        "restic",
+        "snapshot jobs"
+      ],
+      "category": "storage",
+      "one_liner": "Scheduled snapshots and archives of host data",
+      "iac": {
+        "terraform": [],
+        "ansible": [
+          "backup role",
+          "restic role"
+        ],
+        "chef": [
+          "backup cookbook"
+        ],
+        "puppet": [
+          "backup module"
+        ]
+      },
+      "pairs_with": [],
+      "popularity": 0.5
+    },
+    {
+      "id": "cm-cron",
+      "provider": "shared",
+      "kind": "cm-module",
+      "name": "cron jobs",
+      "aliases": [
+        "cron",
+        "crontab",
+        "scheduled jobs",
+        "cron job"
+      ],
+      "category": "config-mgmt",
+      "one_liner": "Schedule recurring maintenance tasks on hosts",
+      "iac": {
+        "terraform": [],
+        "ansible": [
+          "ansible.builtin.cron",
+          "cron role"
+        ],
+        "chef": [
+          "cron cookbook",
+          "cron_d resource"
+        ],
+        "puppet": [
+          "cron module",
+          "cron resource"
+        ]
+      },
+      "pairs_with": [],
+      "popularity": 0.5
+    },
+    {
+      "id": "cm-firewall",
+      "provider": "shared",
+      "kind": "cm-module",
+      "name": "host firewall",
+      "aliases": [
+        "firewall",
+        "ufw",
+        "firewalld",
+        "iptables"
+      ],
+      "category": "network",
+      "one_liner": "Default-deny host firewall with explicit port allowances",
+      "iac": {
+        "terraform": [],
+        "ansible": [
+          "ufw role",
+          "ansible.posix.firewalld"
+        ],
+        "chef": [
+          "ufw cookbook",
+          "iptables cookbook"
+        ],
+        "puppet": [
+          "puppetlabs-firewall",
+          "firewall module"
+        ]
+      },
+      "pairs_with": [],
+      "popularity": 0.5
+    },
+    {
+      "id": "cm-logrotate",
+      "provider": "shared",
+      "kind": "cm-module",
+      "name": "log rotation",
+      "aliases": [
+        "logrotate",
+        "log rotation",
+        "log rolling"
+      ],
+      "category": "config-mgmt",
+      "one_liner": "Rotate and compress growing log files",
+      "iac": {
+        "terraform": [],
+        "ansible": [
+          "logrotate role"
+        ],
+        "chef": [
+          "logrotate cookbook"
+        ],
+        "puppet": [
+          "logrotate module"
+        ]
+      },
+      "pairs_with": [],
+      "popularity": 0.5
+    },
+    {
+      "id": "cm-monitoring",
+      "provider": "shared",
+      "kind": "cm-module",
+      "name": "monitoring agents",
+      "aliases": [
+        "monitoring",
+        "prometheus",
+        "node exporter",
+        "metrics agent"
+      ],
+      "category": "observability",
+      "one_liner": "Ship host metrics and alarms to a monitoring backend",
+      "iac": {
+        "terraform": [],
+        "ansible": [
+          "cloudwatch agent role",
+          "node_exporter role",
+          "prometheus role"
+        ],
+        "chef": [
+          "monitoring cookbook"
+        ],
+        "puppet": [
+          "monitoring module",
+          "prometheus module"
+        ]
+      },
+      "pairs_with": [],
+      "popularity": 0.5
+    },
+    {
+      "id": "cm-nginx",
+      "provider": "shared",
+      "kind": "cm-module",
+      "name": "nginx",
+      "aliases": [
+        "nginx",
+        "web server",
+        "reverse proxy",
+        "http server"
+      ],
+      "category": "network",
+      "one_liner": "Install and configure nginx as web server or reverse proxy",
+      "iac": {
+        "terraform": [],
+        "ansible": [
+          "nginx role",
+          "community.nginx"
+        ],
+        "chef": [
+          "nginx cookbook"
+        ],
+        "puppet": [
+          "nginx module",
+          "profile::nginx class"
+        ]
+      },
+      "pairs_with": [],
+      "popularity": 0.5
+    },
+    {
+      "id": "cm-ssl",
+      "provider": "shared",
+      "kind": "cm-module",
+      "name": "TLS certificates",
+      "aliases": [
+        "ssl",
+        "tls",
+        "certbot",
+        "letsencrypt",
+        "https certificates"
+      ],
+      "category": "security",
+      "one_liner": "Provision TLS certificates and enable HTTPS",
+      "iac": {
+        "terraform": [],
+        "ansible": [
+          "certbot role",
+          "acme role",
+          "openssl_certificate"
+        ],
+        "chef": [
+          "openssl cookbook",
+          "letsencrypt cookbook"
+        ],
+        "puppet": [
+          "tls ssl module",
+          "certificates module"
+        ]
+      },
+      "pairs_with": [],
+      "popularity": 0.5
+    },
+    {
+      "id": "cm-users",
+      "provider": "shared",
+      "kind": "cm-module",
+      "name": "user management",
+      "aliases": [
+        "users",
+        "user management",
+        "ssh keys",
+        "authorized keys"
+      ],
+      "category": "security",
+      "one_liner": "Create users, groups, and SSH authorized keys",
+      "iac": {
+        "terraform": [],
+        "ansible": [
+          "ansible.builtin.user",
+          "user role",
+          "authorized_key"
+        ],
+        "chef": [
+          "users cookbook"
+        ],
+        "puppet": [
+          "user module",
+          "ssh_authorized_key resource"
+        ]
+      },
+      "pairs_with": [],
+      "popularity": 0.5
+    },
+    {
+      "id": "gcp-access-context-manager",
+      "provider": "gcp",
+      "kind": "service",
+      "name": "Access Context Manager",
+      "aliases": [
+        "access context manager"
+      ],
+      "category": "security",
+      "one_liner": "Attribute-based access control for organizations",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.5
+    },
+    {
+      "id": "gcp-alloydb",
+      "provider": "gcp",
+      "kind": "service",
+      "name": "AlloyDB",
+      "aliases": [
+        "alloydb"
+      ],
+      "category": "database",
+      "one_liner": "PostgreSQL-compatible AI-native database",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.55
+    },
+    {
+      "id": "gcp-anthos",
+      "provider": "gcp",
+      "kind": "service",
+      "name": "Anthos",
+      "aliases": [
+        "anthos",
+        "anthos clusters"
+      ],
+      "category": "compute",
+      "one_liner": "Hybrid and multi-cloud Kubernetes management",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.6
+    },
+    {
+      "id": "gcp-app-engine",
+      "provider": "gcp",
+      "kind": "service",
+      "name": "App Engine",
+      "aliases": [
+        "app engine",
+        "gae"
+      ],
+      "category": "compute",
+      "one_liner": "PaaS for building web and mobile app backends",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.6
+    },
+    {
+      "id": "gcp-artifact-registry",
+      "provider": "gcp",
+      "kind": "service",
+      "name": "Artifact Registry",
+      "aliases": [
+        "artifact registry",
+        "container registry gcp"
+      ],
+      "category": "storage",
+      "one_liner": "Universal artifact and container image registry",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.6
+    },
+    {
+      "id": "gcp-backup-dr",
+      "provider": "gcp",
+      "kind": "service",
+      "name": "Backup and DR",
+      "aliases": [
+        "backup and dr",
+        "backup dr"
+      ],
+      "category": "storage",
+      "one_liner": "Centralized backup and disaster recovery service",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.55
+    },
+    {
+      "id": "gcp-bigquery",
+      "provider": "gcp",
+      "kind": "service",
+      "name": "BigQuery",
+      "aliases": [
+        "bigquery",
+        "warehouse gcp"
+      ],
+      "category": "database",
+      "one_liner": "Serverless data warehouse for analytics at scale",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.88
+    },
+    {
+      "id": "gcp-bigtable",
+      "provider": "gcp",
+      "kind": "service",
+      "name": "Bigtable",
+      "aliases": [
+        "bigtable",
+        "hbase managed"
+      ],
+      "category": "database",
+      "one_liner": "Wide-column NoSQL database for massive workloads",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.55
+    },
+    {
+      "id": "gcp-cloud-billing",
+      "provider": "gcp",
+      "kind": "service",
+      "name": "Cloud Billing",
+      "aliases": [
+        "cloud billing",
+        "billing budgets"
+      ],
+      "category": "config-mgmt",
+      "one_liner": "Budgets, cost tables, and spend management",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.5
+    },
+    {
+      "id": "gcp-cloud-build",
+      "provider": "gcp",
+      "kind": "service",
+      "name": "Cloud Build",
+      "aliases": [
+        "cloud build",
+        "ci cd gcp"
+      ],
+      "category": "config-mgmt",
+      "one_liner": "Serverless CI/CD build pipelines",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.65
+    },
+    {
+      "id": "gcp-cloud-cdn",
+      "provider": "gcp",
+      "kind": "service",
+      "name": "Cloud CDN",
+      "aliases": [
+        "cloud cdn",
+        "cdn gcp"
+      ],
+      "category": "network",
+      "one_liner": "Content caching at Google edge points of presence",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.65
+    },
+    {
+      "id": "gcp-cloud-dns",
+      "provider": "gcp",
+      "kind": "service",
+      "name": "Cloud DNS",
+      "aliases": [
+        "cloud dns",
+        "dns gcp"
+      ],
+      "category": "network",
+      "one_liner": "Global authoritative DNS service",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.7
+    },
+    {
+      "id": "gcp-cloud-functions",
+      "provider": "gcp",
+      "kind": "service",
+      "name": "Cloud Functions",
+      "aliases": [
+        "cloud functions",
+        "gcf",
+        "serverless function"
+      ],
+      "category": "compute",
+      "one_liner": "Lightweight event-driven serverless functions",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.75
+    },
+    {
+      "id": "gcp-cloud-kms",
+      "provider": "gcp",
+      "kind": "service",
+      "name": "Cloud KMS",
+      "aliases": [
+        "cloud kms",
+        "key management gcp"
+      ],
+      "category": "security",
+      "one_liner": "Encryption keys and secret protection",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.65
+    },
+    {
+      "id": "gcp-cloud-lb",
+      "provider": "gcp",
+      "kind": "service",
+      "name": "Cloud Load Balancing",
+      "aliases": [
+        "cloud load balancing",
+        "cloud lb",
+        "gcp load balancer"
+      ],
+      "category": "network",
+      "one_liner": "Global L4/L7 load balancing with managed TLS",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.8
+    },
+    {
+      "id": "gcp-cloud-nat",
+      "provider": "gcp",
+      "kind": "service",
+      "name": "Cloud NAT",
+      "aliases": [
+        "cloud nat",
+        "nat gateway gcp"
+      ],
+      "category": "network",
+      "one_liner": "Outbound internet access for private instances",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.6
+    },
+    {
+      "id": "gcp-cloud-run",
+      "provider": "gcp",
+      "kind": "service",
+      "name": "Cloud Run",
+      "aliases": [
+        "cloud run",
+        "serverless containers"
+      ],
+      "category": "compute",
+      "one_liner": "Run containers serverlessly behind HTTP",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [
+        "gcp-cloud-sql"
+      ],
+      "popularity": 0.8
+    },
+    {
+      "id": "gcp-cloud-sql",
+      "provider": "gcp",
+      "kind": "service",
+      "name": "Cloud SQL",
+      "aliases": [
+        "cloud sql",
+        "managed mysql",
+        "managed postgresql"
+      ],
+      "category": "database",
+      "one_liner": "Managed MySQL, PostgreSQL, and SQL Server",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [
+        "gcp-cloud-run"
+      ],
+      "popularity": 0.8
+    },
+    {
+      "id": "gcp-cloud-storage",
+      "provider": "gcp",
+      "kind": "service",
+      "name": "Cloud Storage",
+      "aliases": [
+        "cloud storage",
+        "gcs",
+        "object storage gcp"
+      ],
+      "category": "storage",
+      "one_liner": "Object storage with unified buckets",
+      "iac": {
+        "terraform": [
+          "google_storage_bucket"
+        ],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.92
+    },
+    {
+      "id": "gcp-combo-cloudrun-service",
+      "provider": "gcp",
+      "kind": "pattern",
+      "name": "Cloud Run service with Cloud SQL",
+      "aliases": [],
+      "category": "mixed",
+      "one_liner": "Containerized service on Cloud Run with autoscaling reaching Cloud SQL for PostgreSQL via the Cloud SQL Auth Proxy.",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [
+        "gcp-cloud-run",
+        "gcp-cloud-sql"
+      ],
+      "popularity": 0.65
+    },
+    {
+      "id": "gcp-combo-data-pipeline",
+      "provider": "gcp",
+      "kind": "pattern",
+      "name": "Dataflow-to-BigQuery pipeline",
+      "aliases": [],
+      "category": "mixed",
+      "one_liner": "Batch/streaming pipeline: Dataflow jobs moving Cloud Storage data into BigQuery.",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [
+        "gcp-dataflow",
+        "gcp-bigquery",
+        "gcp-cloud-storage"
+      ],
+      "popularity": 0.65
+    },
+    {
+      "id": "gcp-combo-gce-nginx-cloudlb",
+      "provider": "gcp",
+      "kind": "pattern",
+      "name": "GCE + nginx behind Cloud LB",
+      "aliases": [],
+      "category": "mixed",
+      "one_liner": "Compute Engine instances running nginx behind a Google Cloud HTTP(S) load balancer with a managed TLS certificate.",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [
+        "gcp-compute-engine",
+        "cm-nginx",
+        "gcp-cloud-lb"
+      ],
+      "popularity": 0.75
+    },
+    {
+      "id": "gcp-combo-gke-ingress",
+      "provider": "gcp",
+      "kind": "pattern",
+      "name": "GKE ingress",
+      "aliases": [],
+      "category": "mixed",
+      "one_liner": "GKE cluster exposing pods through an ingress controller behind a Cloud HTTP(S) load balancer.",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [
+        "gcp-gke",
+        "gcp-cloud-lb"
+      ],
+      "popularity": 0.7
+    },
+    {
+      "id": "gcp-combo-static-site",
+      "provider": "gcp",
+      "kind": "pattern",
+      "name": "Static website on Cloud Storage",
+      "aliases": [],
+      "category": "mixed",
+      "one_liner": "Static website: a Cloud Storage bucket behind Cloud CDN with a managed TLS certificate and Cloud DNS.",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [
+        "gcp-cloud-storage",
+        "gcp-cloud-cdn",
+        "gcp-cloud-dns"
+      ],
+      "popularity": 0.7
+    },
+    {
+      "id": "gcp-compute-engine",
+      "provider": "gcp",
+      "kind": "service",
+      "name": "Compute Engine",
+      "aliases": [
+        "compute engine",
+        "gce",
+        "gcp vm"
+      ],
+      "category": "compute",
+      "one_liner": "Virtual machines on Google's infrastructure",
+      "iac": {
+        "terraform": [
+          "google_compute_instance"
+        ],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [
+        "gcp-cloud-lb",
+        "gcp-persistent-disk"
+      ],
+      "popularity": 0.92
+    },
+    {
+      "id": "gcp-compute-mig",
+      "provider": "gcp",
+      "kind": "service",
+      "name": "Managed Instance Groups",
+      "aliases": [
+        "managed instance group",
+        "mig",
+        "instance group"
+      ],
+      "category": "compute",
+      "one_liner": "Self-healing, autoscaling groups of VM instances",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.7
+    },
+    {
+      "id": "gcp-databricks",
+      "provider": "gcp",
+      "kind": "service",
+      "name": "Databricks",
+      "aliases": [
+        "databricks",
+        "lakehouse"
+      ],
+      "category": "compute",
+      "one_liner": "Lakehouse platform for data engineering and ML",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.6
+    },
+    {
+      "id": "gcp-dataflow",
+      "provider": "gcp",
+      "kind": "service",
+      "name": "Dataflow",
+      "aliases": [
+        "dataflow",
+        "beam pipelines"
+      ],
+      "category": "compute",
+      "one_liner": "Stream and batch processing with Apache Beam",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.7
+    },
+    {
+      "id": "gcp-dataplex",
+      "provider": "gcp",
+      "kind": "service",
+      "name": "Dataplex",
+      "aliases": [
+        "dataplex",
+        "data governance gcp"
+      ],
+      "category": "config-mgmt",
+      "one_liner": "Universal data governance and management plane",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.5
+    },
+    {
+      "id": "gcp-dataproc",
+      "provider": "gcp",
+      "kind": "service",
+      "name": "Dataproc",
+      "aliases": [
+        "dataproc",
+        "managed spark"
+      ],
+      "category": "compute",
+      "one_liner": "Managed Spark and Hadoop clusters",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.65
+    },
+    {
+      "id": "gcp-datastream",
+      "provider": "gcp",
+      "kind": "service",
+      "name": "Datastream",
+      "aliases": [
+        "datastream",
+        "cdc gcp"
+      ],
+      "category": "database",
+      "one_liner": "Change data capture into analytical targets",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.5
+    },
+    {
+      "id": "gcp-eventarc",
+      "provider": "gcp",
+      "kind": "service",
+      "name": "Eventarc",
+      "aliases": [
+        "eventarc",
+        "event routing gcp"
+      ],
+      "category": "mixed",
+      "one_liner": "Route event streams between Google Cloud services",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.55
+    },
+    {
+      "id": "gcp-filestore",
+      "provider": "gcp",
+      "kind": "service",
+      "name": "Filestore",
+      "aliases": [
+        "filestore",
+        "nfs gcp"
+      ],
+      "category": "storage",
+      "one_liner": "Fully managed NFS file storage",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.55
+    },
+    {
+      "id": "gcp-firestore",
+      "provider": "gcp",
+      "kind": "service",
+      "name": "Firestore",
+      "aliases": [
+        "firestore",
+        "datastore"
+      ],
+      "category": "database",
+      "one_liner": "Document database with realtime sync",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.65
+    },
+    {
+      "id": "gcp-gke",
+      "provider": "gcp",
+      "kind": "service",
+      "name": "GKE",
+      "aliases": [
+        "gke",
+        "google kubernetes engine",
+        "kubernetes engine"
+      ],
+      "category": "compute",
+      "one_liner": "Managed Kubernetes at scale",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [
+        "gcp-cloud-lb"
+      ],
+      "popularity": 0.9
+    },
+    {
+      "id": "gcp-hdinsight",
+      "provider": "gcp",
+      "kind": "service",
+      "name": "HDInsight",
+      "aliases": [
+        "hdinsight",
+        "hadoop on azure"
+      ],
+      "category": "compute",
+      "one_liner": "Managed open-source analytics clusters on Azure",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.5
+    },
+    {
+      "id": "gcp-iam",
+      "provider": "gcp",
+      "kind": "service",
+      "name": "IAM",
+      "aliases": [
+        "gcp iam",
+        "google cloud iam"
+      ],
+      "category": "security",
+      "one_liner": "Identity and access management for GCP resources",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.9
+    },
+    {
+      "id": "gcp-iap",
+      "provider": "gcp",
+      "kind": "service",
+      "name": "IAP",
+      "aliases": [
+        "iap",
+        "identity aware proxy"
+      ],
+      "category": "security",
+      "one_liner": "Identity-aware proxy in front of applications",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.55
+    },
+    {
+      "id": "gcp-interconnect",
+      "provider": "gcp",
+      "kind": "service",
+      "name": "Cloud Interconnect",
+      "aliases": [
+        "cloud interconnect",
+        "interconnect gcp"
+      ],
+      "category": "network",
+      "one_liner": "Dedicated private circuits to Google's network",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.55
+    },
+    {
+      "id": "gcp-logging",
+      "provider": "gcp",
+      "kind": "service",
+      "name": "Cloud Logging",
+      "aliases": [
+        "cloud logging",
+        "log analytics gcp"
+      ],
+      "category": "observability",
+      "one_liner": "Centralized log storage and querying",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.78
+    },
+    {
+      "id": "gcp-looker",
+      "provider": "gcp",
+      "kind": "service",
+      "name": "Looker",
+      "aliases": [
+        "looker",
+        "looker studio",
+        "bi gcp"
+      ],
+      "category": "mixed",
+      "one_liner": "BI dashboards and semantic modeling layer",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.6
+    },
+    {
+      "id": "gcp-memorystore",
+      "provider": "gcp",
+      "kind": "service",
+      "name": "Memorystore",
+      "aliases": [
+        "memorystore",
+        "redis gcp"
+      ],
+      "category": "database",
+      "one_liner": "Managed Redis and Memcached caches",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.65
+    },
+    {
+      "id": "gcp-monitoring",
+      "provider": "gcp",
+      "kind": "service",
+      "name": "Cloud Monitoring",
+      "aliases": [
+        "cloud monitoring",
+        "gcp monitoring"
+      ],
+      "category": "observability",
+      "one_liner": "Metrics, dashboards, and alerting",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.8
+    },
+    {
+      "id": "gcp-natural-language",
+      "provider": "gcp",
+      "kind": "service",
+      "name": "Natural Language",
+      "aliases": [
+        "natural language api",
+        "nlp gcp"
+      ],
+      "category": "mixed",
+      "one_liner": "Text understanding: entities, sentiment, syntax",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.5
+    },
+    {
+      "id": "gcp-org-policy",
+      "provider": "gcp",
+      "kind": "service",
+      "name": "Organization Policy",
+      "aliases": [
+        "organization policy",
+        "org policy"
+      ],
+      "category": "config-mgmt",
+      "one_liner": "Enforce org-wide constraints and guardrails",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.55
+    },
+    {
+      "id": "gcp-os-config",
+      "provider": "gcp",
+      "kind": "service",
+      "name": "OS Config",
+      "aliases": [
+        "os config",
+        "vm manager patch"
+      ],
+      "category": "config-mgmt",
+      "one_liner": "Patch management and OS configuration at scale",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.5
+    },
+    {
+      "id": "gcp-persistent-disk",
+      "provider": "gcp",
+      "kind": "service",
+      "name": "Persistent Disk",
+      "aliases": [
+        "persistent disk",
+        "pd",
+        "boot disk"
+      ],
+      "category": "storage",
+      "one_liner": "Block storage volumes for Compute Engine",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.7
+    },
+    {
+      "id": "gcp-private-ca",
+      "provider": "gcp",
+      "kind": "service",
+      "name": "Private CA",
+      "aliases": [
+        "private ca",
+        "certificate authority gcp"
+      ],
+      "category": "security",
+      "one_liner": "Managed private certificate authority",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.5
+    },
+    {
+      "id": "gcp-private-google-access",
+      "provider": "gcp",
+      "kind": "service",
+      "name": "Private Google Access",
+      "aliases": [
+        "private google access"
+      ],
+      "category": "security",
+      "one_liner": "Reach Google APIs from internal VM IPs",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.5
+    },
+    {
+      "id": "gcp-pubsub",
+      "provider": "gcp",
+      "kind": "service",
+      "name": "Pub/Sub",
+      "aliases": [
+        "pub sub",
+        "pubsub",
+        "message bus gcp"
+      ],
+      "category": "mixed",
+      "one_liner": "Global messaging for event ingestion and delivery",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.8
+    },
+    {
+      "id": "gcp-secret-manager",
+      "provider": "gcp",
+      "kind": "service",
+      "name": "Secret Manager",
+      "aliases": [
+        "secret manager",
+        "secrets gcp"
+      ],
+      "category": "security",
+      "one_liner": "Store and rotate secrets and API keys",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.65
+    },
+    {
+      "id": "gcp-security-command-center",
+      "provider": "gcp",
+      "kind": "service",
+      "name": "Security Command Center",
+      "aliases": [
+        "security command center",
+        "scc"
+      ],
+      "category": "security",
+      "one_liner": "Unified security posture and threat defense",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.55
+    },
+    {
+      "id": "gcp-serverless-vpc-connector",
+      "provider": "gcp",
+      "kind": "service",
+      "name": "Serverless VPC Access",
+      "aliases": [
+        "serverless vpc access",
+        "vpc connector"
+      ],
+      "category": "network",
+      "one_liner": "Connect serverless apps to VPC-private resources",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.5
+    },
+    {
+      "id": "gcp-spanner",
+      "provider": "gcp",
+      "kind": "service",
+      "name": "Spanner",
+      "aliases": [
+        "spanner"
+      ],
+      "category": "database",
+      "one_liner": "Globally distributed relational database",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.6
+    },
+    {
+      "id": "gcp-speech-to-text",
+      "provider": "gcp",
+      "kind": "service",
+      "name": "Speech-to-Text",
+      "aliases": [
+        "speech to text",
+        "speech recognition"
+      ],
+      "category": "mixed",
+      "one_liner": "Automatic speech recognition and transcription",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.5
+    },
+    {
+      "id": "gcp-tasks",
+      "provider": "gcp",
+      "kind": "service",
+      "name": "Cloud Tasks",
+      "aliases": [
+        "cloud tasks",
+        "task queue gcp"
+      ],
+      "category": "mixed",
+      "one_liner": "Managed task queues and scheduled work",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.55
+    },
+    {
+      "id": "gcp-trace",
+      "provider": "gcp",
+      "kind": "service",
+      "name": "Cloud Trace",
+      "aliases": [
+        "cloud trace",
+        "tracing gcp"
+      ],
+      "category": "observability",
+      "one_liner": "Latency tracing for distributed systems",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.55
+    },
+    {
+      "id": "gcp-translation",
+      "provider": "gcp",
+      "kind": "service",
+      "name": "Translation",
+      "aliases": [
+        "translation api",
+        "translate"
+      ],
+      "category": "mixed",
+      "one_liner": "Neural machine translation across languages",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.5
+    },
+    {
+      "id": "gcp-vertex-ai",
+      "provider": "gcp",
+      "kind": "service",
+      "name": "Vertex AI",
+      "aliases": [
+        "vertex ai",
+        "vertex"
+      ],
+      "category": "mixed",
+      "one_liner": "Unified ML platform for training and serving",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.7
+    },
+    {
+      "id": "gcp-vpc",
+      "provider": "gcp",
+      "kind": "service",
+      "name": "VPC",
+      "aliases": [
+        "gcp vpc",
+        "google cloud vpc"
+      ],
+      "category": "network",
+      "one_liner": "Global software-defined network for GCP resources",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.85
+    },
+    {
+      "id": "gcp-vpc-sc",
+      "provider": "gcp",
+      "kind": "service",
+      "name": "VPC Service Controls",
+      "aliases": [
+        "vpc service controls",
+        "vpc sc"
+      ],
+      "category": "security",
+      "one_liner": "Perimeter-based access controls around GCP APIs",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [],
+      "popularity": 0.5
+    },
+    {
+      "id": "shared-combo-backup-plan",
+      "provider": "shared",
+      "kind": "pattern",
+      "name": "Backup discipline",
+      "aliases": [],
+      "category": "config-mgmt",
+      "one_liner": "Backup discipline: scheduled snapshots/archives with log rotation and monitoring alerts.",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [
+        "cm-backup",
+        "cm-logrotate",
+        "cm-monitoring"
+      ],
+      "popularity": 0.6
+    },
+    {
+      "id": "shared-combo-ec2-cron",
+      "provider": "shared",
+      "kind": "pattern",
+      "name": "EC2 + cron maintenance",
+      "aliases": [],
+      "category": "compute",
+      "one_liner": "EC2 instance with scheduled cron jobs (log rotation, backups, health checks) expressed as an Ansible role/task, Chef recipe, or Puppet class.",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [
+        "aws-ec2",
+        "cm-cron"
+      ],
+      "popularity": 0.65
+    },
+    {
+      "id": "shared-combo-ec2-monitoring",
+      "provider": "shared",
+      "kind": "pattern",
+      "name": "EC2 + monitoring agent",
+      "aliases": [],
+      "category": "compute",
+      "one_liner": "EC2 instance paired with a monitoring agent (CloudWatch agent, Prometheus node exporter) shipping metrics and alarms.",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [
+        "aws-ec2",
+        "cm-monitoring"
+      ],
+      "popularity": 0.7
+    },
+    {
+      "id": "shared-combo-ec2-nginx",
+      "provider": "shared",
+      "kind": "pattern",
+      "name": "EC2 + nginx",
+      "aliases": [],
+      "category": "compute",
+      "one_liner": "EC2 instance running nginx as a web server / reverse proxy, installed and enabled by a configuration-management role, cookbook, or module with ports 80/443 open.",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [
+        "aws-ec2",
+        "cm-nginx"
+      ],
+      "popularity": 0.85
+    },
+    {
+      "id": "shared-combo-firewall-baseline",
+      "provider": "shared",
+      "kind": "pattern",
+      "name": "Host firewall baseline",
+      "aliases": [],
+      "category": "config-mgmt",
+      "one_liner": "Host firewall baseline: default-deny inbound with only 22/80/443 allowed, plus user-account hygiene.",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [
+        "cm-firewall",
+        "cm-users"
+      ],
+      "popularity": 0.6
+    },
+    {
+      "id": "shared-combo-vm-baseline",
+      "provider": "shared",
+      "kind": "pattern",
+      "name": "VM hardening baseline",
+      "aliases": [],
+      "category": "config-mgmt",
+      "one_liner": "VM hardening baseline: users/SSH keys, cron maintenance, and log rotation applied by the elected configuration-management tool.",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [
+        "cm-users",
+        "cm-cron",
+        "cm-logrotate"
+      ],
+      "popularity": 0.6
+    },
+    {
+      "id": "shared-combo-web-server-tls",
+      "provider": "shared",
+      "kind": "pattern",
+      "name": "Web server with automatic TLS",
+      "aliases": [],
+      "category": "config-mgmt",
+      "one_liner": "TLS everywhere: an nginx web server with certbot-managed certificates and automatic renewal.",
+      "iac": {
+        "terraform": [],
+        "ansible": [],
+        "chef": [],
+        "puppet": []
+      },
+      "pairs_with": [
+        "cm-nginx",
+        "cm-ssl"
+      ],
+      "popularity": 0.6
+    }
+  ]
+}
