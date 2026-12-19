@@ -28,7 +28,7 @@ export type SuggestionCategory =
   | 'config-mgmt'
   | 'mixed';
 
-export type SuggestionSource = 'local' | 'llm';
+export type SuggestionSource = 'local' | 'llm' | 'instant';
 
 export interface PromptSuggestion {
   label: string;
@@ -121,7 +121,7 @@ export const STATIC_PROMPT_SUGGESTIONS: readonly StaticPromptSuggestion[] =
       label: 'EKS cluster with Redis',
       template:
         'EKS cluster with Redis and install OpenLiteSpeed with Helm and cert-manager in us-west-2',
-      keywords: ['eks', 'kubernetes', 'redis', 'helm', 'cert-manager', 'openlitespeed'],
+      keywords: ['eks', 'kubernetes', 'redis', 'helm', 'cert-manager', 'openlitespeed', 'k8s'],
       featured: true,
       provider: 'aws',
     },
@@ -130,7 +130,7 @@ export const STATIC_PROMPT_SUGGESTIONS: readonly StaticPromptSuggestion[] =
       category: 'compute',
       label: 'EKS + Fargate profiles',
       template: 'EKS cluster with Fargate profile for namespace isolation',
-      keywords: ['eks', 'kubernetes', 'fargate', 'namespace'],
+      keywords: ['eks', 'kubernetes', 'fargate', 'namespace', 'k8s'],
       provider: 'aws',
     },
     {
@@ -262,7 +262,7 @@ export const STATIC_PROMPT_SUGGESTIONS: readonly StaticPromptSuggestion[] =
       label: 'GKE cluster',
       template:
         'Create a regional GKE cluster with dedicated node pools, Workload Identity and Artifact Registry integration',
-      keywords: ['gke', 'kubernetes', 'google-kubernetes-engine', 'node-pool', 'workload-identity'],
+      keywords: ['gke', 'kubernetes', 'google-kubernetes-engine', 'node-pool', 'workload-identity', 'k8s'],
       provider: 'gcp',
     },
     {
@@ -397,7 +397,7 @@ export const STATIC_PROMPT_SUGGESTIONS: readonly StaticPromptSuggestion[] =
       label: 'AKS cluster',
       template:
         'Deploy an AKS cluster separating system and user node pools with Azure CNI and workload identity',
-      keywords: ['aks', 'kubernetes', 'container', 'azure-cni', 'workload-identity'],
+      keywords: ['aks', 'kubernetes', 'container', 'azure-cni', 'workload-identity', 'k8s'],
       provider: 'azure',
     },
     {
@@ -553,7 +553,7 @@ export const STATIC_PROMPT_SUGGESTIONS: readonly StaticPromptSuggestion[] =
       label: 'EKS + ingress + Redis',
       template:
         'EKS cluster with an ingress controller and ElastiCache Redis reachable from the application namespace',
-      keywords: ['eks', 'ingress', 'redis', 'kubernetes', 'app-namespace'],
+      keywords: ['eks', 'ingress', 'redis', 'kubernetes', 'app-namespace', 'k8s'],
       provider: 'aws',
       combos: true,
     },
@@ -674,20 +674,151 @@ interface SuggestionCacheEntry {
 const suggestionCache = new Map<string, SuggestionCacheEntry>();
 const suggestionInFlight = new Map<string, Promise<PromptSuggestionFetchResult | null>>();
 
-/** Clears the module-level cache + in-flight map (test isolation; mirrors invalidateHealthCache). */
+/** Backend route for the zero-LLM Tier-1 instant endpoint (card T5). */
+export const PROMPT_SUGGESTIONS_INSTANT_PATH = '/api/prompt-suggestions/instant';
+
+/** Hard ceiling on one INSTANT request (Q4). Zero-LLM endpoint — the 22s LLM
+ *  ceiling would hang the typing lane, so a tight 5s abort wins. */
+export const INSTANT_SUGGESTION_TIMEOUT_MS = 5_000;
+
+const instantCache = new Map<string, SuggestionCacheEntry>();
+const instantInFlight = new Map<string, Promise<PromptSuggestionFetchResult | null>>();
+
+/** Clears the module-level caches + in-flight maps (test isolation; mirrors invalidateHealthCache). */
 export function invalidatePromptSuggestionsCache(): void {
   suggestionCache.clear();
   suggestionInFlight.clear();
+  instantCache.clear();
+  instantInFlight.clear();
+}
+
+/** Levenshtein edit distance (standard two-row DP; module-private). */
+function levenshtein(a: string, b: string): number {
+  const m = a.length;
+  const n = b.length;
+  if (m === 0) return n;
+  if (n === 0) return m;
+  let prev: number[] = Array.from({ length: n + 1 }, (_, j) => j);
+  let curr: number[] = new Array<number>(n + 1);
+  for (let i = 1; i <= m; i++) {
+    curr[0] = i;
+    for (let j = 1; j <= n; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      curr[j] = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
+    }
+    [prev, curr] = [curr, prev];
+  }
+  return prev[n];
+}
+
+function isAsciiAlnum(ch: string): boolean {
+  return /[a-z0-9]/i.test(ch);
+}
+
+// --- Fuzzy scorer tuning constants (card T8, Step 4 tuning loop) ---
+const MATCH_BASE = 1.0;        // per matched query char
+const RUN_BONUS = 1.0;         // per consecutive matched char (idx === prevMatchPos + 1)
+const BOUNDARY_BONUS = 0.5;    // matched char at word start (idx === 0 || prev char non-alphanumeric)
+const FIRST_MATCH_BONUS = 1.0; // first query char matches at idx === 0
+const GAP_PENALTY = 0.25;      // per skipped candidate char between successive matches
+const TYPO_SIM_THRESHOLD = 0.65;   // admit query token at bestSim >= threshold
+const TYPO_WEIGHT = 2.5;           // per admitted token: TYPO_WEIGHT * bestSim
+const MIN_ADMIT_SCORE = 0.70;      // admission floor on normalized = raw * 10 / candidate.length
+// T8 Step-4 tuning: starting value 0.30 admitted gappy Component-A walks for
+// short noise queries (e.g. 'cron' picked up 'WAF on CloudFront' at 0.65 and
+// 'S3 + CloudFront hosting combo' at 0.64). 0.70 rejects those while every
+// legitimate perfect/subword match clears it comfortably (>= 0.94 observed);
+// typo-rescue rows (typoRaw > 0) bypass the floor by design.
+const MAX_TOKEN_LEN_FOR_TYPO = 24; // skip Component B for longer tokens
+
+/** Fuzzy score of one query against one catalog entry. 0 = reject; otherwise
+ *  the RAW rank score (ranking uses raw, per correction C1 — length
+ *  normalization feeds the ADMISSION THRESHOLD only).
+ *
+ *  Component A — strict fzf-style subsequence walk (greedy first occurrence):
+ *  every query char must appear in order; first-match/run/boundary bonuses,
+ *  per-skipped-char gap penalty. Component B — typo rescue: per query token,
+ *  best token-level Levenshtein similarity against candidate tokens (label +
+ *  keywords; template EXCLUDED per Q2), admitted at sim >= TYPO_SIM_THRESHOLD. */
+function fuzzyScore(normalizedQuery: string, entry: StaticPromptSuggestion): number {
+  const candidate = normalizeSuggestionLabel(`${entry.label} ${entry.keywords.join(' ')}`);
+  const qChars = normalizedQuery.replace(/ /g, '');
+  if (!qChars) return 0;
+
+  // Component A — strict subsequence walk (REQUIRED in order for A to count).
+  let raw = 0;
+  let pos = 0;
+  let prevMatchPos = -2;
+  let matched = 0;
+  for (const ch of qChars) {
+    const idx = candidate.indexOf(ch, pos);
+    if (idx < 0) {
+      raw = Number.NEGATIVE_INFINITY;
+      break;
+    }
+    if (idx === 0) raw += FIRST_MATCH_BONUS;
+    if (idx === prevMatchPos + 1) raw += RUN_BONUS;
+    if (idx === 0 || !isAsciiAlnum(candidate[idx - 1])) raw += BOUNDARY_BONUS;
+    raw += MATCH_BASE;
+    raw -= GAP_PENALTY * Math.max(0, idx - prevMatchPos - 1);
+    prevMatchPos = idx;
+    pos = idx + 1;
+    matched += 1;
+  }
+  const componentA = matched === qChars.length ? Math.max(0, raw) : 0;
+
+  // Component B — typo rescue via per-token best similarity. Two Step-4
+  // tuning rules (both preserve every pinned case):
+  //  1. Comparison tokens are the RAW aliases (normalized label words +
+  //     UNsplit keywords), not the flattened candidate string — 'cloud-run'
+  //     is ONE alias, so its prefix 'cloud' must not read as an exact-token
+  //     hit (otherwise every GCP 'cloud-*' entry outscores 'CloudWatch').
+  //  2. An EXACT token match only adds score when Component A cannot admit
+  //     on its own (componentA below the normalized floor). When A already
+  //     clears the floor, exact-token duplication adds nothing to ranking
+  //     and would distort cross-entry comparison (again: 'cloud' is an exact
+  //     word of 'Cloud Run service' but not of 'CloudWatch …'). True typo
+  //     hits (0 < sim < 1) always count — they are the rescue signal.
+  const candidateTokens = [
+    ...normalizeSuggestionLabel(entry.label).split(' ').filter(Boolean),
+    ...entry.keywords,
+  ];
+  const componentANorm = (componentA * 10) / candidate.length;
+  let typoRaw = 0;
+  for (const token of normalizedQuery.split(' ').filter(Boolean)) {
+    if (token.length > MAX_TOKEN_LEN_FOR_TYPO) continue;
+    let bestSim = 0;
+    let bestLev = Number.POSITIVE_INFINITY;
+    for (const candidateToken of candidateTokens) {
+      const lev = levenshtein(token, candidateToken);
+      const sim = 1 - lev / Math.max(token.length, candidateToken.length);
+      if (sim > bestSim) {
+        bestSim = sim;
+        bestLev = lev;
+      }
+    }
+    if (bestSim >= TYPO_SIM_THRESHOLD) {
+      const aSelfAdmits = componentA > 0 && componentANorm >= MIN_ADMIT_SCORE;
+      const redundantExact = bestLev === 0 && aSelfAdmits;
+      if (!redundantExact) typoRaw += TYPO_WEIGHT * bestSim;
+    }
+  }
+
+  const total = componentA + typoRaw;
+  if (total <= 0) return 0;
+  // C1 doctrine: rank on RAW; length normalization gates ADMISSION only.
+  const admitted = typoRaw > 0 || (total * 10) / candidate.length >= MIN_ADMIT_SCORE;
+  return admitted ? total : 0;
 }
 
 /** Local autocomplete over the frozen catalog — pure, synchronous, no timers.
  *
- *  Scoring: +3 per query token that is a substring of any raw keyword OR of
- *  any normalized label token; +2 when the multi-token query is itself a
- *  substring of the normalized label. Ties break by catalog order (explicit
- *  two-key sort). Empty — or punctuation-only — queries match nothing; the
- *  starter chips take over.
- */
+ *  T8 scoring core: fzf-style strict subsequence walk (Component A: match/run/
+ *  boundary bonuses, gap penalty) plus a token-level Levenshtein typo-rescue
+ *  tier (Component B, sim >= 0.65) over label + keywords. Raw scores drive
+ *  ranking; length-normalized scores gate admission (C1 doctrine). Ties break
+ *  by catalog order (explicit two-key sort). Empty — or punctuation-only —
+ *  queries match nothing; the starter chips take over. */
 export function matchSuggestions(
   query: string,
   limit = 5,
@@ -706,22 +837,11 @@ export function matchSuggestions(
     !entry.provider || !selected || entry.provider === selected
   );
 
-  const scored = pool.map((entry, index) => {
-    const labelTokens = normalizeSuggestionLabel(entry.label).split(' ').filter(Boolean);
-    let score = 0;
-    for (const token of tokens) {
-      const keywordHit = entry.keywords.some((keyword) => keyword.includes(token));
-      const labelHit = labelTokens.some((labelToken) => labelToken.includes(token));
-      if (keywordHit || labelHit) score += 3;
-    }
-    if (
-      tokens.length > 1 &&
-      normalizeSuggestionLabel(entry.label).includes(normalizedQuery)
-    ) {
-      score += 2;
-    }
-    return { entry, index, score };
-  });
+  const scored = pool.map((entry, index) => ({
+    entry,
+    index,
+    score: fuzzyScore(normalizedQuery, entry),
+  }));
 
   return scored
     .filter((candidate) => candidate.score > 0)
@@ -883,6 +1003,127 @@ export async function fetchPromptSuggestions(
     });
 
   suggestionInFlight.set(key, request);
+  return request;
+}
+
+/** One POST against the instant Tier-1 route. NEVER throws — every failure
+ *  mode collapses to `null` ("no opinion"), mirroring runSuggestionRequest. */
+async function runInstantRequest(
+  prompt: string,
+  authHeaders: Record<string, string>,
+  opts: PromptSuggestionFetchOptions
+): Promise<PromptSuggestionFetchResult | null> {
+  if (opts.signal?.aborted) return null;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), INSTANT_SUGGESTION_TIMEOUT_MS);
+  const forwardAbort = (): void => controller.abort();
+  opts.signal?.addEventListener('abort', forwardAbort, { once: true });
+
+  try {
+    const response = await fetch(`${API_BASE}${PROMPT_SUGGESTIONS_INSTANT_PATH}`, {
+      method: 'POST',
+      headers: { Accept: 'application/json', ...authHeaders },
+      body: JSON.stringify({
+        prompt: prompt.slice(0, MAX_PROMPT_LENGTH),
+        project_id: opts.projectId,
+        provider: opts.provider,
+        cm_tool: opts.cmTool,
+      }),
+      signal: controller.signal,
+    });
+
+    // 401/422/5xx — the backend refuses or explodes; nothing to offer.
+    if (!response?.ok) return null;
+
+    let payload: unknown;
+    try {
+      payload = await response.json();
+    } catch {
+      // HTML error page / non-JSON body.
+      return null;
+    }
+    if (!isPlainObject(payload)) return null;
+    // A body WITHOUT a suggestions array is not our contract (this is what
+    // generic `{}` fetch stubs return) — "no opinion", never an invented answer.
+    if (!Array.isArray(payload.suggestions)) return null;
+
+    const suggestions = payload.suggestions.filter(isWellFormedSuggestion);
+    const degraded = typeof payload.degraded === 'string' ? payload.degraded : null;
+    return { suggestions, degraded };
+  } catch {
+    // Offline, aborted, timed out — anything. The typing lane degrades quietly.
+    return null;
+  } finally {
+    clearTimeout(timer);
+    opts.signal?.removeEventListener('abort', forwardAbort);
+  }
+}
+
+/** Zero-LLM Tier-1 suggestions for a prompt prefix. NEVER throws.
+ *
+ *  Contract mirrors fetchPromptSuggestions: `null` = transport/contract
+ *  failure (signed out, empty prompt, offline, timeout, unexpected body) and
+ *  is NOT cached. Successful results (including degraded payloads such as
+ *  `degraded='no_catalog'` — callers should treat that as empty) are cached
+ *  for SUGGESTION_CACHE_TTL_MS under the normalized query PLUS the normalized
+ *  (provider|cm_tool) tuple — output_type is DELIBERATELY excluded (the instant
+ *  endpoint ignores it server-side, Q3), capped at SUGGESTION_CACHE_MAX_ENTRIES
+ *  entries (LRU), with one in-flight request shared between concurrent
+ *  identical callers. Same documented consequence: one sharer's abort cancels
+ *  the request for all sharers ("abort either way").
+ */
+export async function fetchInstantSuggestions(
+  prompt: string,
+  opts: PromptSuggestionFetchOptions = {}
+): Promise<PromptSuggestionFetchResult | null> {
+  const trimmed = prompt.trim();
+  if (!trimmed) return null;
+
+  // Auth FIRST: an anonymous browser must not consult the cache or the network.
+  let authHeaders: Record<string, string>;
+  try {
+    authHeaders = getAuthHeaders();
+  } catch {
+    return null;
+  }
+
+  const prefPart = (value?: string): string => (value ? normalizeSuggestionLabel(value) : '');
+  const key = `${normalizeSuggestionLabel(trimmed)}|${prefPart(opts.provider)}|${prefPart(opts.cmTool)}`;
+  const cached = instantCache.get(key);
+  if (cached) {
+    if (cached.expiresAt > Date.now()) {
+      // LRU refresh: move to the most-recent end of insertion order.
+      instantCache.delete(key);
+      instantCache.set(key, cached);
+      return cached.result;
+    }
+    instantCache.delete(key);
+  }
+
+  const alreadyInFlight = instantInFlight.get(key);
+  if (alreadyInFlight) return alreadyInFlight;
+
+  const request = runInstantRequest(trimmed, authHeaders, opts)
+    .then((result) => {
+      if (result) {
+        instantCache.set(key, {
+          expiresAt: Date.now() + SUGGESTION_CACHE_TTL_MS,
+          result,
+        });
+        while (instantCache.size > SUGGESTION_CACHE_MAX_ENTRIES) {
+          const oldest = instantCache.keys().next();
+          if (oldest.done) break;
+          instantCache.delete(oldest.value);
+        }
+      }
+      return result;
+    })
+    .finally(() => {
+      instantInFlight.delete(key);
+    });
+
+  instantInFlight.set(key, request);
   return request;
 }
 

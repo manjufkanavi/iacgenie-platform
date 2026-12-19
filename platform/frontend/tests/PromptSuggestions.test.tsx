@@ -3,15 +3,22 @@
  * T2 \u2014 prompt suggestions module: catalog shape pins, local matcher,
  * merge logic, and the never-throws LLM fetch client (cache TTL / LRU cap /
  * in-flight dedupe / abort propagation / timeout ceiling).
+ *
+ * T8 \u2014 adds the fuzzy subsequence & typo-rescue matcher suite and the
+ * never-throws Tier-1 `fetchInstantSuggestions` client (same conventions,
+ * 5s ceiling, output_type excluded from the cache key per Q3).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { API_BASE } from '../apiBase';
 import {
   PROMPT_SUGGESTIONS_PATH,
+  PROMPT_SUGGESTIONS_INSTANT_PATH,
   STATIC_PROMPT_SUGGESTIONS,
+  INSTANT_SUGGESTION_TIMEOUT_MS,
   SUGGESTION_CACHE_TTL_MS,
   SUGGESTION_CATEGORIES,
   SUGGESTION_TIMEOUT_MS,
+  fetchInstantSuggestions,
   fetchPromptSuggestions,
   getFeaturedStarters,
   invalidatePromptSuggestionsCache,
@@ -593,5 +600,271 @@ describe('fetchPromptSuggestions', () => {
     await vi.advanceTimersByTimeAsync(SUGGESTION_TIMEOUT_MS + 10);
 
     expect(await pending).toBeNull();
+  });
+});
+
+describe('matchSuggestions \u2014 fuzzy subsequence & typos', () => {
+  it("'clodfunwatch' resolves CloudWatch via the typo-rescue tier", () => {
+    const matches = matchSuggestions('clodfunwatch');
+    expect(matches[0]?.label).toBe('CloudWatch dashboards + alarms');
+    expect(matches.some((match) => match.label === 'CloudWatch dashboards + alarms')).toBe(true);
+  });
+
+  it("'k8s' surfaces the EKS and GKE cluster entries (provider-agnostic)", () => {
+    const labels = matchSuggestions('k8s').map((match) => match.label);
+    expect(labels).toContain('EKS cluster with Redis');
+    expect(labels).toContain('GKE cluster');
+  });
+
+  it("'vpcx' returns VPC entries (one-edit typo)", () => {
+    const matches = matchSuggestions('vpcx');
+    expect(matches.length).toBeGreaterThan(0);
+    expect(matches.every((match) => match.label.includes('VPC'))).toBe(true);
+  });
+
+  it("'cloud' ranks 'CloudWatch dashboards + alarms' first (tie-break by catalog order)", () => {
+    expect(matchSuggestions('cloud')[0]?.label).toBe('CloudWatch dashboards + alarms');
+  });
+
+  it("'xyzzy' returns [] (noise rejection, second sample)", () => {
+    expect(matchSuggestions('xyzzy')).toEqual([]);
+  });
+
+  it("'zzzqqx' returns [] (kept alongside the pre-existing nonsense pin)", () => {
+    expect(matchSuggestions('zzzqqx')).toEqual([]);
+  });
+
+  it("'stat' ranks 'S3 static site with CloudFront' first (boundary/run bonuses)", () => {
+    expect(matchSuggestions('stat')[0]?.label).toBe('S3 static site with CloudFront');
+  });
+});
+
+describe('fetchInstantSuggestions', () => {
+  const instantPayload = {
+    suggestions: [
+      { label: 'Tier One idea', template: 'Deploy the thing instantly', category: 'network' },
+    ],
+    degraded: null,
+  };
+
+  it('posts the snake_case wire contract to the instant route', async () => {
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => jsonResponse(instantPayload));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await fetchInstantSuggestions('deploy a vpc', {
+      projectId: 'proj-1',
+      provider: 'gcp',
+      cmTool: 'ansible',
+    });
+
+    expect(result).toEqual(instantPayload);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const url = fetchMock.mock.calls[0]?.[0];
+    const init = fetchMock.mock.calls[0]?.[1];
+    expect(url).toBe(`${API_BASE}${PROMPT_SUGGESTIONS_INSTANT_PATH}`);
+    expect(init?.method).toBe('POST');
+    expect(JSON.parse(String(init?.body))).toEqual({
+      prompt: 'deploy a vpc',
+      project_id: 'proj-1',
+      provider: 'gcp',
+      cm_tool: 'ansible',
+    });
+  });
+
+  it('omits undefined optional wire fields (bare call sends only the prompt)', async () => {
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => jsonResponse(instantPayload));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await fetchInstantSuggestions('eks');
+
+    const body = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body)) as Record<string, unknown>;
+    expect(Object.keys(body)).toEqual(['prompt']);
+  });
+
+  it('never throws \u2014 `{}` body, non-JSON body, HTTP 500, transport reject all collapse to null', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({})));
+    expect(await fetchInstantSuggestions('anything')).toBeNull();
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({
+        ok: true,
+        status: 200,
+        json: async () => {
+          throw new SyntaxError('Unexpected token <');
+        },
+      }))
+    );
+    expect(await fetchInstantSuggestions('anything')).toBeNull();
+
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ detail: 'boom' }, false)));
+    expect(await fetchInstantSuggestions('anything')).toBeNull();
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        throw new TypeError('Failed to fetch');
+      })
+    );
+    expect(await fetchInstantSuggestions('anything')).toBeNull();
+  });
+
+  it('returns null without fetching when signed out (auth FIRST)', async () => {
+    authHeadersMock.mockImplementation(() => {
+      throw new Error('User not authenticated');
+    });
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+
+    expect(await fetchInstantSuggestions('anything')).toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('returns null without fetching for empty or whitespace-only prompts', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+
+    expect(await fetchInstantSuggestions('')).toBeNull();
+    expect(await fetchInstantSuggestions('   ')).toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('passes degraded reasons through instead of returning null (no_catalog)', async () => {
+    const payload = { suggestions: [], degraded: 'no_catalog' };
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(payload)));
+    const result = await fetchInstantSuggestions('anything');
+    expect(result).toEqual(payload);
+    expect(result).not.toBeNull();
+  });
+
+  it('filters garbage items but keeps valid ones (item-wise doctrine)', async () => {
+    const payload = {
+      suggestions: [
+        { label: '', template: 'x', category: 'network' },
+        { label: 'Valid one', template: 'y', category: 'network' },
+        { label: 'Bad category', template: 'z', category: 'bogus' },
+        'not-an-object',
+      ],
+      degraded: null,
+    };
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(payload)));
+    const result = await fetchInstantSuggestions('anything');
+    expect(result?.suggestions).toEqual([{ label: 'Valid one', template: 'y', category: 'network' }]);
+  });
+
+  it('keys the cache on query + provider + cm_tool \u2014 outputType is NOT part of the key (Q3)', async () => {
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => jsonResponse(instantPayload));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await fetchInstantSuggestions('eks cluster');
+    await fetchInstantSuggestions('eks cluster');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // Normalized-equivalent query shares the cache key.
+    await fetchInstantSuggestions('EKS  Cluster!');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // outputType differs but is EXCLUDED from the instant key -> still a hit.
+    await fetchInstantSuggestions('eks cluster', { outputType: 'docker' });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // Provider differs -> miss.
+    await fetchInstantSuggestions('eks cluster', { provider: 'gcp' });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    // cm_tool differs -> miss.
+    await fetchInstantSuggestions('eks cluster', { provider: 'gcp', cmTool: 'ansible' });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it('expires the cache entry once the TTL has elapsed', async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => jsonResponse(instantPayload));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await fetchInstantSuggestions('ttl probe');
+    await fetchInstantSuggestions('ttl probe');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    await vi.advanceTimersByTimeAsync(SUGGESTION_CACHE_TTL_MS + 1);
+    await fetchInstantSuggestions('ttl probe');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('evicts the oldest entry once the LRU cap (20) is exceeded', async () => {
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => jsonResponse(instantPayload));
+    vi.stubGlobal('fetch', fetchMock);
+
+    for (let i = 1; i <= 21; i++) {
+      await fetchInstantSuggestions(`prompt ${i}`);
+    }
+    expect(fetchMock).toHaveBeenCalledTimes(21);
+
+    // Prompt #1 was evicted when #21 landed \u2014 re-querying it must refetch.
+    await fetchInstantSuggestions('prompt 1');
+    expect(fetchMock).toHaveBeenCalledTimes(22);
+  });
+
+  it('shares one in-flight request between concurrent identical callers', async () => {
+    const resolvers: Array<(value: unknown) => void> = [];
+    const fetchMock = vi.fn(
+      (_url: string, _init?: RequestInit) =>
+        new Promise((resolve) => {
+          resolvers.push(resolve);
+        })
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const first = fetchInstantSuggestions('eks cluster');
+    const second = fetchInstantSuggestions('eks cluster');
+    resolvers.forEach((resolve) => resolve(jsonResponse(instantPayload)));
+    const [a, b] = await Promise.all([first, second]);
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(a).toEqual(instantPayload);
+    expect(b).toEqual(instantPayload);
+  });
+
+  it('propagates a caller abort to the request and resolves null', async () => {
+    const fetchMock = hangingFetch();
+    vi.stubGlobal('fetch', fetchMock);
+
+    const controller = new AbortController();
+    const pending = fetchInstantSuggestions('hang please', { signal: controller.signal });
+    controller.abort();
+
+    expect(await pending).toBeNull();
+    const init = fetchMock.mock.calls[0]?.[1];
+    expect(init?.signal?.aborted).toBe(true);
+  });
+
+  it('returns null without fetching for a pre-aborted signal', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+
+    const controller = new AbortController();
+    controller.abort();
+
+    expect(await fetchInstantSuggestions('anything', { signal: controller.signal })).toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('enforces the 5s instant ceiling against a hung request (Q4)', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('fetch', hangingFetch());
+
+    const pending = fetchInstantSuggestions('slow one');
+    await vi.advanceTimersByTimeAsync(INSTANT_SUGGESTION_TIMEOUT_MS + 10);
+
+    expect(await pending).toBeNull();
+  });
+
+  it('does not cache null results \u2014 a retry after failure refetches', async () => {
+    const fetchMock = vi.fn(async () => jsonResponse({}));
+    vi.stubGlobal('fetch', fetchMock);
+
+    expect(await fetchInstantSuggestions('flaky prompt')).toBeNull();
+    expect(await fetchInstantSuggestions('flaky prompt')).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 });

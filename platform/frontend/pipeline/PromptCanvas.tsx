@@ -5,8 +5,10 @@ import { Cloud, Cpu, ArrowRight, Loader2 } from 'lucide-react';
 import {
   matchSuggestions,
   fetchPromptSuggestions,
+  fetchInstantSuggestions,
   mergeSuggestions,
   getFeaturedStarters,
+  normalizeSuggestionLabel,
 } from './promptSuggestions';
 import type { PromptSuggestion } from './promptSuggestions';
 
@@ -34,6 +36,32 @@ const LISTBOX_ID = 'prompt-suggestions-listbox';
 
 /** Trailing debounce before asking the LLM — local matches render instantly. */
 const SUGGESTION_DEBOUNCE_MS = 400;
+
+/** Trailing debounce before asking the zero-LLM Tier-1 instant endpoint (T8). */
+const INSTANT_SUGGESTION_DEBOUNCE_MS = 100;
+
+/** Merge pipeline for the Tier-1 instant lane (T8): drop stale 'instant'-tagged
+ *  rows from `prev`, append `incoming` beneath everything else, dedupe by
+ *  normalized label (FIRST occurrence wins — local variants beat server rows),
+ *  hard cap at `limit`. */
+function mergeInstantInto(
+  prev: PromptSuggestion[],
+  incoming: PromptSuggestion[],
+  limit = 5
+): PromptSuggestion[] {
+  if (limit <= 0) return [];
+  const rest = prev.filter((row) => row.source !== 'instant');
+  const seen = new Set<string>();
+  const merged: PromptSuggestion[] = [];
+  for (const row of [...rest, ...incoming]) {
+    const key = normalizeSuggestionLabel(row.label);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    merged.push(row);
+    if (merged.length >= limit) break;
+  }
+  return merged;
+}
 
 const PromptCanvas: React.FC<PromptCanvasProps> = ({
   prompt,
@@ -63,6 +91,11 @@ const PromptCanvas: React.FC<PromptCanvasProps> = ({
   const lastQueryRef = useRef('');
   // Escape (or accepting a suggestion) suppresses reopen until the query moves.
   const dismissedQueryRef = useRef<string | null>(null);
+  // Tier-1 instant lane (T8) — rows, debounce timer, abort controller, staleness.
+  const instantRowsRef = useRef<PromptSuggestion[]>([]);
+  const instantDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const instantAbortRef = useRef<AbortController | null>(null);
+  const instantStalenessRef = useRef(0);
 
   // Recognition-over-recall starter chips — first 3 non-combo entries of the
   // selected provider from the shared catalog (single source of truth with
@@ -123,6 +156,21 @@ const PromptCanvas: React.FC<PromptCanvasProps> = ({
       }
       // Invalidate any in-flight result from the previous query.
       stalenessCounterRef.current += 1;
+      // Reset the Tier-1 instant lane too (T8): pending debounce dies, an
+      // in-flight request aborts, and its rows must not ride into the new
+      // query's list. (The re-anchor early-return path above is untouched —
+      // its pending debounce dies via the effect cleanup, and an in-flight
+      // instant fetch is left to land and merge into the kept list.)
+      if (instantDebounceRef.current) {
+        clearTimeout(instantDebounceRef.current);
+        instantDebounceRef.current = null;
+      }
+      if (instantAbortRef.current) {
+        instantAbortRef.current.abort();
+        instantAbortRef.current = null;
+      }
+      instantStalenessRef.current += 1;
+      instantRowsRef.current = [];
     }
 
     // Below the threshold — or the user dismissed this exact query — no dropdown.
@@ -130,12 +178,43 @@ const PromptCanvas: React.FC<PromptCanvasProps> = ({
       setSuggestions([]);
       setIsFetching(false);
       setShowDropdown(false);
+      instantRowsRef.current = [];
       return;
     }
 
     const localMatches = matchSuggestions(trimmed, 5, provider);
     setSuggestions(localMatches);
     setShowDropdown(localMatches.length > 0);
+
+    // Tier-1 instant lane (T8): zero-LLM catalog rows slide in UNDER the local
+    // rows ~100ms later. Same gate as above (>= 2 chars, not dismissed). Silent
+    // on every failure mode; degraded='no_catalog' is treated as empty.
+    instantDebounceRef.current = setTimeout(async () => {
+      const instantStaleness = ++instantStalenessRef.current;
+      const controller = new AbortController();
+      instantAbortRef.current = controller;
+      try {
+        const result = await fetchInstantSuggestions(trimmed, {
+          projectId,
+          provider,
+          cmTool,
+          signal: controller.signal,
+        });
+        // Stale response check — a newer keystroke owns the UI now.
+        if (instantStaleness !== instantStalenessRef.current) return;
+        const rows = (result && !result.degraded ? result.suggestions : [])
+          .map((row) => ({ ...row, source: 'instant' as const }));
+        instantRowsRef.current = rows;
+        if (rows.length > 0) {
+          setSuggestions((prev) => mergeInstantInto(prev, rows));
+          if (lastQueryRef.current !== dismissedQueryRef.current) {
+            setShowDropdown(true);
+          }
+        }
+      } catch {
+        // Silent — Tier-1 failures are invisible to the user.
+      }
+    }, INSTANT_SUGGESTION_DEBOUNCE_MS);
 
     debounceRef.current = setTimeout(async () => {
       const currentStaleness = ++stalenessCounterRef.current;
@@ -158,7 +237,7 @@ const PromptCanvas: React.FC<PromptCanvasProps> = ({
         if (result && !result.degraded && result.suggestions.length > 0) {
           const merged = mergeSuggestions(
             result.suggestions,
-            matchSuggestions(trimmed, 5, provider),
+            [...matchSuggestions(trimmed, 5, provider), ...instantRowsRef.current],
             5
           );
           setSuggestions(merged);
@@ -180,6 +259,10 @@ const PromptCanvas: React.FC<PromptCanvasProps> = ({
       if (debounceRef.current) {
         clearTimeout(debounceRef.current);
         debounceRef.current = null;
+      }
+      if (instantDebounceRef.current) {
+        clearTimeout(instantDebounceRef.current);
+        instantDebounceRef.current = null;
       }
     };
   }, [prompt, projectId, modelConfigId, provider, cmTool]);

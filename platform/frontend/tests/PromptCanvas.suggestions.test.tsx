@@ -3,6 +3,12 @@
  * T3 — PromptCanvas suggestion dropdown: debounce, hybrid render (local +
  * LLM merged), keyboard navigation, ARIA wiring, and silent degradation.
  *
+ * T8 — extended with the Tier-1 instant lane: the `promptSuggestions` module
+ * mock now ALSO mocks `fetchInstantSuggestions` (default resolve null → lane
+ * inert), keeping every pre-existing raw-fetch call-count assertion valid,
+ * plus the 'Tier-1 instant rows' suite (merge order, dedupe, cap, ungated
+ * open, keyboard nav, dismissal, debounce/abort).
+ *
  * Fake-timer discipline: every async step goes through
  * `vi.advanceTimersByTimeAsync` (flushes microtasks between timer callbacks)
  * plus an `act`-wrapped microtask drain — plain `waitFor` would poll on faked
@@ -20,7 +26,10 @@ vi.mock('../services/authHeaders', () => ({
   getAuthHeaders: vi.fn(() => ({ Authorization: 'Bearer test-token' })),
 }));
 
-const { fetchSuggestionsSpy } = vi.hoisted(() => ({ fetchSuggestionsSpy: vi.fn() }));
+const { fetchSuggestionsSpy, fetchInstantSpy } = vi.hoisted(() => ({
+  fetchSuggestionsSpy: vi.fn(),
+  fetchInstantSpy: vi.fn(),
+}));
 
 vi.mock('../pipeline/promptSuggestions', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../pipeline/promptSuggestions')>();
@@ -30,6 +39,12 @@ vi.mock('../pipeline/promptSuggestions', async (importOriginal) => {
       fetchSuggestionsSpy(...args);
       return actual.fetchPromptSuggestions(...args);
     },
+    // T8 (correction C3): MODULE-MOCK the instant lane — do NOT passthrough to
+    // actual (that would hit the stubbed global fetch and inflate the raw
+    // fetch call counts pinned by the existing tests). Default behavior is
+    // resolve(null) → the lane is inert unless a test opts in.
+    fetchInstantSuggestions: (...args: Parameters<typeof actual.fetchInstantSuggestions>) =>
+      fetchInstantSpy(...args),
   };
 });
 
@@ -66,6 +81,20 @@ const settleDebounce = async (): Promise<void> => {
   await flushMicrotasks();
 };
 
+/** T8: fire the 100ms Tier-1 instant debounce and let it settle. */
+const settleInstantDebounce = async (): Promise<void> => {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(100);
+  });
+  await flushMicrotasks();
+};
+
+const instantRow = (label: string, template?: string) => ({
+  label,
+  template: template ?? `${label} — server template`,
+  category: 'network' as const,
+});
+
 const getTextarea = (): HTMLTextAreaElement =>
   screen.getByLabelText(/infrastructure prompt/i) as HTMLTextAreaElement;
 
@@ -78,6 +107,10 @@ beforeEach(() => {
   invalidatePromptSuggestionsCache();
   vi.stubGlobal('fetch', vi.fn());
   fetchSuggestionsSpy.mockClear();
+  // T8: inert-by-default instant lane (resolve null) for every test unless a
+  // case overrides it.
+  fetchInstantSpy.mockReset();
+  fetchInstantSpy.mockResolvedValue(null);
 });
 
 afterEach(() => {
@@ -477,5 +510,233 @@ describe('PromptCanvas suggestion dropdown', () => {
       'deployx',
       expect.objectContaining({ signal: expect.any(AbortSignal) })
     );
+  });
+});
+
+describe('PromptCanvas dropdown — Tier-1 instant rows', () => {
+  it('renders instant rows UNDER the local rows (total capped at 5)', async () => {
+    fetchInstantSpy.mockResolvedValue({
+      suggestions: [instantRow('Server Tier One')],
+      degraded: null,
+    });
+
+    // NOTE: prompt='eks' already fills all 5 local slots under any provider
+    // pool with headroom-free matches, so this scenario uses 'cron' (exactly
+    // 3 local hits unfiltered) — same contract: locals first, server row last.
+    render(<PromptCanvas {...baseProps} provider="" prompt="cron" />);
+    const before = screen.getAllByRole('option').map((option) => option.textContent ?? '');
+    expect(before.some((text) => text.includes('cron baseline'))).toBe(true);
+    expect(before.every((text) => !text.includes('Server Tier One'))).toBe(true);
+
+    await settleInstantDebounce();
+
+    const options = screen.getAllByRole('option');
+    expect(options.length).toBeLessThanOrEqual(5);
+    const texts = options.map((option) => option.textContent ?? '');
+    // Local rows first ...
+    expect(texts[0]).toContain('cron baseline');
+    // ... the server row lands after them.
+    expect(texts[texts.length - 1]).toContain('Server Tier One');
+  });
+
+  it('dedupes an instant row whose normalized label equals a local row (local wins)', async () => {
+    fetchInstantSpy.mockResolvedValue({
+      suggestions: [
+        instantRow('EKS CLUSTER WITH REDIS!', 'SERVER VARIANT TEMPLATE — must not render'),
+      ],
+      degraded: null,
+    });
+
+    render(<PromptCanvas {...baseProps} prompt="eks" />);
+    await settleInstantDebounce();
+
+    const matches = screen.getAllByRole('option').filter((option) =>
+      /EKS cluster with Redis/i.test(option.textContent ?? '')
+    );
+    expect(matches).toHaveLength(1);
+    // First-wins: the LOCAL variant (with its catalog template) is kept.
+    expect(matches[0]?.textContent).toContain('OpenLiteSpeed');
+    expect(screen.queryByText(/SERVER VARIANT TEMPLATE/)).not.toBeInTheDocument();
+  });
+
+  it('caps the merged list at 5 — trailing instant rows drop silently', async () => {
+    fetchInstantSpy.mockResolvedValue({
+      suggestions: [
+        instantRow('Instant A'),
+        instantRow('Instant B'),
+        instantRow('Instant C'),
+        instantRow('Instant D'),
+      ],
+      degraded: null,
+    });
+
+    // 'cron' over the UNFILTERED pool has exactly 3 local hits.
+    render(<PromptCanvas {...baseProps} provider="" prompt="cron" />);
+    expect(screen.getAllByRole('option')).toHaveLength(3);
+
+    await settleInstantDebounce();
+
+    const options = screen.getAllByRole('option');
+    expect(options).toHaveLength(5);
+    const texts = options.map((option) => option.textContent ?? '');
+    // Local rows keep their slots; only the first two instant rows fit.
+    expect(texts[0]).toContain('cron baseline');
+    expect(texts[3]).toContain('Instant A');
+    expect(texts[4]).toContain('Instant B');
+  });
+
+  it('keeps LLM enrichment on top of [local…, instant…] when it lands', async () => {
+    fetchInstantSpy.mockResolvedValue({
+      suggestions: [instantRow('Server Tier One')],
+      degraded: null,
+    });
+    (globalThis.fetch as ReturnType<typeof vi.fn>).mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        suggestions: [
+          { label: 'LLM Cron Idea', template: 'Deploy a smarter cron fleet', category: 'compute' },
+        ],
+        degraded: null,
+      }),
+    });
+
+    render(<PromptCanvas {...baseProps} provider="" prompt="cron" />);
+    await settleInstantDebounce();
+    await settleDebounce();
+
+    const texts = screen.getAllByRole('option').map((option) => option.textContent ?? '');
+    expect(texts[0]).toContain('LLM Cron Idea');
+    expect(texts.slice(1, 4).some((text) => text.includes('cron'))).toBe(true);
+    expect(texts[texts.length - 1]).toContain('Server Tier One');
+  });
+
+  it('fails silently when the instant fetch rejects (no error UI, locals intact)', async () => {
+    fetchInstantSpy.mockRejectedValue(new Error('instant boom'));
+
+    render(<PromptCanvas {...baseProps} prompt="eks" />);
+    const beforeCount = screen.getAllByRole('option').length;
+
+    await settleInstantDebounce();
+
+    expect(screen.getAllByRole('option')).toHaveLength(beforeCount);
+    expect(screen.getByRole('listbox')).toBeInTheDocument();
+    expect(screen.queryByText(/error/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/asking the architect/i)).not.toBeInTheDocument();
+  });
+
+  it('debounces the instant lane 100ms and cancels a pending fire on retype', async () => {
+    const Harness = ({ initial }: { initial: string }) => {
+      const [value, setValue] = useState(initial);
+      return <PromptCanvas {...baseProps} prompt={value} setPrompt={setValue} />;
+    };
+    fetchInstantSpy.mockResolvedValue({ suggestions: [instantRow('Server Tier One')], degraded: null });
+
+    render(<Harness initial="" />);
+    const textarea = getTextarea();
+
+    typeInto(textarea, 'e');
+    typeInto(textarea, 'ex'); // schedules the instant debounce
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(50); // still inside the 100ms window
+    });
+    expect(fetchInstantSpy).not.toHaveBeenCalled();
+
+    typeInto(textarea, 'eks'); // rapid retype — prior scheduled call must die
+    await settleInstantDebounce();
+
+    expect(fetchInstantSpy).toHaveBeenCalledTimes(1);
+    expect(fetchInstantSpy).toHaveBeenCalledWith(
+      'eks',
+      expect.objectContaining({ signal: expect.any(AbortSignal) })
+    );
+    // The LLM lane was rescheduled too — not fired within this window.
+    expect(fetchSuggestionsSpy).not.toHaveBeenCalled();
+  });
+
+  it('opens the listbox for a query with NO local hits once the server row lands (before the LLM debounce)', async () => {
+    fetchInstantSpy.mockResolvedValue({
+      suggestions: [instantRow('Quantum Mesh Server Row')],
+      degraded: null,
+    });
+
+    render(<PromptCanvas {...baseProps} prompt="zzzqqq" />);
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+
+    await settleInstantDebounce();
+
+    expect(screen.getByRole('listbox')).toBeInTheDocument();
+    expect(screen.getByText('Quantum Mesh Server Row')).toBeInTheDocument();
+    // The 400ms LLM lane has NOT fired yet.
+    expect(fetchSuggestionsSpy).not.toHaveBeenCalled();
+  });
+
+  it('walks keyboard navigation into the instant row and accepts it via Enter', async () => {
+    const setPrompt = vi.fn();
+    const onSubmit = vi.fn();
+    fetchInstantSpy.mockResolvedValue({
+      suggestions: [instantRow('Server Tier One', 'Deploy the server tier one instance')],
+      degraded: null,
+    });
+
+    render(
+      <PromptCanvas {...baseProps} provider="" setPrompt={setPrompt} onSubmit={onSubmit} prompt="cron" />
+    );
+    await settleInstantDebounce();
+
+    const options = screen.getAllByRole('option');
+    const lastIndex = options.length - 1;
+    const textarea = getTextarea();
+    for (let i = 0; i <= lastIndex; i += 1) {
+      fireEvent.keyDown(textarea, { key: 'ArrowDown' });
+    }
+    expect(options[lastIndex]).toHaveAttribute('aria-selected', 'true');
+
+    fireEvent.keyDown(textarea, { key: 'Enter' });
+    expect(setPrompt).toHaveBeenCalledTimes(1);
+    expect(setPrompt).toHaveBeenCalledWith('Deploy the server tier one instance');
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it('Escape dismisses all tiers — retyping the same query stays dismissed', async () => {
+    const Harness = ({ initial }: { initial: string }) => {
+      const [value, setValue] = useState(initial);
+      return <PromptCanvas {...baseProps} prompt={value} setPrompt={setValue} />;
+    };
+    fetchInstantSpy.mockResolvedValue({
+      suggestions: [instantRow('Server Tier One')],
+      degraded: null,
+    });
+
+    render(<Harness initial="cron" />);
+    const textarea = getTextarea();
+
+    await settleInstantDebounce();
+    expect(screen.getByRole('listbox')).toBeInTheDocument();
+    expect(screen.getByText('Server Tier One')).toBeInTheDocument();
+
+    fireEvent.keyDown(textarea, { key: 'Escape' });
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+
+    // Retype the SAME query — dismissal covers the merged list.
+    typeInto(textarea, '');
+    typeInto(textarea, 'cron');
+    await settleInstantDebounce();
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+  });
+
+  it('does not flicker the first option across the instant merge commit', async () => {
+    fetchInstantSpy.mockResolvedValue({
+      suggestions: [instantRow('Server Tier One')],
+      degraded: null,
+    });
+
+    render(<PromptCanvas {...baseProps} prompt="eks" />);
+    const firstBefore = screen.getAllByRole('option')[0]?.textContent ?? '';
+    expect(firstBefore).toContain('EKS cluster with Redis');
+
+    await settleInstantDebounce();
+
+    const firstAfter = screen.getAllByRole('option')[0]?.textContent ?? '';
+    expect(firstAfter).toBe(firstBefore);
   });
 });
