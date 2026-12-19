@@ -1,13 +1,21 @@
 // SPDX-License-Identifier: MPL-2.0
 /**
- * Shared vocabulary + static catalog for prompt suggestions.
+ * Prompt suggestions — shared vocabulary, static catalog, local matcher,
+ * LLM fetch client and merge logic (kanban T2).
  *
  * This module is the single source of truth for what a "prompt suggestion"
- * IS (types) and what the built-in starter prompts ARE (STATIC_PROMPT_SUGGESTIONS).
- * It is deliberately pure: no imports, no network, no React — just types,
- * data and one normalization helper so that later tasks (local matcher,
- * LLM fetch client, merge logic) can share the same vocabulary.
+ * IS (types), what the built-in starter prompts ARE (STATIC_PROMPT_SUGGESTIONS),
+ * and how suggestions flow from the backend `POST /api/prompt-suggestions`
+ * route into the UI: `matchSuggestions` answers instantly from the frozen
+ * catalog, `fetchPromptSuggestions` asks the LLM-backed endpoint (never
+ * throws; cached, abortable, deduped), and `mergeSuggestions` interleaves
+ * both sources with cross-source dedupe. Conventions mirror
+ * services/llmHealth.ts (cache/inFlight Maps, invalidate*Cache export,
+ * timeout controllers).
  */
+
+import { API_BASE } from '../apiBase';
+import { getAuthHeaders } from '../services/authHeaders';
 
 export type SuggestionCategory =
   | 'network'
@@ -209,161 +217,244 @@ export const STATIC_PROMPT_SUGGESTIONS: readonly StaticPromptSuggestion[] =
     },
   ]);
 
-/** Canonical form of a suggestion label for dedupe: lowercase, trimmed,
- *  internal whitespace runs collapsed to single spaces. */
+/** Canonical form of a suggestion label, shared by query tokenization,
+ *  cache keys and dedupe keys: lowercase, punctuation and whitespace runs
+ *  collapsed to single spaces, trimmed. `'EKS  Cluster!'` → `'eks cluster'`. */
 export function normalizeSuggestionLabel(label: string): string {
-  return label.trim().toLowerCase().replace(/\s+/g, ' ');
+  return label
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
 }
 
-// ---------------------------------------------------------------------------
-// Local matcher + merge helpers
-// ---------------------------------------------------------------------------
+/** Backend route (platform/backend/routers/prompt_suggestions.py). */
+export const PROMPT_SUGGESTIONS_PATH = '/api/prompt-suggestions';
 
-/** Split a normalized query into match tokens: lowercase alphanumeric runs
- *  of at least 3 characters (shorter fragments are treated as noise). */
-function tokenizeQuery(nq: string): string[] {
-  return nq.split(/[^a-z0-9]+/).filter((t) => t.length >= 3);
+/** Hard ceiling on one suggestion request — strictly above the server's 8s litellm timeout. */
+export const SUGGESTION_TIMEOUT_MS = 9_000;
+
+/** Cached-suggestion lifetime (ms). */
+export const SUGGESTION_CACHE_TTL_MS = 300_000;
+
+/** LRU cap on cached prompts. */
+const SUGGESTION_CACHE_MAX_ENTRIES = 20;
+
+/** Mirrors the backend Pydantic `max_length` — longer prompts are truncated defensively. */
+const MAX_PROMPT_LENGTH = 500;
+
+/** Frontend mirror of the backend SUGGESTION_CATEGORIES tuple (services/prompt_suggestions.py). */
+export const SUGGESTION_CATEGORIES: readonly SuggestionCategory[] = [
+  'network',
+  'compute',
+  'storage',
+  'database',
+  'security',
+  'observability',
+  'config-mgmt',
+  'mixed',
+];
+
+interface SuggestionCacheEntry {
+  expiresAt: number;
+  result: PromptSuggestionFetchResult;
 }
 
-/** True when `needle` occurs in `haystack` as a whole word.
- *  Regex-safety invariant: needles are either [a-z0-9]+ tokens by construction
- *  or frozen-catalog keywords/categories ([a-z0-9-], hyphen regex-literal);
- *  raw user text never lands inside the pattern. */
-function containsAsWord(haystack: string, needle: string): boolean {
-  return new RegExp('\\b' + needle + '\\b').test(haystack);
+const suggestionCache = new Map<string, SuggestionCacheEntry>();
+const suggestionInFlight = new Map<string, Promise<PromptSuggestionFetchResult | null>>();
+
+/** Clears the module-level cache + in-flight map (test isolation; mirrors invalidateHealthCache). */
+export function invalidatePromptSuggestionsCache(): void {
+  suggestionCache.clear();
+  suggestionInFlight.clear();
 }
 
-/** Score the static catalog against a free-text query and return the best
- *  matches as plain PromptSuggestion rows (source: 'local').
+/** Local autocomplete over the frozen catalog — pure, synchronous, no timers.
  *
- *  Scoring factors (additive ACROSS groups; exclusivity WITHIN (b) and (d)):
- *   (a) TOKEN OVERLAP: +1 for every query token (3+ chars, [a-z0-9]+) that
- *       appears as a whole word in the normalized label + template text.
- *   (b) KEYWORD AFFINITY, exclusive per keyword:
- *         (b1) exact token equality (query tokens includes the normalized
- *              keyword) => +3; ELSE IF
- *         (b2) keyword appears as a whole word in the query => +2.
- *   (c) CATEGORY AFFINITY: +2 when the entry's category appears as a whole
- *       word in the query ('networking' does NOT match 'network';
- *       'config-mgmt' requires the literal hyphenated word).
- *   (d) PREFIX/EXACT BOOSTS — exclusive else-if cascade:
- *         query === normalized label => +10; ELSE IF label startsWith query
- *         => +6; ELSE IF query startsWith normalized label => +4.
- *
- *  Entries scoring 0 are excluded entirely, so irrelevant queries yield [].
- *  Ordering: score descending; ties broken deterministically by original
- *  catalog index ascending. Limit: clamp(input.limit ?? 5, min 1, max
- *  catalog length). A trimmed query shorter than 2 characters yields [].
- *
- *  Output shape: NEW objects { label, template, category, source: 'local' }
- *  built from the ORIGINAL (non-normalized) strings; id/keywords/featured
- *  are stripped. Pure and deterministic: no Date, no Math.random, no I/O,
- *  and no mutation of inputs or of the frozen catalog. */
-export function matchSuggestions(input: SuggestionMatcherInput): SuggestionMatcherOutput {
-  const nq = normalizeSuggestionLabel(input.query);
-  if (nq.length < 2) return []; // empty/whitespace/<2 chars => []
+ *  Scoring: +3 per query token that is a substring of any raw keyword OR of
+ *  any normalized label token; +2 when the multi-token query is itself a
+ *  substring of the normalized label. Ties break by catalog order (explicit
+ *  two-key sort). Empty — or punctuation-only — queries match nothing; the
+ *  starter chips take over.
+ */
+export function matchSuggestions(query: string, limit = 5): SuggestionMatcherOutput {
+  const normalizedQuery = normalizeSuggestionLabel(query);
+  const tokens = normalizedQuery.split(' ').filter(Boolean);
+  if (tokens.length === 0) return [];
 
-  const tokens = tokenizeQuery(nq);
-  const limit = Math.max(1, Math.min(input.limit ?? 5, STATIC_PROMPT_SUGGESTIONS.length));
-
-  interface ScoredEntry {
-    entry: StaticPromptSuggestion;
-    index: number;
-    score: number;
-  }
-  const scored: ScoredEntry[] = [];
-
-  for (let i = 0; i < STATIC_PROMPT_SUGGESTIONS.length; i += 1) {
-    const entry = STATIC_PROMPT_SUGGESTIONS[i];
-    const normLabel = normalizeSuggestionLabel(entry.label);
-    const text = normLabel + ' ' + normalizeSuggestionLabel(entry.template);
+  const scored = STATIC_PROMPT_SUGGESTIONS.map((entry, index) => {
+    const labelTokens = normalizeSuggestionLabel(entry.label).split(' ').filter(Boolean);
     let score = 0;
-
-    // (a) TOKEN OVERLAP: +1 per token found as a whole word in label + template.
-    for (const t of tokens) {
-      if (containsAsWord(text, t)) score += 1;
+    for (const token of tokens) {
+      const keywordHit = entry.keywords.some((keyword) => keyword.includes(token));
+      const labelHit = labelTokens.some((labelToken) => labelToken.includes(token));
+      if (keywordHit || labelHit) score += 3;
     }
-
-    // (b) KEYWORD AFFINITY, exclusive per keyword: exact token +3, else in-query +2.
-    for (const kw of entry.keywords) {
-      const nkw = normalizeSuggestionLabel(kw);
-      if (tokens.includes(nkw)) {
-        score += 3;
-      } else if (containsAsWord(nq, nkw)) {
-        score += 2;
-      }
-    }
-
-    // (c) CATEGORY AFFINITY: whole-word category match in the query => +2.
-    if (containsAsWord(nq, entry.category)) {
+    if (
+      tokens.length > 1 &&
+      normalizeSuggestionLabel(entry.label).includes(normalizedQuery)
+    ) {
       score += 2;
     }
+    return { entry, index, score };
+  });
 
-    // (d) PREFIX/EXACT BOOSTS — exclusive else-if cascade (+10 / +6 / +4).
-    if (nq === normLabel) {
-      score += 10;
-    } else if (normLabel.startsWith(nq)) {
-      score += 6;
-    } else if (nq.startsWith(normLabel)) {
-      score += 4;
-    }
+  return scored
+    .filter((candidate) => candidate.score > 0)
+    .sort((a, b) => b.score - a.score || a.index - b.index)
+    .slice(0, Math.max(0, limit))
+    .map((candidate) => candidate.entry);
+}
 
-    // Zero-score entries are excluded, so irrelevant queries yield [].
-    if (score > 0) {
-      scored.push({ entry, index: i, score });
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
+/** Item-wise drop doctrine, mirroring the backend's per-item validation. */
+function isWellFormedSuggestion(item: unknown): item is PromptSuggestion {
+  if (!isPlainObject(item)) return false;
+  const { label, template, category } = item;
+  if (typeof label !== 'string' || !label.trim()) return false;
+  if (typeof template !== 'string' || !template.trim()) return false;
+  return SUGGESTION_CATEGORIES.includes(category as SuggestionCategory);
+}
+
+/** One POST against the backend route. NEVER throws — every failure mode
+ *  collapses to `null` ("no opinion") so callers degrade silently. */
+async function runSuggestionRequest(
+  prompt: string,
+  authHeaders: Record<string, string>,
+  opts: PromptSuggestionFetchOptions
+): Promise<PromptSuggestionFetchResult | null> {
+  if (opts.signal?.aborted) return null;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), SUGGESTION_TIMEOUT_MS);
+  const forwardAbort = (): void => controller.abort();
+  opts.signal?.addEventListener('abort', forwardAbort, { once: true });
+
+  try {
+    const response = await fetch(`${API_BASE}${PROMPT_SUGGESTIONS_PATH}`, {
+      method: 'POST',
+      headers: { Accept: 'application/json', ...authHeaders },
+      body: JSON.stringify({
+        prompt: prompt.slice(0, MAX_PROMPT_LENGTH),
+        project_id: opts.projectId,
+        model_config_id: opts.modelConfigId,
+      }),
+      signal: controller.signal,
+    });
+
+    // 401/422/5xx — the backend refuses or explodes; nothing to offer.
+    if (!response?.ok) return null;
+
+    let payload: unknown;
+    try {
+      payload = await response.json();
+    } catch {
+      // HTML error page / non-JSON body.
+      return null;
     }
+    if (!isPlainObject(payload)) return null;
+    // A body WITHOUT a suggestions array is not our contract (this is what
+    // generic `{}` fetch stubs return) — "no opinion", never an invented answer.
+    if (!Array.isArray(payload.suggestions)) return null;
+
+    const suggestions = payload.suggestions.filter(isWellFormedSuggestion);
+    const degraded = typeof payload.degraded === 'string' ? payload.degraded : null;
+    return { suggestions, degraded };
+  } catch {
+    // Offline, aborted, timed out — anything. Autocomplete degrades quietly.
+    return null;
+  } finally {
+    clearTimeout(timer);
+    opts.signal?.removeEventListener('abort', forwardAbort);
+  }
+}
+
+/** LLM-backed suggestions for a prompt prefix. NEVER throws.
+ *
+ *  Contract: `null` = transport/contract failure (signed out, empty prompt,
+ *  offline, timeout, unexpected body). Null is NOT cached — one blip must not
+ *  kill autocomplete for the whole TTL. Successful results are cached for
+ *  SUGGESTION_CACHE_TTL_MS under the normalized query (project/model-config
+ *  intentionally share the entry — suggestions are persona-driven and
+ *  model-agnostic), capped at SUGGESTION_CACHE_MAX_ENTRIES entries (LRU), and
+ *  one in-flight request is shared between concurrent identical callers.
+ *  Documented consequence of the shared in-flight promise: one sharer's abort
+ *  cancels the request for all sharers ("abort either way").
+ */
+export async function fetchPromptSuggestions(
+  prompt: string,
+  opts: PromptSuggestionFetchOptions = {}
+): Promise<PromptSuggestionFetchResult | null> {
+  const trimmed = prompt.trim();
+  if (!trimmed) return null;
+
+  // Auth FIRST: an anonymous browser must not consult the cache or the network.
+  let authHeaders: Record<string, string>;
+  try {
+    authHeaders = getAuthHeaders();
+  } catch {
+    return null;
   }
 
-  // Score desc, ties broken deterministically by original catalog index asc.
-  scored.sort((x, y) => (y.score - x.score) || (x.index - y.index));
+  const key = normalizeSuggestionLabel(trimmed);
+  const cached = suggestionCache.get(key);
+  if (cached) {
+    if (cached.expiresAt > Date.now()) {
+      // LRU refresh: move to the most-recent end of insertion order.
+      suggestionCache.delete(key);
+      suggestionCache.set(key, cached);
+      return cached.result;
+    }
+    suggestionCache.delete(key);
+  }
 
-  return scored.slice(0, limit).map(({ entry }) => ({
-    label: entry.label,
-    template: entry.template,
-    category: entry.category,
-    source: 'local' as const,
-  }));
+  const alreadyInFlight = suggestionInFlight.get(key);
+  if (alreadyInFlight) return alreadyInFlight;
+
+  const request = runSuggestionRequest(trimmed, authHeaders, opts)
+    .then((result) => {
+      if (result) {
+        suggestionCache.set(key, {
+          expiresAt: Date.now() + SUGGESTION_CACHE_TTL_MS,
+          result,
+        });
+        while (suggestionCache.size > SUGGESTION_CACHE_MAX_ENTRIES) {
+          const oldest = suggestionCache.keys().next();
+          if (oldest.done) break;
+          suggestionCache.delete(oldest.value);
+        }
+      }
+      return result;
+    })
+    .finally(() => {
+      suggestionInFlight.delete(key);
+    });
+
+  suggestionInFlight.set(key, request);
+  return request;
 }
 
-/** Coerce unknown input to a readonly suggestion array (Array.isArray check);
- *  null/undefined/non-array values become an empty array. */
-function asRows(v: unknown): readonly PromptSuggestion[] {
-  return Array.isArray(v) ? (v as readonly PromptSuggestion[]) : [];
-}
-
-/** Merge LLM-backed suggestions over local catalog matches.
- *
- *  Purpose: produce the final suggestion list shown to the user — typically
- *  mergeSuggestions(rows from POST /api/prompt-suggestions,
- *  matchSuggestions(query) output).
- *
- *  Rules:
- *   - LLM rows come FIRST (in input order), then catalog rows.
- *   - Rows that are not non-null objects, or that lack string label/template,
- *     are skipped.
- *   - Dedupe by normalizeSuggestionLabel(label); FIRST OCCURRENCE WINS.
- *   - Capped at 5 rows total.
- *   - null/undefined/non-array arguments are treated as empty arrays.
- *   - Inputs are never mutated; surviving rows pass through BY REFERENCE
- *     (no copying, no source stamping). Pure and deterministic. */
+/** Interleave LLM and local rows: LLM first (input order preserved), local
+ *  fills the remaining slots, cross-source dedupe on normalized label with
+ *  first occurrence winning, hard cap at `limit`. Rows are returned by
+ *  reference; `limit <= 0` yields `[]`. No `source` stamping (downstream
+ *  styling is source-agnostic). */
 export function mergeSuggestions(
-  llmSuggestions: readonly PromptSuggestion[] | null | undefined,
-  catalogMatches: readonly PromptSuggestion[] | null | undefined
+  llm: PromptSuggestion[],
+  local: PromptSuggestion[],
+  limit = 5
 ): PromptSuggestion[] {
-  const llmRows = asRows(llmSuggestions);
-  const catalogRows = asRows(catalogMatches);
-
+  if (limit <= 0) return [];
   const seen = new Set<string>();
-  const out: PromptSuggestion[] = [];
-  for (const row of [...llmRows, ...catalogRows]) {
-    if (typeof row !== 'object' || row === null) continue;
-    const candidate = row as Partial<PromptSuggestion>;
-    if (typeof candidate.label !== 'string' || typeof candidate.template !== 'string') continue;
-    const key = normalizeSuggestionLabel(candidate.label);
-    if (seen.has(key)) continue; // first occurrence wins
+  const merged: PromptSuggestion[] = [];
+  for (const row of [...llm, ...local]) {
+    const key = normalizeSuggestionLabel(row.label);
+    if (!key || seen.has(key)) continue;
     seen.add(key);
-    out.push(row);
-    if (out.length >= 5) break;
+    merged.push(row);
+    if (merged.length >= limit) break;
   }
-  return out;
+  return merged;
 }
