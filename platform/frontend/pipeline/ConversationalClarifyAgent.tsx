@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import Card from '../ui/Card';
 import Button from '../ui/Button';
 import Textarea from '../ui/Textarea';
 import { Bot, Send, Loader2, MessageCircleQuestion } from 'lucide-react';
@@ -136,32 +135,49 @@ const ConversationalClarifyAgent: React.FC<ConversationalClarifyAgentProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isLoading, waitingForFirstQuestion, inputValue, normalizedOptions]);
 
+  // Honest clarification progress — the backend NEVER sends a total count, so
+  // the strip uses seen = questions.length with an honest "~M" approximation
+  // and caps the fill at 95% until the round actually completes.
+  const asked = chatHistory.filter((m) => m.role === 'user').length;
+  const seen = questions.length;
+  const indeterminate = isLoading && asked >= seen;
+  // Hide the fraction when there is nothing honest to say: only one question
+  // seen, all seen questions already answered, or the agent is thinking.
+  const showFraction = seen > 1 && asked < seen && !indeterminate;
+  const pct = Math.min((asked / Math.max(seen, 1)) * 100, 95);
+  const labelText = showFraction
+    ? `Refining spec — question ${asked + 1} of ~${seen}`
+    : 'Refining your spec…';
+
   return (
     <motion.div
-      initial={{ opacity: 0, height: 0 }}
-      animate={{ opacity: 1, height: 'auto' }}
-      exit={{ opacity: 0, height: 0 }}
-      transition={{ type: 'spring', stiffness: 300, damping: 30 }}
-      className="w-full overflow-hidden"
+      initial={{ opacity: 0, y: 8 }}
+      animate={{ opacity: 1, y: 0 }}
+      exit={{ opacity: 0, y: 8 }}
+      transition={{ duration: 0.2, ease: 'easeOut' }}
+      className="w-full"
     >
-      <Card
-        className="w-full border-amber-200 dark:border-amber-900/50 bg-white dark:bg-slate-900 mb-6 rounded-[var(--radius-xl)] shadow-lg flex flex-col"
+      {/* Fixed-height chat shell (~65vh, capped) — plain div so the flex column
+          can own overflow; Card cannot host this layout and lacks aria-busy. */}
+      <div
         aria-busy={isLoading}
+        className="flex h-[min(65vh,560px)] w-full flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-lg dark:border-slate-800 dark:bg-slate-900"
       >
-        {/* Header — framed around the user's task, not the agent */}
-        <div className="flex items-center justify-between px-5 py-3.5 border-b border-amber-200/60 dark:border-amber-900/40 bg-amber-50/60 dark:bg-amber-950/20">
+        {/* Header — neutral, framed around the user's task, not the agent */}
+        <div className="shrink-0 flex items-center justify-between px-5 py-3.5 border-b border-slate-200 dark:border-slate-800">
           <div className="flex items-center space-x-3">
-            <div className="w-8 h-8 rounded-lg bg-amber-100 dark:bg-amber-900/40 flex items-center justify-center text-amber-700 dark:text-amber-400">
-              <MessageCircleQuestion size={16} />
+            <div className="w-8 h-8 rounded-lg bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-500 dark:text-slate-400">
+              {isLoading ? (
+                <Loader2 size={16} className="animate-spin" />
+              ) : (
+                <MessageCircleQuestion size={16} />
+              )}
             </div>
-            <div>
-              <h3 className="text-sm font-bold text-slate-900 dark:text-slate-50">A few quick questions</h3>
-              <p className="text-xs font-medium text-amber-700 dark:text-amber-400">
-                Answer to refine your infrastructure plan
-              </p>
-            </div>
+            <h3 className="text-sm font-bold text-slate-900 dark:text-slate-50">
+              Refining your infrastructure…
+            </h3>
             {questions.length > 1 && (
-              <span className="rounded-full bg-amber-100 dark:bg-amber-900/40 px-2 py-0.5 text-xs font-bold font-mono text-amber-700 dark:text-amber-400 tabular-nums">
+              <span className="rounded-full bg-slate-100 dark:bg-slate-800 px-2 py-0.5 text-xs font-bold font-mono text-slate-600 dark:text-slate-300 tabular-nums">
                 {Math.min(agentRoundCount + (lastAgentMessage ? 1 : 0), questions.length)} / {questions.length}
               </span>
             )}
@@ -178,7 +194,7 @@ const ConversationalClarifyAgent: React.FC<ConversationalClarifyAgentProps> = ({
         </div>
 
         {/* Chat Area */}
-        <div ref={scrollRef} className="flex-1 p-6 space-y-6">
+        <div ref={scrollRef} className="flex-1 overflow-y-auto p-6 space-y-6">
           <AnimatePresence initial={false}>
             {chatHistory.map((msg) => {
               const isLastAgentMsg = msg.role === 'agent' && msg === lastAgentMessage;
@@ -210,48 +226,50 @@ const ConversationalClarifyAgent: React.FC<ConversationalClarifyAgentProps> = ({
                       }`}
                     >
                       <span className="whitespace-pre-wrap">{msg.content}</span>
-                    </div>
 
-                    {/* Numbered, keyboard-selectable options for the latest round */}
-                    {isLastAgentMsg && !waitingForFirstQuestion && normalizedOptions.length > 0 && (
-                      <motion.div
-                        initial={{ opacity: 0, y: 4 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        transition={{ duration: 0.15, ease: 'easeOut' }}
-                        className="flex flex-col gap-2 mt-1"
-                      >
-                        {normalizedOptions.map((opt) => {
-                          // Avoid rendering completely empty boxes or invalid objects
-                          if (!opt.label || opt.label.trim() === '') return null;
-                          return (
-                            <motion.button
-                              key={`opt-${opt.value}-${opt.index}`}
-                              type="button"
-                              whileHover={{ scale: 1.01 }}
-                              whileTap={{ scale: 0.99 }}
-                              onClick={() => handleSend('', opt.value)}
-                              disabled={isLoading}
-                              className="w-full flex items-start gap-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-4 py-3 text-left transition-colors hover:border-brand-primary-border hover:bg-orange-100/60 dark:hover:bg-orange-950/30 disabled:opacity-50 disabled:cursor-not-allowed"
-                            >
-                              <span className="shrink-0 w-5 h-5 rounded-md bg-slate-100 dark:bg-slate-700 text-xs font-bold font-mono text-slate-500 flex items-center justify-center mt-0.5">
-                                {opt.index + 1}
-                              </span>
-                              <span className="flex-1">
-                                <span className="block text-sm font-semibold text-slate-800 dark:text-slate-200">
-                                  {opt.label}
+                      {/* Numbered, keyboard-selectable options for the latest
+                          round — INSIDE the agent bubble so the bubble wraps
+                          question + options exactly as drawn in the wireframe. */}
+                      {isLastAgentMsg && !waitingForFirstQuestion && normalizedOptions.length > 0 && (
+                        <motion.div
+                          initial={{ opacity: 0, y: 4 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          transition={{ duration: 0.15, ease: 'easeOut' }}
+                          className="flex flex-col gap-2 mt-3"
+                        >
+                          {normalizedOptions.map((opt) => {
+                            // Avoid rendering completely empty boxes or invalid objects
+                            if (!opt.label || opt.label.trim() === '') return null;
+                            return (
+                              <motion.button
+                                key={`opt-${opt.value}-${opt.index}`}
+                                type="button"
+                                whileHover={{ scale: 1.01 }}
+                                whileTap={{ scale: 0.99 }}
+                                onClick={() => handleSend('', opt.value)}
+                                disabled={isLoading}
+                                className="w-full flex items-start gap-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-4 py-3 text-left transition-colors hover:border-brand-primary-border hover:bg-orange-100/60 dark:hover:bg-orange-950/30 disabled:opacity-50 disabled:cursor-not-allowed"
+                              >
+                                <span className="shrink-0 w-5 h-5 rounded-md bg-slate-100 dark:bg-slate-700 text-xs font-bold font-mono text-slate-500 flex items-center justify-center mt-0.5">
+                                  {opt.index + 1}
                                 </span>
-                                {opt.description && (
-                                  <span className="block text-xs font-normal text-slate-500 mt-0.5">
-                                    {opt.description}
+                                <span className="flex-1">
+                                  <span className="block text-sm font-semibold text-slate-800 dark:text-slate-200">
+                                    {opt.label}
                                   </span>
-                                )}
-                              </span>
-                            </motion.button>
-                          );
-                        })}
-                        <p className="text-xs text-slate-400">Tip: press 1–3 to answer</p>
-                      </motion.div>
-                    )}
+                                  {opt.description && (
+                                    <span className="block text-xs font-normal text-slate-500 mt-0.5">
+                                      {opt.description}
+                                    </span>
+                                  )}
+                                </span>
+                              </motion.button>
+                            );
+                          })}
+                          <p className="text-xs text-slate-400">Tip: press 1–3 to answer</p>
+                        </motion.div>
+                      )}
+                    </div>
                   </div>
                 </motion.div>
               );
@@ -271,8 +289,38 @@ const ConversationalClarifyAgent: React.FC<ConversationalClarifyAgentProps> = ({
           )}
         </div>
 
+        {/* Progress strip — honest clarification progress between rounds.
+            Determinate fill (capped 95%) once answers exist; indeterminate
+            shimmer while the agent thinks with every seen question answered. */}
+        <div className="shrink-0 flex items-center gap-3 px-4 pb-2">
+          <div
+            className="h-[3px] flex-1 overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800"
+            role="progressbar"
+            aria-label="Clarification progress"
+            {...(indeterminate
+              ? { 'aria-busy': true }
+              : { 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': Math.round(pct) })}
+          >
+            {indeterminate ? (
+              <div className="h-full w-2/5 rounded-full bg-gradient-to-r from-transparent via-brand-primary to-transparent bg-[length:200%_100%] animate-shimmer" />
+            ) : (
+              <div
+                className="h-full rounded-full bg-brand-primary transition-[width] duration-300"
+                style={{ width: `${pct}%` }}
+              />
+            )}
+          </div>
+          <span className="text-xs font-medium text-slate-500 dark:text-slate-400 whitespace-nowrap">
+            {labelText}
+          </span>
+          {/* Screen-reader announcer mirrors the visible label (single source). */}
+          <span className="sr-only" role="status" aria-live="polite">
+            {labelText}
+          </span>
+        </div>
+
         {/* Input Area */}
-        <div className="p-4 border-t border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/50">
+        <div className="shrink-0 p-4 border-t border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/50">
           <div className="relative flex items-end gap-2 max-w-4xl mx-auto">
             <div className="flex-1 bg-white dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 focus-within:border-brand-primary focus-within:ring-1 focus-within:ring-brand-primary shadow-sm overflow-hidden transition-all">
               <Textarea
@@ -309,7 +357,7 @@ const ConversationalClarifyAgent: React.FC<ConversationalClarifyAgentProps> = ({
             </span>
           </div>
         </div>
-      </Card>
+      </div>
     </motion.div>
   );
 };
