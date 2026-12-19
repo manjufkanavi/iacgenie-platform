@@ -18,6 +18,7 @@ Run with::
     cd platform/backend && python3 -m pytest tests/unit/test_prompt_suggestions_api.py -q
 """
 
+import json
 import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -153,7 +154,9 @@ def test_happy_path_returns_valid_suggestions(client_with_auth: TestClient, monk
     assert captured_kwargs["timeout"] == 20.0
     assert captured_kwargs["num_retries"] == 0
     assert captured_kwargs["chat_template_kwargs"] == {"enable_thinking": False}
-    assert captured_kwargs["response_format"] == {"type": "json_object"}
+    # response_format deliberately ABSENT: json_object mode conflicts with the
+    # JSON-array persona contract (see services/prompt_suggestions.py NOTE).
+    assert "response_format" not in captured_kwargs
     assert "api_base" in captured_kwargs  # effective_base_url applied
 
 
@@ -210,6 +213,30 @@ def test_malformed_json_returns_empty_with_degraded(client_with_auth: TestClient
     body = response.json()
     assert body["suggestions"] == []
     assert body["degraded"] == "malformed_json"
+
+
+def test_object_wrapper_tolerated(client_with_auth: TestClient, monkeypatch):
+    """Model emits {"suggestions": [...]} instead of a bare array → still parsed."""
+    fake_db = FakeDbProvider(model_configs=[VALID_MODEL_CONFIG])
+    monkeypatch.setattr("app_factory.db_provider", fake_db)
+
+    wrapped = json.dumps({"suggestions": json.loads(VALID_SUGGESTIONS_JSON)})
+
+    async def fake_acompletion(**kwargs):
+        return FakeCompletionResponse(wrapped)
+
+    monkeypatch.setattr("litellm.acompletion", fake_acompletion)
+
+    response = client_with_auth.post(
+        "/api/prompt-suggestions",
+        json={"prompt": "test", "project_id": "proj-123"},
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert len(body["suggestions"]) >= 1
+    assert body["degraded"] is None
+
 
 
 # ---------------------------------------------------------------------------

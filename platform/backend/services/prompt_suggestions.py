@@ -120,10 +120,11 @@ async def generate_prompt_suggestions(
             if shim:
                 kwargs["extra_headers"] = {**shim, **mine}
 
-        # response_format json_object for openai-family providers (same set as clarify_agent.py:573)
-        if provider in ["openai", "mistral", "custom", "lmstudio", "ollama"]:
-            kwargs["response_format"] = {"type": "json_object"}
-
+        # NOTE: no response_format here — json_object mode forces an OBJECT
+        # shape that conflicts with the persona's JSON-ARRAY contract and made
+        # local models return {"query":...} wrappers that then parse to zero
+        # valid items (observed malformed_json on Splash Qwen4-35B). The
+        # extractor below tolerates surrounding prose AND object wrappers.
         response = await litellm.acompletion(**kwargs)
 
         if not response.choices:
@@ -190,6 +191,18 @@ def _parse_llm_response(raw_text: str) -> list[dict[str, str]]:
         parsed = json.loads(json_text)
     except json.JSONDecodeError:
         return []
+
+    # Tolerate object wrappers the model may emit despite the array contract
+    # (e.g. {"suggestions": [...]}): descend into the first list-of-dicts value.
+    if isinstance(parsed, dict):
+        candidate = None
+        for value in parsed.values():
+            if isinstance(value, list) and value and all(isinstance(v, dict) for v in value):
+                candidate = value
+                break
+        if candidate is None:
+            return []
+        parsed = candidate
 
     if not isinstance(parsed, list):
         return []
