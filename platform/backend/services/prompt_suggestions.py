@@ -13,9 +13,11 @@ response_format json_object for openai-family providers).
 import json
 import logging
 import re
+from pathlib import Path
 from typing import Any, Optional
 
 from llm.error_classification import classify_llm_error
+from services.suggestion_index import default_catalog_path, load_catalog, reset_catalog_cache  # noqa: F401  (reset_catalog_cache kept per plan T6 reuse contract)
 from utils.gateway_host import effective_base_url, gateway_host_override
 
 logger = logging.getLogger(__name__)
@@ -144,6 +146,167 @@ def _build_user_message(prompt: str, provider: str, cm_tool: str, output_type: s
 SUGGESTION_CATEGORIES = ("network", "compute", "storage", "database", "security", "observability", "config-mgmt", "mixed")
 
 # ============================================================================
+# T6 — Catalog-backed anti-hallucination post-filter (silent, fail-open)
+# ============================================================================
+# Drops suggestions that name a DISTINCTIVE service of ANOTHER provider before
+# they reach the user (e.g. an AWS "EC2 + ALB" stack under provider="gcp").
+# Guarantees (see campaign card T6, Q1-Q5):
+#   * drop set = any distinctive service name/alias of another provider in the
+#     catalog (no popularity gating); only ``kind == "service"`` entries indexed.
+#   * ambiguous tokens (mapped to >1 provider, e.g. iam/vpc/load balancer) are
+#     NEVER dropped; generic single-provider terms suppressed via stopword set.
+#   * conservative KEEP for names absent from the catalog — the guarantee is
+#     "no OTHER PROVIDER'S REAL service", not "no fabrication whatsoever".
+#   * empty-after-filter returns ([], None) silently (frontend falls back to
+#     local/index tiers); the degraded enum is unchanged.
+#   * filter runs BEFORE the [:5] cap so dropped hallucinations don't consume slots.
+# Never raises on catalog problems: fail-open + logger.warning. Stdlib only.
+
+_CLOUD_PROVIDERS = ("aws", "gcp", "azure")
+
+# Curated initial generic-term set (Q3): measured single-provider generic terms
+# that must never trigger a drop. Centralized tunable constant. Bare generic
+# words absent from the catalog are harmless no-ops.
+_GENERIC_STOPWORDS: frozenset[str] = frozenset(
+    {
+        "vm", "vmss", "virtual machine", "virtual machines", "kubernetes",
+        "object storage", "file storage", "network", "queue", "dns", "cdn",
+        "bi", "pd", "logs", "glue", "vpn", "machine learning", "container",
+        "containers", "web server", "database", "storage", "compute", "cache",
+        "serverless", "docker", "monitoring", "logging", "firewall",
+        "load balancing", "content delivery", "domain name", "encryption",
+        "identity", "analytics", "search", "mail", "email", "gpu", "cpu",
+        "sql", "api", "node", "host", "key", "app", "image", "volume",
+        "bucket", "table", "topic", "stream", "cluster", "instance",
+        "subnet", "gateway", "endpoint", "proxy", "replica", "backup",
+        "registry", "function",
+    }
+)
+
+
+def _normalize(s: str) -> str:
+    """Lowercase + collapse whitespace (same canonical form as suggestion_index)."""
+    return " ".join(s.strip().lower().split())
+
+
+class _GuardrailIndex:
+    """Per-catalog drop vocabulary: one compiled cross-provider regex per provider.
+
+    Built ONCE per catalog load and cached (latency constraint): per-request cost
+    is a single ``regex.search()`` per suggestion item (<=5), not a nested scan.
+    """
+
+    def __init__(self, drop_regex: dict[str, re.Pattern]):
+        self._drop_regex = drop_regex
+
+    @classmethod
+    def build(cls, entries: list[dict]) -> "_GuardrailIndex":
+        """Walk catalog entries (``kind == 'service'`` only) and precompile drop regexes.
+
+        Token -> providers map; tokens attributed to >1 provider (ambiguous) or
+        listed in ``_GENERIC_STOPWORDS`` are excluded from the drop vocabulary;
+        non-service kinds (pattern/cm-module) and non-cloud providers (shared)
+        are never indexed.
+        """
+        token_providers: dict[str, set[str]] = {}
+        for entry in entries:
+            if not isinstance(entry, dict) or entry.get("kind") != "service":
+                continue
+            provider = entry.get("provider")
+            if provider not in _CLOUD_PROVIDERS:
+                continue  # shared / unknown providers never contribute drop tokens
+            tokens = {entry.get("name") or ""}
+            aliases = entry.get("aliases")
+            if isinstance(aliases, list):
+                tokens.update(a for a in aliases if isinstance(a, str))
+            for raw_token in tokens:
+                token = _normalize(raw_token)
+                if not token or token in _GENERIC_STOPWORDS:
+                    continue
+                token_providers.setdefault(token, set()).add(provider)
+
+        drop_regex: dict[str, re.Pattern] = {}
+        for selected in _CLOUD_PROVIDERS:
+            distinctive = sorted(
+                token
+                for token, providers in token_providers.items()
+                if len(providers) == 1 and selected not in providers  # ambiguous (>1) excluded
+            )
+            if distinctive:
+                pattern = "|".join(
+                    rf"(?<![a-z0-9]){re.escape(token)}(?![a-z0-9])" for token in distinctive
+                )
+                drop_regex[selected] = re.compile(pattern)
+        return cls(drop_regex)
+
+    def filter(self, suggestions: list[dict], provider: str) -> list[dict]:
+        """Silently DROP items referencing >=1 distinctive service of another provider."""
+        if provider not in _CLOUD_PROVIDERS:
+            return suggestions  # unknown/None provider -> lenient, no filtering
+        rx = self._drop_regex.get(provider)
+        if rx is None:
+            return suggestions
+        kept = []
+        for item in suggestions:
+            text = _normalize(f"{item.get('label', '')} {item.get('template', '')}")
+            if rx.search(text):
+                continue  # cross-provider hallucination -> DROP silently
+            kept.append(item)
+        return kept
+
+
+# Lazy per-resolved-path cache (built once per catalog load); failures never cached.
+_GUARDRAIL_CACHE: dict[str, _GuardrailIndex] = {}
+
+
+def _get_guardrail_index(path=None) -> Optional[_GuardrailIndex]:
+    """Cached index for the catalog at ``path`` (default artifact path); ``None`` = fail-open.
+
+    NEVER raises: catalog missing/corrupt/loader exceptions all degrade to ``None``
+    with a ``logger.warning`` (filter skipped -> parsed items pass through unchanged).
+    """
+    try:
+        resolved = Path(path).resolve() if path is not None else default_catalog_path().resolve()
+        key = str(resolved)
+        cached = _GUARDRAIL_CACHE.get(key)
+        if cached is not None:
+            return cached
+        entries = load_catalog(path)
+        if entries is None:
+            logger.warning("T6 guardrail: catalog unavailable (%s) — filtering skipped (fail-open)", key)
+            return None
+        index = _GuardrailIndex.build(entries)
+        _GUARDRAIL_CACHE[key] = index
+        return index
+    except Exception as e:  # noqa: BLE001 - fail-open on ANY catalog problem
+        logger.warning(f"T6 guardrail: index build failed ({e}) — filtering skipped (fail-open)")
+        return None
+
+
+def reset_guardrail_index_cache() -> None:
+    """Drop every cached guardrail index (test hygiene)."""
+    _GUARDRAIL_CACHE.clear()
+
+
+def _guardrail_filter(
+    suggestions: list[dict], provider: str, index: Optional[_GuardrailIndex] = None
+) -> list[dict]:
+    """Pure wrapper: apply the catalog guardrail; ``index=None`` -> look up cache.
+
+    NEVER raises — any filter failure returns ``suggestions`` unchanged (fail-open).
+    """
+    if index is None:
+        index = _get_guardrail_index()
+    if index is None:
+        return suggestions
+    try:
+        return index.filter(suggestions, provider)
+    except Exception as e:  # noqa: BLE001 - fail-open, never propagates
+        logger.warning(f"T6 guardrail: filter failed ({e}) — items returned unchanged (fail-open)")
+        return suggestions
+
+
+# ============================================================================
 # Main Service Function
 # ============================================================================
 
@@ -238,7 +401,12 @@ async def generate_prompt_suggestions(
         if len(suggestions) == 0:
             return ([], "malformed_json")
 
-        # Cap at 5 (service contract)
+        # T6: silent catalog-backed anti-hallucination filter (fail-open, never
+        # raises). Runs BEFORE the cap so dropped hallucinations don't consume slots.
+        suggestions = _guardrail_filter(suggestions, provider)
+
+        # Cap at 5 (service contract); empty-after-filter -> ([], None) silently
+        # (degraded enum unchanged; frontend falls back to local/index tiers on empty)
         return (suggestions[:5], None)
 
     except Exception as e:  # noqa: BLE001 - never raises, maps to degraded reason

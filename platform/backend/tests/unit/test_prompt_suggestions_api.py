@@ -52,6 +52,15 @@ VALID_SUGGESTIONS_JSON = """[
 ]"""
 
 
+@pytest.fixture(autouse=True)
+def _disable_catalog_guardrail(monkeypatch):
+    """T6 guardrail is exercised in test_suggestion_guardrail.py; neutralize it here so the
+    router/parse/degradation tests are unaffected (fail-open == filter skipped)."""
+    monkeypatch.setattr("services.prompt_suggestions.load_catalog", lambda *a, **k: None)
+    import services.prompt_suggestions as ps
+    ps.reset_guardrail_index_cache()
+
+
 # ---------------------------------------------------------------------------
 # Doubles
 # ---------------------------------------------------------------------------
