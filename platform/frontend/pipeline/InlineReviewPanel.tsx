@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import Card from '../ui/Card';
 import Button from '../ui/Button';
@@ -20,7 +20,13 @@ export interface InlineReviewPanelProps {
   sessionId?: string;
   onReexported?: () => void;
   editorUrl?: string;
+  /** BUG 3 — test seam for the pending-gate window (default 8 minutes). */
+  gateWindowMs?: number;
 }
+
+/** BUG 3 — pending-diagram gate window; after it expires Approve unlocks
+ *  with an honest warning (dropped diagram tasks must never block forever). */
+const DEFAULT_GATE_WINDOW_MS = 8 * 60_000;
 
 // ---------------------------------------------------------------------------
 // SpecSummary — structured, defensive rendering of the review payload.
@@ -204,9 +210,45 @@ const InlineReviewPanel: React.FC<InlineReviewPanelProps> = ({
   sessionId,
   onReexported,
   editorUrl,
+  gateWindowMs,
 }) => {
   const [confirmingAbort, setConfirmingAbort] = useState(false);
   const { parsed, rawText } = useMemo(() => parseSpecPayload(refinedSpec), [refinedSpec]);
+
+  // BUG 3 — diagram-aware approve gate. `diagram === undefined` means the host
+  // does not track diagram state at all (legacy PipelineDetailView usage):
+  // zero-change behaviour there. Any PROVIDED diagram gates approval.
+  const gateActive = diagram !== undefined;
+  const diagramGateKey = diagram === undefined ? 'absent' : String(diagram?.status ?? 'null');
+  const [gateWaitExpired, setGateWaitExpired] = useState(false);
+  const gateDeadlineRef = useRef<number | null>(null);
+  const blockingNow =
+    gateActive && (diagram == null || diagram.status === 'pending') && !gateWaitExpired;
+  const gateWarning =
+    gateActive && !blockingNow && diagram?.status === 'error'
+      ? 'Diagram generation failed — approving proceeds without it.'
+      : gateActive && !blockingNow && (diagram == null || diagram.status === 'pending')
+        ? 'Diagram is taking longer than expected — approving now proceeds without waiting for it.'
+        : null;
+
+  useEffect(() => {
+    if (!gateActive) return;
+    const blocking = diagram == null || diagram.status === 'pending';
+    if (!blocking) {
+      // Settled (ready/error) — clear any expiry so a later flip re-gates cleanly.
+      gateDeadlineRef.current = null;
+      setGateWaitExpired(false);
+      return;
+    }
+    // Deadline latches at FIRST blocking observation; refetch churn (new object
+    // identity per poll) must not restart the window.
+    if (gateDeadlineRef.current === null) {
+      gateDeadlineRef.current = Date.now() + (gateWindowMs ?? DEFAULT_GATE_WINDOW_MS);
+    }
+    const remaining = Math.max(0, gateDeadlineRef.current - Date.now());
+    const timer = setTimeout(() => setGateWaitExpired(true), remaining);
+    return () => clearTimeout(timer);
+  }, [gateActive, diagramGateKey, gateWindowMs]);
 
   return (
     <motion.div
@@ -255,7 +297,7 @@ const InlineReviewPanel: React.FC<InlineReviewPanelProps> = ({
               </div>
             )}
 
-            {diagram == null && (
+            {diagram === undefined && (
               <a
                 href="#design-review-panel"
                 onClick={(event) => {
@@ -286,8 +328,20 @@ const InlineReviewPanel: React.FC<InlineReviewPanelProps> = ({
         <div className="border-t border-amber-100 dark:border-amber-900/30 pt-4 mt-6 flex items-center justify-end gap-3">
           {!confirmingAbort ? (
             <>
-              <span className="mr-auto hidden sm:block text-xs font-normal text-amber-800 dark:text-amber-400">
-                Approval resumes the pipeline automatically.
+              <span
+                data-testid="approve-gate-note"
+                className="mr-auto hidden sm:flex items-center gap-2 text-xs font-normal text-amber-800 dark:text-amber-400"
+              >
+                {blockingNow ? (
+                  <>
+                    <Spinner size="xs" data-testid="approve-gate-spinner" />
+                    Architecture diagram is still rendering — approval unlocks when it&apos;s ready.
+                  </>
+                ) : gateWarning ? (
+                  gateWarning
+                ) : (
+                  'Approval resumes the pipeline automatically.'
+                )}
               </span>
               {/* Destructive actions get friction: two-step inline confirm. */}
               <button
@@ -302,7 +356,7 @@ const InlineReviewPanel: React.FC<InlineReviewPanelProps> = ({
               <Button
                 variant="primary"
                 onClick={onApprove}
-                disabled={isLoading}
+                disabled={isLoading || blockingNow}
                 className="bg-brand-primary hover:bg-brand-primary-hover text-white border-transparent shadow-sm focus-visible:ring-2 ring-brand-primary ring-offset-2"
               >
                 {isLoading ? (

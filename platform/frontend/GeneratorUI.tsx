@@ -131,6 +131,12 @@ const RESUMABLE_SESSION_STATES = new Set([
 /** Hard dead ends — never adopted, whatever their timestamps claim. */
 const TERMINAL_SESSION_STATES = new Set(['COMPLETED', 'FAILED', 'ABORTED']);
 
+/** BUG 3 — fast rungs, then 20s ticks until the ~8min window; past the window
+ *  the review panel's own gate timer unlocks Approve with an honest warning. */
+const DIAGRAM_POLL_LADDER = [0, 10_000, 30_000, 60_000];
+const DIAGRAM_POLL_EXTENSION_MS = 20_000;
+const DIAGRAM_POLL_WINDOW_MS = 8 * 60_000;
+
 /**
  * Epoch millis for either timestamp flavour the API ships: POSIX seconds
  * (Session.created_at is `time.time()`) or an ISO-8601 string.
@@ -630,6 +636,7 @@ const GeneratorUI: React.FC = () => {
   const diagramPollRef = useRef({
     jobKey: '',
     attempts: 0,
+    startedAt: 0,
     timer: null as ReturnType<typeof setTimeout> | null,
   });
 
@@ -655,7 +662,6 @@ const GeneratorUI: React.FC = () => {
 
   useEffect(() => {
     const poll = diagramPollRef.current;
-    const ladder = [0, 10_000, 30_000, 60_000];
     if (poll.timer) {
       clearTimeout(poll.timer);
       poll.timer = null;
@@ -664,12 +670,14 @@ const GeneratorUI: React.FC = () => {
       // Job changed away from review — never inherit a stale diagram.
       poll.jobKey = '';
       poll.attempts = 0;
+      poll.startedAt = 0;
       setDiagramInfo(null);
       return;
     }
     if (poll.jobKey !== jobId) {
       poll.jobKey = jobId;
       poll.attempts = 0;
+      poll.startedAt = Date.now();
       setDiagramInfo(null);
     }
     let cancelled = false;
@@ -677,14 +685,22 @@ const GeneratorUI: React.FC = () => {
       const info = await fetchDiagram(jobId);
       if (cancelled || activeJobIdRef.current !== jobId) return;
       if (info && info.status !== 'pending') return; // settled — stop polling
-      if (poll.attempts >= ladder.length - 1) return; // ladder exhausted; panel stays pending
-      poll.attempts += 1;
-      poll.timer = setTimeout(runAttempt, ladder[poll.attempts]);
+      // BUG 3 — diagram tasks can run 400+s behind sidecar retries; stopping
+      // at 60s left a permanently stale 'pending'. Extend with 20s ticks up
+      // to the window; a late diagram_ready WS frame still refetches (below).
+      if (poll.attempts < DIAGRAM_POLL_LADDER.length) {
+        poll.attempts += 1;
+        poll.timer = setTimeout(runAttempt, DIAGRAM_POLL_LADDER[poll.attempts]);
+      } else if (Date.now() - poll.startedAt < DIAGRAM_POLL_WINDOW_MS) {
+        poll.timer = setTimeout(runAttempt, DIAGRAM_POLL_EXTENSION_MS);
+      }
+      // Window exhausted — stop; InlineReviewPanel's gate timer owns the
+      // unlock-with-warning from here.
     };
-    if (ladder[poll.attempts] === 0) {
+    if (DIAGRAM_POLL_LADDER[poll.attempts] === 0) {
       void runAttempt();
     } else {
-      poll.timer = setTimeout(runAttempt, ladder[poll.attempts]);
+      poll.timer = setTimeout(runAttempt, DIAGRAM_POLL_LADDER[poll.attempts]);
     }
     return () => {
       cancelled = true;

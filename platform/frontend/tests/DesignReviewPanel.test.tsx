@@ -3,7 +3,7 @@
  * T4 — DesignReviewPanel contract (plan §7).
  *
  * Standalone render of pipeline/DesignReviewPanel across the three diagram
- * states: pending spinner + "never blocks" note, ready code view + editor
+ * states: pending spinner + "approval unlocks when ready" note, ready code view + editor
  * link-out + validated re-export (5 MB guard), and the error warning.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -61,13 +61,13 @@ describe('DesignReviewPanel — pending / ready / error states', () => {
     vi.clearAllMocks();
   });
 
-  it('pending — shows spinner and the never-blocks note', () => {
+  it('pending — shows spinner and the unlock-when-ready note', () => {
     renderPanel({ status: 'pending' });
 
     expect(screen.getByTestId('design-review-panel')).toBeInTheDocument();
     expect(screen.getByText(/Generating architecture diagram…/)).toBeInTheDocument();
     expect(
-      screen.getByText(/You can approve to proceed — the diagram never blocks generation\./)
+      screen.getByText(/Approval unlocks as soon as the diagram is ready\./)
     ).toBeInTheDocument();
     expect(screen.getByTestId('diagram-pending-spinner')).toBeInTheDocument();
   });

@@ -8,8 +8,8 @@
  *   1. diagram != null → panel embeds BETWEEN the spec summary and the footer;
  *   2. exactly ONE Approve & Continue button under the diagram; abort flow intact;
  *   3. R9 — the scroll anchor hides while embedded;
- *   4. zero-change legacy rendering when the diagram props are absent (or
- *      diagram={null} explicitly);
+ *   4. zero-change legacy rendering when the diagram props are ABSENT; an
+ *      explicit diagram={null} drops the dangling scroll anchor (BUG 3);
  *   5. a PENDING diagram still embeds — the gate is `!= null`, never a
  *      `status === 'ready'` check; the diagram never blocks the review.
  */
@@ -142,7 +142,10 @@ describe('InlineReviewPanel — embedded diagram (T6)', () => {
     unmount();
     captures.reset();
 
-    // diagram={null} EXPLICITLY → same legacy DOM (loose-equality gate coverage).
+    // diagram={null} EXPLICITLY → host tracks diagram state but has none yet.
+    // The anchor is DROPPED here (BUG 3): the `#design-review-panel` scroll
+    // target does not exist while the panel is unmounted, so the link would
+    // dangle. Legacy hosts pass NO prop (undefined) → anchor kept (above).
     render(
       <InlineReviewPanel
         onApprove={vi.fn()}
@@ -152,7 +155,7 @@ describe('InlineReviewPanel — embedded diagram (T6)', () => {
       />,
     );
     expect(screen.queryByTestId('design-review-panel-stub')).not.toBeInTheDocument();
-    expect(screen.queryByText('View architecture diagram')).toBeInTheDocument();
+    expect(screen.queryByText('View architecture diagram')).toBeNull();
     expect(captures.props).toBeUndefined();
   });
 
@@ -167,8 +170,9 @@ describe('InlineReviewPanel — embedded diagram (T6)', () => {
       />,
     );
 
-    // The gate is `diagram != null` — NOT `status === 'ready'`. A pending
-    // diagram never blocks the review.
+    // The embed gate is `diagram != null` — NOT `status === 'ready'`. A pending
+    // diagram still embeds; BUG 3's approve gate separately DISABLES Approve
+    // while pending (pinned in InlineReviewPanel.approveGate.test.tsx).
     expect(screen.getByTestId('design-review-panel-stub')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Approve & Continue/ })).toBeInTheDocument();
   });

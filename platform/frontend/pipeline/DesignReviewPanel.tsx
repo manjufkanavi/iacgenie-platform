@@ -164,7 +164,7 @@ const DesignReviewPanel: React.FC<DesignReviewPanelProps> = ({
             </h3>
           </div>
           <p className="text-[13px] text-slate-500 dark:text-slate-400 mt-1">
-            You can approve to proceed — the diagram never blocks generation.
+            Approval unlocks as soon as the diagram is ready.
           </p>
         </div>
       );
@@ -200,7 +200,7 @@ const DesignReviewPanel: React.FC<DesignReviewPanelProps> = ({
           Architecture Design Ready
         </h3>
         <p className="text-sm text-gray-600 dark:text-gray-400 mt-1 mb-3">
-          Review the generated infrastructure design before approving. You may approve to proceed even without inspecting the diagram.
+          Review the generated infrastructure design below, then approve to start code generation.
         </p>
 
         {hasXml && previewUrl ? (
@@ -353,7 +353,11 @@ const DesignReviewPanel: React.FC<DesignReviewPanelProps> = ({
           </div>
 
           <p className="text-xs font-normal text-slate-400">
-            Approving continues generation even while the diagram renders.
+            {diagram.status === 'pending'
+              ? 'Approval unlocks when the diagram is ready.'
+              : diagram.status === 'error'
+                ? 'Approving proceeds without the diagram.'
+                : 'Approving starts code generation for this design.'}
           </p>
         </div>
       </div>
