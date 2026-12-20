@@ -200,13 +200,16 @@ describe('computeEligibility — VFY-2.3 apply approval gate', () => {
     expect(gates.apply.reason).toMatch(/Run Plan/i);
   });
 
-  it('still requires Validate before Plan regardless of approval', () => {
+  it('still requires the upstream chain before Plan regardless of approval', () => {
     const gates = computeEligibility({}, noRunning, true, true, {
       hasPlan: true,
       approved: true,
     });
+    // P2b: Security sits between Validate and Plan, so Plan's immediate
+    // prerequisite is now Security (fail-closed chain: nothing succeeded yet).
     expect(gates.plan.enabled).toBe(false);
-    expect(gates.plan.reason).toMatch(/Validate/i);
+    expect(gates.plan.reason).toMatch(/Security/i);
+    expect(gates.validate.enabled).toBe(false);
     expect(gates.apply.enabled).toBe(false);
   });
 });

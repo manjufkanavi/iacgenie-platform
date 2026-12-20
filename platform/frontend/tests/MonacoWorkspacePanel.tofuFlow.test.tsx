@@ -130,6 +130,18 @@ const STAGE_RESULT: Record<string, Record<string, unknown>> = {
   fmt: { ...BASE_RESULT, stage: 'fmt', exit_code: 0, ok: true, duration_ms: 18 },
   init: { ...BASE_RESULT, stage: 'init', exit_code: 0, ok: true, duration_ms: 45 },
   validate: { ...BASE_RESULT, stage: 'validate', exit_code: 0, ok: true, duration_ms: 31 },
+  // P2b: SecurityOutcome dict shape — no `ok` field; verdict drives the gate.
+  security: {
+    stage: 'security',
+    verdict: 'pass',
+    findings: [],
+    severity_counts: {},
+    meta: {},
+    warnings: [],
+    reasons: [],
+    session_id: SID,
+    blocking: false,
+  },
   plan: {
     ...BASE_RESULT,
     stage: 'plan',
@@ -293,7 +305,7 @@ const route = (url: string, method: string, state: ScenarioState, ov: ScenarioOv
     // BENIGN 404 — the panel must degrade to a calm inline note, never crash.
     if (/\/sim-[a-z-]+\/?$/.test(path)) return jsonResponse(404, { detail: 'not found' });
 
-    const stage = /(fmt|init|validate|plan|apply)$/.exec(path)?.[1];
+    const stage = /(fmt|init|validate|security|plan|apply)$/.exec(path)?.[1];
     if (stage) {
       if (stage === 'apply' && ov.applyStatus) {
         return jsonResponse(ov.applyStatus, { detail: APPLY_GATE_DENIAL });
@@ -375,7 +387,7 @@ const runStageChip = async (label: string) => {
 
 /** Walk the prerequisite chain the eligibility gate insists on, up to `label`. */
 const runChainUpTo = async (label: string) => {
-  const order = ['Format', 'Init', 'Validate', 'Plan', 'Apply'];
+  const order = ['Format', 'Init', 'Validate', 'Security', 'Plan', 'Apply'];
   for (const stop of order.slice(0, order.indexOf(label) + 1)) {
     await runStageChip(stop);
   }

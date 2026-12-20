@@ -22,8 +22,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { TofuStage } from '../ui/TofuWorkflowStatusBar';
 import { API_BASE } from '../apiBase';
 import { localAuthService } from '../services/localAuthService';
+import type { SecurityFinding } from '../ui/diagnosticsMarkers';
 
-export type TofuUiStageId = 'format' | 'init' | 'validate' | 'plan' | 'apply';
+export type TofuUiStageId = 'format' | 'init' | 'validate' | 'security' | 'plan' | 'apply';
 
 export interface StageGate {
   enabled: boolean;
@@ -79,13 +80,23 @@ export interface UseTofuStagesReturn {
   diagnostics: StageDiagnostic[];
   /** VFY-1.4: which stage the LLM self-repair loop is currently chewing on. */
   repair: RepairProgress | null;
+  /** P2b: last parsed security outcome for the session (null until observed/cleared). */
+  securityOutcome: SecurityOutcomeState | null;
 }
 
-const STAGE_ORDER: TofuUiStageId[] = ['format', 'init', 'validate', 'plan', 'apply'];
+/** P2b: parsed `POST /api/tofu/<sid>/security` response state. */
+export interface SecurityOutcomeState {
+  verdict: 'pass' | 'fail' | 'skip';
+  findings: SecurityFinding[];
+  warning?: string | null; // server 'warning' string (skip case) or null
+}
+
+const STAGE_ORDER: TofuUiStageId[] = ['format', 'init', 'validate', 'security', 'plan', 'apply'];
 export const LABELS: Record<TofuUiStageId, string> = {
   format: 'Format',
   init: 'Init',
   validate: 'Validate',
+  security: 'Security',
   plan: 'Plan',
   apply: 'Apply',
 };
@@ -93,6 +104,7 @@ const BACKEND_STAGE: Record<TofuUiStageId, string> = {
   format: 'fmt',
   init: 'init',
   validate: 'validate',
+  security: 'security',
   plan: 'plan',
   apply: 'apply',
 };
@@ -104,6 +116,7 @@ const FRONTEND_STAGE: Record<string, TofuUiStageId | undefined> = {
   fmt: 'format',
   init: 'init',
   validate: 'validate',
+  security: 'security',
   plan: 'plan',
   apply: 'apply',
 };
@@ -113,7 +126,8 @@ const PREREQUISITE: Record<TofuUiStageId, TofuUiStageId | null> = {
   format: null,
   init: 'format',
   validate: 'init',
-  plan: 'validate',
+  security: 'validate',
+  plan: 'security',
   apply: 'plan',
 };
 
@@ -366,6 +380,86 @@ export function renderFailure(body: TofuStageResult, backendStage?: string): str
   return lines.join('\n');
 }
 
+// ---------------------------------------------------------------------------
+// P2b — Security outcome helpers (pure, unit-testable)
+// ---------------------------------------------------------------------------
+
+const MAX_SECURITY_FINDINGS_RENDERED = 10;
+
+/** Lowercase verdict whitelist; anything else is unreadable (fail-closed). */
+export function parseSecurityVerdict(raw: unknown): 'pass' | 'fail' | 'skip' | null {
+  const normalized = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+  return normalized === 'pass' || normalized === 'fail' || normalized === 'skip'
+    ? (normalized as 'pass' | 'fail' | 'skip')
+    : null;
+}
+
+const securityFindingCount = (body: unknown): number => {
+  const obj = body && typeof body === 'object' ? (body as Record<string, unknown>) : {};
+  return Array.isArray(obj.findings) ? obj.findings.length : 0;
+};
+
+const securityWarningText = (body: unknown): string => {
+  const obj = body && typeof body === 'object' ? (body as Record<string, unknown>) : {};
+  return typeof obj.warning === 'string' ? obj.warning.trim() : '';
+};
+
+/**
+ * Failure prose for a security outcome dict — built from server fields ONLY
+ * (no invented timings/exit codes; the outcome dict carries none):
+ *   security scan failed — verdict fail
+ *   [HIGH] checkov · CKV_AWS_20: message (file:line)   (≤10 findings)
+ * Empty parts are omitted rather than padded.
+ */
+export function describeSecurityFailure(body: unknown): string {
+  const obj = body && typeof body === 'object' ? (body as Record<string, unknown>) : {};
+  const verdict = typeof obj.verdict === 'string' && obj.verdict.trim()
+    ? obj.verdict.trim().toLowerCase()
+    : 'unknown';
+  const lines = [`security scan failed — verdict ${verdict}`];
+
+  const findings = Array.isArray(obj.findings)
+    ? obj.findings.slice(0, MAX_SECURITY_FINDINGS_RENDERED)
+    : [];
+  for (const entry of findings) {
+    if (!entry || typeof entry !== 'object') continue;
+    const finding = entry as Record<string, unknown>;
+    const severity =
+      typeof finding.severity === 'string' && finding.severity.trim()
+        ? finding.severity.trim().toUpperCase()
+        : '';
+    const scanner = typeof finding.scanner === 'string' ? finding.scanner.trim() : '';
+    const checkId = typeof finding.check_id === 'string' ? finding.check_id.trim() : '';
+    const chip = [scanner, checkId].filter(Boolean).join(' · ');
+    const message = typeof finding.message === 'string' ? finding.message.trim() : '';
+    const file = typeof finding.file === 'string' ? finding.file.trim() : '';
+    const line =
+      typeof finding.line === 'number' && Number.isFinite(finding.line) ? String(finding.line) : '';
+    const locator = [file, line].filter(Boolean).join(':');
+
+    const head = [chip, message].filter(Boolean).join(': ');
+    const rendered = [head, locator ? `(${locator})` : ''].filter(Boolean).join(' ');
+    if (!rendered) continue;
+    lines.push(severity ? `[${severity}] ${rendered}` : rendered);
+  }
+
+  return lines.join('\n');
+}
+
+/** Success/skip prose from verdict + findings count (+ the server warning on skip). */
+export function describeSecuritySuccess(body: unknown): string {
+  const verdict = parseSecurityVerdict(
+    body && typeof body === 'object' ? (body as Record<string, unknown>).verdict : undefined
+  );
+  const label = verdict ?? 'unknown';
+  const base = `security scan: verdict ${label} — ${securityFindingCount(body)} finding(s)`;
+  if (label === 'skip') {
+    const warning = securityWarningText(body);
+    return warning ? `${base}\n${warning}` : base;
+  }
+  return base;
+}
+
 /** Transport-level (non-2xx) description. Never invents a reason. */
 async function describeTransportError(res: Response, backendStage: string): Promise<string> {
   let detail = '';
@@ -464,6 +558,9 @@ export function useTofuStages(options: UseTofuStagesOptions): UseTofuStagesRetur
   const [latestFailure, setLatestFailure] = useState<LatestStageFailure | null>(null);
   const latestFailureRef = useRef<LatestStageFailure | null>(null);
   const [repair, setRepair] = useState<RepairProgress | null>(null);
+  // P2b: parsed security outcome (state for consumers, ref for sync access).
+  const [securityOutcome, setSecurityOutcomeState] = useState<SecurityOutcomeState | null>(null);
+  const securityOutcomeRef = useRef<SecurityOutcomeState | null>(null);
 
   const mountedRef = useRef(true);
   const resultsRef = useRef<Partial<Record<TofuUiStageId, 'success' | 'failed'>>>({});
@@ -498,6 +595,13 @@ export function useTofuStages(options: UseTofuStagesOptions): UseTofuStagesRetur
   const bumpLedger = useCallback(() => {
     if (!mountedRef.current) return;
     setLedgerRevision((revision) => revision + 1);
+  }, []);
+
+  /** Write-through setter for the security outcome (ref first, state after). */
+  const setSecurityOutcome = useCallback((next: SecurityOutcomeState | null) => {
+    securityOutcomeRef.current = next;
+    if (!mountedRef.current) return;
+    setSecurityOutcomeState(next);
   }, []);
 
   /** Remember the newest stage result. Immutable spread so consumers can memo on it. */
@@ -537,13 +641,18 @@ export function useTofuStages(options: UseTofuStagesOptions): UseTofuStagesRetur
     for (const later of downstream) {
       delete resultsRef.current[later];
     }
+    // P2b: stale security findings must not linger in the pane once an earlier
+    // stage re-run invalidates the security stage.
+    if (downstream.includes('security')) {
+      setSecurityOutcome(null);
+    }
     if (downstream.length === 0 || !mountedRef.current) return;
     setStages((previous) =>
       previous.map((item) =>
         downstream.includes(item.id as TofuUiStageId) ? { ...item, status: 'idle', errorLog: undefined } : item
       )
     );
-  }, []);
+  }, [setSecurityOutcome]);
 
   const recordOutcome = useCallback(
     (stage: TofuUiStageId, outcome: 'success' | 'failed') => {
@@ -588,7 +697,15 @@ export function useTofuStages(options: UseTofuStagesOptions): UseTofuStagesRetur
       if (!uiStage) return;
       // Never overwrite an observation made in this mount — server truth only fills gaps.
       if (Object.prototype.hasOwnProperty.call(resultsRef.current, uiStage)) return;
-      resultsRef.current[uiStage] = last.ok === true ? 'success' : 'failed';
+      if (uiStage === 'security') {
+        // P2b: security outcome dicts carry no `ok` field — the verdict decides
+        // (fail-closed: missing/unusable verdict counts as failed).
+        const verdictRaw = (last as { verdict?: unknown }).verdict;
+        const verdict = typeof verdictRaw === 'string' ? verdictRaw.trim().toLowerCase() : '';
+        resultsRef.current[uiStage] = verdict && verdict !== 'fail' ? 'success' : 'failed';
+      } else {
+        resultsRef.current[uiStage] = last.ok === true ? 'success' : 'failed';
+      }
       bumpLedger();
     } catch (err) {
       console.debug('[tofu] status refresh failed:', err);
@@ -676,7 +793,12 @@ export function useTofuStages(options: UseTofuStagesOptions): UseTofuStagesRetur
       patchStage(stage, 'running');
       emitLog({ stage: `tofu_${backend}`, status: 'running', message: `Running tofu ${backend} …` });
 
-      const { entries, oversize } = buildDeltaPayload(stage);
+      // P2b: the security endpoint takes NO request body — never upload files
+      // and never touch sentFingerprintsRef for this stage.
+      const { entries, oversize } =
+        stage === 'security'
+          ? { entries: [] as DeltaFile[], oversize: false }
+          : buildDeltaPayload(stage);
       if (oversize) {
         emitLog({
           stage: `tofu_${backend}`,
@@ -723,6 +845,35 @@ export function useTofuStages(options: UseTofuStagesOptions): UseTofuStagesRetur
             const message = `tofu ${backend} returned no parsable stage result (HTTP ${res.status}).`;
             patchStage(stage, 'failed', message);
             emitLog({ stage: `tofu_${backend}`, status: 'error', message });
+          } else if (stage === 'security') {
+            // P2b: the security outcome dict has no `ok` field — the verdict
+            // drives everything. Unreadable verdicts fail closed.
+            const raw = body as Record<string, unknown>;
+            const verdict = parseSecurityVerdict(raw.verdict);
+            const findings = Array.isArray(raw.findings) ? (raw.findings as SecurityFinding[]) : [];
+            const warning = typeof raw.warning === 'string' ? (raw.warning as string) : null;
+
+            rememberResult(stage, body);
+            if (verdict === 'fail' || verdict === null) {
+              setSecurityOutcome(verdict === null ? null : { verdict, findings, warning });
+              const failure = describeSecurityFailure(body);
+              recordOutcome(stage, 'failed');
+              patchStage(stage, 'failed', failure);
+              emitLog({ stage: `tofu_${backend}`, status: 'error', message: failure.split('\n')[0] });
+            } else {
+              // Backend D2: only 'fail' blocks — 'skip' passes WITH the warning.
+              setSecurityOutcome({ verdict, findings, warning: verdict === 'skip' ? warning : null });
+              attemptRef.current[stage] = 0;
+              recordOutcome(stage, 'success');
+              patchStage(stage, 'success');
+              clearRepairFor(stage);
+              emitLog({ stage: `tofu_${backend}`, status: 'success', message: describeSecuritySuccess(body) });
+              if (verdict === 'skip' && warning) {
+                // Honest disclosure: the server told us why it skipped.
+                emitLog({ stage: `tofu_${backend}`, status: 'info', message: warning });
+              }
+              ok = true;
+            }
           } else {
             // These buffers are now acknowledged by the sandbox.
             for (const sent of entries) {
@@ -803,6 +954,7 @@ export function useTofuStages(options: UseTofuStagesOptions): UseTofuStagesRetur
       refresh,
       rememberFailure,
       rememberResult,
+      setSecurityOutcome,
     ]
   );
 
@@ -1087,6 +1239,7 @@ export function useTofuStages(options: UseTofuStagesOptions): UseTofuStagesRetur
     lastResults,
     diagnostics,
     repair,
+    securityOutcome,
   };
 }
 

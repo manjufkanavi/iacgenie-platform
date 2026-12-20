@@ -36,6 +36,27 @@ const locate = (problem: NormalizedProblem): string => {
   return problem.source ? (locator ? `${locator} (${problem.source})` : `(${problem.source})`) : locator;
 };
 
+/**
+ * P2b: minimal source grouping for the pane body. Pure + exported so tests can
+ * pin the classification rules directly.
+ */
+export type ProblemGroup = 'Validate' | 'Security' | 'Lint' | 'Other';
+
+const GROUP_ORDER: ProblemGroup[] = ['Validate', 'Security', 'Lint', 'Other'];
+
+export function groupForSource(source: string | undefined): ProblemGroup {
+  const normalized = typeof source === 'string' ? source.trim().toLowerCase() : '';
+  if (!normalized) return 'Other';
+  if (normalized.includes(' · ') || normalized.startsWith('trivy') || normalized.startsWith('checkov')) {
+    return 'Security';
+  }
+  if (normalized === 'opentofu' || normalized === 'validator' || normalized.includes('validate')) {
+    return 'Validate';
+  }
+  if (normalized.includes('lint')) return 'Lint';
+  return 'Other';
+}
+
 const ProblemsPane: React.FC<ProblemsPaneProps> = ({
   problems,
   open,
@@ -96,7 +117,16 @@ const ProblemsPane: React.FC<ProblemsPaneProps> = ({
           {list.length === 0 ? (
             <p className="px-4 py-3 text-xs text-slate-500 dark:text-slate-400">No problems detected</p>
           ) : (
-            list.map((problem) => (
+            GROUP_ORDER.map((group) => {
+              // First-seen order within each group; empty groups are skipped.
+              const items = list.filter((problem) => groupForSource(problem.source) === group);
+              if (items.length === 0) return null;
+              return (
+                <React.Fragment key={group}>
+                  <div className="px-4 py-1 text-xs font-semibold text-slate-500 dark:text-slate-400 bg-slate-50 dark:bg-slate-800/40">
+                    {group} ({items.length})
+                  </div>
+                  {items.map((problem) => (
               <button
                 key={problem.id}
                 type="button"
@@ -124,7 +154,10 @@ const ProblemsPane: React.FC<ProblemsPaneProps> = ({
                   </span>
                 )}
               </button>
-            ))
+                  ))}
+                </React.Fragment>
+              );
+            })
           )}
         </div>
       )}

@@ -36,6 +36,13 @@ export interface NormalizedProblem {
   snippet?: string | null;
   /** Where the problem came from, e.g. 'opentofu' or 'validator'. */
   source?: string;
+  /**
+   * P2b: true marks a FILE-LEVEL problem (e.g. a security finding without a
+   * line): it is listed in the Problems pane but never squiggled in the editor.
+   * Only the security mapper sets this; existing producers leave it undefined
+   * (undefined ≡ false), so validate-path behaviour is untouched.
+   */
+  fileScope?: boolean;
 }
 
 /** Lenient severity coercion — servers disagree on vocabulary, editors do not. */
@@ -153,6 +160,98 @@ export function pickMarkerKey(
     if (baseName(key) === wanted) candidates.push(key);
   });
   return candidates.length === 1 ? candidates[0] : null;
+}
+
+// ---------------------------------------------------------------------------
+// P2b — Security findings mapping (ADDITIVE only; nothing above changes)
+// ---------------------------------------------------------------------------
+
+/**
+ * Shape of one finding as delivered by `POST /api/tofu/<sid>/security`
+ * (backend `Finding.to_dict`). Consumption stays lenient: guard every field
+ * before trusting it.
+ */
+export interface SecurityFinding {
+  scanner: string;
+  check_id: string;
+  severity: string;
+  file?: string | null;
+  line?: number | null;
+  message: string;
+}
+
+/**
+ * Case-insensitive security severity vocabulary (→ UI severity). CRITICAL/HIGH
+ * are errors, MEDIUM a warning, LOW informational; anything else (including
+ * UNKNOWN/empty) degrades to the module's established middle ground.
+ */
+export function toSecuritySeverity(raw: string | undefined | null): ProblemSeverity {
+  const normalized = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+  switch (normalized) {
+    case 'critical':
+    case 'high':
+      return 'error';
+    case 'medium':
+      return 'warning';
+    case 'low':
+      return 'info';
+    default:
+      return 'warning';
+  }
+}
+
+/**
+ * Source chip shown next to a security problem: `checkov · CKV_AWS_20`
+ * (U+00B7 middle dot, spaces included). Missing parts fall back to the other;
+ * both missing → plain 'security'.
+ */
+export function securitySourceChip(finding: SecurityFinding): string {
+  const scanner = typeof finding?.scanner === 'string' ? finding.scanner.trim() : '';
+  const checkId = typeof finding?.check_id === 'string' ? finding.check_id.trim() : '';
+  if (scanner && checkId) return `${scanner} · ${checkId}`;
+  if (scanner) return scanner;
+  if (checkId) return checkId;
+  return 'security';
+}
+
+/**
+ * Convert security findings into NormalizedProblems. Findings without a file
+ * are still returned (the Problems pane lists file-less problems fine); the
+ * caller decides marker eligibility via {@link markerEligibleProblems}.
+ * `line` PRESERVES null — it is NOT collapsed to 1 (that collapse belongs to
+ * the marker layer only).
+ */
+export function securityFindingsToProblems(findings: SecurityFinding[]): NormalizedProblem[] {
+  if (!Array.isArray(findings)) return [];
+  const problems: NormalizedProblem[] = [];
+  findings.forEach((finding, index) => {
+    if (!finding || typeof finding !== 'object') return;
+    const file =
+      typeof finding.file === 'string' && finding.file.trim() ? finding.file.trim() : null;
+    const line =
+      typeof finding.line === 'number' && Number.isFinite(finding.line) ? finding.line : null;
+    problems.push({
+      id: `sec-${index}`,
+      severity: toSecuritySeverity(finding.severity),
+      message: typeof finding.message === 'string' ? finding.message : '',
+      file,
+      line,
+      column: null,
+      source: securitySourceChip(finding),
+      fileScope: line == null,
+    });
+  });
+  return problems;
+}
+
+/**
+ * The single "no squiggle for file-scope problems" contract: strip problems
+ * flagged `fileScope === true` before handing the list to
+ * {@link diagnosticsToFileMarkers}. Non-array input yields an empty list.
+ */
+export function markerEligibleProblems(list: NormalizedProblem[]): NormalizedProblem[] {
+  if (!Array.isArray(list)) return [];
+  return list.filter((problem) => problem && problem.fileScope !== true);
 }
 
 export default diagnosticsToFileMarkers;

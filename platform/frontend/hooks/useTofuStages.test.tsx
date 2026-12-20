@@ -57,6 +57,17 @@ const VALIDATE_BROKEN = {
     },
   ],
 };
+const SECURITY_OK = {
+  stage: 'security',
+  verdict: 'pass',
+  findings: [],
+  severity_counts: {},
+  meta: {},
+  warnings: [],
+  reasons: [],
+  session_id: 'sess-1',
+  blocking: false,
+};
 const PLAN_OK = {
   ...BASE_RESULT,
   stage: 'plan',
@@ -96,6 +107,7 @@ const RESULT_BY_STAGE: Record<string, unknown> = {
   fmt: FMT_OK,
   init: INIT_OK,
   validate: VALIDATE_OK,
+  security: SECURITY_OK,
   plan: PLAN_OK,
   apply: APPLY_OK,
 };
@@ -288,6 +300,12 @@ describe('useTofuStages', () => {
     });
     await act(async () => {
       await result.current.runStage('validate');
+    });
+    // P2b: Security now sits between Validate and Plan.
+    expect(result.current.eligibility.security.enabled).toBe(true);
+    expect(result.current.eligibility.plan.enabled).toBe(false);
+    await act(async () => {
+      await result.current.runStage('security');
     });
     expect(result.current.eligibility.plan.enabled).toBe(true);
     expect(result.current.eligibility.apply.enabled).toBe(false);

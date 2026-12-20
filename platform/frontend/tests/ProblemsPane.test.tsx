@@ -2,7 +2,7 @@
 
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
-import ProblemsPane from '../ui/ProblemsPane';
+import ProblemsPane, { groupForSource } from '../ui/ProblemsPane';
 import type { NormalizedProblem } from '../ui/diagnosticsMarkers';
 
 const ERR: NormalizedProblem = {
@@ -91,5 +91,110 @@ describe('ProblemsPane', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /Problems/ }));
     expect(onToggle).toHaveBeenCalledTimes(1);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// P2b — source grouping (ADDITIVE suite; nothing above is touched)
+// ---------------------------------------------------------------------------
+
+const SEC_A: NormalizedProblem = {
+  id: 'sec-0',
+  severity: 'error',
+  message: 'S3 bucket does not have server-side encryption configured',
+  file: 'main.tf',
+  line: 12,
+  source: 'checkov · CKV_AWS_20',
+};
+
+const SEC_B: NormalizedProblem = {
+  id: 'sec-1',
+  severity: 'info',
+  message: 'IAM policy allows wildcard action',
+  file: 'iam.tf',
+  line: 4,
+  source: 'trivy · AWS-0026',
+};
+
+const LINT_ROW: NormalizedProblem = {
+  id: 'lint-0',
+  severity: 'warning',
+  message: 'Prefer snake_case naming',
+  source: 'eslint',
+};
+
+const OTHER_ROW: NormalizedProblem = {
+  id: 'other-0',
+  severity: 'info',
+  message: 'Something uncategorized',
+};
+
+describe('groupForSource', () => {
+  it('classifies known sources', () => {
+    expect(groupForSource('opentofu')).toBe('Validate');
+    expect(groupForSource('validator')).toBe('Validate');
+    expect(groupForSource('tofu-validate')).toBe('Validate');
+    expect(groupForSource('checkov · CKV_AWS_20')).toBe('Security');
+    expect(groupForSource('trivy · AWS-0026')).toBe('Security');
+    expect(groupForSource('trivy')).toBe('Security');
+    expect(groupForSource('checkov')).toBe('Security');
+    expect(groupForSource('eslint')).toBe('Lint');
+    expect(groupForSource('tflint')).toBe('Lint');
+    expect(groupForSource(undefined)).toBe('Other');
+    expect(groupForSource('   ')).toBe('Other');
+    expect(groupForSource('mystery')).toBe('Other');
+  });
+});
+
+describe('ProblemsPane — source grouping', () => {
+  it('renders fixed-order group headers with counts', () => {
+    render(
+      <ProblemsPane
+        problems={[ERR, SEC_A, SEC_B, LINT_ROW, OTHER_ROW, WARN]}
+        open
+        onToggle={() => undefined}
+        onJump={() => undefined}
+      />
+    );
+
+    // Validate (opentofu + validator), Security (checkov + trivy), Lint, Other.
+    expect(screen.getByText('Validate (2)')).toBeInTheDocument();
+    expect(screen.getByText('Security (2)')).toBeInTheDocument();
+    expect(screen.getByText('Lint (1)')).toBeInTheDocument();
+    expect(screen.getByText('Other (1)')).toBeInTheDocument();
+
+    // Fixed emission order: Validate → Security → Lint → Other.
+    const validateHeader = screen.getByText('Validate (2)');
+    const securityHeader = screen.getByText('Security (2)');
+    const lintHeader = screen.getByText('Lint (1)');
+    const otherHeader = screen.getByText('Other (1)');
+    const following = Node.DOCUMENT_POSITION_FOLLOWING;
+    expect(validateHeader.compareDocumentPosition(securityHeader) & following).toBeTruthy();
+    expect(securityHeader.compareDocumentPosition(lintHeader) & following).toBeTruthy();
+    expect(lintHeader.compareDocumentPosition(otherHeader) & following).toBeTruthy();
+
+    // Header badges + total remain untouched by grouping.
+    expect(screen.getByText('6 total')).toBeInTheDocument();
+  });
+
+  it('skips empty groups', () => {
+    render(<ProblemsPane problems={[ERR]} open onToggle={() => undefined} onJump={() => undefined} />);
+    expect(screen.getByText('Validate (1)')).toBeInTheDocument();
+    expect(screen.queryByText(/Security \(/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Lint \(/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Other \(/)).not.toBeInTheDocument();
+  });
+
+  it('jumps with the exact problem object from inside a group', () => {
+    const onJump = vi.fn();
+    render(
+      <ProblemsPane problems={[ERR, SEC_A, LINT_ROW, OTHER_ROW]} open onToggle={() => undefined} onJump={onJump} />
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: `error: ${SEC_A.message}` }));
+    expect(onJump).toHaveBeenCalledWith(SEC_A);
+
+    fireEvent.click(screen.getByRole('button', { name: `warning: ${LINT_ROW.message}` }));
+    expect(onJump).toHaveBeenLastCalledWith(LINT_ROW);
   });
 });

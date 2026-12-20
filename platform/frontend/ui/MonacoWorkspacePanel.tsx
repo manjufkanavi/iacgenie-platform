@@ -17,7 +17,9 @@ import ProblemsPane from './ProblemsPane';
 import {
   MARKER_OWNER,
   diagnosticsToFileMarkers,
+  markerEligibleProblems,
   pickMarkerKey,
+  securityFindingsToProblems,
   toProblemSeverity,
 } from './diagnosticsMarkers';
 import type { NormalizedProblem } from './diagnosticsMarkers';
@@ -548,6 +550,11 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
       });
     }
 
+    // P2b: security findings join the same pane (deduped below like everything
+    // else). File-scope findings are listed here but never squiggled — see
+    // applyMarkers/markerEligibleProblems.
+    merged.push(...securityFindingsToProblems(tofu.securityOutcome?.findings ?? []));
+
     // Same file/line/message arriving from both sources is one problem, not two.
     const seen = new Set<string>();
     const deduped: NormalizedProblem[] = [];
@@ -558,7 +565,7 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
       deduped.push({ ...candidate, id: `prob-${deduped.length}` });
     });
     return deduped;
-  }, [tofu.diagnostics, validationIssues, selectedFile]);
+  }, [tofu.diagnostics, tofu.securityOutcome, validationIssues, selectedFile]);
 
   problemsRef.current = problems;
 
@@ -566,7 +573,7 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
   const applyMarkers = useCallback((list: NormalizedProblem[], fileName: string | null) => {
     const model = editorRef.current?.getModel();
     if (!model) return;
-    const byFile = diagnosticsToFileMarkers(list);
+    const byFile = diagnosticsToFileMarkers(markerEligibleProblems(list));
     const key = pickMarkerKey(byFile, fileName);
     monaco.editor.setModelMarkers(model, MARKER_OWNER, key ? byFile.get(key) || [] : []);
   }, []);
