@@ -106,3 +106,38 @@ OpenTofu operations live **only** on the Generator screen (`/generator` → `Gen
   services/env/workflow/troubleshooting), `docs/TOFU_VERIFY_LOOP_PLAN.md` status →
   IMPLEMENTED with historical annotations, this changelog, stale-theatre scrub. All docs
   reflect the post-GT single-surface architecture; no pre-GT flow is documented as current.
+
+---
+
+## Security-stage campaign (P0–P5b) — 2026-12-20
+
+Successor arc to the VFY loop above: a `security` stage (trivy + checkov) joins the
+OpenTofu rail between validate and plan, with a fail-closed plan gate, no-suppression
+AI remediation, themed rails, regression fences, and browser-verified E2E evidence.
+Final close-out: `docs/SECURITY-STAGE-VERIFICATION.md`.
+
+- `db02a24` — P0 spike: scanner provisioning verified live in `iacgenie-runner-base:1.0.0`
+  (trivy 0.77.0, checkov 3.4.14, conftest 0.71.1, tofu v1.12.5); the "checkov not
+  provisioned" SKIP guard ruled stale (`docs/SPIKE-P0-SCANNER-PROVISIONING.md`).
+- `9ade075` — P1a: session security-scan service (`services/gates/session_scan.py`).
+- `4fbd0ba` — P1b: `POST /api/tofu/{sid}/security` endpoint + fail-closed plan gating
+  (only verdict `fail` blocks, structured 409 `SECURITY_FAILED`; `GEN_SECURITY_STAGE`
+  flag, default ON).
+- `4fb8cc4` — P2a: `security_fixes` proposal kind with the no-suppression guarantee
+  (red/green proof: neutering `validate_no_suppression` fails 15 suppression tests).
+- `879f9b4` — P2b: security findings → Monaco markers + `security` stage + Problems grouping.
+- `48d192d` — P2c: Fix-with-AI for security findings via remediation proposals.
+- `6b90452` — P3a: PipelineGraph — GitHub-Actions-style 6-stage graph replaces the chip rail.
+- `313d136` — P3b: light/dark token system, `iacgenieLight` Monaco theme, ThemeToggle.
+- `3dd168d` + `2c3ff13` — P4: composite/CM regression fences + journey matrix; suite
+  counts recorded (backend 4375, frontend 1300 passed / 2 pre-existing fails).
+- `3d45193` — Python 3.11 compat fix (`Path.walk()` → `os.walk`) + source-scan fence,
+  caught live by the P5a E2E run.
+- `0bfa286` + `2c38849` — P5a: browser E2E evidence + report; J0–J4 journeys PASS via
+  minted-JWT injection; 7 screenshots in `docs/evidence/`.
+- P5b — docs sync: `docs/SECURITY-STAGE-VERIFICATION.md` close-out; security stage +
+  G2 gate matrix in `docs/GENERATOR_TOFU_FLOW_SPEC.md` (§3.1); stale checkov note
+  retired in `platform/docs/GATES.md`.
+
+Campaign gates: backend 4377 passed / 8 skipped; frontend vitest 1300 passed /
+2 pre-existing failures (LandingPage UX-R2, unrelated); gates suites 71 passed.

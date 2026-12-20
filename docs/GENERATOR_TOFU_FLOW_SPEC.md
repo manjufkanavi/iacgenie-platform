@@ -5,11 +5,11 @@
 | **Status** | SPEC — approved direction (architect decision, 2026-12-08) |
 | **Audience** | UI implementers, backend implementers, QA |
 | **Surface** | `/generator` route → `GeneratorUI` → `MonacoWorkspacePanel` |
-| **Related** | `docs/TOFU_VERIFY_LOOP_PLAN.md` (§4.1 StageResult, §5 repair loop, §6 Floci) |
+| **Related** | `docs/TOFU_VERIFY_LOOP_PLAN.md` (§4.1 StageResult, §5 repair loop, §6 Floci); security-stage campaign close-out: `docs/SECURITY-STAGE-VERIFICATION.md` |
 
 **Decision.** OpenTofu operations are NOT a separate screen. After code generation, the
 Generator screen's Monaco workspace (`platform/frontend/ui/MonacoWorkspacePanel.tsx`) is the
-ONLY surface where `fmt / init / validate / plan / apply` happen. `/tofu-workbench` is an
+ONLY surface where `fmt / init / validate / security / plan / apply` happen (the `security` stage was added by the security-stage campaign, 2026-12 — see §3.1). `/tofu-workbench` is an
 orphaned QA harness (registered in `App.tsx` only; absent from `layout/Sidebar.tsx`,
 `layout/MobileNav.tsx`, `layout/SearchModal.tsx`) and is retired (§5).
 
@@ -23,7 +23,7 @@ repo-relative; symbols are cited instead of line numbers where practical (lines 
 ## 1. Single-surface principle
 
 **Rule.** One screen owns the create-time verify loop: prompt → generate → edit →
-fmt/init/validate/plan → approve → apply. No new route, no detached panel, no secondary
+fmt/init/validate/security/plan → approve → apply. No new route, no detached panel, no secondary
 workbench for these stages.
 
 **Rationale (why one surface):**
@@ -62,7 +62,7 @@ Two owners compose the visible state:
   (`'pending' | 'running' | 'completed' | 'failed'`, `types.ts`) + WebSocket `wsRawStatus`
   (`CLARIFY`, `HUMAN_REVIEW`, `COMPLETED`, `FAILED`, …) + `currentPhase`
   (`PipelinePhase`, `types.ts`).
-- **Stage level** — `useTofuStages`: five chips, each `'idle' | 'running' | 'success' |
+- **Stage level** — `useTofuStages`: six chips, each `'idle' | 'running' | 'success' |
   'failed'` (`TofuStage`), plus `repair` progress and `eligibility` gates.
 
 Precedence: once the workspace is mounted, the stage rail governs the bottom of the screen;
@@ -85,7 +85,7 @@ clarify? ──answers──▶ generating            repairing ──repaired�
 | 1 | `prompting` | `generationStatus === 'pending' \|\| 'failed'` | Submit fires `handleGenerate` | Full `PromptCanvas` (model/provider pickers) — `GeneratorUI` renders it in the `pending\|failed` branch |
 | 2 | `clarify` *(optional)* | WS `CLARIFY`, or `HUMAN_REVIEW` with questions | Answers submitted / cleared | `ConversationalClarifyAgent` overlay; rail phase `clarify` marked `needs_input` (`railPhaseStates`) |
 | 3 | `generating` | `generationStatus === 'running'` / `isLoading` | `completed`+files, or `failed` | Compact `PromptCanvas`; `PipelineRail` progress; workspace-band skeleton "Generating Infrastructure Code" with Synthesis shimmer (`GeneratorUI`) |
-| 4 | `code-ready` | `generatedCode.length > 0` and status settled | User runs a stage | `MonacoWorkspacePanel` (editor + `FileTree` + `ProblemsPane`) with **pinned `TofuWorkflowStatusBar`** (the stage rail: Format · Init · Validate · Plan · Apply); `AiChatPromptBar` below; success banner "Generation Complete" |
+| 4 | `code-ready` | `generatedCode.length > 0` and status settled | User runs a stage | `MonacoWorkspacePanel` (editor + `FileTree` + `ProblemsPane`) with **pinned `TofuWorkflowStatusBar`** (the stage rail: Format · Init · Validate · Security · Plan · Apply); `AiChatPromptBar` below; success banner "Generation Complete" |
 | 5 | `repairing` | A chip flips `failed` | Repaired & re-run succeeds | Red chip + expandable error panel ("{Stage} Failed — OpenTofu reported errors"); **manual**: "Fix with AI" pre-fills prompt bar; **autonomous**: amber chip "AI repairing · n/3" (`repairChip`, budget `REPAIR_MAX_ATTEMPTS_PER_STAGE = 3`); `RepairDiffModal` for accept/revert/retry |
 | 6 | `planned` | Plan chip `success` (server records plan, new sha256) | User approves | Drawer **"Plan preview"** auto-opens once per session (`planAutoOpenedRef`); `TofuPlanOutput` resource table; pill "Awaiting approval"; Apply chip gated ("Approve the plan before applying") |
 | 7 | `approved` | `POST /plan/approve` 2xx | Plan sha changes (re-plan) or revoke | Pill "Approved"; toast "Plan approved — Apply unlocked."; Apply chip enables (`computeEligibility` + `planApproval`) |
@@ -112,7 +112,7 @@ Transition invariants:
 
 | Control | Rendered by | Placement | Notes / required behavior |
 |---|---|---|---|
-| Stage chips **Fmt · Init · Validate · Plan · Apply** | `ui/TofuWorkflowStatusBar.tsx` (labels via `useTofuStages.LABELS`: Format/Init/Validate/Plan/Apply; backend names `fmt/init/validate/plan/apply`) | Pinned bottom strip of `MonacoWorkspacePanel` | Click = run stage when `eligibility[id].enabled`; disabled chip shows `gate.reason` as tooltip; failed chip toggles the error panel instead of running |
+| Stage chips **Fmt · Init · Validate · Security · Plan · Apply** | `ui/TofuWorkflowStatusBar.tsx` (labels via `useTofuStages.LABELS`: Format/Init/Validate/Security/Plan/Apply; backend names `fmt/init/validate/security/plan/apply`; rail rendering moved to `pipeline/PipelineGraph.tsx` in P3a `6b90452`, stage vocabulary unchanged) | Pinned bottom strip of `MonacoWorkspacePanel` | Click = run stage when `eligibility[id].enabled`; disabled chip shows `gate.reason` as tooltip; failed chip toggles the error panel instead of running |
 | Run Pipeline / Re-run Checks / Cancel Run | `TofuWorkflowStatusBar` (right side) | Same strip | `runAll()` walks `STAGE_ORDER`, stops at first failure; label swaps to "Re-run Checks" after any failure; disabled + tooltip "Connect a workspace session…" when `!ready` |
 | Plan drawer ("Plan preview") | `MonacoWorkspacePanel` drawer section wrapping `pipeline/TofuPlanOutput.tsx` | Between editor and stage rail; `max-h-[42vh]`, collapsible | Header carries summary chips (+add / ~change / −destroy), approval pill, reload button; auto-opens once per session when a plan exists |
 | Resource table + **Raw JSON** toggle | `TofuStructuredPlan` inside `TofuPlanOutput.tsx` | Drawer body | Categories add/change/destroy/noop/read/other; expandable `ResourceRow` with attribute diffs; `resources_truncated` warning; Raw JSON = pretty-printed plan document |
@@ -127,6 +127,38 @@ Transition invariants:
 Ancillary controls that ride along in the panel (unchanged by this spec): diff mode,
 GitHub push dropdown, offline banner + save-conflict modal, lazy-file loading overlay
 ("Loading {file}…").
+
+### 3.1 Security stage & G2 gate (added by the security-stage campaign, 2026-12)
+
+The rail gained a sixth stage, `security`, between validate and plan
+(`useTofuStages.STAGE_ORDER`: `format → init → validate → security → plan → apply`;
+prerequisite chain `validate → security → plan`; disabled-chip tooltip
+"Requires Security to succeed first").
+
+- **Endpoint:** `POST /api/tofu/<sid>/security` runs trivy + checkov over the
+  workspace through the gates-service `ToolLauncher` (image `iacgenie-runner-base:<pin>`;
+  both scanners baked in per `docs/SPIKE-P0-SCANNER-PROVISIONING.md`) — NOT through the
+  tofu sidecar, which deliberately carries no scanners. Service:
+  `platform/backend/services/gates/session_scan.py`.
+- **Verdict semantics (fail-closed toward plan):**
+  - `fail` → `blocking: true`; the next `plan` call is refused with structured 409
+    `{gate: "plan_eligibility", reason: "SECURITY_FAILED", severity_counts, remedy}`.
+  - `skip` → amber `warning` ("Security scan skipped — no scanner produced a verdict
+    (amber, non-blocking)"); plan is NOT blocked.
+  - `pass` / missing verdict → no block. Only `fail` blocks; validate evidence lives in
+    the in-memory stage cache (a backend restart clears it — fail-closed direction).
+- **Flag:** `GEN_SECURITY_STAGE` (default `"true"`). When OFF, the endpoint answers
+  `501 SECURITY_STAGE_DISABLED` and the plan-gate security branch is skipped entirely —
+  the legacy 5-stage path is unchanged.
+- **Findings UX:** scanner findings render as Monaco markers grouped under the security
+  stage (P2b, `879f9b4`); **Fix with AI** raises a `security_fixes` remediation proposal
+  (P2c, `48d192d`) bound by the no-suppression guarantee (P2a, `4fb8cc4`): AI patches may
+  fix IaC code only — added inline suppressions (`#checkov:skip=`, `#trivy:ignore:`,
+  `# nosec`, …) or edits to suppression/policy files are rejected (422 /
+  `suppression_violation` after one corrective retry).
+- **Rail rendering:** the stage graph is rendered by `pipeline/PipelineGraph.tsx`
+  (P3a, `6b90452`); security-node testid `pipeline-node-security`.
+- Verification: `docs/SECURITY-STAGE-VERIFICATION.md` (campaign close-out).
 
 ---
 
@@ -145,6 +177,7 @@ on every failure path; implementers must not add swallowing catches.
 | **404 — plan** | `GET /plan` | BENIGN: drawer shows inbox empty state "No plan recorded yet. Run Format → Init → Validate → Plan…" — not an alarm | `loadPlan` maps 404 → `planStatus 'none'`; server detail quotes the endpoint to run |
 | **404 — file/snapshot** | file read / revert | Surface per-item error ("Could not read {path}: …"); never substitute blank content (delta-flush protection keeps server truth) | `tofuSessionService`, `buildDeltaPayload` skip-unloaded logging |
 | **409 — apply gate** | `POST …/apply` without approval | `toast.error(server detail)`; drawer reloads; Apply tooltip explains. Quotable reasons come from `approval_service.check_apply_gate`: no plan recorded / approval required / approval bound to a stale sha256. Gate fails CLOSED on repository outage | `routers/tofu.py` apply block; `computeEligibility` mirrors it client-side ("Run Plan to produce a reviewable plan", "Approve the plan before applying") |
+| **409 — security gate** | `POST …/plan` while the latest security verdict is `fail` | Structured detail `{gate: plan_eligibility, reason: SECURITY_FAILED, severity_counts, remedy}`; failed Security chip + error panel; never auto-retry. A `skip` verdict does NOT block (amber warning); `GEN_SECURITY_STAGE` OFF → 501 `SECURITY_STAGE_DISABLED` | `routers/tofu.py` plan-eligibility block; §3.1 |
 | **409 — approve w/o plan** | `POST …/plan/approve` | Toast with server reason; drawer stays in its current state | `tofuPlanService.approveTofuPlan` propagation |
 | **413** | oversized payload | Client pre-check: "Editor payload exceeds the 500-file / 5 MB limit — stage not run."; server `detail` "Payload too large" otherwise | `buildDeltaPayload` limits; `_flush_files` |
 | **429** | rate limit | Append "— retry after {Retry-After}s" | `describeTransportError` |
@@ -183,8 +216,9 @@ chip pulse while running, `approvalPending` button spinners ("Approving…" / "W
 |---|---|---|
 | **Generator** | The `/generator` screen; the single surface of this spec | `GeneratorUI.tsx` |
 | **Workspace session** | Sandbox directory + persistence keyed by session id (= generation `jobId`) | `routers/tofu.py`, `tofuSessionService.ts` |
-| **Stage rail** | The pinned five-node pipeline strip | `TofuWorkflowStatusBar` |
-| **Stage chip** | One node: Format/Init/Validate/Plan/Apply (UI) ↔ `fmt/init/validate/plan/apply` (API) | `useTofuStages.STAGE_ORDER` / `BACKEND_STAGE` |
+| **Stage rail** | The pinned six-node pipeline strip (rendering moved to `pipeline/PipelineGraph.tsx` in P3a `6b90452`) | `PipelineGraph` (formerly `TofuWorkflowStatusBar`) |
+| **Stage chip** | One node: Format/Init/Validate/Security/Plan/Apply (UI) ↔ `fmt/init/validate/security/plan/apply` (API) | `useTofuStages.STAGE_ORDER` / `BACKEND_STAGE` |
+| **Security stage (G2)** | trivy+checkov scan between validate and plan; only a `fail` verdict blocks plan (409 `SECURITY_FAILED`) | `routers/tofu.py`, `session_scan.py`; §3.1 |
 | **Plan drawer / Plan preview** | Collapsible panel showing the reviewable plan | `MonacoWorkspacePanel` drawer |
 | **Human gate / Apply gate** | Approval binding session → plan sha256; apply refuses without it (409) | `approval_service.check_apply_gate` |
 | **Fix with AI** | Manual repair entry: error log → pre-filled prompt bar | StatusBar → `GeneratorUI.handleFixWithAi` |
@@ -212,7 +246,7 @@ chip pulse while running, `approvalPending` button spinners ("Approving…" / "W
 ## 7. Implementer acceptance criteria
 
 **UI**
-- [ ] No route besides `/generator` exposes fmt/init/validate/plan/apply controls after GT-1.
+- [ ] No route besides `/generator` exposes fmt/init/validate/security/plan/apply controls after GT-1.
 - [ ] Fix-with-AI pre-fill includes the failing stage name (close the ignored-`stageId` gap).
 - [ ] Drawer auto-open happens at most once per session; approval-pill flips track sha changes.
 - [ ] Both SIMULATED slots consume one shared badge component when VFY-3 lands (no drift).
@@ -245,7 +279,7 @@ Requests that need provisioning AND configuration management run as composite sp
 
 **What does NOT change:**
 
-- The single-surface rule (§1): fmt/init/validate/plan/apply stay on this screen only.
+- The single-surface rule (§1): fmt/init/validate/security/plan/apply stay on this screen only.
 - Stage rail semantics and gate eligibility (`computeEligibility` tooltips render verbatim).
 - Fail-closed apply-gate behavior and the 403/404/409 cue paths — composite 409s carry an object detail (`{error_code, message, …}`) but still flow through the same cue machinery.
 
@@ -269,6 +303,7 @@ Details: combined review gate + automatic apply ordering → `docs/MIXED-INFRA-P
 | Routes, `/tofu-workbench` registration, redirect precedent | `platform/frontend/App.tsx` |
 | Retired harness (delete target) | `platform/frontend/pages/TofuWorkbenchPage.tsx` |
 | Stage endpoints, 403/404/409/413/429 emission, apply gate ordering | `platform/backend/routers/tofu.py` |
-| Valid stage set `{fmt,init,validate,plan,apply,destroy}` + timeouts | `platform/backend/services/tofu_runner.py` |
+| Valid stage set `{fmt,init,validate,plan,apply,destroy}` + timeouts (the `security` stage is NOT a runner command — it is a separate endpoint via the gates service, §3.1) | `platform/backend/services/tofu_runner.py` |
+| Session security scan (trivy + checkov) + `/security` endpoint + plan-eligibility gate | `platform/backend/services/gates/session_scan.py`, `platform/backend/routers/tofu.py` |
 | Gate predicate + quotable deny reasons (fail-closed) | `platform/backend/human_loop/approval_service.py` |
 | StageResult schema, repair-loop contract, Floci simulation plan | `docs/TOFU_VERIFY_LOOP_PLAN.md` |

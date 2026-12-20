@@ -52,9 +52,10 @@ puppet) or forced via the `kinds` parameter.
   `--namespace 'iacgenie.*' -o json`; Rego v1 syntax required (no `strings` module on
   the pinned OPA — top-level builtins only).
 * **Cross-checks:** `trivy config` (HIGH/CRITICAL ⇒ FAIL, MEDIUM ⇒ WARN) runs
-  independently of our bundle — different rule base, same target. `checkov` is wired
-  and will activate the moment it is baked into the runner images (follow-up card);
-  until then it SKIPs with the gap named in the reason.
+  independently of our bundle — different rule base, same target. `checkov` (3.4.14) IS baked into `iacgenie-runner-base:1.0.0` and executes live
+  (verified by the P0 spike, `docs/SPIKE-P0-SCANNER-PROVISIONING.md`); the
+  missing-binary SKIP branch is defensive only and fires solely when the resolved
+  image genuinely lacks the tool.
 
 ## G3 — Semantic plan check (F7.5)
 
@@ -173,5 +174,5 @@ implementation.
 * G3 scratch space: `IACGENIE_G3_TMPROOT` pins where the ephemeral clones are made.
 * Dev machines without docker fall back to host binaries (`tofu`/`conftest`/`trivy`
   on PATH); disable with `IACGENIE_GATES_ALLOW_LOCAL=0`.
-* Provisioning gaps (ansible-lint, checkov) are **disclosed, never hidden**: they
+* Provisioning gaps (ansible-lint; checkov ceased to be one with runner image 1.0.0 — P0 spike) are **disclosed, never hidden**: they
   produce SKIP/WARN-downgrade results that name the missing tool and the fix.
