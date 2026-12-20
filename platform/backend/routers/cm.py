@@ -2019,6 +2019,61 @@ def _sandbox_playbooks_for_binding(binding: Dict[str, Any]) -> Optional[Dict[str
     return None
 
 
+async def _sandbox_materialize_repo_playbook(
+    binding: Dict[str, Any], cm_tool: str
+) -> Optional[Dict[str, Dict[str, str]]]:
+    """Fetch a repository-bound binding's playbook from the forge (F1.5 parity).
+
+    Mirrors :func:`services.cm_runner._materialize_bound_repository`'s ladder
+    (:func:`cm_runner.repo_playbook_paths`) but returns the CONTENT for the
+    sandbox workspace renderer instead of writing to a binding workspace —
+    the sandbox converges in throwaway containers and never touches the
+    binding workspace. Returns ``None`` when the binding names no repository,
+    the forge is unconfigured, or none of the candidate paths exist: the
+    caller then falls through to the default manifest / NO_PLAYBOOK exactly
+    as before. A forge read FAULT is logged and degraded, never raised —
+    one unreachable forge must not brick every sandbox deploy of every
+    project (the binding-check endpoint remains the loud probe).
+    """
+    repo_url = str(binding.get("repo_url") or "").strip()
+    if not repo_url:
+        return None
+    slug = _repo_slug(repo_url)
+    if not slug:
+        return None
+    branch = str(binding.get("repo_branch") or "").strip() or "main"
+    subdir = binding.get("repo_subdir")
+    paths = _repo_probe_paths(subdir, repo_url)
+    tool = str(cm_tool or "").strip().lower()
+    filename = {
+        "ansible": "site.yml",
+        "chef": "recipe.rb",
+        "puppet": "site.pp",
+    }.get(tool, "site.yml")
+    try:
+        from services import gitea_client  # noqa: PLC0415 - lazy by design
+
+        for candidate in paths:
+            try:
+                content = await gitea_client.fetch_raw(slug, branch, candidate)
+            except Exception as exc:  # noqa: BLE001 - degrade per candidate
+                logger.warning(
+                    "sandbox repo materialisation: %s:%s%s probe failed: %s",
+                    slug, branch, candidate, exc,
+                )
+                continue
+            if content:
+                logger.info(
+                    "sandbox materialised playbook for binding %s from %s@%s (%s)",
+                    binding.get("id"), slug, branch, candidate,
+                )
+                return {tool: {filename: content}}
+    except Exception as exc:  # noqa: BLE001 - forge absence degrades, never raises
+        logger.warning("sandbox repo materialisation unavailable: %s", exc)
+        return None
+    return None
+
+
 async def _sandbox_resolve_binding(adapter: Any, project_id: str) -> Dict[str, Any]:
     """First ENABLED binding of the project, or an empty dict (sandbox may
     still run with caller-supplied playbooks)."""
@@ -2154,6 +2209,11 @@ async def sandbox_deploy(
         binding = await _sandbox_resolve_binding(adapter, pid) if adapter is not None else {}
         if binding:
             playbooks = _sandbox_playbooks_for_binding(binding)
+        if not playbooks and binding:
+            # F1.5 parity: a repository-bound binding materialises its playbook
+            # from the forge here too — the sandbox must converge the SAME code
+            # the binding declares, never a locally fabricated substitute.
+            playbooks = await _sandbox_materialize_repo_playbook(binding, policy.cm_tool)
         if not playbooks:
             defaults = _sandbox_default_manifests(policy.cm_tool)
             if defaults:

@@ -516,6 +516,9 @@ services:
       CM_VERIFY_TIMEOUT_SECONDS: ${CM_VERIFY_TIMEOUT_SECONDS:-900}
       CM_DRY_RUN_TIMEOUT_SECONDS: ${CM_DRY_RUN_TIMEOUT_SECONDS:-300}
       DOCKER_BIN: ${DOCKER_BIN:-docker}
+      # F1.5: forge coordinates for CM repository-bound playbooks.
+      GITEA_URL: ${GITEA_URL:-}
+      GITEA_TOKEN: ${GITEA_TOKEN:-}
       # F2.1: remote OpenTofu state on MinIO (S3 API) with native lockfiles.
       # The backend already reaches minio on iacgenie-backend, so no extra
       # segment is needed here - only the switch plus the key namespace.
@@ -797,6 +800,9 @@ services:
       CM_VERIFY_TIMEOUT_SECONDS: ${CM_VERIFY_TIMEOUT_SECONDS:-900}
       CM_DRY_RUN_TIMEOUT_SECONDS: ${CM_DRY_RUN_TIMEOUT_SECONDS:-300}
       DOCKER_BIN: ${DOCKER_BIN:-docker}
+      # F1.5: forge coordinates for CM repository-bound playbooks.
+      GITEA_URL: ${GITEA_URL:-}
+      GITEA_TOKEN: ${GITEA_TOKEN:-}
       # F9.8: same switch as iacgenie-backend, and it MUST be set here too -
       # price_sync_daily executes IN THIS WORKER, so an air-gapped stack that
       # forgot it would keep dialing the AWS price API from the worker lane.

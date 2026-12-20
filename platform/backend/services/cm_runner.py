@@ -1039,6 +1039,11 @@ def spawn_node_containers(
         ]
         if workspace is not None:
             command += ["-v", f"{workspace}:/workspace", "-w", "/workspace"]
+        # Air-gap doctrine: sandbox nodes converge from the image's OFFLINE
+        # apt-cache and must never reach the network — a reachable net would
+        # let a converge paper over a missing cache entry instead of failing
+        # honestly (the runtime images are built for exactly this).
+        command += ["--network", "none"]
         command += [
             target.image,
             *NODE_KEEPALIVE_ARGV,

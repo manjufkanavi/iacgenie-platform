@@ -57,6 +57,7 @@ def _parse_run(argv: list) -> dict:
     labels: dict = {}
     workspace = ""
     env_keys: list = []
+    network = ""
     positional: list = []
     i = 0
     while i < len(argv):
@@ -82,6 +83,8 @@ def _parse_run(argv: list) -> dict:
             i += 1  # working dir: the bridge always sets -w /workspace
         elif tok == "-e" and i + 1 < len(argv):
             env_keys.append(argv[i + 1].split("=", 1)[0]); i += 1
+        elif tok == "--network" and i + 1 < len(argv):
+            network = argv[i + 1]; i += 1
         else:
             positional.append(tok)
         i += 1
@@ -97,6 +100,7 @@ def _parse_run(argv: list) -> dict:
         "labels": labels,
         "workspace": workspace,
         "env_keys": env_keys,
+        "network": network,
     }
 
 

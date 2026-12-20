@@ -197,6 +197,13 @@ class Handler(BaseHTTPRequestHandler):
         if workspace:
             host_ws = _host_workspace_path(workspace)
             command += ["-v", f"{host_ws}:/workspace", "-w", "/workspace"]
+        # Air-gap doctrine: sandbox nodes converge from the image's OFFLINE
+        # apt-cache and must never reach the network. ``network: "none"`` in
+        # the request makes the node genuinely air-gapped (the runtime images
+        # are built for exactly this; a reachable net would let a converge
+        # paper over a missing cache entry instead of failing honestly).
+        if str(req.get("network", "")).strip() == "none":
+            command += ["--network", "none"]
         command.append(image)
         command += argv
 
