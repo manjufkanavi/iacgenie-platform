@@ -254,4 +254,88 @@ export function markerEligibleProblems(list: NormalizedProblem[]): NormalizedPro
   return list.filter((problem) => problem && problem.fileScope !== true);
 }
 
+// ---------------------------------------------------------------------------
+// F5 (t_5642a0b1) — CM lint-advisory ingestion (ADDITIVE only; nothing above
+// changes). The CM track runs ansible-lint / cookstyle / puppet-lint; until a
+// backend event carries their results, hosts may feed advisories through
+// MonacoWorkspacePanel's optional `cmAdvisories` prop. Advisories are
+// NON-BLOCKING by definition: severity is always 'info' and the derived
+// source '<tool>-lint' classifies into the pane's Lint group, which never
+// renders fix affordances (fenced by the P4 suite in ProblemsPane.test.tsx).
+// `fileScope: true` keeps advisories out of the editor squiggles — this card
+// wires the Problems pane only.
+//
+// FEEDING CONTRACT (no backend event exists yet — do not invent one): the
+// natural source is services/cm_stages.py SessionEventBridge, which already
+// publishes STAGE_STARTED / STAGE_FINISHED / LOG_ENTRY frames on the pipeline
+// session channel with stage=configure|verify. A future additive frame (e.g.
+// CM_ADVISORIES, or an `advisories` array on STAGE_FINISHED) carrying lint
+// records parsed from cm_runner's ansible-lint / cookstyle / puppet-lint
+// output — each {tool, message, file, line, column?, snippet?} — would be
+// surfaced by hooks/usePipelineWebSocket.ts (or a small dedicated hook) and
+// handed to MonacoWorkspacePanel's cmAdvisories prop.
+// ---------------------------------------------------------------------------
+
+/**
+ * One CM lint advisory as delivered by a host. Lenient on every field: the
+ * pane must never crash on a malformed advisory (mirrors SecurityFinding).
+ */
+export interface CmLintAdvisory {
+  /** Bare linter family name, e.g. 'ansible', 'chef', 'puppet'. A trailing
+   *  '-lint' is tolerated and never doubled. Empty/missing falls back to 'cm'. */
+  tool?: string | null;
+  message?: string | null;
+  file?: string | null;
+  line?: number | null;
+  column?: number | null;
+  snippet?: string | null;
+}
+
+/** Source chip for a CM lint advisory: '<tool>-lint' (suffix never doubled). */
+export function cmLintSource(tool: string | null | undefined): string {
+  const normalized = typeof tool === 'string' ? tool.trim().toLowerCase() : '';
+  if (!normalized) return 'cm-lint';
+  return /-lint$/.test(normalized) ? normalized : `${normalized}-lint`;
+}
+
+/**
+ * Convert CM lint advisories into NormalizedProblems. Severity is ALWAYS
+ * 'info' (advisories never block, whatever a payload claims) and fileScope is
+ * ALWAYS true (listed in the pane, never squiggled). Entries without a usable
+ * message are dropped. Non-array input yields an empty list.
+ */
+export function cmAdvisoriesToProblems(
+  advisories: CmLintAdvisory[] | null | undefined
+): NormalizedProblem[] {
+  if (!Array.isArray(advisories)) return [];
+  const problems: NormalizedProblem[] = [];
+  advisories.forEach((advisory, index) => {
+    if (!advisory || typeof advisory !== 'object') return;
+    const message = typeof advisory.message === 'string' ? advisory.message.trim() : '';
+    if (!message) return;
+    const file =
+      typeof advisory.file === 'string' && advisory.file.trim() ? advisory.file.trim() : null;
+    const line =
+      typeof advisory.line === 'number' && Number.isFinite(advisory.line) ? advisory.line : null;
+    const column =
+      typeof advisory.column === 'number' && Number.isFinite(advisory.column)
+        ? advisory.column
+        : null;
+    const snippet =
+      typeof advisory.snippet === 'string' && advisory.snippet.trim() ? advisory.snippet : null;
+    problems.push({
+      id: `cm-lint-${index}`,
+      severity: 'info',
+      message,
+      file,
+      line,
+      column,
+      snippet,
+      source: cmLintSource(advisory.tool),
+      fileScope: true,
+    });
+  });
+  return problems;
+}
+
 export default diagnosticsToFileMarkers;

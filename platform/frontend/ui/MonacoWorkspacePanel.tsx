@@ -17,13 +17,14 @@ import GithubPushDropdown from './GithubPushDropdown';
 import ProblemsPane from './ProblemsPane';
 import {
   MARKER_OWNER,
+  cmAdvisoriesToProblems,
   diagnosticsToFileMarkers,
   markerEligibleProblems,
   pickMarkerKey,
   securityFindingsToProblems,
   toProblemSeverity,
 } from './diagnosticsMarkers';
-import type { NormalizedProblem, SecurityFinding } from './diagnosticsMarkers';
+import type { CmLintAdvisory, NormalizedProblem, SecurityFinding } from './diagnosticsMarkers';
 import RepairDiffModal from '../pipeline/RepairDiffModal';
 import type { RepairAttemptMeta, RepairHistoryRow } from '../pipeline/RepairDiffModal';
 import { computeFileDiffs } from '../pipeline/repairDiffUtils';
@@ -84,6 +85,16 @@ interface MonacoWorkspacePanelProps {
   gitRepos?: any[];
   /** P2c: project the security-fix proposal is commissioned against. */
   projectId?: string | null;
+  /**
+   * F5 (t_5642a0b1): CM lint advisories (ansible-lint / cookstyle /
+   * puppet-lint) flowing into the Problems pane's Lint group as non-blocking
+   * info rows with NO fix affordances. Optional — absent/null keeps behaviour
+   * byte-identical. No backend event carries these yet; the intended feeder
+   * is documented on cmAdvisoriesToProblems (ui/diagnosticsMarkers.ts) and in
+   * the commit body: a future CM_ADVISORIES frame from the cm_stages
+   * SessionEventBridge, surfaced via the pipeline WebSocket.
+   */
+  cmAdvisories?: CmLintAdvisory[] | null;
 }
 
 const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
@@ -101,6 +112,7 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
   onFixWithAi,
   gitRepos = [],
   projectId = null,
+  cmAdvisories = null,
 }) => {
   // P3b (t_09bd9ab0): follow the app theme unless the caller pins themeMode.
   const appTheme = useThemeStore((s) => s.theme);
@@ -568,6 +580,11 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
     // applyMarkers/markerEligibleProblems.
     merged.push(...securityFindingsToProblems(tofu.securityOutcome?.findings ?? []));
 
+    // F5: CM lint advisories join the same pane (deduped below like everything
+    // else). The mapper forces severity 'info' + '<tool>-lint' source (Lint
+    // group, zero fix affordances) and fileScope=true (listed, never squiggled).
+    merged.push(...cmAdvisoriesToProblems(cmAdvisories));
+
     // Same file/line/message arriving from both sources is one problem, not two.
     const seen = new Set<string>();
     const deduped: NormalizedProblem[] = [];
@@ -578,7 +595,7 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
       deduped.push({ ...candidate, id: `prob-${deduped.length}` });
     });
     return deduped;
-  }, [tofu.diagnostics, tofu.securityOutcome, validationIssues, selectedFile]);
+  }, [tofu.diagnostics, tofu.securityOutcome, validationIssues, selectedFile, cmAdvisories]);
 
   problemsRef.current = problems;
 
