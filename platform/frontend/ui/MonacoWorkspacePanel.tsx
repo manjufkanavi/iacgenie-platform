@@ -22,7 +22,7 @@ import {
   securityFindingsToProblems,
   toProblemSeverity,
 } from './diagnosticsMarkers';
-import type { NormalizedProblem } from './diagnosticsMarkers';
+import type { NormalizedProblem, SecurityFinding } from './diagnosticsMarkers';
 import RepairDiffModal from '../pipeline/RepairDiffModal';
 import type { RepairAttemptMeta, RepairHistoryRow } from '../pipeline/RepairDiffModal';
 import { computeFileDiffs } from '../pipeline/repairDiffUtils';
@@ -47,6 +47,9 @@ import SimulatedWatermarkBadge from './SimulatedWatermarkBadge';
 // F7.9: one-click rollback to a pre-apply snapshot (state + code), mounted with the
 // apply controls rather than inside the plan banner.
 import RollbackControl from './RollbackControl';
+// P2c — "Fix with AI" for security findings (guarded remediation loop).
+import { createSecurityFixProposal, getProposal } from '../services/remediationService';
+import type { RemediationProposal } from '../services/remediationService';
 
 /** How many retained snapshots we replay before admitting defeat (VFY-1.4). */
 const SNAPSHOT_PROBE_LIMIT = 5;
@@ -78,6 +81,8 @@ interface MonacoWorkspacePanelProps {
   onAddLog?: (log: any) => void;
   onFixWithAi?: (stageId: string, errorLog: string) => void;
   gitRepos?: any[];
+  /** P2c: project the security-fix proposal is commissioned against. */
+  projectId?: string | null;
 }
 
 const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
@@ -94,6 +99,7 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
   onAddLog,
   onFixWithAi,
   gitRepos = [],
+  projectId = null,
 }) => {
   const [internalSidebarOpen, setInternalSidebarOpen] = useState(true);
   const sidebarOpen = controlledSidebarOpen ?? internalSidebarOpen;
@@ -569,6 +575,41 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
 
   problemsRef.current = problems;
 
+  // P2c: raw security findings mirror + a lookup keyed EXACTLY like the problems
+  // dedupe (`file|line|message`) so a clicked NormalizedProblem resolves back to
+  // its RAW finding (scanner/check_id/raw severity preserved).
+  const securityFindingsRef = useRef<SecurityFinding[]>([]);
+  securityFindingsRef.current = tofu.securityOutcome?.findings ?? [];
+  const rawFindingByKey = useMemo(() => {
+    const map = new Map<string, SecurityFinding>();
+    for (const finding of tofu.securityOutcome?.findings ?? []) {
+      if (!finding || typeof finding !== 'object') continue;
+      map.set(`${finding.file ?? ''}|${finding.line ?? ''}|${finding.message}`, finding);
+    }
+    return map;
+  }, [tofu.securityOutcome]);
+
+  /** Resolve a pane problem back to the raw finding; chip-parsing is the fallback. */
+  const resolveRawFinding = useCallback(
+    (problem: NormalizedProblem): SecurityFinding => {
+      const key = `${problem.file ?? ''}|${problem.line ?? ''}|${problem.message}`;
+      const hit = rawFindingByKey.get(key);
+      if (hit) return hit;
+      const [scannerPart = '', checkPart = ''] = (problem.source ?? '').split(' \u00b7 ');
+      const severityFallback =
+        problem.severity === 'error' ? 'HIGH' : problem.severity === 'info' ? 'LOW' : 'MEDIUM';
+      return {
+        scanner: scannerPart.trim() || 'security',
+        check_id: checkPart.trim(),
+        severity: severityFallback,
+        file: problem.file ?? null,
+        line: problem.line ?? null,
+        message: problem.message,
+      };
+    },
+    [rawFindingByKey]
+  );
+
   // --- (b) Monaco markers --------------------------------------------------
   const applyMarkers = useCallback((list: NormalizedProblem[], fileName: string | null) => {
     const model = editorRef.current?.getModel();
@@ -832,6 +873,148 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
       setRepairBusy(null);
     }
   }, [appendLog, repairMeta, tofu]);
+
+  // =========================================================================
+  // P2c — "Fix with AI" for security findings (guarded remediation loop)
+  // =========================================================================
+  const [securityFix, setSecurityFix] = useState<{
+    phase: 'idle' | 'commissioning' | 'polling' | 'ready' | 'error';
+    proposal: RemediationProposal | null;
+    error: string | null;
+  }>({ phase: 'idle', proposal: null, error: null });
+  const [securityModalOpen, setSecurityModalOpen] = useState(false);
+  /** Ref guard: commissioning/polling ignores double-clicks while busy. */
+  const securityBusyRef = useRef(false);
+
+  const clearSecurityFix = useCallback(() => {
+    setSecurityFix({ phase: 'idle', proposal: null, error: null });
+    setSecurityModalOpen(false);
+  }, []);
+
+  /** Poll GET proposal until diffs land or the draft refuses (immediate first poll). */
+  const pollSecurityProposal = useCallback(
+    async (id: string): Promise<void> => {
+      const MAX_ATTEMPTS = 12;
+      for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
+        if (attempt > 0) {
+          await new Promise((resolve) => setTimeout(resolve, 2500));
+        }
+        const p = await getProposal(id);
+        const draftError = typeof p.draft_error === 'string' ? p.draft_error.trim() : '';
+        if (draftError) {
+          const humanized = /suppression_violation/.test(draftError)
+            ? `AI refused to draft: the proposed change tries to suppress findings instead of fixing them (${draftError}).`
+            : `Security fix draft failed: ${draftError}`;
+          setSecurityFix({ phase: 'error', proposal: null, error: humanized });
+          appendLog('error', humanized);
+          return;
+        }
+        if (Array.isArray(p.diff_files) && p.diff_files.length > 0) {
+          setSecurityFix({ phase: 'ready', proposal: p, error: null });
+          setSecurityModalOpen(true);
+          appendLog('info', `Security fix proposal ${p.id} ready \u2014 review it.`);
+          return;
+        }
+        // Still drafting (title/summary/diff NULL) — keep polling.
+      }
+      const exhausted = 'Security fix draft is still generating \u2014 try again in a moment.';
+      setSecurityFix({ phase: 'error', proposal: null, error: exhausted });
+      appendLog('error', exhausted);
+    },
+    [appendLog]
+  );
+
+  const handleFixSecurityProblems = useCallback(
+    async (problems: NormalizedProblem[], _label: string): Promise<void> => {
+      if (securityBusyRef.current) return;
+      if (!projectId) {
+        const message = 'No project selected \u2014 pick a project before commissioning a fix.';
+        setSecurityFix({ phase: 'error', proposal: null, error: message });
+        appendLog('error', message);
+        return;
+      }
+      const findings = problems.map((problem) => resolveRawFinding(problem));
+      // Files we KNOW: known buffers first, then any finding file the cache holds.
+      const fileMap = new Map<string, string>();
+      for (const entry of collectKnownFiles()) fileMap.set(entry.path, entry.content);
+      const missing: string[] = [];
+      for (const finding of findings) {
+        const path = typeof finding.file === 'string' ? finding.file.trim() : '';
+        if (!path || fileMap.has(path)) continue;
+        const cached = contentCacheRef.current.get(path);
+        if (cached !== undefined) fileMap.set(path, cached);
+        else missing.push(path);
+      }
+      if (missing.length > 0) {
+        const message = `Cannot commission security fix \u2014 file(s) not loaded: ${missing.join(', ')}.`;
+        setSecurityFix({ phase: 'error', proposal: null, error: message });
+        appendLog('error', message);
+        return;
+      }
+      const files = Array.from(fileMap, ([path, content]) => ({ path, content }));
+      securityBusyRef.current = true;
+      setSecurityFix({ phase: 'commissioning', proposal: null, error: null });
+      try {
+        const created = await createSecurityFixProposal({
+          project_id: projectId,
+          source_session_id: workspaceId ?? null,
+          findings,
+          files,
+        });
+        setSecurityFix({ phase: 'polling', proposal: null, error: null });
+        await pollSecurityProposal(created.id);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        setSecurityFix({ phase: 'error', proposal: null, error: message });
+        appendLog('error', `Security fix proposal failed: ${message}`);
+      } finally {
+        securityBusyRef.current = false;
+      }
+    },
+    [appendLog, collectKnownFiles, pollSecurityProposal, projectId, resolveRawFinding, workspaceId]
+  );
+
+  /** ACCEPT: write every diff back into the buffers, flush via the SAME save
+   *  endpoint as auto-save, then re-run the security stage. */
+  const handleSecurityFixAccept = useCallback(async (): Promise<void> => {
+    const proposal = securityFix.proposal;
+    setSecurityModalOpen(false);
+    if (!proposal) return;
+    const diffs = Array.isArray(proposal.diff_files) ? proposal.diff_files : [];
+    for (const diff of diffs) {
+      const path = diff.path;
+      const after = typeof diff.after === 'string' ? diff.after : '';
+      contentCacheRef.current.set(path, after);
+      if (selectedFileRef.current?.name === path) {
+        editorRef.current?.setValue(after);
+      }
+      setDirtyFiles((prev) => ({ ...prev, [path]: false }));
+      try {
+        const token = localStorage.getItem('iacgenie_token');
+        await fetch('/api/code/save', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
+          body: JSON.stringify({ workspace_id: workspaceId, filepath: path, content: after }),
+        });
+      } catch (err) {
+        console.warn('[security-fix] explicit save failed for', path, err);
+        appendLog('error', `Failed to save ${path} after applying the security fix: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+    appendLog('success', `Security fix proposal ${proposal.id} applied \u2014 re-running security stage.`);
+    clearSecurityFix();
+    void tofu.runStage('security');
+  }, [appendLog, clearSecurityFix, securityFix.proposal, tofu, workspaceId]);
+
+  /** REJECT (modal close/Esc): buffers stay UNTOUCHED; the refusal is audited. */
+  const handleSecurityFixReject = useCallback((): void => {
+    const proposal = securityFix.proposal;
+    appendLog('info', `Security fix proposal ${proposal?.id ?? '(unknown)'} rejected \u2014 buffer unchanged.`);
+    clearSecurityFix();
+  }, [appendLog, clearSecurityFix, securityFix.proposal]);
 
 
   // Determine active file content (resolve from cache for lazy-loaded files)
@@ -1157,7 +1340,29 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
         open={problemsOpen}
         onToggle={() => setProblemsOpen(!problemsOpen)}
         onJump={jumpToProblem}
+        // P2c: security rows/groups can commission an AI fix proposal.
+        onFixProblem={(problem) => { void handleFixSecurityProblems([problem], 'single'); }}
+        onFixGroup={(_group, groupProblems) => { void handleFixSecurityProblems(groupProblems, 'group'); }}
       />
+
+      {/* P2c — visible failure surface for the security-fix flow (no silent failures) */}
+      {securityFix.phase === 'error' && securityFix.error && (
+        <div
+          role="alert"
+          className="flex items-start gap-2 px-4 py-2 border-t border-red-300 dark:border-red-900/60 bg-red-50 dark:bg-red-950/20 text-xs text-red-600 dark:text-red-400"
+        >
+          <AlertCircle size={13} className="mt-0.5 shrink-0" />
+          <p className="flex-1 min-w-0 break-words">{securityFix.error}</p>
+          <button
+            type="button"
+            onClick={clearSecurityFix}
+            aria-label="Dismiss security fix error"
+            className="shrink-0 text-xs font-semibold hover:underline"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
 
       {/* VFY-2.3 — Real plan preview + approval gate drawer */}
       {workspaceId && (
@@ -1416,6 +1621,27 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
         onRevert={() => { void handleRepairRevert(); }}
         onRetry={() => { void handleRepairRetry(); }}
         onRefresh={() => { void probeRepairDiff(); }}
+      />
+
+      {/* P2c — security-fix proposal decision (same overlay, decision flavour) */}
+      <RepairDiffModal
+        open={securityModalOpen}
+        sessionId={workspaceId}
+        themeMode={themeMode}
+        decisionMode
+        meta={
+          securityFix.proposal
+            ? {
+                snapshotName: securityFix.proposal.id,
+                stage: 'security',
+                createdAt: securityFix.proposal.created_at,
+              }
+            : null
+        }
+        diffs={securityFix.proposal?.diff_files ?? []}
+        history={[]}
+        onClose={handleSecurityFixReject}
+        onAccept={() => { void handleSecurityFixAccept(); }}
       />
     </div>
   );

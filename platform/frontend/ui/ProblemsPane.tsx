@@ -16,6 +16,13 @@ export interface ProblemsPaneProps {
   onToggle: () => void;
   onJump: (problem: NormalizedProblem) => void;
   className?: string;
+  /**
+   * P2c: when provided, Security-group rows gain a small "Fix with AI" button.
+   * Absent => rendered markup is byte-identical to the pre-P2c pane.
+   */
+  onFixProblem?: (problem: NormalizedProblem) => void;
+  /** P2c: when provided, the Security group header gains "Fix all with AI". */
+  onFixGroup?: (group: ProblemGroup, problems: NormalizedProblem[]) => void;
 }
 
 const SEVERITY_GLYPH: Record<ProblemSeverity, React.ReactNode> = {
@@ -63,6 +70,8 @@ const ProblemsPane: React.FC<ProblemsPaneProps> = ({
   onToggle,
   onJump,
   className = '',
+  onFixProblem,
+  onFixGroup,
 }) => {
   const list = Array.isArray(problems) ? problems : [];
   const errors = list.filter((problem) => problem.severity === 'error').length;
@@ -121,12 +130,28 @@ const ProblemsPane: React.FC<ProblemsPaneProps> = ({
               // First-seen order within each group; empty groups are skipped.
               const items = list.filter((problem) => groupForSource(problem.source) === group);
               if (items.length === 0) return null;
+              const showFixAll = group === 'Security' && items.length > 0 && Boolean(onFixGroup);
               return (
                 <React.Fragment key={group}>
-                  <div className="px-4 py-1 text-xs font-semibold text-slate-500 dark:text-slate-400 bg-slate-50 dark:bg-slate-800/40">
+                  <div
+                    className={`px-4 py-1 text-xs font-semibold text-slate-500 dark:text-slate-400 bg-slate-50 dark:bg-slate-800/40${
+                      showFixAll ? ' flex items-center justify-between gap-2' : ''
+                    }`}
+                  >
                     {group} ({items.length})
+                    {showFixAll && (
+                      <button
+                        type="button"
+                        onClick={() => onFixGroup?.(group, items)}
+                        aria-label={`Fix all ${items.length} security problems with AI`}
+                        className="text-xs font-semibold text-orange-600 dark:text-orange-400 hover:underline"
+                      >
+                        Fix all with AI
+                      </button>
+                    )}
                   </div>
-                  {items.map((problem) => (
+                  {items.map((problem) => {
+              const row = (
               <button
                 key={problem.id}
                 type="button"
@@ -154,7 +179,29 @@ const ProblemsPane: React.FC<ProblemsPaneProps> = ({
                   </span>
                 )}
               </button>
-                  ))}
+              );
+                  // P2c: Security rows may offer an AI fix — the button sits OUTSIDE
+                  // the row button (no nested buttons); the row's own jump stays live.
+                  if (group === 'Security' && onFixProblem) {
+                    return (
+                      <div key={problem.id} className="flex items-stretch w-full">
+                        <div className="flex-1 min-w-0">{row}</div>
+                        <button
+                          type="button"
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            onFixProblem(problem);
+                          }}
+                          aria-label={`Fix security problem with AI: ${problem.message}`}
+                          className="shrink-0 self-center px-3 text-xs font-semibold text-orange-600 dark:text-orange-400 hover:underline"
+                        >
+                          Fix with AI
+                        </button>
+                      </div>
+                    );
+                  }
+                  return <React.Fragment key={problem.id}>{row}</React.Fragment>;
+                  })}
                 </React.Fragment>
               );
             })

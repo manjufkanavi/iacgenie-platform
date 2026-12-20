@@ -96,6 +96,12 @@ export interface RemediationProposal {
   approved_by: string | null;
   approved_at: string | null;
   window_ok: boolean | null;
+  /**
+   * P2c: set by the async drafting task when generation refused (e.g.
+   * `suppression_violation` when the model tried to suppress findings instead of
+   * fixing them). Optional + nullable — existing consumers are unaffected.
+   */
+  draft_error?: string | null;
 }
 
 const jsonHeaders = (): Record<string, string> => {
@@ -238,4 +244,51 @@ export async function getProposalTimeline(id: string): Promise<ProposalTimelineI
   const payload = await unwrap(res, 'Failed to load the proposal timeline');
   const rows = Array.isArray(payload) ? payload : payload?.items;
   return Array.isArray(rows) ? (rows as ProposalTimelineItem[]) : [];
+}
+
+// ---------------------------------------------------------------------------
+// P2c — "Fix with AI" for security findings (ADDITIVE only)
+// ---------------------------------------------------------------------------
+
+/** One raw scanner finding as delivered by `POST /api/tofu/<sid>/security`. */
+export interface SecurityFindingInput {
+  scanner: string;
+  check_id: string;
+  severity: string;
+  file?: string | null;
+  line?: number | null;
+  message: string;
+}
+
+/** A current buffer we KNOW (never a blank body for a file we never loaded). */
+export interface SecurityFileInput {
+  path: string;
+  content: string;
+}
+
+/**
+ * Commission an AI security-fix proposal: POST /api/remediation/proposals/security-fixes
+ * (backend routers/remediation.py → 201 `{"item": <proposal row>}`). Generation is
+ * ASYNC — the returned row starts `status:'drafted'` with title/summary/diff_files
+ * NULL; poll getProposal() until diff_files arrive or draft_error is set.
+ */
+export async function createSecurityFixProposal(input: {
+  project_id: string;
+  source_session_id?: string | null;
+  findings: SecurityFindingInput[];
+  files: SecurityFileInput[];
+}): Promise<RemediationProposal> {
+  const res = await fetch(`${API_BASE}/api/remediation/proposals/security-fixes`, {
+    method: 'POST',
+    headers: jsonHeaders(),
+    body: JSON.stringify({
+      project_id: input.project_id,
+      source_session_id: input.source_session_id ?? null,
+      findings: input.findings,
+      files: input.files,
+    }),
+  });
+  const payload = await unwrap(res, 'Failed to commission a security fix proposal');
+  // Envelope is `{"item": …}`; tolerate a bare object too (implementation detail).
+  return ((payload?.item ?? payload) as RemediationProposal);
 }

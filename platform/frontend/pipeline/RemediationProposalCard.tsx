@@ -496,6 +496,18 @@ const LoadedCard: React.FC<RemediationProposalCardProps & { proposal: Remediatio
         <p className={MUTED_LINE}>No rollback artifact recorded.</p>
       )}
 
+      {/* P2c — drafting refusal: surface the server's own wording, loudly. */}
+      {typeof proposal.draft_error === 'string' && proposal.draft_error.trim() && (
+        <div
+          role="alert"
+          className="mx-4 mb-3 rounded-md border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/30 px-3 py-2"
+        >
+          <p className="text-xs font-semibold text-red-700 dark:text-red-300">
+            Draft error \u2014 {proposal.draft_error}
+          </p>
+        </div>
+      )}
+
       {/* (g)+(h) Decision footer -------------------------------------------- */}
       <footer className="px-4 py-3 border-t border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/60">
         {abilityOverridesRole && (

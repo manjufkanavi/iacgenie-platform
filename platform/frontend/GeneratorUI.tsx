@@ -1452,6 +1452,7 @@ const GeneratorUI: React.FC = () => {
                   // after completion it is carried forward via `lastCompletedJobId` so
                   // the panel keeps talking to /api/tofu/<sid>/* for the same session.
                   workspaceId={jobId || lastCompletedJobId || undefined}
+                  projectId={currentProjectId}
                   onAddLog={addLog}
                   // GT-3 closes the spec-section-7 gap: name the failing stage so the
                   // repair prompt carries stage context (AiChatPromptBar pre-fill ->
@@ -1633,6 +1634,7 @@ ${errorLog}`);
                         selectedFile={selectedFile}
                         onFileSelect={setSelectedFile}
                         workspaceId={jobId || lastCompletedJobId || undefined}
+                        projectId={currentProjectId}
                         onAddLog={addLog}
                         onFixWithAi={(stageId, errorLog) => {
                           const knownStage = stageId as keyof typeof LABELS;
@@ -1718,6 +1720,7 @@ ${errorLog}`);
                         selectedFile={selectedFile}
                         onFileSelect={setSelectedFile}
                         workspaceId={jobId || lastCompletedJobId || undefined}
+                        projectId={currentProjectId}
                         onAddLog={addLog}
                         onFixWithAi={(stageId, errorLog) => {
                           const knownStage = stageId as keyof typeof LABELS;
