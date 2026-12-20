@@ -243,6 +243,8 @@ def test_approve_without_plan_is_409(make_client):
 
 def test_stale_plan_blocks_apply(make_client):
     env = make_client()
+    # Plan eligibility gate (t_a57ecf02): seed passed-validate evidence.
+    tofu_mod._last_results["sess1:validate"] = {"ok": True}
     assert env.client.post("/api/tofu/sess1/plan", json={"attempt": 1}).status_code == 200
     assert env.client.post("/api/tofu/sess1/plan/approve", json={}).status_code == 200
 
@@ -258,6 +260,8 @@ def test_stale_plan_blocks_apply(make_client):
 
 def test_revoke_blocks_apply(make_client):
     env = make_client()
+    # Plan eligibility gate (t_a57ecf02): seed passed-validate evidence.
+    tofu_mod._last_results["sess1:validate"] = {"ok": True}
     env.client.post("/api/tofu/sess1/plan", json={"attempt": 1})
     env.client.post("/api/tofu/sess1/plan/approve", json={})
 
@@ -278,6 +282,8 @@ def test_revoke_blocks_apply(make_client):
 
 def test_plan_then_get_plan_endpoint(make_client):
     env = make_client()
+    # Plan eligibility gate (t_a57ecf02): seed passed-validate evidence.
+    tofu_mod._last_results["sess1:validate"] = {"ok": True}
     resp = env.client.post("/api/tofu/sess1/plan", json={"attempt": 1})
 
     assert resp.status_code == 200
@@ -304,6 +310,8 @@ def test_plan_then_get_plan_endpoint(make_client):
 
 def test_approve_then_apply_succeeds(make_client):
     env = make_client()
+    # Plan eligibility gate (t_a57ecf02): seed passed-validate evidence.
+    tofu_mod._last_results["sess1:validate"] = {"ok": True}
     assert env.client.post("/api/tofu/sess1/plan", json={"attempt": 1}).status_code == 200
 
     approved = env.client.post("/api/tofu/sess1/plan/approve", json={"comment": "looks good"})
@@ -324,6 +332,8 @@ def test_approve_then_apply_succeeds(make_client):
 
 def test_artifact_rows_registered(make_client):
     env = make_client()
+    # Plan eligibility gate (t_a57ecf02): seed passed-validate evidence.
+    tofu_mod._last_results["sess1:validate"] = {"ok": True}
     assert env.client.post("/api/tofu/sess1/plan", json={"attempt": 1}).status_code == 200
 
     kinds = {row["kind"] for row in env.repo.artifacts}
@@ -345,6 +355,8 @@ def test_artifact_rows_registered(make_client):
 def test_plan_stage_without_inspector_stays_green(make_client):
     """A runner that cannot dump plan JSON must not spoil a healthy plan run."""
     env = make_client(plan_enabled=False)
+    # Plan eligibility gate (t_a57ecf02): seed passed-validate evidence.
+    tofu_mod._last_results["sess1:validate"] = {"ok": True}
     resp = env.client.post("/api/tofu/sess1/plan", json={"attempt": 1})
 
     assert resp.status_code == 200

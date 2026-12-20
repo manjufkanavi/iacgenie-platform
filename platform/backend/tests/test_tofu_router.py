@@ -359,6 +359,8 @@ def test_meta_project_id_grants_via_rbac(make_client):
     (env.tmp_path / "sess1" / tofu_mod.META_FILENAME).write_text(
         json.dumps({"user_id": "someone-else", "project_id": "proj-1"}), encoding="utf-8"
     )
+    # Plan eligibility gate (t_a57ecf02): seed passed-validate evidence.
+    tofu_mod._last_results["sess1:validate"] = {"ok": True}
     resp = env.client.post("/api/tofu/sess1/plan", json={})
     assert resp.status_code == 200
     assert resp.json()["stage"] == "plan"

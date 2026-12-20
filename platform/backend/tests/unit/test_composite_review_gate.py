@@ -231,6 +231,8 @@ def make_client(tmp_path, monkeypatch):
 
 
 def _plan(env):
+    # Plan eligibility gate (t_a57ecf02): seed passed-validate evidence.
+    tofu_mod._last_results["sess1:validate"] = {"ok": True}
     assert env.client.post("/api/tofu/sess1/plan", json={"attempt": 1}).status_code == 200
 
 

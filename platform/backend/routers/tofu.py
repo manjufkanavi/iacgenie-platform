@@ -3,6 +3,7 @@
 
 POST /api/tofu/{session_id}/{fmt|init|validate|plan|apply|destroy}
 POST /api/tofu/{session_id}/revert
+POST /api/tofu/{session_id}/security
 GET  /api/tofu/{session_id}/status
 GET  /api/tofu/{session_id}/file/{file_path}
 GET  /api/tofu/{session_id}/snapshots/{snapshot_name}/files
@@ -87,6 +88,7 @@ CONTENTS are never logged (paths and counts only).
 import asyncio
 import json
 import logging
+import os
 from datetime import datetime, timezone
 import re
 import shutil
@@ -111,6 +113,8 @@ from services import sim_policy
 from services import sim_profiles
 from services import sim_templates
 from services.tofu_runner import TofuRunner, VALID_COMMANDS
+from services.gates.session_scan import run_session_security_scan
+from services.gates.gate_runner import GateInputError
 from utils.workspace_security import check_edit_permissions, validate_path
 # F8.4: ability floors (policy in services/permissions.py; endpoint map and
 # exemptions in routers/abilities.py). Session OWNERSHIP stays where it was -
@@ -1513,6 +1517,59 @@ async def set_sim_policy(
     return result
 
 
+@router.post(
+    "/{session_id}/security",
+    dependencies=[Depends(require_ability("tofu:stage"))],
+)
+async def run_security_scan(
+    session_id: str,
+    request: Request,
+    user: dict = Depends(verify_access_token),
+) -> Dict[str, Any]:
+    """P1b (card t_a57ecf02): trivy + checkov over the session sandbox.
+
+    Scans run through the GATES service ToolLauncher against the pinned
+    iacgenie-runner-base image (spike decision D1: only the gates image
+    carries scanners — never the tofu sidecar). Verdict semantics:
+    pass/fail/skip all answer HTTP 200; ``fail`` is disclosed via
+    ``blocking: true`` and refused downstream by the plan-eligibility
+    gate. ``skip`` carries an amber ``warning`` (non-blocking).
+    """
+    _check_session_id(session_id)
+    _enforce_rate_limit(request, stage_limiter, "tofu_security")
+    await _authorize_session(session_id, user)
+    if not _security_stage_enabled():
+        raise HTTPException(
+            status_code=501,
+            detail={
+                "error": "SECURITY_STAGE_DISABLED",
+                "message": "Security stage is disabled (GEN_SECURITY_STAGE).",
+            },
+        )
+    workspace_path = str(Path(get_runner().workspace_root) / session_id)
+    try:
+        outcome = await asyncio.to_thread(run_session_security_scan, workspace_path)
+    except GateInputError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:  # noqa: BLE001 - infra fault, never leak internals
+        logger.exception("security scan failed for session %s: %s", session_id, e)
+        raise HTTPException(
+            status_code=500,
+            detail={"error": "SECURITY_SCAN_ERROR", "message": "Security scan infrastructure error."},
+        )
+    result = outcome.to_dict()
+    result["session_id"] = session_id
+    result["blocking"] = outcome.verdict == "fail"
+    if outcome.verdict == "skip":
+        result["warning"] = (
+            "Security scan skipped - no scanner produced a verdict (amber, non-blocking)."
+        )
+    # Mirror stage caching so the plan-eligibility gate can read the verdict.
+    _last_results[f"{session_id}:security"] = result
+    await _audit(user, request, session_id, "security", result, 0)
+    return result
+
+
 # ---------------------------------------------------------------------------
 # F3.6 budget policy gate (applies to the ``apply`` stage only)
 # ---------------------------------------------------------------------------
@@ -1547,6 +1604,17 @@ def _flag_is_true(raw: Any) -> bool:
     if raw is None:
         return False
     return str(raw).strip().lower() in TRUTHY_FLAGS
+
+
+def _security_stage_enabled() -> bool:
+    """GEN_SECURITY_STAGE feature flag (card t_a57ecf02, default ON).
+
+    Read per call (never cached at import) so operators — and tests — can
+    flip it via the environment. OFF => security endpoint answers 501 and
+    plan gating falls back to the legacy path byte-identically.
+    """
+    raw = os.environ.get("GEN_SECURITY_STAGE", "true")
+    return str(raw).strip().lower() not in {"0", "false", "no", "off"}
 
 
 def _principal_label(user: Optional[Dict[str, Any]]) -> Optional[str]:
@@ -2145,6 +2213,42 @@ async def run_tofu_stage(
         await _enforce_budget_gate(
             session_id, user, payload=payload, query_params=request.query_params
         )
+    elif stage == "plan" and _security_stage_enabled():
+        # D2 fail-closed plan eligibility (card t_a57ecf02). API-enforced,
+        # not UI-only. CARD-LITERAL semantics: the gate refuses when
+        #   (a) validate has not passed for this session, or
+        #   (b) the latest security verdict == "fail".
+        # A MISSING security verdict does NOT block (only "fail" blocks);
+        # validate evidence is the in-memory stage cache (restart clears it,
+        # fail-closed direction, flag can be turned off). GEN_SECURITY_STAGE
+        # OFF skips this whole branch => legacy 5-stage path unchanged.
+        validate_rec = _last_results.get(f"{session_id}:validate")
+        if not (isinstance(validate_rec, dict) and validate_rec.get("ok")):
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "gate": "plan_eligibility",
+                    "reason": "VALIDATE_NOT_PASSED",
+                    "message": "Plan requires a passed validate stage for this session.",
+                    "remedy": f"Run POST /api/tofu/{session_id}/validate first.",
+                },
+            )
+        security_rec = _last_results.get(f"{session_id}:security")
+        if isinstance(security_rec, dict) and security_rec.get("verdict") == "fail":
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "gate": "plan_eligibility",
+                    "reason": "SECURITY_FAILED",
+                    "message": "Latest security scan verdict is FAIL; plan refused.",
+                    "severity_counts": security_rec.get("severity_counts", {}),
+                    "remedy": (
+                        f"Fix HIGH/CRITICAL findings, then re-run "
+                        f"POST /api/tofu/{session_id}/security."
+                    ),
+                },
+            )
+        # verdict pass | skip | absent => proceed (only "fail" blocks).
     # The attempt counter is taken from the body BEFORE the flush so the
     # snapshot dir name can carry it; the snapshot itself must hold the
     # PRE-upload state (that is the "before the AI repaired it" picture).

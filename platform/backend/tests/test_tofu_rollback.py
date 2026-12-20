@@ -349,6 +349,8 @@ def test_apply_degrades_with_disclosure_without_database(make_client):
 
 def test_non_apply_stages_never_capture(make_client):
     env = make_client(adapter=RecordingAdapter())
+    # Plan eligibility gate (t_a57ecf02): seed passed-validate evidence.
+    tofu_mod._last_results[f"{SESSION}:validate"] = {"ok": True}
     resp = env.client.post(f"/api/tofu/{SESSION}/plan", json={"attempt": 1})
     assert resp.status_code == 200, resp.text
     assert "rollback_artifact" not in resp.json()
