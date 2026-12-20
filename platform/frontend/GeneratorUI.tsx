@@ -1294,28 +1294,6 @@ const GeneratorUI: React.FC = () => {
     void generationPreflight.request();
   };
 
-  if (!currentProjectId) {
-    return (
-      <div className="space-y-8">
-        <div>
-          <h1 className="text-3xl font-bold text-gray-900">Generator</h1>
-          <p className="mt-1 text-gray-600">No project selected.</p>
-        </div>
-        <div className="p-6 border-brand-primary/20 bg-brand-primary/5 rounded-lg text-center">
-          <h4 className="font-semibold text-brand-primary mb-2">No Project Selected</h4>
-          <p className="text-sm text-brand-primary/80 mb-4">Please create a new project or select an existing one to use the generator.</p>
-          <Button 
-            variant="primary" 
-            size="sm"
-            onClick={() => useAppStore.getState().navigate('settings')}
-          >
-            Go to Project Settings
-          </Button>
-        </div>
-      </div>
-    );
-  }
-
   // P2.2: composite runs may enter the optional CM phases; they join the rail
   // order ONLY once actually observed (same membership pattern as the detail
   // view), so legacy rails are byte-identical.
@@ -1381,6 +1359,36 @@ const GeneratorUI: React.FC = () => {
   // Recovery affordances for the failure state.
   const aiBarRef = useRef<HTMLDivElement | null>(null);
   const agentLogRef = useRef<HTMLDivElement | null>(null);
+
+  // F2 (kanban t_4eddb739) — React #310 fix: this early return MUST sit below
+  // every hook in the component body. It used to live above the rail/stage
+  // useMemo block; on the first authenticated load the project store had not
+  // hydrated yet, so currentProjectId was null and the component returned with
+  // fewer hooks than a later render executed → "Rendered more hooks than during
+  // the previous render". All memos below are pure derivations over state that
+  // exists regardless of project selection (projectCmTool fails open to 'none'
+  // by design), so evaluating them pre-return is side-effect free.
+  if (!currentProjectId) {
+    return (
+      <div className="space-y-8">
+        <div>
+          <h1 className="text-3xl font-bold text-gray-900">Generator</h1>
+          <p className="mt-1 text-gray-600">No project selected.</p>
+        </div>
+        <div className="p-6 border-brand-primary/20 bg-brand-primary/5 rounded-lg text-center">
+          <h4 className="font-semibold text-brand-primary mb-2">No Project Selected</h4>
+          <p className="text-sm text-brand-primary/80 mb-4">Please create a new project or select an existing one to use the generator.</p>
+          <Button 
+            variant="primary" 
+            size="sm"
+            onClick={() => useAppStore.getState().navigate('settings')}
+          >
+            Go to Project Settings
+          </Button>
+        </div>
+      </div>
+    );
+  }
 
   const handleIterateFocus = () => {
     const node = aiBarRef.current;
