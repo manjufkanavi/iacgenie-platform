@@ -10,9 +10,10 @@ Judgement sources, in order of authority:
    security-severity drift (stricter bundles, F7 design §4-G2).
 2. **Trivy config** (misconfiguration scanner baked into the runner base
    image) as an independent CROSS-CHECK — different rule base, same target.
-3. **Checkov** as a SECOND cross-check when provisioned; until the runner
-   images bake it in (follow-up card), this degrades to an honest SKIP that
-   names the gap instead of pretending coverage.
+3. **Checkov** as a SECOND cross-check — checkov 3.4.14 IS baked into
+   iacgenie-runner-base:1.0.0 (verified by docs/SPIKE-P0-SCANNER-PROVISIONING.md,
+   card t_0bdeeb10); the SKIP now only fires defensively when the binary is
+   genuinely absent from the resolved image.
 
 Conftest targets: all ``*.tf`` files are concatenated into ONE synthesised
 document in a temp directory (``combined.tf``). Why not conftest
@@ -343,12 +344,16 @@ def check_checkov(launcher: ToolLauncher, *, image: str, timeout_s: float) -> Ch
     if outcome.error and outcome.exit_code is None:
         return _error("g2", "checkov", "checkov", outcome)
     if _is_missing_binary(outcome):
+        # Defensive only: checkov IS provisioned in iacgenie-runner-base:1.0.0
+        # (docs/SPIKE-P0-SCANNER-PROVISIONING.md). This branch fires solely
+        # when the binary is genuinely absent from the resolved image.
         return _skip(
             "g2",
             "checkov",
             "checkov",
-            "checkov is not provisioned in the runner images yet — cross-check inactive "
-            "(follow-up card: bake checkov into iacgenie-runner-base); trivy+conftest still judge",
+            "checkov binary not found in the resolved runner image — cross-check inactive; "
+            "rebuild runner images with scripts/build-runner-images.sh "
+            "(CHECKOV_VERSION pin in infra/runner-images/versions.env); trivy+conftest still judge",
         )
     verdict, reasons, meta = parse_checkov_json(outcome.stdout, outcome.stderr, outcome.exit_code)
     return CheckResult(
