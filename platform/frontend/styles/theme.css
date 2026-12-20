@@ -1,0 +1,124 @@
+/* SPDX-License-Identifier: MPL-2.0 */
+/**
+ * theme.css — P3b (card t_09bd9ab0): light/dark token layer.
+ *
+ * Two approved palettes (mock v2):
+ *   DARK  — the baseline; matches the current app look (One Dark tuned syntax).
+ *   LIGHT — GitHub Light / Primer tuned.
+ *
+ * Activation: store/useThemeStore.ts sets data-theme="dark|light" on
+ * document.documentElement and keeps the legacy `.dark` class in sync, so
+ * Tailwind `dark:` utilities and the older tokens.css `.dark` overrides keep
+ * working during migration. `:root` carries the DARK baseline so the
+ * pre-hydration paint matches the existing dark app.
+ */
+
+:root,
+[data-theme='dark'] {
+  color-scheme: dark;
+
+  /* --- surfaces --- */
+  --theme-bg: #0a0f1c;
+  --theme-panel: #0f1729;
+  --theme-panel2: #141d33;
+  --theme-line: #1d2a44;
+  --theme-line2: #2a3a5c;
+
+  /* --- text --- */
+  --theme-tx: #e6edf7;
+  --theme-tx2: #9fb0c9;
+  --theme-tx3: #7c8db0;
+  --theme-tx4: #5d6b85;
+
+  /* --- accents / status --- */
+  --theme-ai: #a78bfa;
+  --theme-ai2: #8b5cf6;
+  --theme-ai-soft: rgba(167, 139, 250, 0.14);
+  --theme-ok: #34d399;
+  --theme-ok-bg: rgba(52, 211, 153, 0.12);
+  --theme-err: #f87171;
+  --theme-err-bg: rgba(248, 113, 113, 0.12);
+  --theme-warn: #fbbf24;
+  --theme-warn-bg: rgba(251, 191, 36, 0.12);
+  --theme-info: #60a5fa;
+  --theme-info-bg: rgba(96, 165, 250, 0.12);
+  --theme-glow: rgba(139, 92, 246, 0.35);
+
+  /* --- syntax (One Dark tuned) --- */
+  --syn-kw: #c792ea;
+  --syn-st: #98c379;
+  --syn-fn: #82aaff;
+  --syn-num: #f78c6c;
+  --syn-cm: #5c6f8a;
+  --syn-op: #89ddff;
+  --syn-rf: #e5c07b;
+  --syn-at: #56b6c2;
+}
+
+[data-theme='light'] {
+  color-scheme: light;
+
+  /* --- surfaces --- */
+  --theme-bg: #f6f8fa;
+  --theme-panel: #ffffff;
+  --theme-panel2: #f2f5f9;
+  --theme-line: #d8dee9;
+  --theme-line2: #c3ccd9;
+
+  /* --- text --- */
+  --theme-tx: #1f2328;
+  --theme-tx2: #4b5563;
+  --theme-tx3: #6e7781;
+  --theme-tx4: #8b949e;
+
+  /* --- accents / status --- */
+  --theme-ai: #7c3aed;
+  --theme-ai2: #6d28d9;
+  --theme-ai-soft: #f3efff;
+  --theme-ok: #1a7f37;
+  --theme-ok-bg: #e6f4ec;
+  --theme-err: #cf222e;
+  --theme-err-bg: #fdecee;
+  --theme-warn: #9a6700;
+  --theme-warn-bg: #fdf3d7;
+  --theme-info: #0969da;
+  --theme-info-bg: #e7f0fb;
+  --theme-glow: rgba(124, 58, 237, 0.22);
+
+  /* --- syntax (GitHub Light / Primer tuned) --- */
+  --syn-kw: #cf222e;
+  --syn-st: #0a3069;
+  --syn-fn: #8250df;
+  --syn-num: #0550ae;
+  --syn-cm: #6e7781;
+  --syn-op: #cf222e;
+  --syn-rf: #953800;
+  --syn-at: #0550ae;
+}
+
+/* ----------------------------------------------------------------------
+ * PipelineGraph (P3a) — its stylesheet declares dark fallbacks on
+ * .pipeline-graph itself; these higher-specificity overrides repoint every
+ * --pg-* token at the active theme palette. No markup/component changes.
+ * ---------------------------------------------------------------------- */
+[data-theme='dark'] .pipeline-graph,
+[data-theme='light'] .pipeline-graph {
+  --pg-bg: var(--theme-bg);
+  --pg-panel: var(--theme-panel);
+  --pg-panel2: var(--theme-panel2);
+  --pg-line: var(--theme-line);
+  --pg-line2: var(--theme-line2);
+  --pg-tx: var(--theme-tx);
+  --pg-tx2: var(--theme-tx2);
+  --pg-tx3: var(--theme-tx3);
+  --pg-tx4: var(--theme-tx4);
+  --pg-ok: var(--theme-ok);
+  --pg-ok-bg: var(--theme-ok-bg);
+  --pg-err: var(--theme-err);
+  --pg-err-bg: var(--theme-err-bg);
+  --pg-ai: var(--theme-ai);
+  --pg-ai2: var(--theme-ai2);
+  --pg-warn: var(--theme-warn);
+  --pg-warn-bg: var(--theme-warn-bg);
+  --pg-glow: var(--theme-glow);
+}

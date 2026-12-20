@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: MPL-2.0
 import React, { useState, useRef, useEffect } from 'react';
 import { useAppStore } from '../store/useAppStore';
+import { useThemeStore } from '../store/useThemeStore';
 import ProjectDropdown from './ProjectDropdown';
 import OrgSwitcher from './OrgSwitcher';
 import NotificationBell from './NotificationBell';
 import ModelHealthPill from '../components/ModelHealthPill';
+import ThemeToggle from '../components/ThemeToggle';
 import { motion } from 'framer-motion';
 import { openCommandPalette } from '../components/CommandPalette';
 import { EASE_OUT } from '../lib/motion';
@@ -18,19 +20,13 @@ const TopBar: React.FC<TopBarProps> = ({ onToggleMobileSidebar }) => {
   const { user, signOut, navigate } = useAppStore();
   const [isProfileOpen, setIsProfileOpen] = useState(false);
   const profileRef = useRef<HTMLDivElement>(null);
-  
-  const [isDark, setIsDark] = useState(() => {
-    const stored = localStorage.getItem('darkMode');
-    if (stored !== null) return stored === 'true';
-    return window.matchMedia('(prefers-color-scheme: dark)').matches;
-  });
 
-  useEffect(() => {
-    document.documentElement.classList.toggle('dark', isDark);
-    localStorage.setItem('darkMode', String(isDark));
-  }, [isDark]);
-
-  const toggleDark = () => setIsDark((prev) => !prev);
+  // P3b (t_09bd9ab0): theme state lives in useThemeStore — it owns the
+  // data-theme attribute, the legacy .dark class sync and the persisted
+  // 'iacgenie-theme' key. The old inline `darkMode` localStorage key is gone.
+  const theme = useThemeStore((s) => s.theme);
+  const toggleTheme = useThemeStore((s) => s.toggleTheme);
+  const isDark = theme === 'dark';
 
   // NOTE (U1.4): the ⌘K binding moved into components/CommandPalette, which
   // LayoutShell mounts once. Keeping a second listener here would fight it.
@@ -72,6 +68,9 @@ const TopBar: React.FC<TopBarProps> = ({ onToggleMobileSidebar }) => {
 
         {/* Right Side: Theme, Notifications, User Menu */}
         <div className="flex items-center gap-2">
+          {/* P3b — visible light/dark toggle (data-theme + persisted). */}
+          <ThemeToggle />
+
           {/* U1.2 — model health dot; opens the existing model config panel */}
           <ModelHealthPill hideWhenHealthy />
 
@@ -162,7 +161,7 @@ const TopBar: React.FC<TopBarProps> = ({ onToggleMobileSidebar }) => {
                     <span>Documentation</span>
                   </button>
                   <button
-                    onClick={toggleDark}
+                    onClick={toggleTheme}
                     role="menuitem"
                     data-testid="theme-toggle-menuitem"
                     className="w-full flex items-center gap-2 px-4 py-2 text-sm text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 transition"

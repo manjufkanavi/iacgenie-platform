@@ -100,6 +100,61 @@ export const iacgenieHclLight: monaco.editor.IStandaloneThemeData = {
   },
 };
 
+/**
+ * P3b (t_09bd9ab0) — standalone LIGHT theme, GitHub Light / Primer tuned.
+ * Same rule structure as iacgenieHclDark; the --syn-* palette in
+ * styles/theme.css mirrors these values for non-Monaco surfaces. The 'fn'
+ * palette slot (#8250df) has no HCL Monarch token; it backs the bracket-match
+ * accent below. Kept separate from iacgenieHclLight (legacy m7 palette) so
+ * existing consumers keep their current look until they migrate.
+ */
+export const iacgenieLight: monaco.editor.IStandaloneThemeData = {
+  base: 'vs',
+  inherit: true,
+  rules: [
+    { token: 'keyword', foreground: 'cf222e' },
+    { token: 'keyword.directive', foreground: 'cf222e' },
+    { token: 'keyword.control', foreground: 'cf222e' },
+    { token: 'string', foreground: '0a3069' },
+    { token: 'string.unquoted', foreground: '0a3069' },
+    { token: 'comment', foreground: '6e7781' },
+    { token: 'bracket', foreground: '1f2328' },
+    { token: 'bracket.special', foreground: '953800' },
+    { token: 'number', foreground: '0550ae' },
+    { token: 'operator', foreground: 'cf222e' },
+    { token: 'punctuation', foreground: '6e7781' },
+    { token: 'tag', foreground: '0a3069' },
+    { token: 'attribute', foreground: '0550ae' },
+    { token: 'interpolation', foreground: 'cf222e' },
+    { token: 'interpolation.bracket', foreground: '953800' },
+    { token: 'reference', foreground: '953800' },
+    { token: 'reference.attribute', foreground: '953800' },
+  ],
+  colors: {
+    'editor.background': '#ffffff',
+    'editor.foreground': '#1f2328',
+    'editor.lineHighlightBackground': '#f6f8fa',
+    'editor.selectionBackground': '#e7f0fb',
+    'editorCursor.foreground': '#1f2328',
+    'editorWhitespace.foreground': '#d8dee9',
+    'editorLineNumber.foreground': '#6e7781',
+    'editorIndentGuide.background': '#d8dee9',
+    'editorBracketMatch.background': '#f3efff',
+    'editorBracketMatch.border': '#8250df',
+    'editor.findMatchBackground': '#fdf3d7',
+    'editor.findMatchHighlightBackground': '#fdf3d788',
+    'editorInlayHint.foreground': '#6e7781',
+    'editorInlayHint.background': '#ffffff',
+    'editorLink.activeForeground': '#0969da',
+    'editorSuggestWidget.background': '#ffffff',
+    'editorSuggestWidget.border': '#d8dee9',
+    'editorWidget.background': '#ffffff',
+    'editorWidget.border': '#d8dee9',
+    'scrollbar.shadow': '#d8dee9',
+    'editorGroupHeader.tabsBackground': '#ffffff',
+  },
+};
+
 // ============================================================
 // HCL Monarch Tokenizer
 // ============================================================

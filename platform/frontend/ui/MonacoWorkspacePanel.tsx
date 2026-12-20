@@ -8,7 +8,8 @@ import Editor, { DiffEditor, loader } from '@monaco-editor/react';
 loader.config({ monaco, paths: { vs: 'https://cdn.jsdelivr.net/npm/monaco-editor@0.45.0/min/vs' } });
 
 import { GeneratedFile, ValidationIssue } from '@/types';
-import { getLanguageFromExtension, registerHCLLanguage, iacgenieHclDark, iacgenieHclLight } from './monaco-themes';
+import { getLanguageFromExtension, registerHCLLanguage, iacgenieHclDark, iacgenieHclLight, iacgenieLight } from './monaco-themes';
+import { useThemeStore } from '../store/useThemeStore';
 import FileTree from '@/FileTree';
 import { workflowService } from '@/workflowService';
 import PipelineGraph from './PipelineGraph';
@@ -94,13 +95,17 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
   validationIssues,
   sidebarOpen: controlledSidebarOpen,
   onToggleSidebar,
-  themeMode = 'dark',
+  themeMode: themeModeProp,
   className = '',
   onAddLog,
   onFixWithAi,
   gitRepos = [],
   projectId = null,
 }) => {
+  // P3b (t_09bd9ab0): follow the app theme unless the caller pins themeMode.
+  const appTheme = useThemeStore((s) => s.theme);
+  const resolvedTheme = themeModeProp ?? appTheme;
+
   const [internalSidebarOpen, setInternalSidebarOpen] = useState(true);
   const sidebarOpen = controlledSidebarOpen ?? internalSidebarOpen;
 
@@ -154,6 +159,8 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
     registerHCLLanguage();
     monaco.editor.defineTheme('iacgenieHclDark', iacgenieHclDark);
     monaco.editor.defineTheme('iacgenieHclLight', iacgenieHclLight);
+    // P3b: Primer-tuned light theme used when the app theme is light.
+    monaco.editor.defineTheme('iacgenieLight', iacgenieLight);
   }, []);
 
   // Auto-select first file if none selected
@@ -1224,7 +1231,7 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
               height="100%"
               width="100%"
               language={getLanguageFromExtension(activeFile)}
-              theme={themeMode === 'dark' ? 'iacgenieHclDark' : 'iacgenieHclLight'}
+              theme={resolvedTheme === 'dark' ? 'iacgenieHclDark' : 'iacgenieLight'}
               value={resolvedContent}
               onMount={handleEditorDidMount}
               options={{
@@ -1267,7 +1274,7 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
               height="100%"
               width="100%"
               language={getLanguageFromExtension(activeFile)}
-              theme={themeMode === 'dark' ? 'iacgenieHclDark' : 'iacgenieHclLight'}
+              theme={resolvedTheme === 'dark' ? 'iacgenieHclDark' : 'iacgenieLight'}
               original={originalContentForDiff || resolvedContent}
               modified={resolvedContent}
               options={{
@@ -1613,7 +1620,7 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
       <RepairDiffModal
         open={repairsOpen}
         sessionId={workspaceId}
-        themeMode={themeMode}
+        themeMode={resolvedTheme}
         meta={repairMeta}
         diffs={repairDiffs}
         history={repairHistory}
@@ -1629,7 +1636,7 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
       <RepairDiffModal
         open={securityModalOpen}
         sessionId={workspaceId}
-        themeMode={themeMode}
+        themeMode={resolvedTheme}
         decisionMode
         meta={
           securityFix.proposal
