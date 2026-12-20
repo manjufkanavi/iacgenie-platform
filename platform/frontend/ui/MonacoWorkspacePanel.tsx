@@ -11,7 +11,7 @@ import { GeneratedFile, ValidationIssue } from '@/types';
 import { getLanguageFromExtension, registerHCLLanguage, iacgenieHclDark, iacgenieHclLight } from './monaco-themes';
 import FileTree from '@/FileTree';
 import { workflowService } from '@/workflowService';
-import TofuWorkflowStatusBar from './TofuWorkflowStatusBar';
+import PipelineGraph from './PipelineGraph';
 import GithubPushDropdown from './GithubPushDropdown';
 import ProblemsPane from './ProblemsPane';
 import {
@@ -1567,10 +1567,12 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
         />
       )}
 
-      {/* Pinned OpenTofu pipeline status bar */}
-      <TofuWorkflowStatusBar
-        workspaceId={workspaceId}
+      {/* Pinned OpenTofu pipeline graph (P3a) — GitHub-Actions-style stage track
+          replacing the old TofuWorkflowStatusBar rail. Props-driven; the CM track
+          (cmStages) is a P4 placeholder and is deliberately NOT supplied here. */}
+      <PipelineGraph
         stages={tofu.stages}
+        eligibility={tofu.eligibility}
         isExecuting={tofu.isExecuting}
         onRunWorkflow={() => { void tofu.runAll(); }}
         onCancel={tofu.cancel}
@@ -1581,10 +1583,9 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
           if (id === 'apply') { setConfirmApplyOpen(true); return; }
           void tofu.runStage(id as TofuUiStageId);
         }}
-        eligibility={tofu.eligibility}
+        onFixWithAi={handleFixWithAi}
         runDisabled={!tofu.ready}
         runTooltip={tofu.ready ? undefined : 'Connect a workspace session to run OpenTofu stages'}
-        onFixWithAi={handleFixWithAi}
         repairChip={
           tofu.repair
             ? {
@@ -1595,6 +1596,7 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
             : null
         }
         applySimulatedBadge={<SimulatedWatermarkBadge compact />}
+        securityOutcome={tofu.securityOutcome}
       />
 
       {/* VFY-3.4 — simulated-apply confirmation (enumerates the real planned actions) */}

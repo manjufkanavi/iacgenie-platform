@@ -427,6 +427,7 @@ describe('MonacoWorkspacePanel — OpenTofu flow against a mocked API', () => {
   it('scenario 1 — happy path: stages run on the real session, drawer opens, approve unlocks apply', async () => {
     const calls = installFetch();
     renderPanel();
+    expect(screen.getByTestId('pipeline-graph')).toBeInTheDocument();
 
     // Rail is interactive once the session + bearer token are visible to the hook.
     await waitFor(() => expect(chipIsBlocked('Format')).toBe(false), { timeout: 4000 });
