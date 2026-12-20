@@ -3,6 +3,7 @@ import React, { useState, useEffect } from 'react';
 import { View } from '../types';
 import Button from '../ui/Button';
 import BrandMark from '../ui/BrandMark';
+import { useThemeStore } from '../store/useThemeStore';
 import { Sun, Moon } from 'lucide-react';
 
 interface HeaderProps {
@@ -13,11 +14,11 @@ interface HeaderProps {
 const Header: React.FC<HeaderProps> = ({ onNavigate, isAuthenticated = false }) => {
   const [isScrolled, setIsScrolled] = useState(false);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
-  const [isDark, setIsDark] = useState(() => {
-    const stored = localStorage.getItem('darkMode');
-    if (stored !== null) return stored === 'true';
-    return window.matchMedia('(prefers-color-scheme: dark)').matches;
-  });
+  // F3 (t_821ebb0a): single source of truth — the legacy 'darkMode' key controller
+  // desynced .dark from data-theme across SPA navigation (P5a J4 first-click caveat).
+  const theme = useThemeStore((s) => s.theme);
+  const toggleTheme = useThemeStore((s) => s.toggleTheme);
+  const isDark = theme === 'dark';
 
   useEffect(() => {
     const handleScroll = () => {
@@ -26,13 +27,6 @@ const Header: React.FC<HeaderProps> = ({ onNavigate, isAuthenticated = false }) 
     window.addEventListener('scroll', handleScroll);
     return () => window.removeEventListener('scroll', handleScroll);
   }, []);
-
-  useEffect(() => {
-    document.documentElement.classList.toggle('dark', isDark);
-    localStorage.setItem('darkMode', String(isDark));
-  }, [isDark]);
-
-  const toggleDark = () => setIsDark((prev) => !prev);
 
   const navLinks = [
     { label: 'Features', href: '#features' },
@@ -106,7 +100,7 @@ const Header: React.FC<HeaderProps> = ({ onNavigate, isAuthenticated = false }) 
 
           {/* Dark Mode Toggle */}
           <button
-            onClick={toggleDark}
+            onClick={toggleTheme}
             className="text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-50 p-2 rounded-lg transition-colors"
             aria-label="Toggle dark mode"
           >
