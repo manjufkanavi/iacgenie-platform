@@ -51,6 +51,10 @@ export interface GenerationStatusResponse {
     status: GenerationStatus;
     logs: ValidationStepLog[];
     code: GeneratedCode | null;
+    /** Cards 5/6 — gate a HUMAN_REVIEW pause waits at; absent/null = legacy spec panel. */
+    pending_human_gate?: 'spec_approval' | 'plan_approval' | 'other' | string | null;
+    /** Raw escalation reason for the gate (verbatim server sentence). */
+    escalation_reason?: string | null;
 }
 
 export interface DiagramInfo {

@@ -66,4 +66,5 @@ class WorkflowState(TypedDict):
     repair_request: NotRequired[Dict[str, Any]]  # pending repair context set by stage nodes
     diagnostic_hashes: NotRequired[Dict[str, List[str]]]  # per-stage failure hashes, newest last
     escalation_reason: NotRequired[str]  # why we escalated to human_review/fail
+    pending_human_gate: NotRequired[str]  # gate we paused at: spec_approval|plan_approval|other
     route_hint: NotRequired[str]  # advance|rerun|repair|human_review|fail|back_to_stage

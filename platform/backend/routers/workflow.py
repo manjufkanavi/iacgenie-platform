@@ -460,12 +460,28 @@ async def get_workflow_status(
         session = await session_manager.get_session(session_id)
         if session.user_id != user_id:
             raise HTTPException(status_code=403, detail="Access denied")
-        return {
+        payload: Dict[str, Any] = {
             "session_id": session_id,
             "state": session.status.value
             if hasattr(session.status, "value")
             else str(session.status),
         }
+        # Gate-aware pause metadata (approve→spec-loop fix): best-effort so
+        # re-attaching clients learn WHICH review gate holds the session.
+        try:
+            if str(payload["state"]).upper() in ("HUMAN_REVIEW", "PENDING_HUMAN"):
+                from app_factory import db_provider
+                from db.adapters.postgres_adapter import coerce_metadata_dict
+
+                job = await db_provider.get_generation_job(session_id)
+                gate_meta = (coerce_metadata_dict(job.get("metadata")) or {}) if job else {}
+                if gate_meta.get("pending_human_gate"):
+                    payload["pending_human_gate"] = gate_meta["pending_human_gate"]
+                if gate_meta.get("escalation_reason"):
+                    payload["escalation_reason"] = gate_meta["escalation_reason"]
+        except Exception:  # noqa: BLE001 - status stays authoritative without it
+            pass
+        return payload
     except SessionNotFoundError:
         raise HTTPException(status_code=404, detail="Session not found")
     except Exception as e:
@@ -1300,6 +1316,13 @@ async def _enforce_cm_tool_gate(session_id: str, job: Dict[str, Any]) -> None:
         )
 
 
+# States (generation_jobs.status OR in-memory SessionState) from which a
+# re-approve is legal even after an earlier dispatch: BOTH spellings occur in
+# generation_jobs.status ('pending_human' mid-clarify, 'HUMAN_REVIEW' after
+# finalize). Everything else (running/coding/completed/failed) blocks.
+_REAPPROVABLE_STATES = frozenset({"HUMAN_REVIEW", "PENDING_HUMAN"})
+
+
 @router.post(
     "/{session_id}/human-review/approve",
     response_model=dict,
@@ -1337,15 +1360,28 @@ async def approve_review(
         # BUG 6 — idempotency guard. A second approve for an already-approved,
         # already-dispatched session must NOT queue a duplicate generate_code
         # task (double-click / retry storm). Re-approve stays allowed when the
-        # session is BACK in HUMAN_REVIEW (post-run escalation) or when the
-        # dispatch marker is missing (a previous .delay() failed broker-side —
-        # the 503 below tells the reviewer to approve again, safely).
+        # session is BACK at a reviewable gate (post-run escalation) or when
+        # the dispatch marker is missing (a previous .delay() failed
+        # broker-side — the 503 below tells the reviewer to approve again,
+        # safely).
+        # DB-truth hardening (approve→spec-loop fix): the in-memory session
+        # can be stale (session_manager reconciliation leaves old statuses),
+        # which stalled sessions permanently on "Already approved". The DB
+        # job row is authoritative WHEN PRESENT; both HUMAN_REVIEW spellings
+        # seen in generation_jobs.status count as re-approvable. Without a job
+        # row (or its status) we fall back to the in-memory state as before.
         # ------------------------------------------------------------------
         raw_status = getattr(session, "status", None)
-        session_state = str(getattr(raw_status, "value", raw_status) or "").upper()
+        mem_state = str(getattr(raw_status, "value", raw_status) or "").upper()
+        db_state = str((job or {}).get("status") or "").upper()
+        effective_state = db_state or mem_state
         already_approved = current_meta.get("human_review_decision") == "approved"
         already_dispatched = bool(current_meta.get("resume_dispatched_at"))
-        if already_approved and already_dispatched and session_state != "HUMAN_REVIEW":
+        if (
+            already_approved
+            and already_dispatched
+            and effective_state not in _REAPPROVABLE_STATES
+        ):
             return create_success_response(
                 data=session.to_dict(),
                 message="Already approved — code generation already dispatched",

@@ -17,6 +17,8 @@ import AiChatPromptBar from './ui/AiChatPromptBar';
 import { RailPhaseState } from './pipeline/PipelineRail';
 import ConversationalClarifyAgent from './pipeline/ConversationalClarifyAgent';
 import InlineReviewPanel from './pipeline/InlineReviewPanel';
+import PlanApprovalPanel from './pipeline/PlanApprovalPanel';
+import { approveTofuPlan } from './services/tofuPlanService';
 import { parseSpecPayload, type SpecCmTool } from './pipeline/compositeSpec';
 // P5.1 — proactive CM-tool election at the review gate (mixed-request UX).
 import CmToolElectionHint, { electionNeeded } from './pipeline/CmToolElectionHint';
@@ -313,6 +315,11 @@ const GeneratorUI: React.FC = () => {
   // job, the review screen is left optimistically and Approve can never re-fire
   // for the same job (client-side half of the duplicate-dispatch guard).
   const [approvedJobId, setApprovedJobId] = useState<string | null>(null);
+  // Cards 5/6 — WHICH review gate holds this session (approve→spec-loop fix).
+  // null/'spec_approval' ⇒ legacy spec review panel; 'plan_approval' ⇒ plan
+  // view; 'other' ⇒ escalation reason + retry. Latch release never clears it.
+  const [pendingHumanGate, setPendingHumanGate] = useState<string | null>(null);
+  const [escalationReason, setEscalationReason] = useState<string>('');
   // P5.1 — in-flight "save elected CM tool as project default" from the review gate.
   const [electingCmTool, setElectingCmTool] = useState(false);
 
@@ -587,6 +594,13 @@ const GeneratorUI: React.FC = () => {
     const fetchQuestions = async () => {
       try {
         const statusResponse = await pollGenerationStatus(jobId);
+        // Cards 5/6 — gate-aware pause: record WHICH gate holds the session so
+        // the review screen renders the matching panel. Absent/null keeps the
+        // legacy spec panel (backward compatible with old sessions). Runs on
+        // every CLARIFY/HUMAN_REVIEW transition — including the flip back to
+        // HUMAN_REVIEW after progress, exactly the loop moment.
+        setPendingHumanGate(statusResponse.pending_human_gate ?? null);
+        setEscalationReason(statusResponse.escalation_reason || '');
         // Look for clarification questions in logs or a dedicated field
         const clarifyLogs = statusResponse.logs.filter(
           (l) => l.stage === 'clarify' && l.message.includes('Question')
@@ -1134,6 +1148,22 @@ const GeneratorUI: React.FC = () => {
     }
   };
 
+  // Cards 5/6 — SD1 two-step resume after PLAN approval: register the plan
+  // approval FIRST (POST /api/tofu/<sid>/plan/approve), THEN dispatch the
+  // workflow resume (human-review/approve with action:"approve"). A failed
+  // plan approval must NOT resume the workflow — the apply gate would reject
+  // the un-approved sha forever.
+  const handleApprovePlanGate = async () => {
+    if (!jobId) return;
+    try {
+      await approveTofuPlan(jobId);
+    } catch (err: any) {
+      toast.error('Plan approval failed: ' + (err?.message || 'Server error'));
+      return;
+    }
+    await handleApproveResumption();
+  };
+
   // P5.1: elect the project-default CM tool from the review gate, then auto-retry
   // the gated approve (the election was assumed to be the only blocker; if the
   // retry fails for another reason the backstop toast above surfaces it).
@@ -1596,7 +1626,7 @@ ${errorLog}`);
                 {/* F2: gated purely on the OBSERVED status — never on an effect-derived
                     flag, which is fatal when the frame precedes the subscription or
                     gets coalesced away (the review gate then never appeared). */}
-                {wsRawStatus === 'HUMAN_REVIEW' && clarifyQuestions.length === 0 && (
+                {wsRawStatus === 'HUMAN_REVIEW' && clarifyQuestions.length === 0 && pendingHumanGate !== 'plan_approval' && pendingHumanGate !== 'other' && (
                   <InlineReviewPanel
                     key="review"
                     onApprove={handleApproveResumption}
@@ -1607,6 +1637,43 @@ ${errorLog}`);
                     sessionId={jobId!}
                     onReexported={() => { void fetchDiagram(jobId!); }}
                   />
+                )}
+                {/* Cards 5/6 — gate-aware siblings: the SPEC panel's
+                    "Approve & Continue" would re-run the whole pipeline
+                    forever when the pause is actually the PLAN-APPROVAL
+                    gate; 'other' shows the raw escalation reason + retry. */}
+                {wsRawStatus === 'HUMAN_REVIEW' && clarifyQuestions.length === 0 && pendingHumanGate === 'plan_approval' && (
+                  <PlanApprovalPanel
+                    key="plan-review"
+                    sessionId={jobId!}
+                    onApprove={handleApprovePlanGate}
+                    onAbort={handleAbortResumption}
+                    isLoading={loadingApproval}
+                  />
+                )}
+                {wsRawStatus === 'HUMAN_REVIEW' && clarifyQuestions.length === 0 && pendingHumanGate === 'other' && (
+                  <div
+                    className="w-full max-w-3xl mx-auto rounded-2xl border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-900/20 p-5 space-y-3"
+                    data-testid="escalation-panel"
+                  >
+                    <div className="flex items-center gap-2">
+                      <AlertTriangle size={18} className="text-amber-600" />
+                      <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                        Pipeline paused for human review
+                      </h3>
+                    </div>
+                    <p className="text-sm text-amber-800 dark:text-amber-200" data-testid="escalation-reason">
+                      {escalationReason || 'The pipeline paused without a recorded reason.'}
+                    </p>
+                    <div className="flex items-center gap-3 pt-1">
+                      <Button variant="primary" size="sm" onClick={handleApproveResumption} disabled={loadingApproval}>
+                        Retry Approve
+                      </Button>
+                      <Button variant="secondary" size="sm" onClick={handleAbortResumption} disabled={loadingApproval}>
+                        Abort
+                      </Button>
+                    </div>
+                  </div>
                 )}
               </>
             )}

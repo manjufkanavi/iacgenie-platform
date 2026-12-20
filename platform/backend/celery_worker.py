@@ -867,6 +867,36 @@ def _workspace_has_tofu_code(ws_path: str) -> bool:
         return False
     return False
 
+
+async def detect_approved_plan_resume(job_id: str) -> bool:
+    """True when the latest plan is human-approved AND validated code still
+    sits in the sandbox — the post-plan-gate resume condition.
+
+    Cross-process correctness (approve→spec-loop fix): the API process that
+    ran the plan stage may have cached the plan descriptor, but the worker
+    process has an EMPTY in-process cache. Fall back to the DB lookup (the
+    same pattern the orchestrator's applying node uses) before concluding
+    "no approved plan".
+    """
+    from services import plan_pipeline
+    from human_loop.approval_service import ApprovalService
+
+    entry = plan_pipeline.get_cached_plan(job_id)
+    sha = entry.get("sha256") if isinstance(entry, dict) else None
+    if not sha:
+        sha = await plan_pipeline.latest_plan_sha_from_db(job_id)
+    if not sha:
+        return False
+    gate_ok, _ = await ApprovalService().check_apply_gate(job_id, sha)
+    if not gate_ok:
+        return False
+    ws_root = os.environ.get("WORKSPACE_ROOT", "/workspace/sandboxes")
+    ws = os.path.join(ws_root, str(job_id))
+    if os.path.isdir(ws) and _workspace_has_tofu_code(ws):
+        return True
+    return False
+
+
 # Celery settings
 
 celery_app.conf.update(
@@ -1451,29 +1481,14 @@ def generate_code_as_celery_task(
             # START -> planning so the SAME code re-plans to the SAME sha.
             skip_coding = False
             try:
-                from services import plan_pipeline
-                from human_loop.approval_service import ApprovalService
-
-                _entry = plan_pipeline.get_cached_plan(job_id)
-                _sha = _entry.get("sha256") if isinstance(_entry, dict) else None
-                if _sha:
-                    _gate_ok, _ = await ApprovalService().check_apply_gate(
-                        job_id, _sha
+                if await detect_approved_plan_resume(job_id):
+                    skip_coding = True
+                    logger.info(
+                        "Post-plan-gate resume for %s: approved plan present "
+                        "with validated code — skipping CODING, routing "
+                        "straight to PLANNING",
+                        job_id,
                     )
-                    if _gate_ok:
-                        _ws_root = os.environ.get(
-                            "WORKSPACE_ROOT", "/workspace/sandboxes"
-                        )
-                        _ws = os.path.join(_ws_root, str(job_id))
-                        if os.path.isdir(_ws) and _workspace_has_tofu_code(_ws):
-                            skip_coding = True
-                            logger.info(
-                                "Post-plan-gate resume for %s: approved plan "
-                                "%s… present with validated code — skipping "
-                                "CODING, routing straight to PLANNING",
-                                job_id,
-                                str(_sha)[:8],
-                            )
             except Exception as _skip_err:  # noqa: BLE001 - conservative default
                 logger.debug("skip_coding detection failed: %s", _skip_err)
 

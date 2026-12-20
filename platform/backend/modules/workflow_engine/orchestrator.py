@@ -1098,13 +1098,17 @@ class WorkflowOrchestrator:
             if cursor.get("node") == node_name and cursor.get("stage") in seq:
                 start = seq.index(cursor["stage"])
 
-            def _escalate(reason: str, dest: str = "human_review") -> Dict[str, Any]:
+            def _escalate(
+                reason: str,
+                dest: str = "human_review",
+                gate: Optional[str] = None,
+            ) -> Dict[str, Any]:
                 status = (
                     SessionState.HUMAN_REVIEW.value
                     if dest == "human_review"
                     else SessionState.FAILED.value
                 )
-                return {
+                update: Dict[str, Any] = {
                     "status": status,
                     "route_hint": dest,
                     "escalation_reason": reason,
@@ -1112,6 +1116,12 @@ class WorkflowOrchestrator:
                     "diagnostic_hashes": hashes,
                     "metadata": meta,
                 }
+                if gate:
+                    # Gate-aware pause stamping: lets the finalizer record WHICH
+                    # gate we paused at so the frontend renders the matching
+                    # review screen (approve→spec-loop fix).
+                    update["pending_human_gate"] = gate
+                return update
 
             if node_name in ("planning", "validating"):
                 # VFY-3.2 parity with the applying node: when simulation is
@@ -1163,10 +1173,16 @@ class WorkflowOrchestrator:
                     )
                     if not gate_ok:
                         logger.info("Applying node gated for session %s: %s", session_id, gate_reason)
-                        return _escalate(f"apply blocked by plan gate: {gate_reason}")
+                        return _escalate(
+                            f"apply blocked by plan gate: {gate_reason}",
+                            gate="plan_approval",
+                        )
                 except Exception as e:
                     logger.warning("plan gate check failed for session %s: %s", session_id, e)
-                    return _escalate(f"plan gate check failed: {e}")   # FAIL CLOSED
+                    return _escalate(  # FAIL CLOSED
+                        f"plan gate check failed: {e}",
+                        gate="plan_approval",
+                    )
 
                 # VFY-3.2 sim guard: refuse apply unless sim_target=floci + sim enabled;
                 # transform profile rewrites provider overrides and must pass validate.
@@ -2213,6 +2229,40 @@ class WorkflowOrchestrator:
                     if _k.startswith(_FOREIGN_METADATA_PREFIXES) or _k in _FOREIGN_METADATA_KEYS:
                         continue
                     safe_meta[_k] = _v
+
+            # Gate-aware pause stamping (approve→spec-loop fix): record WHICH
+            # gate a HUMAN_REVIEW pause belongs to so the frontend can render
+            # the plan-approval view instead of re-showing the SPEC panel.
+            # Precedence: the stage node's explicit label wins; otherwise a
+            # paused run WITH an escalation reason is "other", and a bare
+            # question-less pause is the clarify/spec approval gate.
+            if str(status).upper() == SessionState.HUMAN_REVIEW.value:
+                _gate = final_state.get("pending_human_gate")
+                if not _gate:
+                    _gate = (
+                        "other"
+                        if final_state.get("escalation_reason")
+                        else "spec_approval"
+                    )
+                safe_meta["pending_human_gate"] = _gate
+                # The escalation reason lives only on graph state; stamp it
+                # beside the gate so the status endpoint can surface it.
+                if final_state.get("escalation_reason"):
+                    safe_meta["escalation_reason"] = final_state["escalation_reason"]
+                if _gate == "plan_approval":
+                    try:
+                        from services import plan_pipeline as _plan_pipeline
+
+                        _plan_sha = await _plan_pipeline.latest_plan_sha_from_db(
+                            session_id
+                        )
+                        if _plan_sha:
+                            safe_meta["pending_plan_sha256"] = _plan_sha
+                    except Exception:  # noqa: BLE001 - best-effort, never fatal
+                        logger.debug(
+                            "pending_plan_sha256 lookup failed for %s (non-fatal)",
+                            session_id,
+                        )
 
             await db_provider.update_generation_job(
                 session_id,

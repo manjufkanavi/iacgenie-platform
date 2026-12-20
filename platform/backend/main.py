@@ -299,6 +299,16 @@ class GenerationStatusResponse(BaseModel):
     code: Optional[List[GeneratedFile]] = Field(
         None, description="Generated code files"
     )
+    pending_human_gate: Optional[str] = Field(
+        None,
+        description=(
+            "Gate the session paused at when held in HUMAN_REVIEW "
+            "(spec_approval|plan_approval|other); null for older sessions"
+        ),
+    )
+    escalation_reason: Optional[str] = Field(
+        None, description="Why the run escalated to human review (when paused)"
+    )
 
 
 class DeployRequest(BaseModel):
@@ -621,11 +631,19 @@ async def get_generation_status(
                     )
                 elif isinstance(f, GeneratedFile):
                     job_code.append(f)
+        # Gate-aware pause metadata (approve→spec-loop fix): surface WHICH
+        # gate a HUMAN_REVIEW job waits at so the frontend renders the plan
+        # view instead of re-showing the spec panel.
+        from db.adapters.postgres_adapter import coerce_metadata_dict
+
+        job_meta = coerce_metadata_dict(job.get("metadata")) or {}
         return GenerationStatusResponse(
             job_id=job_id,
             status=job["status"],
             logs=job_logs,
             code=job_code,
+            pending_human_gate=job_meta.get("pending_human_gate"),
+            escalation_reason=job_meta.get("escalation_reason"),
         )
     except HTTPException:
         raise
