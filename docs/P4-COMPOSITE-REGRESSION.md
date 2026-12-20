@@ -141,5 +141,5 @@ strings do not.
 
 ## Suite counts
 
-BACKEND_BASELINE: 4364 passed / 8 skipped / 4 deselected (pre-P4); post-P4 full-suite rerun pending machine-load recovery — targeted new file 11/11 passed in 0.38s; test_cm_api.py timing-sensitivity under load documented as environmental (passes in isolation, 109s alone vs 20s baseline suite)
+BACKEND_BASELINE: 4364 passed / 8 skipped / 4 deselected (pre-P4); post-P4 supervisor-verified full rerun: 4375 passed / 8 skipped / 4 deselected (+11 new, zero failures; 192s under machine load — test_cm_api.py timing-sensitivity confirmed environmental, passes in isolation)
 FRONTEND_BASELINE: 1284 passed / 2 failed (pre-P4, LandingPage UX-R2 pre-existing); post-P4 verified by supervisor: 1300 passed / 2 failed (+16 new tests: P4JourneyMatrix 13 + ProblemsPane lint-advisory describe)
