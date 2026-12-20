@@ -179,3 +179,17 @@ absent); a future code card may reword the comments.
   Postgres `users`), inject the three localStorage keys via `addInitScript`, navigate
   `/generator`. The PipelineGraph rail only mounts with an active workspace session.
 - Evidence integrity: `md5 docs/evidence/*.png` must match §4 and the P5A report tables.
+
+## 8. Campaign closed (P6 hygiene, card `t_dbb31657`)
+
+- Final full-suite proof at HEAD `d4901dd`: backend unit **4377 passed / 8 skipped**
+  (4 deselected); frontend vitest **1300 passed / 2 failed** — both failures pre-existing
+  (`LandingPage` UX-R2), unchanged from the §2 baselines. Flag-matrix suite re-run green:
+  **19 passed** in `tests/unit/test_security_endpoint.py`.
+- Commit range `db02a24..d4901dd` (P0–P5b) closed by this P6 hygiene commit (card
+  `t_dbb31657`).
+- Flag matrix, one line: `GEN_SECURITY_STAGE` ON (default) → security endpoint live +
+  plan gated on verdict `fail`; OFF → structured 501 `SECURITY_STAGE_DISABLED` + legacy
+  5-stage path — proven by `tests/unit/test_security_endpoint.py`.
+
+Done. The security-stage campaign is closed; no follow-up cards remain in scope.
