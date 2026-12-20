@@ -204,6 +204,40 @@ def test_sha_stable_across_timestamps():
     assert plan_sha256(changed) != plan_sha256(FIXTURE_SHOW)
 
 
+def test_sha_stable_across_relevant_attributes_ordering():
+    """R1: Go-map iteration order must not churn the sha across no-op re-plans."""
+    base = copy.deepcopy(FIXTURE_SHOW)
+    base["relevant_attributes"] = [
+        {"attribute": ["id", "arn"], "resource": "aws_s3_bucket.logs"},
+        {"attribute": ["bucket", "region"], "resource": "aws_s3_bucket.assets"},
+    ]
+    reordered = copy.deepcopy(base)
+    # Outer list shuffled AND one entry's inner attribute list flipped -- both
+    # are pure Go-map-iteration artifacts of a re-plan of identical code.
+    reordered["relevant_attributes"] = [
+        {"attribute": ["region", "bucket"], "resource": "aws_s3_bucket.assets"},
+        {"attribute": ["arn", "id"], "resource": "aws_s3_bucket.logs"},
+    ]
+    assert plan_sha256(reordered) == plan_sha256(base)
+
+
+def test_sha_sensitive_to_resource_changes_with_relevant_attributes_present():
+    """The canonicalization must stay scoped: real resource diffs still change the sha."""
+    base = copy.deepcopy(FIXTURE_SHOW)
+    base["relevant_attributes"] = [
+        {"attribute": ["id", "arn"], "resource": "aws_s3_bucket.logs"},
+    ]
+    changed = copy.deepcopy(base)
+    changed["resource_changes"][0]["change"]["after"]["bucket_prefix"] = "iacgenie-other-"
+    assert plan_sha256(changed) != plan_sha256(base)
+
+    # And list order inside resource_changes is semantic -- swapping entries
+    # must NOT hash identically (no over-eager sorting anywhere).
+    swapped = copy.deepcopy(base)
+    swapped["resource_changes"] = list(reversed(swapped["resource_changes"]))
+    assert plan_sha256(swapped) != plan_sha256(base)
+
+
 def test_parse_rejects_non_dict():
     with pytest.raises(ValueError):
         parse_show_json("nope")

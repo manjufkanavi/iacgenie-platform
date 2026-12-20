@@ -245,14 +245,48 @@ def parse_show_json(show: Any) -> Dict[str, Any]:
     }
 
 
+def _canonical_json(value: Any) -> str:
+    """Deterministic json dump used ONLY for ordering comparisons below."""
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), default=str)
+
+
+def _canonical_relevant_attributes(attributes: Any) -> Any:
+    """Order-insensitive canonicalization of ``relevant_attributes`` for hashing.
+
+    OpenTofu/providers build this list from Go maps, whose iteration order is
+    randomized on every plan run: two no-op re-plans of IDENTICAL code can emit
+    the same entries in a different order (live: ``[id,arn,bucket]`` vs
+    ``[bucket,id,arn]``), which leaked through ``sort_keys`` (dict keys only) and
+    broke the approval-stays-valid contract. Sort each entry's inner
+    ``attribute`` list, then the outer list by canonical json. NO other list is
+    reordered anywhere: terraform list order IS semantic (``resource_changes``,
+    ``change.after``, ...). Non-list input passes through untouched.
+    """
+    if not isinstance(attributes, list):
+        return attributes
+    canonicalized = []
+    for entry in attributes:
+        if isinstance(entry, dict) and isinstance(entry.get("attribute"), list):
+            entry = dict(entry)
+            entry["attribute"] = sorted(entry["attribute"], key=_canonical_json)
+        canonicalized.append(entry)
+    return sorted(canonicalized, key=_canonical_json)
+
+
 def plan_sha256(show: Dict[str, Any]) -> str:
     """Semantic SHA-256 of a plan document (volatile ``timestamp`` excluded).
 
     Identical configurations re-planned at different moments hash identically, so a
     recorded approval stays valid across no-op re-plans; any difference inside
     ``resource_changes`` produces a different digest (stale-approval detection).
+    ``relevant_attributes`` is order-canonicalized first (Go-map iteration
+    order is randomized per run -- see :func:`_canonical_relevant_attributes`).
     """
     semantic = {k: v for k, v in (show or {}).items() if k != "timestamp"}
+    if "relevant_attributes" in semantic:
+        semantic["relevant_attributes"] = _canonical_relevant_attributes(
+            semantic["relevant_attributes"]
+        )
     blob = json.dumps(
         semantic, sort_keys=True, separators=(",", ":"), default=str
     ).encode("utf-8")

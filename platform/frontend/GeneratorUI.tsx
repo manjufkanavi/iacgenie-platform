@@ -641,6 +641,30 @@ const GeneratorUI: React.FC = () => {
     fetchQuestions();
   }, [wsRawStatus, jobId, addLog]);
 
+  // R2 race fix — the phase-transition frame broadcasts when ENTERING
+  // HUMAN_REVIEW, but the pending_human_gate stamp commits ~50ms later in the
+  // worker finalizer. A one-shot poll landing inside that window reads
+  // gate=null and sticks the legacy spec panel on a PLAN-gate pause until a
+  // manual reload. While parked at HUMAN_REVIEW, re-poll the gate metadata on
+  // a bounded interval; idempotent setStates make repeat polls free, and the
+  // interval clears on status change/unmount. No WS-layer redesign.
+  useEffect(() => {
+    if (wsRawStatus !== 'HUMAN_REVIEW' || !jobId) return;
+
+    const refetchGateInfo = async () => {
+      try {
+        const statusResponse = await pollGenerationStatus(jobId);
+        setPendingHumanGate(statusResponse.pending_human_gate ?? null);
+        setEscalationReason(statusResponse.escalation_reason || '');
+      } catch (err) {
+        console.error('Failed to refresh human-review gate info:', err);
+      }
+    };
+
+    const timer = window.setInterval(refetchGateInfo, 4000);
+    return () => window.clearInterval(timer);
+  }, [wsRawStatus, jobId]);
+
   // T4 — architecture-diagram gate (DesignReviewPanel). REST poll fallback so
   // a missed `diagram_ready` frame (or a page reload) still surfaces the
   // panel. Bounded retry ladder 0/10/30/60s while pending; stops early on
