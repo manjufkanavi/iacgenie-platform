@@ -25,6 +25,8 @@ gives the parser a single coherent document AND makes cross-file references
 
 from __future__ import annotations
 
+import os
+
 import json
 import logging
 import tempfile
@@ -62,7 +64,7 @@ def synthesise_tf_targets(workspace: Path, targets_dir: Path) -> Optional[Path]:
     """
     root = Path(workspace)
     tf_files: List[Tuple[str, Path]] = []
-    for dirpath, dirnames, filenames in root.walk():
+    for dirpath, dirnames, filenames in os.walk(str(root)):
         dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS and not d.startswith(".")]
         for name in sorted(filenames):
             if name.endswith(".tf"):

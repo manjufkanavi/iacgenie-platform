@@ -19,6 +19,8 @@ built from the tool's OWN output — nothing is paraphrased away.
 
 from __future__ import annotations
 
+import os
+
 import logging
 import re
 from pathlib import Path
@@ -299,7 +301,7 @@ def check_tofu_validate(launcher: ToolLauncher, *, image: str, timeout_s: float)
 def _find_playbooks(workspace: Path) -> List[str]:
     plays: List[str] = []
     root = Path(workspace)
-    for dirpath, dirnames, filenames in root.walk():
+    for dirpath, dirnames, filenames in os.walk(str(root)):
         dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS and not d.startswith(".")]
         for name in filenames:
             if name.lower().endswith((".yml", ".yaml")):
@@ -393,7 +395,7 @@ def check_puppet(launcher: ToolLauncher, *, image: str, timeout_s: float) -> Che
     """``puppet parser validate`` over every ``*.pp`` in the workspace."""
     root = Path(launcher.workspace)
     pp_files: List[str] = []
-    for dirpath, dirnames, filenames in root.walk():
+    for dirpath, dirnames, filenames in os.walk(str(root)):
         dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS and not d.startswith(".")]
         for name in filenames:
             if name.lower().endswith(".pp"):

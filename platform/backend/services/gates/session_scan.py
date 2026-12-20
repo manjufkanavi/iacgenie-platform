@@ -151,7 +151,11 @@ def _workspace_content_hash(root: Path) -> str:
     """
     digest = hashlib.sha256()
     entries: List[Tuple[str, bytes]] = []
-    for dirpath, dirnames, filenames in Path(root).walk():
+    # NOTE: os.walk, NOT Path.walk() — Path.walk() is Python >= 3.12 and the
+    # production image pins python:3.11-slim (platform/backend/Dockerfile).
+    # P5a E2E caught the AttributeError inside the real container; unit tests
+    # on a newer host venv cannot see it. Keep this traversal 3.11-compatible.
+    for dirpath, dirnames, filenames in os.walk(str(root)):
         dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS and not d.startswith(".")]
         for name in sorted(filenames):
             path = Path(dirpath) / name
