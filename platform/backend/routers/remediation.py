@@ -479,6 +479,42 @@ class CreateProposalRequest(BaseModel):
     )
 
 
+class SecurityFindingIn(BaseModel):
+    """One normalised scanner finding - exactly ``Finding.to_dict()`` shape
+    (services/gates/session_scan.py), so the P1a scan output posts verbatim."""
+
+    scanner: str = Field(..., description="Scanner id, e.g. 'trivy' or 'checkov'.")
+    check_id: str = Field(..., description="Scanner check id, e.g. 'AWS-0026'.")
+    severity: str = Field(..., description="Upper-case severity, e.g. 'HIGH'.")
+    file: Optional[str] = Field(default=None, description="Workspace-relative path.")
+    line: Optional[int] = Field(default=None, description="Line number when reported.")
+    message: str = Field(..., description="The scanner's finding message.")
+
+
+class SecurityFileIn(BaseModel):
+    """Current content of one workspace file the fix may patch."""
+
+    path: str = Field(..., description="Workspace-relative path.")
+    content: str = Field(..., description="Current file content.")
+
+
+class CreateSecurityFixProposalRequest(BaseModel):
+    """Commission a security-fix draft: findings + the files to fix them in.
+
+    A DEDICATED request shape on purpose: ``CreateProposalRequest`` is a frozen
+    frontend contract keyed to drift events; bolting findings/files onto it would
+    poison both shapes. The kind rides in ``context_manifest_json`` (no
+    migration) alongside ``created_by_agent = 'security-fix-agent'``.
+    """
+
+    project_id: str = Field(..., description="Project the proposal targets.")
+    source_session_id: Optional[str] = Field(
+        default=None, description="Soft reference to the scanned tofu session."
+    )
+    findings: List[SecurityFindingIn] = Field(..., description="Scanner findings to remediate.")
+    files: List[SecurityFileIn] = Field(..., description="Current file contents.")
+
+
 # ---------------------------------------------------------------------------
 # Endpoints
 # ---------------------------------------------------------------------------
@@ -606,6 +642,173 @@ async def create_proposal(
         )
 
     logger.info("remediation draft queued for project %s as %s", pid, proposal_id)
+    return {"item": item}
+
+
+@router.post("/proposals/security-fixes", status_code=201)
+async def create_security_fix_proposal(
+    body: CreateSecurityFixProposalRequest,
+    user: Dict[str, Any] = Depends(verify_access_token),
+    adapter: Optional[Any] = Depends(get_remediation_adapter),
+) -> Dict[str, Any]:
+    """Queue a SECURITY-FIXES draft (owner/admin only) and answer 201 with the row.
+
+    Ordering doctrine copied from :func:`create_proposal` beat for beat:
+    authorization BEFORE mutation, insertion BEFORE enqueue. The intake payload
+    (findings + file contents) rides in the existing ``context_manifest_json``
+    column and the row carries ``created_by_agent = 'security-fix-agent'``, so
+    the SAME celery task can branch on the kind without a migration. Request-time
+    faults are structured 422 codes; generation-time refusals (e.g. the model
+    trying to suppress instead of fix) land in ``draft_error`` asynchronously -
+    drafting is not synchronous here, and cannot be.
+    """
+    from agents.security_fix_agent import (  # lazy: keep app boot free of agent imports
+        MAX_CONTENT_BYTES,
+        PROPOSAL_KIND_SECURITY_FIXES,
+        SECURITY_FIX_AGENT,
+    )
+
+    pid = str(body.project_id or "").strip()
+    if not pid:
+        raise _rejected("'project_id' is required.", "PROJECT_REQUIRED")
+    if adapter is None:
+        raise _requires_database()
+    await _require_remediation_manager(pid, user or {}, adapter)
+
+    findings = [finding.model_dump() for finding in body.findings]
+    if not findings:
+        raise _rejected(
+            "'findings' must contain at least one scanner finding.",
+            "SECURITY_FINDINGS_REQUIRED",
+        )
+    file_entries = [{"path": f.path.strip(), "content": f.content} for f in body.files]
+    if not file_entries:
+        raise _rejected(
+            "'files' must contain at least one file with its current content.",
+            "SECURITY_FILES_REQUIRED",
+        )
+
+    seen_paths: set = set()
+    for entry in file_entries:
+        path = entry["path"]
+        if path in seen_paths:
+            raise _rejected(
+                f"Duplicate file path '{path}' in 'files'.",
+                "SECURITY_DUPLICATE_FILE_PATH",
+                {"path": path},
+            )
+        seen_paths.add(path)
+
+    missing_files: List[str] = []
+    for finding in findings:
+        ref = str(finding.get("file") or "").strip()
+        if ref and ref not in seen_paths and ref not in missing_files:
+            missing_files.append(ref)
+    if missing_files:
+        raise _rejected(
+            "A finding references file(s) absent from 'files': "
+            + ", ".join(missing_files)
+            + ".",
+            "SECURITY_FILES_MISSING",
+            {"missing_files": missing_files},
+        )
+
+    total_bytes = sum(len(str(entry["content"]).encode("utf-8")) for entry in file_entries)
+    if total_bytes > MAX_CONTENT_BYTES:
+        raise _rejected(
+            f"Combined file content exceeds {MAX_CONTENT_BYTES} bytes.",
+            "SECURITY_FIXES_PAYLOAD_TOO_LARGE",
+            {"limit_bytes": MAX_CONTENT_BYTES},
+        )
+
+    proposal_id = str(uuid.uuid4())
+    stamp = datetime.now(timezone.utc)
+    manifest = {
+        "kind": PROPOSAL_KIND_SECURITY_FIXES,
+        "source_session_id": (str(body.source_session_id).strip() or None)
+        if body.source_session_id
+        else None,
+        "findings": findings,
+        "files": file_entries,
+    }
+    params: Dict[str, Any] = {
+        "id": proposal_id,
+        "project_id": pid,
+        "drift_event_id": None,
+        # Lifecycle starts at 'drafted' (migration 023's CHECK agrees).
+        "status": "drafted",
+        # Everything the agent will fill stays NULL: an unfinished proposal must
+        # LOOK unfinished rather than wear a convincing blank coat.
+        "title": None,
+        "summary": None,
+        "reasoning": None,
+        "expected_outcome": None,
+        "diff_unified": None,
+        "diff_files_json": None,
+        "blast_radius_json": None,
+        "context_manifest_json": json.dumps(manifest),
+        "draft_error": None,
+        "created_by_agent": SECURITY_FIX_AGENT,
+        "created_at": stamp,
+        "updated_at": None,
+        "requested_by": _user_id(user) or None,
+        # P2a posture: no drift class exists for security fixes yet, so the row
+        # is auto-INELIGIBLE for earned auto-approval (class_key/class_category
+        # stay NULL; the autonomy engine fails closed on unclassified rows).
+        "class_key": None,
+        "class_category": None,
+    }
+
+    try:
+        await _query(adapter, _INSERT_PROPOSAL_SQL, params, write=True)
+    except Exception as exc:  # noqa: BLE001 - persistence failure is an availability fact
+        logger.error("failed to insert security-fix proposal for %s: %s", pid, exc)
+        raise _http(500, "REMEDIATION_PERSIST_FAILED", "Could not create the remediation proposal.") from exc
+
+    # Re-read so the reply describes STORAGE rather than our intentions (the same
+    # rule create_proposal swears by); fall back to echoing the insert when a
+    # driver offers no RETURNING support.
+    stored = _rows(await _query(adapter, _FIND_PROPOSAL_SQL, {"proposal_id": proposal_id}))
+    item = _proposal_view(stored[0] if stored else params, detail=True)
+
+    try:
+        import celery_worker  # lazy: importing this router must not need a broker
+
+        celery_worker.remediation_draft.delay(proposal_id)
+    except Exception as exc:  # noqa: BLE001 - the row exists; say so, honestly
+        logger.error(
+            "security-fix proposal %s persisted but could not be queued: %s", proposal_id, exc
+        )
+        raise _http(
+            503,
+            "REMEDIATION_ENQUEUE_FAILED",
+            f"Proposal {proposal_id} was saved but drafting was NOT queued "
+            f"(broker unreachable: {type(exc).__name__}). Retry drafting for this id.",
+            {"proposal_id": proposal_id, "persisted": True},
+        ) from exc
+
+    # Q8: ring the project's bell for the commission. Best effort BY DESIGN -
+    # mirrors create_proposal exactly: the row exists and the queue accepted it,
+    # so a dead notifier must not retroactively fail the 201.
+    try:
+        from db.tenant_scope import lookup_org_for_project
+        from services.drift.notifier import emit_proposal_notification
+
+        org_id = await lookup_org_for_project(adapter, pid)
+        await emit_proposal_notification(
+            adapter,
+            project_id=pid,
+            proposal_id=proposal_id,
+            drift_event_id=None,
+            workspace_id=None,
+            org_id=org_id,
+        )
+    except Exception as exc:  # noqa: BLE001 - a courtesy never fails the commission
+        logger.warning(
+            "security_fix proposal_created notification failed for %s: %s", proposal_id, exc
+        )
+
+    logger.info("security-fix draft queued for project %s as %s", pid, proposal_id)
     return {"item": item}
 
 

@@ -3902,6 +3902,111 @@ async def _remediation_record_failure(adapter: Any, proposal_id: str, detail: st
         logger.warning("could not record draft failure for %s: %s", proposal_id, exc)
 
 
+def _remediation_manifest(row: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Parse ``context_manifest_json`` tolerantly (str / dict / None -> dict|None)."""
+    raw = row.get("context_manifest_json")
+    if isinstance(raw, dict):
+        return raw
+    if isinstance(raw, (bytes, bytearray)):
+        try:
+            raw = bytes(raw).decode("utf-8", "replace")
+        except Exception:  # noqa: BLE001 - undecodable bytes are simply absent
+            return None
+    if isinstance(raw, str) and raw.strip():
+        try:
+            parsed = json.loads(raw)
+        except ValueError:
+            return None
+        return parsed if isinstance(parsed, dict) else None
+    return None
+
+
+def _remediation_is_security_fix(row: Dict[str, Any]) -> bool:
+    """Is this proposal row a ``security_fixes`` intake? Manifest kind first,
+    then the ``created_by_agent`` discriminator as a fallback signal."""
+    manifest = _remediation_manifest(row)
+    if isinstance(manifest, dict) and manifest.get("kind") == "security_fixes":
+        return True
+    # Literal spelling of agents.security_fix_agent.SECURITY_FIX_AGENT: kept
+    # inline so the drift path never imports the security module (and a broken
+    # security module can never take drift drafting down with it).
+    return str(row.get("created_by_agent") or "") == "security-fix-agent"
+
+
+async def _remediation_draft_security_fixes(
+    adapter: Any, proposal_id: str, row: Dict[str, Any]
+) -> Dict[str, Any]:
+    """Draft a ``security_fixes`` proposal from its intake manifest.
+
+    Same containment oath as :func:`_remediation_draft`: failures are WRITTEN to
+    ``draft_error`` (so a ``suppression_violation`` reason lands there while
+    ``status`` stays ``'drafted'`` and the row remains retryable), successes are
+    filled via the SAME statement and param keys as the drift path, and the
+    manifest column is overwritten with a compact lineage manifest. The intake
+    manifest survives any failure, so re-running the task is safe. No critique
+    pass is queued for this kind (the F7.7 critic persona is drift-oriented).
+    """
+    from agents.security_fix_agent import PROPOSAL_KIND_SECURITY_FIXES, SecurityFixDraftingAgent
+
+    manifest = _remediation_manifest(row)
+    findings = manifest.get("findings") if isinstance(manifest, dict) else None
+    files = manifest.get("files") if isinstance(manifest, dict) else None
+    if not isinstance(findings, list) or not findings or not isinstance(files, list) or not files:
+        detail = (
+            "security_fixes intake manifest is missing or corrupt "
+            "(expected non-empty 'findings' and 'files' lists)"
+        )
+        logger.warning("%s; proposal %s cannot be drafted", detail, proposal_id)
+        await _remediation_record_failure(adapter, proposal_id, detail)
+        return {"proposal_id": proposal_id, "status": "failed", "error": detail}
+
+    request = {
+        "project_id": row.get("project_id"),
+        "source_session_id": manifest.get("source_session_id"),
+        "findings": findings,
+        "files": files,
+    }
+    try:
+        proposal = await SecurityFixDraftingAgent().draft(request)
+    except Exception as exc:  # noqa: BLE001 - RemediationDraftError and everything else
+        logger.warning("security-fix draft rejected/failed for %s: %s", proposal_id, exc)
+        await _remediation_record_failure(adapter, proposal_id, str(exc))
+        return {"proposal_id": proposal_id, "status": "failed", "error": str(exc)}
+
+    params = {
+        "proposal_id": proposal_id,
+        "title": proposal.get("title"),
+        "summary": proposal.get("summary"),
+        "reasoning": proposal.get("reasoning"),
+        "expected_outcome": proposal.get("expected_outcome"),
+        "diff_unified": proposal.get("unified_diff"),
+        "diff_files_json": json.dumps(proposal.get("diff_files") or []),
+        "blast_radius_json": (
+            json.dumps(proposal["blast_radius"]) if proposal.get("blast_radius") else None
+        ),
+        "context_manifest_json": json.dumps(
+            {
+                "kind": PROPOSAL_KIND_SECURITY_FIXES,
+                "findings_count": len(findings),
+                "files_count": len(files),
+                "source_session_id": manifest.get("source_session_id"),
+            }
+        ),
+        "updated_at": datetime.now(timezone.utc),
+    }
+    await _remediation_execute(adapter, _REMEDIATION_FILL_SQL, params)
+    logger.info(
+        "security-fix draft ready for %s: %s file(s) patched",
+        proposal_id,
+        len(proposal.get("diff_files") or []),
+    )
+    return {
+        "proposal_id": proposal_id,
+        "status": "drafted",
+        "files": len(proposal.get("diff_files") or []),
+    }
+
+
 async def _remediation_draft(adapter: Any, proposal_id: str, row: Dict[str, Any]) -> Dict[str, Any]:
     """Assemble context, draft, and persist - or record why drafting failed.
 
@@ -3911,6 +4016,13 @@ async def _remediation_draft(adapter: Any, proposal_id: str, row: Dict[str, Any]
     """
     from agents.remediation_agent import RemediationDraftError, RemediationDraftingAgent
     from services.remediation.context_assembler import assemble_context
+
+    # P2a (kanban t_8b931129): security-fix rows carry their intake payload in
+    # context_manifest_json and are discriminated by the manifest kind (fallback
+    # signal: the created_by_agent discriminator the schema reserved for a
+    # second agent). They bypass the drift-event/context-assembly path entirely.
+    if _remediation_is_security_fix(row):
+        return await _remediation_draft_security_fixes(adapter, proposal_id, row)
 
     drift_event_id = row.get("drift_event_id")
     drift_event: Dict[str, Any] = {
