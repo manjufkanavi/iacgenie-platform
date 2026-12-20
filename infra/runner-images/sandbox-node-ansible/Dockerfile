@@ -54,7 +54,7 @@ RUN apt-get update -qq \
         docker.io podman containerd \
         ufw fail2ban aide chrony logrotate sudo \
         nfs-common ceph-common \
-        zabbix-agent2 \
+        zabbix-agent2 loki php \
         wireguard openvpn \
         keepalived nftables strongswan stunnel4 \
         bind9 dnsutils rsyslog auditd \
@@ -70,7 +70,7 @@ RUN apt-get update -qq \
 # could fill while still missing transitive deps.
 RUN for p in nginx apache2 haproxy varnish memcached redis-server postgresql \
         mariadb-server rabbitmq-server prometheus docker.io podman containerd \
-        ufw fail2ban aide chrony logrotate nfs-common ceph-common zabbix-agent2 \
+        ufw fail2ban aide chrony logrotate nfs-common ceph-common zabbix-agent2 loki php \
         wireguard openvpn; do \
         dpkg -s "$p" >/dev/null 2>&1 || { echo "MISSING after install: $p"; exit 1; }; \
     done \
