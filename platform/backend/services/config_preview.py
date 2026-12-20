@@ -240,6 +240,24 @@ def _doc_sha256(doc: Dict[str, Any]) -> str:
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
+#: Chef honesty note carried on the success doc (card F4). Chef has no native
+#: noop, so the sandbox verify re-runs the converge command as an idempotency
+#: proof — deliberately NOT phrased as a dry-run/simulated apply (the argv in
+#: the same doc is ``chef-apply recipe.rb``, so anything softer would lie).
+CHEF_PREVIEW_NOTE = (
+    "Chef has no native noop: this preview re-runs the converge command inside "
+    "a sandbox node container as an idempotency proof — it is not a simulated "
+    "apply and says nothing about remote state."
+)
+
+
+def _success_note(tool: Any) -> Optional[str]:
+    """Tool-specific honesty note for the success doc (chef only; else ``None``)."""
+    if str(tool or "").strip().lower() == "chef":
+        return CHEF_PREVIEW_NOTE
+    return None
+
+
 def _honest_status(status: str, detail: str = "", **extra: Any) -> Dict[str, Any]:
     doc: Dict[str, Any] = {"status": status, "detail": detail, **extra}
     doc["sha256"] = _doc_sha256(doc)
@@ -355,6 +373,9 @@ async def generate_preview(
             "inputs_digest": digest,
             "generated_at": datetime.now(timezone.utc).isoformat(),
         }
+        note = _success_note(tool)
+        if note is not None:
+            doc["note"] = note
         doc["sha256"] = _doc_sha256(doc)
         _preview_cache[sid] = dict(doc)
         await _persist_stamp(sid, doc)

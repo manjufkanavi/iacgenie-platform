@@ -111,4 +111,89 @@ describe('ConfigPreviewPanel (P2.2)', () => {
     fireEvent.click(screen.getByTestId('config-preview-regenerate'));
     expect(onRegenerate).toHaveBeenCalledTimes(1);
   });
+  // --- F4 (t_c0cca2d2): chef sandbox-preview copy + doc note -----------------
+
+  const CHEF_NOTE =
+    'Chef has no native noop: this preview re-runs the converge command inside a sandbox node container as an idempotency proof \u2014 it is not a simulated apply and says nothing about remote state.';
+
+  const CHEF_SUCCESS: ConfigPreviewDoc = {
+    ...SUCCESS,
+    tool: 'chef',
+    argv: ['chef-apply', 'recipe.rb'],
+    note: CHEF_NOTE,
+  };
+
+  it('chef success doc renders the note verbatim and NEVER the dry-run wording', () => {
+    render(<ConfigPreviewPanel preview={CHEF_SUCCESS} />);
+
+    // Note rendered VERBATIM under its testid.
+    expect(screen.getByTestId('config-preview-note').textContent).toBe(CHEF_NOTE);
+    // Chef heading + status labels.
+    expect(screen.getByText('Configuration management sandbox preview')).toBeInTheDocument();
+    expect(screen.getByTestId('config-preview-pass').textContent).toContain('Sandbox check');
+    // Watermark relabelled away from the dry-run token.
+    const badge = screen.getByTestId('sim-watermark-badge');
+    expect(badge.textContent).not.toBe('SIMULATED \u00b7 container dry-run');
+    expect(badge.textContent).toContain('SANDBOXED');
+    // HARD honesty rule: no case-insensitive "dry-run" ANYWHERE in the panel.
+    expect(
+      screen.getByTestId('config-preview-panel').textContent?.toLowerCase()
+    ).not.toContain('dry-run');
+  });
+
+  it('chef failing doc still shows the note (both pass and fail)', () => {
+    render(
+      <ConfigPreviewPanel preview={{ ...CHEF_SUCCESS, ok: false, exit_code: 1, output_tail: 'ERR' }} />
+    );
+
+    expect(screen.getByTestId('config-preview-fail').textContent).toContain('Sandbox check failed');
+    expect(screen.getByTestId('config-preview-note').textContent).toBe(CHEF_NOTE);
+    expect(
+      screen.getByTestId('config-preview-panel').textContent?.toLowerCase()
+    ).not.toContain('dry-run');
+  });
+
+  it('chef doc WITHOUT a note (legacy cache) renders fine and omits the note block', () => {
+    const { note: _note, ...legacyChef } = CHEF_SUCCESS;
+    render(<ConfigPreviewPanel preview={legacyChef} />);
+
+    expect(screen.getByTestId('config-preview-pass')).toBeInTheDocument();
+    expect(screen.queryByTestId('config-preview-note')).not.toBeInTheDocument();
+  });
+
+  it('ansible docs keep the byte-identical dry-run wording and never show a note', () => {
+    render(<ConfigPreviewPanel preview={SUCCESS} onRegenerate={() => {}} />);
+
+    expect(screen.getByText('Configuration management dry-run')).toBeInTheDocument();
+    expect(screen.getByTestId('config-preview-pass').textContent).toContain('Dry-run passed');
+    expect(screen.getByTestId('sim-watermark-badge').textContent).toContain(
+      'SIMULATED \u00b7 container dry-run'
+    );
+    expect(screen.queryByTestId('config-preview-note')).not.toBeInTheDocument();
+  });
+
+  it('failed ansible doc keeps the Re-run dry-run button label', () => {
+    render(
+      <ConfigPreviewPanel
+        preview={{ ...SUCCESS, ok: false, exit_code: 2 }}
+        onRegenerate={() => {}}
+      />
+    );
+
+    expect(screen.getByTestId('config-preview-regenerate').textContent).toContain('Re-run dry-run');
+  });
+
+  it('failed chef doc gets the Re-run sandbox check label', () => {
+    render(
+      <ConfigPreviewPanel
+        preview={{ ...CHEF_SUCCESS, ok: false, exit_code: 1 }}
+        onRegenerate={() => {}}
+      />
+    );
+
+    expect(screen.getByTestId('config-preview-regenerate').textContent).toContain(
+      'Re-run sandbox check'
+    );
+  });
+
 });

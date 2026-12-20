@@ -171,6 +171,52 @@ describe('tofuPlanService \u2014 composite envelopes (P2.2)', () => {
     }
   });
 
+  // --- F4 (t_c0cca2d2): normaliseConfigPreview note pass-through --------------
+
+  const envelopeWith = (preview: unknown) => ({
+    session_id: SID,
+    review_mode: 'composite',
+    infra_plan: {
+      plan: PLAN_DOCUMENT,
+      resource_summary: PLAN_DOCUMENT.resource_summary,
+      plan_sha256: PLAN_SHA,
+      approved: false,
+      approval: null,
+      artifacts: { plan_minio_key: null, tfplan_minio_key: null },
+    },
+    config_preview: preview,
+    approved: false,
+    artifacts: { plan_minio_key: null, tfplan_minio_key: null },
+  });
+
+  it('success preview passes a non-blank note through VERBATIM', async () => {
+    const note = 'Chef has no native noop: idempotency proof \u2014 not a simulated apply.';
+    installFetch(() => jsonResponse(200, envelopeWith({ ...SUCCESS_PREVIEW, tool: 'chef', note })));
+
+    const resp = await getTofuPlan(SID);
+    const preview = resp.config_preview;
+    expect(preview && !('status' in preview)).toBe(true);
+    if (preview && !('status' in preview)) {
+      expect(preview.note).toBe(note);
+    }
+  });
+
+  it('success preview OMITS the note key when absent or blank', async () => {
+    installFetch(() => jsonResponse(200, envelopeWith({ ...SUCCESS_PREVIEW, note: '   ' })));
+
+    const resp = await getTofuPlan(SID);
+    const preview = resp.config_preview;
+    expect(preview && !('status' in preview)).toBe(true);
+    if (preview && !('status' in preview)) {
+      expect('note' in preview).toBe(false);
+    }
+
+    // Legacy/cached docs never carry the key at all.
+    installFetch(() => jsonResponse(200, envelopeWith(SUCCESS_PREVIEW)));
+    const legacy = (await getTofuPlan(SID)).config_preview;
+    expect(legacy && !('status' in legacy) && 'note' in legacy).toBe(false);
+  });
+
   it('honest-status previews keep status/detail VERBATIM (no ok/output_tail)', async () => {
     installFetch(() =>
       jsonResponse(200, {

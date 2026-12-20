@@ -115,6 +115,8 @@ export interface ConfigPreviewDoc {
   inputs_digest: string;
   generated_at: string;
   sha256: string;
+  /** Honesty note (F4): chef-only today; legacy/cached docs lack the key. */
+  note?: string;
 }
 
 export type ConfigPreview = ConfigPreviewDoc | ConfigPreviewHonest | null;
@@ -393,7 +395,7 @@ const normaliseConfigPreview = (value: unknown): ConfigPreview => {
   }
   // Success document (backend guarantees `ok`; tolerate drift defensively).
   const exitCode = obj.exit_code;
-  return {
+  const normalized: ConfigPreviewDoc = {
     session_id: typeof obj.session_id === 'string' ? obj.session_id : '',
     tool: typeof obj.tool === 'string' ? obj.tool : '',
     mode: 'verify',
@@ -410,6 +412,12 @@ const normaliseConfigPreview = (value: unknown): ConfigPreview => {
     generated_at: typeof obj.generated_at === 'string' ? obj.generated_at : '',
     sha256: typeof obj.sha256 === 'string' ? obj.sha256 : '',
   };
+  // F4: pass the honesty note through VERBATIM when present and non-blank;
+  // otherwise omit the key entirely (legacy/cached docs never carry it).
+  if (typeof obj.note === 'string' && obj.note.trim() !== '') {
+    normalized.note = obj.note;
+  }
+  return normalized;
 };
 
 // ---------------------------------------------------------------------------
