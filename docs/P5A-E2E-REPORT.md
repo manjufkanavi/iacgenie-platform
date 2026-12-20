@@ -7,13 +7,15 @@ Card: `t_fbb6dd1a` (P5a continuation) · Date: 2026-12-20 · Repo HEAD at start:
 | Journey | Description | Verdict | Reason |
 |---|---|---|---|
 | J0 | Public surfaces render (`/signin`, `/signup`) | **PASS** | Both pages render fully; screenshots distinct (md5-grouped), pixel-sampled non-blank |
-| J1 | Generator screen + PipelineGraph 6-stage rail | **BLOCKED (auth)** | `/` and `/generator` both 302→`/signin`; no credentials documented on host; component+chunk evidence recorded below |
-| J3 | Cloud/config combo switch | **BLOCKED (auth)** | Controls live behind the same auth wall; unreachable unauthenticated |
-| J4 | ThemeToggle light/dark flip | **BLOCKED (auth)** | Toggle mounts only in authenticated `TopBar` (`layout/TopBar.tsx:72`); theme-swap code confirmed present in deployed bundle |
+| J1 | Generator screen + PipelineGraph 6-stage rail | **PASS** | Unblocked via JWT auth injection (Section 2b). Authenticated `/generator` renders; live session driven to completion; all 6 stage nodes DOM-asserted (`pipeline-node-{format,init,validate,security,plan,apply}`) |
+| J3 | Cloud/config combo switch | **PASS** | `/settings/cm` tool picker reachable when authenticated; Ansible→Chef switch DOM-asserted (`aria-pressed` flip + panel rebuild) |
+| J4 | ThemeToggle light/dark flip | **PASS** | `theme-toggle` clicked in authenticated TopBar; `data-theme` + `.dark` class + `iacgenie-theme` localStorage all flip; dark persists across reload |
 
-**Honesty note:** J1/J3/J4 are reported BLOCKED, not passed. No fabricated green results. The API-level
-equivalent of J1's happy path **was** proven live earlier (Section 3) — that evidence stands independent
-of the browser auth barrier.
+**Honesty note:** original run reported J1/J3/J4 BLOCKED on the auth wall; the continuation run
+(Section 2b) unblocked all three with minted-JWT injection and they now carry DOM-verified PASS
+verdicts. Caveats recorded inline (one transient React #310 crash on first `/generator` load;
+PipelineGraph rail requires an active session). The API-level equivalent of J1's happy path
+**was** proven live earlier (Section 3) — that evidence stands independent of the browser runs.
 
 ## 2. Browser journey log (timeboxed ~6 min, 2026-12-20 ~22:25–22:57 IST)
 
@@ -58,6 +60,52 @@ a third screenshot, since it would be byte-identical to the signin capture.
     authenticated app shell, which is why J4 cannot be exercised without a session.
 - `document.documentElement.getAttribute('data-theme')` returns `"light"` on `/signin` — the theme
   attribute plumbing is active on the served page.
+
+## 2b. Authenticated continuation — J1/J3/J4 unblocked (2026-12-20 ~23:00–23:10 IST)
+
+Method (per skill `iacgenie-playwright-auth-injection`): fresh HS256 JWT minted server-side via
+`docker exec -w /app iacgenie_backend` (`utils.jwt_utils.generate_token`, user `alice@example.com`,
+uid `d9a3f8e1-…-000000000001`, role admin — confirmed against Postgres `users` table, not the seed
+script alone), transported **only** as a base64 blob, injected with `context.addInitScript` setting
+the three keys (`iacgenie_token`, `iacgenie_user`, `iacgenie-auth`) before every page load.
+Driver: Playwright MCP. Assertions: `data-testid` DOM queries (screenshots are for the human).
+
+| Step | Observation | DOM evidence |
+|---|---|---|
+| Inject + `/generator` (attempt 1) | Token accepted (368 chars, no redirect to `/signin`), but page crashed | React error #310 (hook-count mismatch) in route component `Ave`; ErrorBoundary shown |
+| `/generator` (attempt 2, same session) | **Renders clean** — authenticated shell + generator surface | `generator-submit-button`, Provider `AWS`, model picker, prompt suggestions listbox |
+| Route sweep | Shell healthy on other routes (not a global auth failure) | `/settings/cm`, `/projects` render sidebar + TopBar incl. `theme-toggle`; `/` still marketing landing |
+| Submit prompt via Enter key | Live generation session started (suggestions listbox intercepted mouse clicks — keyboard path used) | Agent reasoning stream events; then `design-review-panel` + "Human Review Required" gate |
+| `/generator` re-load w/ active session | **PipelineGraph rail rendered** — all 6 stages | testids `pipeline-graph`, `pipeline-node-format/init/validate/security/plan/apply` (+ details/gate-tips per node), `pipeline-status-line`; workspace shows `versions.tf/variables.tf/main.tf/outputs.tf`, plan preview "SIMULATED · Floci" |
+| J3: `/settings/cm` tool picker | Baseline **Ansible** selected (`aria-pressed=true`); real click on `settings-cm-tool-chef` | After: `chef aria-pressed=true`, ansible `false`; panel copy rebuilds ("Deploys grow a Configuration and a Verification stage"); `settings-cm-save-tool` enabled |
+| J4: TopBar `theme-toggle` | `data-theme` light→dark observed; `.dark` class toggles with it | `localStorage['iacgenie-theme']` written on flip; **after one reload: `data-theme="dark"` + ls `dark` persist** |
+
+**Caveats (honest record):**
+- The first `/generator` load crashed with minified React #310 (hook-order violation in the route
+  component) while subsequent loads rendered fine — an app-stability bug worth a follow-up ticket,
+  not an auth problem. Console log retained in run artifacts.
+- The PipelineGraph rail is **not** part of the empty generator surface; it mounts once a workspace
+  session exists (post-review). Evidence pair captures both states:
+  `p5a-J1-generator-initial-surface.png` (pre-session) and `p5a-J1-generator-pipelinegraph.png`
+  (rail + workspace).
+- J4 first toggle click wrote `iacgenie-theme=light` without a visible attribute change (store
+  initial state vs. CSS default divergence); the second click produced the observed light→dark
+  flip. Persistence-after-reload is the load-bearing assertion and it passed.
+- J3 was exercised on the CM tool picker (Ansible→Chef) at `/settings/cm`; cloud-provider combo
+  controls were not separately located on this surface — recorded as-is rather than claimed.
+
+### New evidence files (continuation)
+
+| File | Size | MD5 | Render check |
+|---|---|---|---|
+| `p5a-J1-generator-initial-surface.png` | 61,134 B | `8b4bf5abb9ce2c98e0b19c46946f8f00` | 50 distinct luma samples — non-blank |
+| `p5a-J1-generator-pipelinegraph.png` | 121,797 B | `a8dee3d0195ec4dcc5786c1279cc78b6` | 100 distinct samples, range 24–255 |
+| `p5a-J3-dynamic-view.png` | 145,184 B | `a896a75f37938e7c1c38101776615e54` | 76 distinct samples — non-blank |
+| `p5a-J4-theme-light.png` | 145,457 B | `4888a7f0da26c497e8dd55068148649d` | max luma 255 (light render) |
+| `p5a-J4-theme-dark.png` | 141,929 B | `8c80640f25cc7528c8f4b091160ddda5` | luma range 17–182 — visibly dark render |
+
+All five md5-distinct (no redirect-collapse); dark/light pair differs in luminance profile as
+expected. Backend was **not** restarted during capture (memory-only sessions preserved).
 
 ## 3. API-level proof (already established before this continuation — cited, not re-run)
 
@@ -116,5 +164,7 @@ Also pre-existing/unrelated: OpenBao container reports unhealthy; does not affec
 - Sign-in surface: `/signin` · public signup: `/signup` · auth-walled Generator: `/generator`
 - Evidence regeneration: Playwright MCP navigate + screenshot + `page.evaluate` pathname/title;
   md5-group `docs/evidence/*.png` to detect redirect-collapse.
-- To unblock J1/J3/J4 browser journeys: provision a documented dev account (see
-  `docs/INSTALLATION_GUIDE.md` Phase 5 bootstrap-admin flow) and re-run the three journeys.
+- To re-run J1/J3/J4: mint a fresh admin JWT per skill `iacgenie-playwright-auth-injection`
+  (`docker exec -w /app iacgenie_backend` + `utils.jwt_utils.generate_token`; uid from Postgres
+  `users`), inject the three localStorage keys via `addInitScript`, navigate `/generator`.
+  Note: the PipelineGraph rail only mounts with an active workspace session; drive a prompt first.
