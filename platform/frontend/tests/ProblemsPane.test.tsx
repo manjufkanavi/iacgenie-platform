@@ -198,3 +198,98 @@ describe('ProblemsPane — source grouping', () => {
     expect(onJump).toHaveBeenLastCalledWith(LINT_ROW);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Card P4 (t_6a0e0d11) — CM lint advisories are non-blocking info items.
+// ADDITIVE suite; nothing above is touched. Fences the regression where a CM
+// lint advisory could acquire a blocking affordance: fix buttons belong to the
+// Security group ONLY, so lint rows must never render a /Fix/ aria-label even
+// when onFixProblem is supplied. The contrast case (a Security-source info in
+// the same pane DOES get its Fix-with-AI button) proves the exclusion is
+// deliberate group policy, not an accident of missing wiring.
+// ---------------------------------------------------------------------------
+
+const LINT_INFO_A: NormalizedProblem = {
+  id: 'lint-1',
+  severity: 'info',
+  message: 'Prefer snake_case naming',
+  source: 'eslint',
+};
+
+const LINT_INFO_B: NormalizedProblem = {
+  id: 'lint-2',
+  severity: 'info',
+  message: 'Advisory: unused variable',
+  source: 'ansible-lint',
+};
+
+const SEC_INFO: NormalizedProblem = {
+  id: 'sec-info-1',
+  severity: 'info',
+  message: 'IAM policy allows wildcard action',
+  source: 'trivy · AWS-0026',
+};
+
+describe('ProblemsPane — CM lint advisories are non-blocking info items', () => {
+  it('lint sources classify into the Lint group', () => {
+    expect(groupForSource('eslint')).toBe('Lint');
+    expect(groupForSource('ansible-lint')).toBe('Lint');
+    expect(groupForSource('cm-lint')).toBe('Lint');
+  });
+
+  it('renders lint advisories as info rows with NO fix affordance anywhere', () => {
+    render(
+      <ProblemsPane
+        problems={[LINT_INFO_A, LINT_INFO_B]}
+        open
+        onToggle={() => undefined}
+        onJump={() => undefined}
+        onFixProblem={() => undefined}
+      />
+    );
+
+    // Lint group header carries the count.
+    expect(screen.getByText('Lint (2)')).toBeInTheDocument();
+
+    // No fix affordance exists ANYWHERE in the pane - not per row, not header.
+    const pane = screen.getByLabelText('Problems');
+    const fixables = pane.querySelectorAll('[aria-label*="Fix"]');
+    expect(fixables).toHaveLength(0);
+
+    // Each row announces itself as an info item (non-blocking severity).
+    expect(
+      screen.getByRole('button', { name: `info: ${LINT_INFO_A.message}` })
+    ).toHaveAttribute('aria-label', `info: ${LINT_INFO_A.message}`);
+    expect(
+      screen.getByRole('button', { name: `info: ${LINT_INFO_B.message}` })
+    ).toHaveAttribute('aria-label', `info: ${LINT_INFO_B.message}`);
+
+    // The infos count chip (sky badge) reflects 2; no testid exists for it,
+    // so assert on the rendered text.
+    expect(screen.getByText('2').className).toContain('sky');
+    expect(screen.getByText('2 total')).toBeInTheDocument();
+  });
+
+  it('contrast: a Security-source info DOES get its Fix-with-AI affordance', () => {
+    render(
+      <ProblemsPane
+        problems={[LINT_INFO_A, SEC_INFO]}
+        open
+        onToggle={() => undefined}
+        onJump={() => undefined}
+        onFixProblem={() => undefined}
+      />
+    );
+
+    expect(screen.getByText('Lint (1)')).toBeInTheDocument();
+    expect(screen.getByText('Security (1)')).toBeInTheDocument();
+    // Security rows keep the P2c fix button; the lint row still has none.
+    expect(
+      screen.getByRole('button', { name: `Fix security problem with AI: ${SEC_INFO.message}` })
+    ).toBeInTheDocument();
+    const pane = screen.getByLabelText('Problems');
+    const fixables = pane.querySelectorAll('[aria-label*="Fix"]');
+    expect(fixables).toHaveLength(1);
+    expect(fixables[0].getAttribute('aria-label')).toContain(SEC_INFO.message);
+  });
+});
