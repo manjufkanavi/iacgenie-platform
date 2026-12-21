@@ -15,7 +15,7 @@ server {
     return 301 https://$host$request_uri;
 }
 
-# ====== HTTPS: vHosts (trimmed per DEC-4: auth + app only) ======
+# ====== HTTPS: vHosts (trimmed per DEC-4: auth + app only; gitea re-added 2026-12-21 for git remotes) ======
 
 # Keycloak (auth)
 server {
@@ -80,6 +80,40 @@ server {
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
+    }
+}
+
+# Gitea (git forge — repo remotes + dual-remote sync)
+server {
+    listen 443 ssl;
+    http2 on;
+    server_name gitea.iacgenie.com;
+
+    ssl_certificate {{ ssl_certificate_path | default('/etc/letsencrypt/live/iacgenie.com/fullchain.pem') }};
+    ssl_certificate_key {{ ssl_certificate_key_path | default('/etc/letsencrypt/live/iacgenie.com/privkey.pem') }};
+
+    ssl_protocols       TLSv1.2 TLSv1.3;
+    ssl_ciphers         ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-RSA-CHACHA20-POLY1305;
+    ssl_prefer_server_ciphers on;
+
+    add_header Strict-Transport-Security "max-age=63072000; includeSubDomains; preload" always;
+    add_header X-Frame-Options "SAMEORIGIN" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-XSS-Protection "1; mode=block" always;
+    add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+
+    # Git smart-HTTP + LFS can push large packs; keep generous limits and no buffering for git endpoints.
+    client_max_body_size 512m;
+
+    location / {
+        proxy_pass http://127.0.0.1:3000;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_buffering off;
+        proxy_request_buffering off;
+        proxy_read_timeout 300s;
     }
 }
 
