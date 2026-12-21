@@ -739,6 +739,15 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
 
   problemsRef.current = problems;
 
+  // T9: segmented badges (errors/warnings) for both badge sites below.
+  const problemCounts = useMemo(
+    () => ({
+      errors: problems.filter((problem) => problem.severity === 'error').length,
+      warnings: problems.filter((problem) => problem.severity === 'warning').length,
+    }),
+    [problems]
+  );
+
   // P2c: raw security findings mirror + a lookup keyed EXACTLY like the problems
   // dedupe (`file|line|message`) so a clicked NormalizedProblem resolves back to
   // its RAW finding (scanner/check_id/raw severity preserved).
@@ -1939,8 +1948,9 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
             <AlertCircle size={13} />
             Problems
             {problems.length > 0 && (
-              <span className="px-1.5 rounded-full text-xs font-bold bg-red-500/15 text-red-600 dark:text-red-400 border border-red-500/30">
-                {problems.length}
+              <span data-testid="problems-segmented-badge" className="px-1.5 rounded-full text-xs font-bold bg-red-500/15 text-red-600 dark:text-red-400 border border-red-500/30">
+                <span className="text-red-500">{problemCounts.errors}</span>
+                {problemCounts.warnings > 0 && <span className="text-amber-500">/{problemCounts.warnings}</span>}
               </span>
             )}
           </button>
@@ -2621,7 +2631,12 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
           {
             id: 'problems',
             label: 'Problems',
-            badge: problems.length > 0 ? problems.length : undefined,
+            badge: problems.length > 0 ? (
+              <span data-testid="problems-segmented-badge">
+                <span className="text-red-500">{problemCounts.errors}</span>
+                {problemCounts.warnings > 0 && <span className="text-amber-500">/{problemCounts.warnings}</span>}
+              </span>
+            ) : undefined,
             // VFY-1.4 — problems strip. API unchanged; the dock tab merely owns
             // WHO renders it (opening the tab expands the body).
             content: (

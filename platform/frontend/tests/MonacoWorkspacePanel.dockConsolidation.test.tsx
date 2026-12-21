@@ -15,7 +15,7 @@
  * MonacoWorkspacePanel + REAL useStageRuns against a fake fetch router.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import MonacoWorkspacePanel from '../ui/MonacoWorkspacePanel';
 import type { GeneratedFile } from '../types';
 
@@ -112,6 +112,11 @@ const FMT_FAIL_BODY = {
   ok: false,
   stderr_tail: 'hclfmt: unexpected token "resource"',
   duration_ms: 9,
+  // T9(e): diagnostics feed the Problems pane so the segmented badges light up.
+  diagnostics: [
+    { severity: 'error', message: 'Reference to undeclared variable "aws_subnet.id"', file: 'main.tf', line: 3, column: 5, snippet: 'subnet_id = aws_subnet.id' },
+    { severity: 'warning', message: 'Deprecated attribute', file: 'main.tf', line: 7 },
+  ],
 };
 
 const jsonResponse = (status: number, body: unknown): Promise<Response> => {
@@ -268,5 +273,22 @@ describe('MonacoWorkspacePanel — T5 dock consolidation + pipeline ribbon', () 
     expect(screen.getByTestId('dock-pane-tab-problems').getAttribute('aria-pressed')).toBe('false');
     fireEvent.click(screen.getByTestId('header-problems-badge'));
     expect(screen.getByTestId('dock-pane-tab-problems').getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('(e) the problems tab badge is segmented', async () => {
+    installFetch();
+    renderPanel();
+
+    await waitFor(() => expect(chipIsBlocked('Format')).toBe(false), { timeout: 4000 });
+    fireEvent.click(chipNode('Format')!);
+
+    const tab = await waitFor(() => {
+      const node = within(screen.getByTestId('dock-pane-tab-problems')).queryByTestId('problems-segmented-badge');
+      expect(node).not.toBeNull();
+      return node!;
+    }, { timeout: 4000 });
+    expect(within(tab).getByText('1')).toHaveClass('text-red-500');      // errors
+    expect(within(tab).getByText('/1')).toHaveClass('text-amber-500');   // warnings
+    expect(within(screen.getByTestId('header-problems-badge')).getByTestId('problems-segmented-badge')).toBeInTheDocument();
   });
 });

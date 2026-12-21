@@ -143,3 +143,44 @@ describe('ProblemsPane — Fix-with-AI affordances', () => {
     expect(screen.queryByText('Fix all with AI')).not.toBeInTheDocument();
   });
 });
+
+// ---------------------------------------------------------------------------
+// Card T9 (A9) — Fix-with-AI survives the within-group severity re-sort.
+// ADDITIVE test; nothing above is touched.
+// ---------------------------------------------------------------------------
+
+describe('ProblemsPane — T9: fix affordances survive the severity re-sort', () => {
+  it('re-sorts Security rows error-first while both Fix-with-AI buttons keep their own problem', () => {
+    const onFixProblem = vi.fn();
+    const onJump = vi.fn();
+    // Adversarial input order: info (trivy) BEFORE error (checkov).
+    render(
+      <ProblemsPane
+        problems={[SEC_B, SEC_A]}
+        open
+        onToggle={() => undefined}
+        onJump={onJump}
+        onFixProblem={onFixProblem}
+      />
+    );
+
+    // DOM order is severity-sorted: error row first.
+    const rowIds = [...screen.getByLabelText('Problems').querySelectorAll('[data-testid^="problem-row-"]')].map(
+      (el) => el.getAttribute('data-testid')
+    );
+    expect(rowIds).toEqual(['problem-row-sec-0', 'problem-row-sec-1']);
+
+    // Both per-row fix buttons still exist.
+    expect(screen.getAllByText('Fix with AI')).toHaveLength(2);
+
+    // Each fires onFixProblem with its OWN problem object.
+    fireEvent.click(screen.getByRole('button', { name: `Fix security problem with AI: ${SEC_A.message}` }));
+    expect(onFixProblem).toHaveBeenLastCalledWith(SEC_A);
+    fireEvent.click(screen.getByRole('button', { name: `Fix security problem with AI: ${SEC_B.message}` }));
+    expect(onFixProblem).toHaveBeenLastCalledWith(SEC_B);
+
+    // The row itself still jumps with its exact problem.
+    fireEvent.click(screen.getByRole('button', { name: `error: ${SEC_A.message}` }));
+    expect(onJump).toHaveBeenCalledWith(SEC_A);
+  });
+});

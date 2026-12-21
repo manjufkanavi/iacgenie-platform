@@ -374,3 +374,147 @@ describe('ProblemsPane — Lint group never offers fixes (T6/P4)', () => {
     expect(screen.queryByText(/Lint \(/)).not.toBeInTheDocument();
   });
 });
+
+// ---------------------------------------------------------------------------
+// Card T9 (A9/A15) — severity sort, filter chips, j/k navigation.
+// ADDITIVE suite; nothing above is touched.
+// ---------------------------------------------------------------------------
+
+const T9_ERR: NormalizedProblem = {
+  id: 't9-err',
+  severity: 'error',
+  message: 'Reference to undeclared variable "aws_subnet.id"',
+  file: 'main.tf',
+  line: 3,
+  column: 5,
+  source: 'opentofu',
+};
+
+const T9_WARN: NormalizedProblem = {
+  id: 't9-warn',
+  severity: 'warning',
+  message: 'Deprecated attribute',
+  file: 'main.tf',
+  line: 7,
+  source: 'validator',
+};
+
+const T9_INFO: NormalizedProblem = {
+  id: 't9-info',
+  severity: 'info',
+  message: 'Formatting suggestion',
+  source: 'opentofu',
+};
+
+const rowTestIds = (): string[] =>
+  [...screen.getByLabelText('Problems').querySelectorAll('[data-testid^="problem-row-"]')].map(
+    (el) => el.getAttribute('data-testid') ?? ''
+  );
+
+describe('ProblemsPane — T9: severity sort, filter chips, j/k navigation', () => {
+  it('sorts rows error→warning→info within a group regardless of input order', () => {
+    // Adversarial input order [info, error, warning] — DOM must be err/warn/info.
+    render(
+      <ProblemsPane problems={[T9_INFO, T9_ERR, T9_WARN]} open onToggle={() => undefined} onJump={() => undefined} />
+    );
+
+    expect(rowTestIds()).toEqual(['problem-row-t9-err', 'problem-row-t9-warn', 'problem-row-t9-info']);
+  });
+
+  it('keeps first-seen input order for equal severities (stable sort)', () => {
+    const ERR_A: NormalizedProblem = { ...T9_ERR, id: 't9-err-a', message: 'First error' };
+    const ERR_B: NormalizedProblem = { ...T9_ERR, id: 't9-err-b', message: 'Second error' };
+    render(
+      <ProblemsPane problems={[ERR_A, ERR_B, T9_INFO]} open onToggle={() => undefined} onJump={() => undefined} />
+    );
+
+    expect(rowTestIds()).toEqual(['problem-row-t9-err-a', 'problem-row-t9-err-b', 'problem-row-t9-info']);
+  });
+
+  it('filter chips narrow the list to one group and back', () => {
+    render(
+      <ProblemsPane
+        problems={[T9_ERR, T9_INFO, SEC_A, SEC_B, LINT_ROW, OTHER_ROW]}
+        open
+        onToggle={() => undefined}
+        onJump={() => undefined}
+      />
+    );
+
+    // All five chips exist (label-only).
+    for (const g of ['all', 'validate', 'security', 'lint', 'other']) {
+      expect(screen.getByTestId(`problems-filter-${g}`)).toBeInTheDocument();
+    }
+    expect(screen.getByText('Validate (2)')).toBeInTheDocument();
+    expect(screen.getByText('Security (2)')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('problems-filter-security'));
+    expect(screen.getByTestId('problems-filter-security')).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByTestId('problems-filter-all')).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByText('Security (2)')).toBeInTheDocument();
+    expect(screen.queryByText(/Validate \(/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Lint \(/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Other \(/)).not.toBeInTheDocument();
+    expect(rowTestIds()).toEqual(['problem-row-sec-0', 'problem-row-sec-1']);
+
+    fireEvent.click(screen.getByTestId('problems-filter-all'));
+    expect(rowTestIds()).toEqual([
+      'problem-row-t9-err',
+      'problem-row-t9-info',
+      'problem-row-sec-0',
+      'problem-row-sec-1',
+      'problem-row-lint-0',
+      'problem-row-other-0',
+    ]);
+  });
+
+  it('j/k/Arrow keys move the selection, Enter jumps exactly once, boundaries clamp', () => {
+    const onJump = vi.fn();
+    // Validate group only, sorted to [err, warn, info].
+    render(
+      <ProblemsPane problems={[T9_INFO, T9_ERR, T9_WARN]} open onToggle={() => undefined} onJump={onJump} />
+    );
+    const body = document.getElementById('problems-pane-body')!;
+
+    fireEvent.keyDown(body, { key: 'j' });
+    fireEvent.keyDown(body, { key: 'j' });
+    expect(body.getAttribute('aria-activedescendant')).toBe('problem-row-t9-info');
+    expect(screen.getByTestId('problem-row-t9-info')).toHaveAttribute('aria-selected', 'true');
+
+    fireEvent.keyDown(body, { key: 'Enter' });
+    expect(onJump).toHaveBeenCalledTimes(1);
+    expect(onJump).toHaveBeenCalledWith(T9_INFO);
+
+    // k / ArrowUp move back.
+    fireEvent.keyDown(body, { key: 'k' });
+    expect(body.getAttribute('aria-activedescendant')).toBe('problem-row-t9-warn');
+    fireEvent.keyDown(body, { key: 'ArrowUp' });
+    expect(body.getAttribute('aria-activedescendant')).toBe('problem-row-t9-err');
+
+    // Clamped at 0.
+    fireEvent.keyDown(body, { key: 'k' });
+    fireEvent.keyDown(body, { key: 'ArrowUp' });
+    expect(body.getAttribute('aria-activedescendant')).toBe('problem-row-t9-err');
+
+    // Clamped at the last row.
+    fireEvent.keyDown(body, { key: 'j' });
+    fireEvent.keyDown(body, { key: 'j' });
+    fireEvent.keyDown(body, { key: 'ArrowDown' });
+    expect(body.getAttribute('aria-activedescendant')).toBe('problem-row-t9-info');
+  });
+
+  it('shows the kbd hint when open with problems, hides it otherwise', () => {
+    const { unmount } = render(
+      <ProblemsPane problems={[T9_ERR]} open onToggle={() => undefined} onJump={() => undefined} />
+    );
+    expect(screen.getByTestId('problems-kbd-hint').textContent).toBe('j/k navigate · Enter jump');
+    unmount();
+
+    render(<ProblemsPane problems={[T9_ERR]} open={false} onToggle={() => undefined} onJump={() => undefined} />);
+    expect(screen.queryByTestId('problems-kbd-hint')).not.toBeInTheDocument();
+    unmount();
+
+    render(<ProblemsPane problems={[]} open onToggle={() => undefined} onJump={() => undefined} />);
+    expect(screen.queryByTestId('problems-kbd-hint')).not.toBeInTheDocument();
+  });
+});

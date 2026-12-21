@@ -6,7 +6,7 @@
  * pane never fetches, never infers and never invents a message — it shows the
  * severity, the server-reported text, the locator and (optionally) the snippet.
  */
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { AlertCircle, AlertTriangle, ChevronDown, ChevronUp, Info } from 'lucide-react';
 import type { NormalizedProblem, ProblemSeverity } from './diagnosticsMarkers';
 
@@ -51,6 +51,9 @@ export type ProblemGroup = 'Validate' | 'Security' | 'Lint' | 'Other';
 
 const GROUP_ORDER: ProblemGroup[] = ['Validate', 'Security', 'Lint', 'Other'];
 
+// T9: within-group severity ordering — errors first, then warnings, then infos.
+const SEV_RANK: Record<ProblemSeverity, number> = { error: 0, warning: 1, info: 2 };
+
 export function groupForSource(source: string | undefined): ProblemGroup {
   const normalized = typeof source === 'string' ? source.trim().toLowerCase() : '';
   if (!normalized) return 'Other';
@@ -86,6 +89,47 @@ const ProblemsPane: React.FC<ProblemsPaneProps> = ({
   const errors = list.filter((problem) => problem.severity === 'error').length;
   const warnings = list.filter((problem) => problem.severity === 'warning').length;
   const infos = list.filter((problem) => problem.severity === 'info').length;
+
+  // T9: severity-aware surface — group filter chips + j/k keyboard model.
+  const [activeGroup, setActiveGroup] = useState<ProblemGroup | 'All'>('All');
+  const [selectedIndex, setSelectedIndex] = useState(0);
+
+  // Precomputed sections: group order stays Validate→Security→Lint→Other; the
+  // severity sort is stable so first-seen order survives within a severity.
+  const sections = (activeGroup === 'All' ? GROUP_ORDER : [activeGroup])
+    .map((group) => ({
+      group,
+      items: list
+        .filter((problem) => groupForSource(problem.source) === group)
+        .sort((a, b) => SEV_RANK[a.severity] - SEV_RANK[b.severity]),
+    }))
+    .filter((section) => section.items.length > 0);
+  const visible = sections.flatMap((section) => section.items);
+  const safeIndex = visible.length === 0 ? -1 : Math.min(selectedIndex, visible.length - 1);
+  const indexOfId = new Map(visible.map((problem, index) => [problem.id, index]));
+
+  const handleBodyKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.metaKey || event.ctrlKey || event.altKey || visible.length === 0) return;
+    if (event.key === 'j' || event.key === 'ArrowDown') {
+      event.preventDefault();
+      setSelectedIndex((index) => Math.min(index + 1, visible.length - 1));
+    } else if (event.key === 'k' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      setSelectedIndex((index) => Math.max(index - 1, 0));
+    } else if (event.key === 'Enter') {
+      const problem = visible[safeIndex];
+      if (problem) {
+        event.preventDefault(); // also suppresses native button activation -> exactly one onJump
+        onJump(problem);
+      }
+    }
+  };
+
+  // Selection scroll effect — jsdom lacks scrollIntoView, hence the optional call.
+  useEffect(() => {
+    if (safeIndex < 0) return;
+    document.getElementById(`problem-row-${visible[safeIndex].id}`)?.scrollIntoView?.({ block: 'nearest' });
+  }, [safeIndex, visible]);
 
   return (
     <div
@@ -130,15 +174,36 @@ const ProblemsPane: React.FC<ProblemsPaneProps> = ({
       {open && (
         <div
           id="problems-pane-body"
+          tabIndex={0}
+          onKeyDown={handleBodyKeyDown}
+          aria-activedescendant={safeIndex >= 0 ? `problem-row-${visible[safeIndex].id}` : undefined}
           className="max-h-40 overflow-y-auto border-t border-slate-200 dark:border-slate-800 divide-y divide-slate-100 dark:divide-slate-800/60"
         >
           {list.length === 0 ? (
             <p className="px-4 py-3 text-xs text-slate-500 dark:text-slate-400">No problems detected</p>
           ) : (
-            GROUP_ORDER.map((group) => {
-              // First-seen order within each group; empty groups are skipped.
-              const items = list.filter((problem) => groupForSource(problem.source) === group);
-              if (items.length === 0) return null;
+            <>
+              {/* T9: clickable filter chips — labels only, NO counts (legacy
+                  pill assertions depend on bare count text existing nowhere here). */}
+              <div role="group" aria-label="Problem filters" className="flex flex-wrap items-center gap-1 px-4 py-1.5">
+                {(['All', ...GROUP_ORDER] as const).map((g) => (
+                  <button
+                    key={g}
+                    type="button"
+                    data-testid={`problems-filter-${g.toLowerCase()}`}
+                    aria-pressed={activeGroup === g}
+                    onClick={() => setActiveGroup(g)}
+                    className={`rounded-full px-2 py-0.5 text-[11px] font-semibold transition-colors ${
+                      activeGroup === g
+                        ? 'bg-slate-700 text-white dark:bg-slate-200 dark:text-slate-900'
+                        : 'text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    {g}
+                  </button>
+                ))}
+              </div>
+              {sections.map(({ group, items }) => {
               const showFixAll = group === 'Security' && items.length > 0 && Boolean(onFixGroup);
               return (
                 <React.Fragment key={group}>
@@ -166,7 +231,12 @@ const ProblemsPane: React.FC<ProblemsPaneProps> = ({
                 type="button"
                 onClick={() => onJump(problem)}
                 aria-label={`${problem.severity}: ${problem.message}`}
-                className="w-full flex flex-col items-start gap-0.5 px-4 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800/60 transition-colors"
+                id={`problem-row-${problem.id}`}
+                data-testid={`problem-row-${problem.id}`}
+                aria-selected={(indexOfId.get(problem.id) ?? -1) === safeIndex}
+                className={`w-full flex flex-col items-start gap-0.5 px-4 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800/60 transition-colors${
+                  (indexOfId.get(problem.id) ?? -1) === safeIndex ? ' bg-slate-200/70 dark:bg-slate-700/50' : ''
+                }`}
               >
                 <span className="flex items-center gap-1.5 w-full min-w-0">
                   {SEVERITY_GLYPH[problem.severity]}
@@ -213,8 +283,16 @@ const ProblemsPane: React.FC<ProblemsPaneProps> = ({
                   })}
                 </React.Fragment>
               );
-            })
+            })}
+            </>
           )}
+        </div>
+      )}
+
+      {/* T9: keyboard hint — last child of the pane, only when there is something to navigate. */}
+      {open && list.length > 0 && (
+        <div data-testid="problems-kbd-hint" className="px-4 py-1 text-[10px] text-slate-400 dark:text-slate-500">
+          j/k navigate · Enter jump
         </div>
       )}
     </div>
