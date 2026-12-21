@@ -31,7 +31,10 @@ import { getLanguageFromExtension, registerHCLLanguage, iacgenieHclDark, iacgeni
 import { useThemeStore } from '../store/useThemeStore';
 import FileTree from '@/FileTree';
 import { workflowService } from '@/workflowService';
-import PipelineGraph from './PipelineGraph';
+import StageRunner from './StageRunner';
+import { getPipeline, resolvePipeline, TRACK_TITLES } from '../constants/stagePipelines';
+import type { ToolId } from '../constants/stagePipelines';
+import { useStageRuns } from '../hooks/useStageRuns';
 import GithubPushDropdown from './GithubPushDropdown';
 import ProblemsPane from './ProblemsPane';
 import {
@@ -49,7 +52,7 @@ import type { RepairAttemptMeta, RepairHistoryRow } from '../pipeline/RepairDiff
 import { computeFileDiffs } from '../pipeline/repairDiffUtils';
 import type { RepairFileDiff } from '../pipeline/repairDiffUtils';
 import { getTofuStatus, getSnapshotFiles, readTofuFile, revertSnapshot } from '../services/tofuSessionService';
-import { classifyTofuHttpFailure, useTofuStages } from '../hooks/useTofuStages';
+import { classifyTofuHttpFailure } from '../hooks/useTofuStages';
 import type { TofuUiStageId, PlanApprovalState } from '../hooks/useTofuStages';
 import TofuPlanOutput from '../pipeline/TofuPlanOutput';
 import ConfigPreviewPanel from '../pipeline/ConfigPreviewPanel';
@@ -104,6 +107,8 @@ interface MonacoWorkspacePanelProps {
   gitRepos?: any[];
   /** P2c: project the security-fix proposal is commissioned against. */
   projectId?: string | null;
+  /** T2: project CM election ('ansible'|'chef'|'puppet'|'none') — resolves the StageRunner tracks. Absent → infra track only. */
+  cmTool?: string | null;
   /**
    * F5 (t_5642a0b1): CM lint advisories (ansible-lint / cookstyle /
    * puppet-lint) flowing into the Problems pane's Lint group as non-blocking
@@ -131,6 +136,7 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
   onFixWithAi,
   gitRepos = [],
   projectId = null,
+  cmTool = null,
   cmAdvisories = null,
 }) => {
   // P3b (t_09bd9ab0): follow the app theme unless the caller pins themeMode.
@@ -391,12 +397,31 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
     return null;
   }, [planStatus, planResp]);
 
-  const tofu = useTofuStages({
+  // T2: tool-aware stage runs. useTofuStages remains the executor for the tofu
+  // track internally (useStageRuns delegates); CM tracks render honest
+  // locked/unavailable states until the Card 5 execution endpoints land.
+  const stageRuns = useStageRuns({
     sessionId: workspaceId ?? null,
+    cmTool,
     getFiles: collectKnownFiles,
     onLog: onAddLog ? (entry) => onAddLog(entry) : undefined,
     planApproval,
   });
+  const tofu = stageRuns.tofu;
+
+  // T2: one horizontal track per active tool (infra always + elected CM tool).
+  const stageTracks = useMemo(
+    () =>
+      resolvePipeline(cmTool).map(({ tool, stages }) => ({
+        tool,
+        title: TRACK_TITLES[tool].title,
+        subtitle: TRACK_TITLES[tool].subtitle,
+        stages,
+      })),
+    [cmTool]
+  );
+  // Which requiresApproval node the confirm modal was opened for (defaults to tofu apply).
+  const pendingApprovalNodeRef = useRef<{ tool: ToolId; stageId: string } | null>(null);
 
   const handleFixWithAi = (stageId: string, errorLog: string) => {
     if (onFixWithAi) {
@@ -1612,28 +1637,35 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
         />
       )}
 
-      {/* Pinned OpenTofu pipeline graph (P3a) — GitHub-Actions-style stage track
-          replacing the old TofuWorkflowStatusBar rail. Props-driven; the CM track
-          (cmStages) is a P4 placeholder and is deliberately NOT supplied here. */}
-      <PipelineGraph
-        stages={tofu.stages}
-        eligibility={tofu.eligibility}
-        isExecuting={tofu.isExecuting}
-        onRunWorkflow={() => { void tofu.runAll(); }}
-        onCancel={tofu.cancel}
-        // VFY-3.4: discrete Apply clicks must pass the Floci confirmation dialog.
-        // "Run Pipeline" (runAll) is deliberately LEFT ALONE — it is the advanced
-        // path and the modal only guards individual stage chips.
-        onRunStage={(id) => {
-          if (id === 'apply') { setConfirmApplyOpen(true); return; }
-          void tofu.runStage(id as TofuUiStageId);
+      {/* T2 — tool-aware stage runner: one horizontal track per active tool
+          (infra OpenTofu always + elected CM tool). Props-driven via useStageRuns;
+          the CM execution endpoints land with Card 5 — until then CM chips render
+          honest locked/unavailable states. */}
+      <StageRunner
+        tracks={stageTracks}
+        runs={stageRuns.tracks}
+        isExecuting={stageRuns.isExecuting}
+        onRunPipeline={(tool) => { void stageRuns.runAll(tool); }}
+        onCancel={stageRuns.cancel}
+        // VFY-3.4/T2: discrete Apply/Deploy/Converge clicks must pass the panel
+        // confirmation modal. "Run full pipeline" (runAll) is deliberately LEFT
+        // ALONE — it is the advanced path and the modal only guards chips.
+        onRunStage={(tool, id) => {
+          const def = getPipeline(tool).find((stage) => stage.id === id);
+          if (def?.requiresApproval) {
+            pendingApprovalNodeRef.current = { tool, stageId: id };
+            setConfirmApplyOpen(true);
+            return;
+          }
+          void stageRuns.runStage(tool, id);
         }}
-        onFixWithAi={handleFixWithAi}
+        onFixWithAi={(_tool, stageId, errorLog) => handleFixWithAi(stageId, errorLog)}
         runDisabled={!tofu.ready}
         runTooltip={tofu.ready ? undefined : 'Connect a workspace session to run OpenTofu stages'}
         repairChip={
           tofu.repair
             ? {
+                tool: 'opentofu' as ToolId,
                 stageId: tofu.repair.stage,
                 attempt: tofu.repair.attempt,
                 maxAttempts: tofu.repair.maxAttempts,
@@ -1650,7 +1682,16 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
         sessionId={workspaceId}
         planDoc={planResp?.plan ?? null}
         busy={tofu.stages.find((s) => s.id === 'apply')?.status === 'running'}
-        onConfirmed={() => { setConfirmApplyOpen(false); void tofu.runStage('apply'); }}
+        onConfirmed={() => {
+          setConfirmApplyOpen(false);
+          const pending = pendingApprovalNodeRef.current;
+          pendingApprovalNodeRef.current = null;
+          if (pending && pending.tool !== 'opentofu') {
+            void stageRuns.runStage(pending.tool, pending.stageId);
+          } else {
+            void tofu.runStage('apply');
+          }
+        }}
         onCancel={() => setConfirmApplyOpen(false)}
       />
 

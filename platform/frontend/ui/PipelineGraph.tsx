@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 /**
+ * @deprecated — superseded by ui/StageRunner.tsx (card T2); removal scheduled
+ * for the polish/cleanup card.
+ *
  * PipelineGraph — GitHub-Actions-style stage graph (P3a).
  *
  * Replaces the pinned TofuWorkflowStatusBar rail with a two-track visual:
@@ -19,6 +22,7 @@ import React, { useEffect, useState } from 'react';
 import { AlertTriangle, Check, Play, Sparkles, X } from 'lucide-react';
 import type { TofuStage } from './TofuWorkflowStatusBar';
 import type { StageGate } from '../hooks/useTofuStages';
+import { STAGE_PIPELINES } from '../constants/stagePipelines';
 import './PipelineGraph.css';
 
 export interface PipelineGraphProps {
@@ -55,43 +59,16 @@ export interface PipelineGraphProps {
 
 type CmStage = NonNullable<PipelineGraphProps['cmStages']>[number];
 
-/** Exact strings from the approved visual mock (P3a). */
-const STAGE_META: Record<string, { glyph: string; cmd: string; detail: string }> = {
-  format: {
-    glyph: '{ }',
-    cmd: 'tofu fmt -recursive ./tofu',
-    detail:
-      'Deterministic formatter — no AI. Rewrites whitespace/alignment so the next stages diff cleanly.',
-  },
-  init: {
-    glyph: '⤓',
-    cmd: 'tofu init -backend=false',
-    detail:
-      'Resolves providers & modules into .terraform. Backend skipped — sandbox session holds state.',
-  },
-  validate: {
-    glyph: '✓',
-    cmd: 'tofu validate -json',
-    detail: 'G1 syntax gate. Parses HCL + checks types/references. Errors map to exact editor lines.',
-  },
-  security: {
-    glyph: '🛡',
-    cmd: 'trivy config + checkov -d .',
-    detail:
-      'G2 shift-left gate. trivy config + checkov (+ conftest policies). Findings become Problems with Fix-with-AI.',
-  },
-  plan: {
-    glyph: '▤',
-    cmd: 'tofu plan -out=tfplan',
-    detail: 'Produces a reviewable resource table bound to a sha256. Nothing changes yet.',
-  },
-  apply: {
-    glyph: '⇪',
-    cmd: 'tofu apply tfplan · floci-native',
-    detail:
-      'Deploys to Floci — SIMULATED provider. Never touches real cloud. Publishes tfstate outputs → CM inventory.',
-  },
-};
+/**
+ * Stage metadata — T2: derived from the declarative catalog
+ * (constants/stagePipelines.ts) instead of a hardcoded literal. Strings are
+ * byte-identical to the approved P3a visual mock (the catalog copies them
+ * verbatim), so rendering is unchanged.
+ */
+const STAGE_META: Record<string, { glyph: string; cmd: string; detail: string }> =
+  Object.fromEntries(
+    STAGE_PIPELINES.opentofu.map((def) => [def.id, { glyph: def.glyph, cmd: def.cmd, detail: def.detail }])
+  );
 
 const STATUS_WORD: Record<TofuStage['status'], string> = {
   idle: 'Ready',

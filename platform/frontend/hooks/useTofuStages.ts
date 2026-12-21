@@ -91,7 +91,7 @@ export interface SecurityOutcomeState {
   warning?: string | null; // server 'warning' string (skip case) or null
 }
 
-const STAGE_ORDER: TofuUiStageId[] = ['format', 'init', 'validate', 'security', 'plan', 'apply'];
+export const STAGE_ORDER: TofuUiStageId[] = ['format', 'init', 'validate', 'security', 'plan', 'apply'];
 export const LABELS: Record<TofuUiStageId, string> = {
   format: 'Format',
   init: 'Init',
@@ -100,7 +100,7 @@ export const LABELS: Record<TofuUiStageId, string> = {
   plan: 'Plan',
   apply: 'Apply',
 };
-const BACKEND_STAGE: Record<TofuUiStageId, string> = {
+export const BACKEND_STAGE: Record<TofuUiStageId, string> = {
   format: 'fmt',
   init: 'init',
   validate: 'validate',
@@ -112,7 +112,7 @@ const MAX_FILES = 500;
 const MAX_TOTAL_BYTES = 5 * 1024 * 1024;
 
 /** Backend stage name -> UI stage id (inverse of BACKEND_STAGE). */
-const FRONTEND_STAGE: Record<string, TofuUiStageId | undefined> = {
+export const FRONTEND_STAGE: Record<string, TofuUiStageId | undefined> = {
   fmt: 'format',
   init: 'init',
   validate: 'validate',
@@ -149,7 +149,7 @@ export interface StageDiagnostic {
   snippet?: string | null;
 }
 
-interface StageArtifacts {
+export interface StageArtifacts {
   tfplan?: string;
   planned_add?: number;
   planned_change?: number;
@@ -461,7 +461,7 @@ export function describeSecuritySuccess(body: unknown): string {
 }
 
 /** Transport-level (non-2xx) description. Never invents a reason. */
-async function describeTransportError(res: Response, backendStage: string): Promise<string> {
+export async function describeTransportError(res: Response, backendStage: string): Promise<string> {
   let detail = '';
   try {
     const parsed = (await res.json()) as Record<string, unknown> | null;

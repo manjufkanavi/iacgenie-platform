@@ -427,7 +427,7 @@ describe('MonacoWorkspacePanel — OpenTofu flow against a mocked API', () => {
   it('scenario 1 — happy path: stages run on the real session, drawer opens, approve unlocks apply', async () => {
     const calls = installFetch();
     renderPanel();
-    expect(screen.getByTestId('pipeline-graph')).toBeInTheDocument();
+    expect(screen.getByTestId('stage-runner')).toBeInTheDocument();
 
     // Rail is interactive once the session + bearer token are visible to the hook.
     await waitFor(() => expect(chipIsBlocked('Format')).toBe(false), { timeout: 4000 });
@@ -481,7 +481,7 @@ describe('MonacoWorkspacePanel — OpenTofu flow against a mocked API', () => {
 
     // The chip itself went red and the failure panel picked the log up.
     expect(chipShowsColour('Format', 'bg-red-500')).toBe(true);
-    expect(await screen.findByText(/Format Failed — OpenTofu reported errors/)).toBeInTheDocument();
+    expect(await screen.findByText(/Pipeline stopped at Format/)).toBeInTheDocument();
     expect(tofuCalls(calls, `/${SID}/fmt`, 'POST')).toHaveLength(1);
 
     // Dismissable by hand — and dismissing never retries the stage.

@@ -1,0 +1,456 @@
+/* SPDX-License-Identifier: MPL-2.0 */
+/*
+ * StageRunner.css — card T2.
+ * CSS discipline (master plan §F): every color goes through --sr-* tokens
+ * mapped to --theme-* / --color-* tokens in BOTH light and dark theme blocks.
+ * No hardcoded hex below the token layer. Motion is wrapped in
+ * prefers-reduced-motion so reduced-motion users get zero animation.
+ */
+
+.stage-runner {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--sr-line);
+  border-radius: 10px;
+  background: var(--sr-panel);
+  color: var(--sr-tx);
+}
+
+/* ---- Dark theme token block ------------------------------------------- */
+[data-theme='dark'] .stage-runner,
+.stage-runner {
+  --sr-panel: var(--theme-panel, #0f1729);
+  --sr-panel2: var(--theme-panel2, #141d33);
+  --sr-line: var(--theme-line, #1d2a44);
+  --sr-line2: var(--theme-line2, #2a3a5c);
+  --sr-tx: var(--theme-tx, #e6edf7);
+  --sr-tx2: var(--theme-tx2, #9fb0c9);
+  --sr-tx3: var(--theme-tx3, #7c8db0);
+  --sr-ok: var(--theme-ok, #34d399);
+  --sr-ok-bg: var(--theme-ok-bg, rgba(52, 211, 153, 0.12));
+  --sr-err: var(--theme-err, #f87171);
+  --sr-err-bg: var(--theme-err-bg, rgba(248, 113, 113, 0.12));
+  --sr-warn: var(--theme-warn, #fbbf24);
+  --sr-info: var(--theme-info, #60a5fa);
+  --sr-accent: var(--theme-ai, #a78bfa);
+}
+
+/* ---- Light theme token block ------------------------------------------ */
+[data-theme='light'] .stage-runner {
+  --sr-panel: var(--theme-panel, #ffffff);
+  --sr-panel2: var(--theme-panel2, #f8fafc);
+  --sr-line: var(--theme-line, #e2e8f0);
+  --sr-line2: var(--theme-line2, #cbd5e1);
+  --sr-tx: var(--theme-tx, #0f172a);
+  --sr-tx2: var(--theme-tx2, #334155);
+  --sr-tx3: var(--theme-tx3, #64748b);
+  --sr-ok: var(--theme-ok, #15803d);
+  --sr-ok-bg: var(--theme-ok-bg, rgba(21, 128, 61, 0.1));
+  --sr-err: var(--theme-err, #b91c1c);
+  --sr-err-bg: var(--theme-err-bg, rgba(185, 28, 28, 0.08));
+  --sr-warn: var(--theme-warn, #b45309);
+  --sr-info: var(--theme-info, #1d4ed8);
+  --sr-accent: var(--theme-ai, #7c3aed);
+}
+
+/* ---- Header ------------------------------------------------------------ */
+.stage-runner .sr-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.stage-runner .sr-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--sr-tx);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.stage-runner .sr-pulse-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--sr-accent);
+  display: inline-block;
+}
+
+.stage-runner .sr-sub {
+  font-size: 11px;
+  color: var(--sr-tx3);
+}
+
+/* ---- Tracks ------------------------------------------------------------- */
+.stage-runner .sr-tracks {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.stage-runner .sr-track {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.stage-runner .sr-track-tag .sr-tt {
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--sr-tx2);
+  font-weight: 600;
+}
+
+.stage-runner .sr-track-tag .sr-ts {
+  font-size: 10px;
+  color: var(--sr-tx3);
+}
+
+.stage-runner .sr-progress {
+  height: 3px;
+  border-radius: 999px;
+  background: var(--sr-line);
+  overflow: hidden;
+}
+
+.stage-runner .sr-progress-fill {
+  height: 100%;
+  background: var(--sr-info);
+  border-radius: 999px;
+  transition: width 160ms ease;
+}
+
+.stage-runner .sr-progress-fill.is-done {
+  background: var(--sr-ok);
+}
+
+.stage-runner .sr-progress-fill.is-failed {
+  background: var(--sr-err);
+}
+
+.stage-runner .sr-graph-scroll {
+  overflow-x: auto;
+}
+
+.stage-runner .sr-graph {
+  display: inline-flex;
+  align-items: stretch;
+  gap: 4px;
+}
+
+.stage-runner .sr-connector {
+  align-self: center;
+  color: var(--sr-tx3);
+  padding: 0 2px;
+  user-select: none;
+}
+
+/* ---- Chips ---------------------------------------------------------------- */
+.stage-runner .sr-chip {
+  min-width: 148px;
+  max-width: 200px;
+  display: flex;
+  flex-direction: column;
+}
+
+.stage-runner .sr-chip-card {
+  position: relative;
+  border: 1px solid var(--sr-line);
+  background: var(--sr-panel2);
+  border-radius: 8px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.stage-runner .sr-chip--success .sr-chip-card {
+  border-color: var(--sr-ok);
+}
+
+.stage-runner .sr-chip--failed .sr-chip-card {
+  border-color: var(--sr-err);
+}
+
+.stage-runner .sr-chip--running .sr-chip-card {
+  border-color: var(--sr-accent);
+}
+
+.stage-runner .sr-chip--unavailable .sr-chip-card,
+.stage-runner .sr-chip--locked .sr-chip-card {
+  opacity: 0.62;
+}
+
+.stage-runner .sr-chip-icon {
+  font-size: 14px;
+  line-height: 1;
+}
+
+.stage-runner .sr-glyph--muted {
+  color: var(--sr-tx3);
+}
+
+.stage-runner .sr-icon-bubble {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  color: var(--sr-panel);
+}
+
+.stage-runner .sr-icon-bubble--ok {
+  background: var(--sr-ok);
+}
+
+.stage-runner .sr-icon-bubble--bad {
+  background: var(--sr-err);
+}
+
+.stage-runner .sr-spin {
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  border: 2px solid var(--sr-line2);
+  border-top-color: var(--sr-accent);
+  display: inline-block;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .stage-runner .sr-spin {
+    animation: sr-spin-kf 0.9s linear infinite;
+  }
+  .stage-runner .sr-pulse-dot {
+    animation: sr-pulse-kf 1.6s ease-in-out infinite;
+  }
+}
+
+@keyframes sr-spin-kf {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes sr-pulse-kf {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+
+.stage-runner .sr-chip-name {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--sr-tx);
+}
+
+.stage-runner .sr-chip-cmd,
+.stage-runner .sr-chip-detail {
+  font-size: 10px;
+  color: var(--sr-tx3);
+  word-break: break-word;
+}
+
+.stage-runner .sr-chip-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10px;
+  color: var(--sr-tx2);
+}
+
+.stage-runner .sr-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--sr-line2);
+  display: inline-block;
+}
+
+.stage-runner .sr-chip--success .sr-status-dot {
+  background: var(--sr-ok);
+}
+
+.stage-runner .sr-chip--failed .sr-status-dot {
+  background: var(--sr-err);
+}
+
+.stage-runner .sr-timer {
+  font-size: 10px;
+  color: var(--sr-tx2);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- Delta chips (+N ~M −D) — plan/impact tokens -------------------------- */
+.stage-runner .sr-delta {
+  display: inline-flex;
+  gap: 4px;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.stage-runner .sr-delta-add {
+  background: var(--color-impact-create-bg, var(--sr-ok-bg));
+  color: var(--color-impact-create-text, var(--sr-ok));
+  border-radius: 4px;
+  padding: 0 4px;
+}
+
+.stage-runner .sr-delta-change {
+  background: var(--color-impact-update-bg, var(--sr-panel2));
+  color: var(--color-impact-update-text, var(--sr-info));
+  border-radius: 4px;
+  padding: 0 4px;
+}
+
+.stage-runner .sr-delta-destroy {
+  background: var(--color-impact-destroy-bg, var(--sr-err-bg));
+  color: var(--color-impact-destroy-text, var(--sr-err));
+  border-radius: 4px;
+  padding: 0 4px;
+}
+
+/* ---- Corners: lock / unavailable / security badge / SIM ------------------- */
+.stage-runner .sr-corner {
+  position: absolute;
+  top: -8px;
+  right: -6px;
+  font-size: 12px;
+}
+
+.stage-runner .sr-badge-count {
+  background: var(--sr-err);
+  color: var(--sr-panel);
+  border-radius: 999px;
+  min-width: 16px;
+  height: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 9px;
+  font-weight: 700;
+  padding: 0 4px;
+}
+
+.stage-runner .sr-unavailable-mark {
+  color: var(--sr-tx3);
+}
+
+/* ---- Inline detail (failed chips) ------------------------------------------ */
+.stage-runner .sr-chip-inline {
+  margin-top: 6px;
+  border: 1px solid var(--sr-line);
+  border-radius: 8px;
+  background: var(--sr-panel);
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-width: 260px;
+}
+
+.stage-runner .sr-error-log {
+  font-size: 10px;
+  color: var(--sr-err);
+  white-space: pre-wrap;
+  word-break: break-word;
+  margin: 0;
+  max-height: 140px;
+  overflow-y: auto;
+}
+
+.stage-runner .sr-repair-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 9px;
+  color: var(--sr-accent);
+}
+
+/* ---- Failure banner --------------------------------------------------------- */
+.stage-runner .sr-failstrip {
+  border: 1px solid var(--sr-err);
+  background: var(--sr-err-bg);
+  border-radius: 8px;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.stage-runner .sr-fail-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--sr-err);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+}
+
+.stage-runner .sr-fail-log {
+  font-size: 10px;
+  color: var(--sr-tx2);
+  white-space: pre-wrap;
+  word-break: break-word;
+  margin: 0;
+  max-height: 160px;
+  overflow-y: auto;
+}
+
+/* ---- Actions ------------------------------------------------------------------ */
+.stage-runner .sr-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.stage-runner .sr-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  border-radius: 6px;
+  padding: 5px 10px;
+  border: 1px solid var(--sr-line2);
+  background: var(--sr-panel2);
+  color: var(--sr-tx);
+  cursor: pointer;
+}
+
+.stage-runner .sr-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.stage-runner .sr-btn--run {
+  border-color: var(--sr-accent);
+  color: var(--sr-accent);
+}
+
+.stage-runner .sr-btn--cancel {
+  border-color: var(--sr-err);
+  color: var(--sr-err);
+}
+
+.stage-runner .sr-btn--fix {
+  border-color: var(--sr-accent);
+  color: var(--sr-accent);
+  align-self: flex-start;
+}
+
+.stage-runner .sr-status-line {
+  font-size: 10px;
+  color: var(--sr-tx3);
+}
