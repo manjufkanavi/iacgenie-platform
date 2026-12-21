@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertCircle, GitPullRequestArrow, PanelLeftClose, PanelLeftOpen, RefreshCw, ChevronDown, ChevronUp, Loader2, ShieldCheck, Inbox, X, Clipboard, MoreHorizontal } from 'lucide-react';
+import { AlertCircle, Check, GitPullRequestArrow, Lock, PanelLeftClose, PanelLeftOpen, RefreshCw, ChevronDown, ChevronUp, Loader2, ShieldCheck, Inbox, X, Clipboard, MoreHorizontal } from 'lucide-react';
 import toast from 'react-hot-toast';
 import * as monaco from 'monaco-editor';
 import Editor, { DiffEditor, loader } from '@monaco-editor/react';
@@ -219,15 +219,19 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
   // File loading state
   const contentCacheRef = useRef<Map<string, string>>(new Map());
   const [loadingFiles, setLoadingFiles] = useState<Set<string>>(new Set());
-  const [dirtyFiles, setDirtyFiles] = useState<Record<string, boolean>>({});
+  // T7: per-file save lifecycle replaces the coarse dirty flag.
+  const [saveStates, setSaveStates] = useState<Record<string, 'unsaved'|'saving'|'saved'|'error'>>({});
+  // Last content the SERVER acknowledged for each file (diff baseline source).
+  const serverBaselineRef = useRef<Map<string,string>>(new Map());
 
   // Listen to network status
   useEffect(() => {
     const handleOffline = () => setIsOffline(true);
     const handleOnline = () => {
       setIsOffline(false);
-      const cached = localStorage.getItem('iacgenie_offline_files');
-      if (cached) {
+      const offlineKeys = Object.keys(localStorage).filter(k => k.startsWith('iacgenie_offline:'));
+      const legacyKey = localStorage.getItem('iacgenie_offline_files');
+      if (offlineKeys.length > 0 || legacyKey) {
         setShowConflictModal(true);
       }
     };
@@ -239,6 +243,16 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
       window.removeEventListener('offline', handleOffline);
       window.removeEventListener('online', handleOnline);
     };
+  }, []);
+
+  // T7: legacy single-key backup (`iacgenie_offline_files`) from a previous
+  // session surfaces as an "unsaved backup" conflict prompt. Deletion happens
+  // in the conflict modal buttons once the user resolves it.
+  useEffect(() => {
+    const legacyKey = 'iacgenie_offline_files';
+    if (localStorage.getItem(legacyKey)) {
+      setShowConflictModal(true);
+    }
   }, []);
 
   // HCL language + custom themes are registered at MODULE SCOPE (top of file),
@@ -267,6 +281,7 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
 
     if (selectedFile.content) {
       contentCacheRef.current.set(selectedFile.name, selectedFile.content);
+      serverBaselineRef.current.set(selectedFile.name, selectedFile.content);
       if (editorRef.current && editorRef.current.getValue() !== selectedFile.content) {
         editorRef.current.setValue(selectedFile.content);
       }
@@ -280,6 +295,7 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
         .then((content) => {
           if (!cancelled) {
             contentCacheRef.current.set(selectedFile.name, content);
+            serverBaselineRef.current.set(selectedFile.name, content);
             if (editorRef.current && editorRef.current.getValue() !== content) {
               editorRef.current.setValue(content);
             }
@@ -301,6 +317,66 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
     return () => { cancelled = true; };
   }, [selectedFile, workspaceId]);
 
+  // T7: live offline flag for the memoised save path — the editor mount
+  // callback captures flushSave ONCE, so reading state directly would go
+  // stale the moment connectivity flips.
+  const isOfflineRef = useRef(isOffline);
+  isOfflineRef.current = isOffline;
+
+  // T7: THE single save path — debounced auto-save, Cmd/Ctrl+S and the
+  // error-banner Retry button all funnel through here.
+  const flushSave = useCallback(async () => {
+    if (!selectedFile || !editorRef.current) return;
+    const content = editorRef.current.getValue();
+    const fileName = selectedFile.name;
+
+    // An explicit flush supersedes any pending debounced auto-save (exactly-once).
+    if (debounceTimerRef.current) {
+      clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
+
+    setSaveStates(prev => ({ ...prev, [fileName]: 'saving' }));
+
+    try {
+      if (isOfflineRef.current) {
+        localStorage.setItem(`iacgenie_offline:${fileName}`, content);
+      } else if (workspaceId) {
+        const token = localStorage.getItem('iacgenie_token');
+        const res = await fetch('/api/code/save', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(token ? { 'Authorization': `Bearer ${token}` } : {})
+          },
+          body: JSON.stringify({
+            workspace_id: workspaceId,
+            filepath: fileName,
+            content: content
+          })
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        serverBaselineRef.current.set(fileName, content);
+      }
+
+      setSaveStates(prev => ({ ...prev, [fileName]: 'saved' }));
+      setTimeout(() => {
+        setSaveStates(prev => {
+          const next = { ...prev };
+          if (next[fileName] === 'saved') delete next[fileName];
+          return next;
+        });
+      }, 1500);
+
+      if (onCodeChange) onCodeChange(content);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      console.warn('[T7] auto-save failed for', fileName, message);
+      // Surfaced via the save-error banner (no console.error noise).
+      setSaveStates(prev => ({ ...prev, [fileName]: 'error' }));
+    }
+  }, [selectedFile, workspaceId, onCodeChange]);
+
   const handleEditorDidMount = useCallback(
     (editor: monaco.editor.IStandaloneCodeEditor) => {
       editorRef.current = editor;
@@ -310,54 +386,36 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
       // refs instead of capturing bindings declared further down.
       applyMarkersRef.current(problemsRef.current, selectedFileRef.current?.name ?? null);
 
+      // T7: explicit save shortcut — editor-scoped AND window-level (Mac
+      // semantics; works even when focus leaves the Monaco widget).
+      editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => {
+        void flushSave();
+      });
+      const handleKeyDown = (e: KeyboardEvent) => {
+        if ((e.metaKey || e.ctrlKey) && e.key === 's') {
+          e.preventDefault();
+          void flushSave();
+        }
+      };
+      window.addEventListener('keydown', handleKeyDown);
+      editor.onDidDispose?.(() => window.removeEventListener('keydown', handleKeyDown));
+
       editor.onDidChangeModelContent(() => {
         if (!selectedFile) return;
 
-        // Mark file as dirty
-        setDirtyFiles((prev) => ({ ...prev, [selectedFile.name]: true }));
+        // T7: mark file unsaved (tri-state save model)
+        setSaveStates((prev) => ({ ...prev, [selectedFile.name]: 'unsaved' }));
 
-        // Debounced callback for auto-save
+        // Debounced auto-save through the SAME flush path as Cmd+S.
         if (debounceTimerRef.current) {
           clearTimeout(debounceTimerRef.current);
         }
-        debounceTimerRef.current = setTimeout(async () => {
-          const content = editor.getValue();
-          
-          if (isOffline) {
-            const cached = JSON.parse(localStorage.getItem('iacgenie_offline_files') || '{}');
-            cached['offline_backup'] = content;
-            localStorage.setItem('iacgenie_offline_files', JSON.stringify(cached));
-          } else {
-            // Server save via API
-            if (workspaceId) {
-               try {
-                 const token = localStorage.getItem('iacgenie_token');
-                 await fetch('/api/code/save', {
-                   method: 'POST',
-                   headers: {
-                     'Content-Type': 'application/json',
-                     ...(token ? { 'Authorization': `Bearer ${token}` } : {})
-                   },
-                   body: JSON.stringify({
-                     workspace_id: workspaceId,
-                     filepath: selectedFile.name,
-                     content: content
-                   })
-                 });
-                 // Clear dirty flag on successful save
-                 setDirtyFiles((prev) => ({ ...prev, [selectedFile.name]: false }));
-               } catch (err) {
-                 console.error('Failed to auto-save file:', err);
-               }
-            }
-            if (onCodeChange) {
-              onCodeChange(content);
-            }
-          }
+        debounceTimerRef.current = setTimeout(() => {
+          void flushSave();
         }, 2000); // 2-second debounce
       });
     },
-    [isOffline, onCodeChange, selectedFile, workspaceId]
+    [flushSave, selectedFile]
   );
 
   // Code action: Copy
@@ -1236,7 +1294,7 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
       if (selectedFileRef.current?.name === path) {
         editorRef.current?.setValue(after);
       }
-      setDirtyFiles((prev) => ({ ...prev, [path]: false }));
+      setSaveStates((prev) => ({ ...prev, [path]: 'saved' }));
       try {
         const token = localStorage.getItem('iacgenie_token');
         await fetch('/api/code/save', {
@@ -1492,7 +1550,7 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
     if (selectedFileRef.current?.name === targetPath) {
       editorRef.current?.setValue(applied.content);
     }
-    setDirtyFiles((prev) => ({ ...prev, [targetPath]: false }));
+    setSaveStates((prev) => ({ ...prev, [targetPath]: 'saved' }));
     try {
       const token = localStorage.getItem('iacgenie_token');
       await fetch('/api/code/save', {
@@ -1762,7 +1820,8 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
     ]
   );
   const resolvedContent = activeFile?.content || contentCacheRef.current.get(activeFile?.name || '') || '';
-  const isDirty = activeFile ? !!dirtyFiles[activeFile.name] : false;
+  const currentSaveState = activeFile ? saveStates[activeFile.name] : undefined;
+  const isDirty = currentSaveState === 'unsaved' || currentSaveState === 'error';
 
   if (!activeFile && files.length === 0) {
     return (
@@ -1816,8 +1875,26 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
           <span className="text-xs font-mono font-bold text-[var(--theme-toolbar-fg-strong)] truncate max-w-[180px]">
             {activeFile?.name || 'main.tf'}
           </span>
-          {isDirty && (
-            <span className="w-1.5 h-1.5 rounded-full bg-orange-500 animate-pulse" title="Modified" />
+          {activeFile && saveStates[activeFile.name] && (
+            <span
+              data-testid="save-indicator"
+              data-save-state={saveStates[activeFile.name]}
+              title={isDirty ? 'Modified' : 'Saved'}
+              className="inline-flex items-center ml-2"
+            >
+              {saveStates[activeFile.name] === 'unsaved' && (
+                <span className="w-2 h-2 rounded-full" style={{ background: 'var(--theme-tab-dirty)' }} />
+              )}
+              {saveStates[activeFile.name] === 'saving' && (
+                <Loader2 size={12} className="animate-spin text-[var(--theme-toolbar-fg)]" />
+              )}
+              {saveStates[activeFile.name] === 'saved' && (
+                <Check size={12} className="text-emerald-500" />
+              )}
+              {saveStates[activeFile.name] === 'error' && (
+                <AlertCircle size={12} className="text-red-500" />
+              )}
+            </span>
           )}
         </div>
         
@@ -2280,6 +2357,31 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
 
         {/* Monaco Editor / Diff Editor */}
         <div className="flex-1 min-w-0 h-full relative">
+          {/* T7: read-only lock chip while any pipeline stage is running. */}
+          {tofu.isExecuting && (() => {
+            for (const t of stageTracks) {
+              const st = stageRuns.tracks[t.tool]?.stages.find((s) => s.status === 'running');
+              if (st) {
+                const def = t.stages.find((d) => d.id === st.id);
+                const label = def?.label ?? st.id;
+                return (
+                  <div
+                    data-testid="editor-read-only-chip"
+                    className="absolute top-2 right-3 z-30 flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold"
+                    style={{
+                      background: 'var(--theme-panel2)',
+                      border: '1px solid var(--theme-toolbar-border)',
+                      color: 'var(--theme-toolbar-fg)'
+                    }}
+                  >
+                    <Lock size={11} />
+                    Read-only while {label} runs
+                  </div>
+                );
+              }
+            }
+            return null;
+          })()}
           {activeFile && !isDiffMode && (
             <Editor
               height="100%"
@@ -2324,12 +2426,26 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
           )}
 
           {activeFile && isDiffMode && (
+            <div
+              data-testid="diff-baseline-label"
+              className="px-3 py-1 text-xs font-semibold border-b"
+              style={{
+                background: 'var(--theme-panel2)',
+                borderColor: 'var(--theme-toolbar-border)',
+                color: 'var(--theme-toolbar-fg)'
+              }}
+            >
+              Changes since generation
+            </div>
+          )}
+
+          {activeFile && isDiffMode && (
             <DiffEditor
               height="100%"
               width="100%"
               language={languageOverride ?? resolvedLanguage}
               theme={resolvedTheme === 'dark' ? 'iacgenieHclDark' : 'iacgenieLight'}
-              original={originalContentForDiff || resolvedContent}
+              original={originalContentForDiff || serverBaselineRef.current.get(activeFile?.name ?? '') || resolvedContent}
               modified={resolvedContent}
               options={{
                 fontSize: 13,
@@ -2373,7 +2489,11 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
                     onClick={() => {
                       setShowConflictModal(false);
                       setIsDiffMode(true);
-                      setOriginalContentForDiff('// Server version\n\n' + (activeFile?.content || '')); 
+                      const offlineFiles = Object.keys(localStorage)
+                        .filter(k => k.startsWith('iacgenie_offline:'))
+                        .map(k => k.replace('iacgenie_offline:', ''));
+                      const baseline = serverBaselineRef.current.get(offlineFiles[0] || activeFile?.name || '');
+                      setOriginalContentForDiff(baseline || '// Server version\n\n' + (activeFile?.content || ''));
                     }} 
                     className="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded text-sm transition-colors"
                   >
@@ -2382,6 +2502,10 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
                   <button 
                     onClick={() => {
                       setShowConflictModal(false);
+                      // Remove ALL per-file offline keys plus the legacy key.
+                      Object.keys(localStorage)
+                        .filter(k => k.startsWith('iacgenie_offline:'))
+                        .forEach(k => localStorage.removeItem(k));
                       localStorage.removeItem('iacgenie_offline_files');
                     }}
                     className="px-4 py-2 bg-gray-700 hover:bg-gray-600 text-white rounded text-sm transition-colors"
@@ -2409,6 +2533,41 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
             type="button"
             onClick={clearSecurityFix}
             aria-label="Dismiss security fix error"
+            className="shrink-0 text-xs font-semibold hover:underline"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {/* T7 — panel-level save-error banner (auto-save failures are never
+          console-only; Retry re-runs the SAME flush path). */}
+      {Object.entries(saveStates).some(([_, state]) => state === 'error') && (
+        <div
+          role="alert"
+          data-testid="save-error-banner"
+          className="flex items-start gap-2 px-4 py-2 border-t border-red-300 dark:border-red-900/60 bg-red-50 dark:bg-red-950/20 text-xs text-red-600 dark:text-red-400"
+        >
+          <AlertCircle size={13} className="mt-0.5 shrink-0" />
+          <p className="flex-1 min-w-0 break-words">
+            Auto-save failed for {Object.keys(saveStates).find(k => saveStates[k] === 'error')}: check connection
+          </p>
+          <button
+            type="button"
+            onClick={() => void flushSave()}
+            className="shrink-0 text-xs font-semibold hover:underline mr-2"
+          >
+            Retry
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              const errorFile = Object.keys(saveStates).find(k => saveStates[k] === 'error');
+              if (errorFile) {
+                setSaveStates(prev => ({ ...prev, [errorFile]: 'unsaved' }));
+              }
+            }}
+            aria-label="Dismiss save error"
             className="shrink-0 text-xs font-semibold hover:underline"
           >
             Dismiss
