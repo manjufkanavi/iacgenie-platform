@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: MPL-2.0
 /**
- * IdeWorkspaceShell — 5-region IDE frame (T1 chrome skeleton).
+ * IdeWorkspaceShell — 5-region IDE frame (T1 chrome skeleton; T9 finalized).
  *
- * Layout regions:
- *   1. Topbar (48px)       — <IdeTopBar/>
- *   2. Sidebar (220px)     — file tree / navigation (left)
- *   3. Editor + AI rail    — main content + 340px right panel (hidden < lg)
- *   4. Bottom dock         — resizable terminal/output (264px default, 120px min)
- *   5. Statusbar (24px)    — connection/stage/file info
+ * Composition order (T9, campaign "IDE Pro" — unchanged from T1, now FINAL):
+ *   1. Topbar (48px)          — <IdeTopBar/>
+ *   2. Activity bar (48px)    — <ActivityBar/>, leftmost, only when `activityBar` supplied
+ *   3. Sidebar host (220px)   — `sidebarPanel` slot (activity-panel swap) OR legacy `sidebar`
+ *   4. Center column          — Runbar + editor children (hosts pass their own chrome),
+ *                               then the bottom dock ([Terminal|Problems|Security|Output])
+ *   5. Legacy AI rail (340px) — <AiSidePanel/>, kept for the compact mounts (plan R6)
+ *   6. Statusbar (24px)       — connection/stage/file info
  *
  * Props-driven only — no fetching, no store access inside this component.
  */

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-import React, { useState, useCallback, useEffect, useRef } from 'react';
+import React, { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import { CloudProvider, GeneratedCode, GeneratedFile, LogEntry, GenerationStatus, ValidationStepLog, PipelinePhase, PhaseStatus, DiagramInfo } from './types';
 import { startGeneration, pollGenerationStatus, downloadProject, submitClarifyAnswer } from './services/geminiService';
 import Button from './ui/Button';
@@ -42,6 +42,8 @@ import UnifiedAgentLog from './pipeline/UnifiedAgentLog';
 import { motion } from 'framer-motion';
 import {
   AlertTriangle, CircleAlert, Check,
+  // T9 (IDE Pro): activity-bar rail icons.
+  Files, Search, GitBranch, ShieldCheck, Sparkles,
 } from 'lucide-react';
 import GeneratingPlaceholder from './pipeline/GeneratingPlaceholder';
 import { workflowService } from './services/workflowService';
@@ -53,6 +55,30 @@ import { takeStarterPrompt } from './components/firstRunState';
 // P3.1 — entry-mode links must work WITHOUT a Router wrapper (three suites render bare),
 // so they go through the router bridge instead of <Link>/useNavigate.
 import { navigateInternal } from './lib/routerBridge';
+
+// ---------------------------------------------------------------------------
+// T9 (IDE Pro campaign) — integration-wiring imports. COMPOSITION ONLY: every
+// region below is an existing, already-tested component; GeneratorUI only
+// picks what to render into which shell slot (plan "Global architecture
+// decisions" #1/#3: state egress by callback props, no context refactor).
+// ---------------------------------------------------------------------------
+import FileTree from './FileTree';
+import ProblemsPane from './ui/ProblemsPane';
+import { securityFindingsToProblems } from './ui/diagnosticsMarkers';
+import type { SecurityFinding } from './ui/diagnosticsMarkers';
+import Runbar from './ui/ide/Runbar';
+import type { RunbarScanStatus } from './ui/ide/Runbar';
+import type { RunbarState } from './ui/MonacoWorkspacePanel';
+import SecurityPanel, { securityFindingKey } from './ui/ide/SecurityPanel';
+import ScmPanel from './ui/ide/ScmPanel';
+import AiAssistantPanel from './ui/ide/AiAssistantPanel';
+import type { AiPatchProposal } from './ui/ide/AiAssistantPanel';
+import {
+  approveProposal,
+  rejectProposal,
+  createSecurityFixProposal,
+} from './services/remediationService';
+import type { RemediationProposal } from './services/remediationService';
 
 // ---------------------------------------------------------------------------
 // REST fallback for generated code
@@ -244,6 +270,96 @@ let railMsgSeq = 0;
 const compactTokenCount = (value: number): string =>
   value >= 1000 ? `${(value / 1000).toFixed(1)}k` : String(value);
 
+// ---------------------------------------------------------------------------
+// T9 (IDE Pro) — Search sidebar (plan risk R2, DECIDED): a client-side filter
+// over `generatedCode` (filename + content, case-insensitive). No ripgrep
+// backend exists; results are honest matches over the loaded files only.
+// Picking a result selects the file and, when the hit was a content line,
+// asks the host to reveal that line in the editor.
+// ---------------------------------------------------------------------------
+interface SearchHit {
+  file: GeneratedFile;
+  /** 1-based line number when the hit is a content match; null for name hits. */
+  line: number | null;
+  excerpt: string;
+}
+
+const MAX_SEARCH_HITS_PER_FILE = 5;
+
+const SearchSidebar: React.FC<{
+  files: GeneratedFile[] | null;
+  onPick: (file: GeneratedFile, line: number | null) => void;
+}> = ({ files, onPick }) => {
+  const [query, setQuery] = useState('');
+  const trimmed = query.trim().toLowerCase();
+
+  const hits = useMemo<SearchHit[]>(() => {
+    if (!trimmed || !Array.isArray(files)) return [];
+    const out: SearchHit[] = [];
+    for (const file of files) {
+      if (!file || typeof file.name !== 'string') continue;
+      let contentHits = 0;
+      if (file.name.toLowerCase().includes(trimmed)) {
+        out.push({ file, line: null, excerpt: file.name });
+      }
+      const lines = typeof file.content === 'string' ? file.content.split('\n') : [];
+      for (let i = 0; i < lines.length && contentHits < MAX_SEARCH_HITS_PER_FILE; i += 1) {
+        if (!lines[i].toLowerCase().includes(trimmed)) continue;
+        contentHits += 1;
+        out.push({ file, line: i + 1, excerpt: lines[i].trim() });
+      }
+    }
+    return out;
+  }, [files, trimmed]);
+
+  return (
+    <div data-testid="search-panel" className="flex flex-col min-h-0 p-2 gap-2">
+      <input
+        type="search"
+        value={query}
+        data-testid="search-input"
+        placeholder="Search generated files…"
+        aria-label="Search generated files"
+        onChange={(e) => setQuery(e.target.value)}
+        className="w-full rounded-md px-2 py-1.5 text-[12px] font-mono outline-none border"
+        style={{
+          background: 'var(--theme-panel2)',
+          borderColor: 'var(--theme-line)',
+          color: 'var(--theme-tx)',
+        }}
+      />
+      {trimmed && hits.length === 0 && (
+        <p data-testid="search-empty" className="text-[11px] px-1" style={{ color: 'var(--theme-tx3)' }}>
+          No matches in the loaded files.
+        </p>
+      )}
+      <ul className="flex flex-col gap-0.5" role="listbox" aria-label="Search results">
+        {hits.map((hit, index) => (
+          <li key={`${hit.file.name}:${hit.line ?? 'name'}:${index}`}>
+            <button
+              type="button"
+              data-testid="search-result"
+              onClick={() => onPick(hit.file, hit.line)}
+              className="w-full text-left rounded-md px-2 py-1 hover:bg-[var(--theme-activity-hover)]"
+              title={`${hit.file.name}${hit.line != null ? `:${hit.line}` : ''}`}
+            >
+              <span className="block text-[11px] font-mono truncate" style={{ color: 'var(--theme-tx2)' }}>
+                {hit.file.name}
+                {hit.line != null ? `:${hit.line}` : ''}
+              </span>
+              {hit.line != null && (
+                <span className="block text-[10.5px] font-mono truncate" style={{ color: 'var(--theme-tx4)' }}>
+                  {hit.excerpt}
+                </span>
+              )}
+            </button>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+};
+
 const GeneratorUI: React.FC = () => {
   const {
     generatorConfig,
@@ -303,6 +419,31 @@ const GeneratorUI: React.FC = () => {
   const [promptValue, setPromptValue] = useState('');
   // T8 — structured stage-fix loop chips for the AI rail (props-driven; no store).
   const [stageFixProposals, setStageFixProposals] = useState<StageFixProposalSummary[]>([]);
+
+  // ---- T9 (IDE Pro) integration-wiring state --------------------------------
+  // Activity-bar selection (explorer | search | scm | problems | security | ai).
+  const [activePanel, setActivePanel] = useState<
+    'explorer' | 'search' | 'scm' | 'problems' | 'security' | 'ai'
+  >('explorer');
+  // Read-only projection of the panel's ribbon/stage run state (T8 egress).
+  const [runbarState, setRunbarState] = useState<RunbarState | null>(null);
+  // Imperative seams INTO MonacoWorkspacePanel (nonce props, T8).
+  const [runStageRequest, setRunStageRequest] = useState<{ stageId: string; nonce: number } | null>(null);
+  const [revealTarget, setRevealTarget] = useState<{ file: string; line: number; nonce: number } | null>(null);
+  // Security scan consumer (POST /api/tofu/<sid>/security) — GeneratorUI-side,
+  // because the panel keeps its own copy behind an internal hook (DO-NOT-EDIT).
+  const [securityFindings, setSecurityFindings] = useState<SecurityFinding[]>([]);
+  const [localScanStatus, setLocalScanStatus] = useState<RunbarScanStatus>('idle');
+  const [securityDisabled, setSecurityDisabled] = useState(false);
+  // R5 — ignore semantics are session-local ONLY, honestly labelled
+  // "hidden this session" by SecurityPanel. Persistent ignores need backend
+  // support and are out of campaign scope.
+  const [ignoredSecurityKeys, setIgnoredSecurityKeys] = useState<Set<string>>(new Set());
+  // Guarded remediation proposals commissioned from SecurityPanel "Fix with AI".
+  const [remediationProposals, setRemediationProposals] = useState<RemediationProposal[]>([]);
+  // Bottom dock: active tab index + visibility (view:toggle-terminal flips it).
+  const [dockTab, setDockTab] = useState(0);
+  const [dockVisible, setDockVisible] = useState(true);
 
   // Deploy Now — inline confirmation panel (no reusable deployment modal exists).
   const [deployConfirmOpen, setDeployConfirmOpen] = useState(false);
@@ -1410,6 +1551,343 @@ const GeneratorUI: React.FC = () => {
   const aiBarRef = useRef<HTMLDivElement | null>(null);
   const agentLogRef = useRef<HTMLDivElement | null>(null);
 
+  // =========================================================================
+  // T9 (IDE Pro) — integration wiring. Everything below composes EXISTING
+  // components/flows; no execution logic is owned here beyond routing.
+  // =========================================================================
+
+  /** Stable callback identity — MonacoWorkspacePanel re-projects run state on
+   *  every change, so an inline lambda would loop its egress effect. */
+  const handleRunbarStateChange = useCallback((state: RunbarState) => {
+    setRunbarState(state);
+  }, []);
+
+  /** Runbar Run-menu/chip selection → the panel's imperative run-stage seam. */
+  const handleRunStage = useCallback((stageId: string) => {
+    setRunStageRequest((prev) => ({ stageId, nonce: (prev?.nonce ?? 0) + 1 }));
+  }, []);
+
+  /** Security/Problems go-to-line → the panel's imperative reveal seam. */
+  const handleRevealLine = useCallback((file: string, line: number) => {
+    if (!file) return;
+    setRevealTarget((prev) => ({ file, line, nonce: (prev?.nonce ?? 0) + 1 }));
+  }, []);
+
+  /**
+   * Security scan consumer for POST /api/tofu/<sid>/security. The backend is
+   * the single source of truth (checkov + trivy over the session sandbox);
+   * this only triggers it and normalises the delivered findings through the
+   * SHARED shape used by ui/diagnosticsMarkers.ts. Honesty rule #6: a 501
+   * (`SECURITY_STAGE_DISABLED`) flips the honest "scanning disabled" state —
+   * never fake findings.
+   */
+  const runSecurityScan = useCallback(async () => {
+    const sessionId = jobId || lastCompletedJobId;
+    if (!sessionId) {
+      toast.error('No active session to scan.');
+      return;
+    }
+    setLocalScanStatus('running');
+    addLog({ stage: 'security', status: 'running', message: `Running security scan for session ${sessionId}…` });
+    try {
+      const token = localStorage.getItem('iacgenie_token');
+      const res = await fetch(`/api/tofu/${sessionId}/security`, {
+        method: 'POST',
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      if (res.status === 501) {
+        setSecurityDisabled(true);
+        setLocalScanStatus('off');
+        addLog({ stage: 'security', status: 'error', message: 'Security scanning disabled (GEN_SECURITY_STAGE).' });
+        return;
+      }
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`);
+      }
+      const body = (await res.json()) as Record<string, unknown>;
+      const verdict = String(body.verdict ?? '').toLowerCase();
+      const rawFindings = Array.isArray(body.findings) ? body.findings : [];
+      const findings = rawFindings.filter(
+        (entry): entry is SecurityFinding => !!entry && typeof entry === 'object',
+      );
+      setSecurityFindings(findings);
+      // A stale stage re-run invalidates earlier findings (same discipline as
+      // the panel's Problems feed) — clears session-local ignores too.
+      setIgnoredSecurityKeys(new Set());
+      if (verdict === 'fail') {
+        setLocalScanStatus('fail');
+      } else {
+        setLocalScanStatus('pass');
+      }
+      addLog({
+        stage: 'security',
+        status: verdict === 'fail' ? 'error' : 'success',
+        message: `Security scan ${verdict || 'complete'} — ${findings.length} finding(s).` +
+          (typeof body.warning === 'string' && body.warning ? ` ${body.warning}` : ''),
+      });
+    } catch (err: any) {
+      setLocalScanStatus('idle');
+      addLog({ stage: 'security', status: 'error', message: `Security scan failed: ${err?.message || 'unknown error'}` });
+      toast.error(`Security scan failed: ${err?.message || 'unknown error'}`);
+    }
+  }, [jobId, lastCompletedJobId, addLog]);
+
+  /** Security findings that survive the session-local ignore set (R5). */
+  const visibleSecurityFindings = useMemo(
+    () => securityFindings.filter((finding) => !ignoredSecurityKeys.has(securityFindingKey(finding))),
+    [securityFindings, ignoredSecurityKeys],
+  );
+
+  /** Shared diagnostics mapper — the Problems pane never grows a second feed. */
+  const securityProblems = useMemo(
+    () => securityFindingsToProblems(visibleSecurityFindings),
+    [visibleSecurityFindings],
+  );
+
+  /** Effective scan pill: local trigger wins while it speaks; otherwise the
+   *  panel's projected tofu `security` stage status. */
+  const effectiveScanStatus: RunbarScanStatus =
+    localScanStatus !== 'idle' ? localScanStatus : (runbarState?.scanStatus ?? 'idle');
+
+  /** R5 — toggle one finding's session-local ignore. */
+  const handleIgnoreSecurityFinding = useCallback((key: string) => {
+    setIgnoredSecurityKeys((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  }, []);
+
+  /**
+   * "Fix with AI" for one security finding — the SAME remediation flow the
+   * editor panel drives (createSecurityFixProposal over services/remediationService).
+   * NOTE (plan drift): `handleFixSecurityProblems` lives INSIDE
+   * MonacoWorkspacePanel and is not exposed via props; the panel is
+   * DO-NOT-EDIT, so this composition-side handler mirrors its service call
+   * instead of re-using the internal closure.
+   */
+  const handleFixSecurityFinding = useCallback(async (finding: SecurityFinding) => {
+    const sessionId = jobId || lastCompletedJobId;
+    if (!currentProjectId || !sessionId) {
+      toast.error('No project/session available to commission a fix.');
+      return;
+    }
+    const files = (generatedCode ?? [])
+      .filter((file) => finding.file && file.name === finding.file)
+      .map((file) => ({ path: file.name, content: file.content }));
+    try {
+      const proposal = await createSecurityFixProposal({
+        project_id: currentProjectId,
+        source_session_id: sessionId,
+        findings: [finding],
+        files,
+      });
+      setRemediationProposals((prev) => [proposal, ...prev]);
+      addLog({
+        stage: 'security',
+        status: 'running',
+        message: `AI remediation proposal drafted (${proposal.title || finding.check_id}) — review it in the AI Assistant panel.`,
+      });
+      setActivePanel('ai');
+    } catch (err: any) {
+      addLog({ stage: 'security', status: 'error', message: `Could not commission a fix: ${err?.message || 'unknown error'}` });
+      toast.error(`Could not commission a fix: ${err?.message || 'unknown error'}`);
+    }
+  }, [jobId, lastCompletedJobId, currentProjectId, generatedCode, addLog]);
+
+  /** Remediation proposals are guarded-loop rows: approve/reject via the
+   *  EXISTING services. Stage-fix rail chips carry no hunks and their accept
+   *  flow lives inside the editor panel — honestly refused here. */
+  const handleAcceptAiProposal = useCallback(async (proposal: AiPatchProposal) => {
+    if (!('diff_files' in proposal)) {
+      toast('Stage-fix patches are applied from the editor panel — nothing was changed here.', { icon: 'ℹ️' });
+      return;
+    }
+    try {
+      await approveProposal(proposal.id);
+      setRemediationProposals((prev) => prev.filter((row) => row.id !== proposal.id));
+      addLog({ stage: 'security', status: 'success', message: `Remediation proposal ${proposal.id} approved.` });
+    } catch (err: any) {
+      toast.error(`Approve failed: ${err?.message || 'unknown error'}`);
+    }
+  }, [addLog]);
+
+  const handleRejectAiProposal = useCallback(async (proposal: AiPatchProposal, reason?: string) => {
+    if (!('diff_files' in proposal)) {
+      toast('Stage-fix patches are dismissed from the editor panel.', { icon: 'ℹ️' });
+      return;
+    }
+    try {
+      await rejectProposal(proposal.id, reason);
+      setRemediationProposals((prev) => prev.filter((row) => row.id !== proposal.id));
+      addLog({ stage: 'security', status: 'success', message: `Remediation proposal ${proposal.id} rejected.` });
+    } catch (err: any) {
+      toast.error(`Reject failed: ${err?.message || 'unknown error'}`);
+    }
+  }, [addLog]);
+
+  /** Route one ⌘K palette command (T7 event bridge, plan decision R3). */
+  useEffect(() => {
+    const onIdeCommand = (event: Event) => {
+      const detail = (event as CustomEvent).detail as { commandId?: unknown } | undefined;
+      const commandId = typeof detail?.commandId === 'string' ? detail.commandId : '';
+      if (!commandId) return;
+      if (commandId.startsWith('panel:')) {
+        const id = commandId.slice('panel:'.length);
+        if (id === 'explorer' || id === 'search' || id === 'scm' || id === 'problems' || id === 'security' || id === 'ai') {
+          setActivePanel(id);
+        }
+        return;
+      }
+      if (commandId === 'view:toggle-terminal') {
+        setDockVisible((visible) => !visible);
+        return;
+      }
+      if (commandId.startsWith('stage:')) {
+        // Canonical id shape: stage:<tool>:<stageId> (see CommandPalette RUN_STAGE_COMMANDS).
+        const stageId = commandId.split(':').pop() ?? '';
+        if (stageId) handleRunStage(stageId);
+        return;
+      }
+      if (commandId === 'scan:security') {
+        setActivePanel('security');
+        void runSecurityScan();
+        return;
+      }
+      if (commandId === 'git:commit') {
+        setActivePanel('scm');
+        return;
+      }
+      if (commandId === 'tofu:approve-apply') {
+        setDeployConfirmOpen(true);
+      }
+    };
+    window.addEventListener('iacgenie:ide-command', onIdeCommand as EventListener);
+    return () => window.removeEventListener('iacgenie:ide-command', onIdeCommand as EventListener);
+  }, [runSecurityScan, handleRunStage]);
+
+  /** Shared AI ask path — SAME iterate/prompt flow the legacy rail uses. */
+  const handleAiAsk = useCallback((promptText: string) => {
+    setRailMessages((m) => [...m, { id: `rail-${++railMsgSeq}`, role: 'user', text: promptText }]);
+    handleIterate(promptText);
+    setRailMessages((m) => [...m, { id: `rail-${++railMsgSeq}`, role: 'system', text: 'Request sent to the AI pipeline — watch the Logs tab for progress.' }]);
+  }, [handleIterate]);
+
+  /** Activity-bar catalog (order per plan T9). */
+  const ideActivityItems = [
+    { id: 'explorer', icon: <Files size={18} />, label: 'Explorer' },
+    { id: 'search', icon: <Search size={18} />, label: 'Search' },
+    { id: 'scm', icon: <GitBranch size={18} />, label: 'Source Control' },
+    {
+      id: 'problems',
+      icon: <CircleAlert size={18} />,
+      label: 'Problems',
+      badge: securityProblems.length > 0 ? securityProblems.length : undefined,
+    },
+    {
+      id: 'security',
+      icon: <ShieldCheck size={18} />,
+      label: 'Security',
+      badge: visibleSecurityFindings.length > 0 ? visibleSecurityFindings.length : undefined,
+    },
+    { id: 'ai', icon: <Sparkles size={18} />, label: 'AI Assistant' },
+  ];
+
+  /** sidebarPanel slot content, selected by activePanel. */
+  const ideSidebarPanel = (() => {
+    switch (activePanel) {
+      case 'search':
+        return (
+          <SearchSidebar
+            files={generatedCode}
+            onPick={(file, line) => {
+              setSelectedFile(file);
+              if (line != null) handleRevealLine(file.name, line);
+            }}
+          />
+        );
+      case 'scm':
+        return (
+          <ScmPanel
+            projectId={currentProjectId ?? undefined}
+            onCommitted={() =>
+              addLog({ stage: 'git', status: 'success', message: 'Committed via Source Control panel.' })
+            }
+          />
+        );
+      case 'problems':
+        return (
+          <ProblemsPane
+            problems={securityProblems}
+            open
+            onToggle={() => setActivePanel('explorer')}
+            onJump={(problem) => {
+              if (problem.file) handleRevealLine(problem.file, problem.line ?? 1);
+            }}
+            onFixProblem={(problem) => {
+              const match = securityFindings.find(
+                (finding) =>
+                  finding.file === problem.file &&
+                  (finding.line ?? 1) === (problem.line ?? 1) &&
+                  finding.message === problem.message,
+              );
+              if (match) void handleFixSecurityFinding(match);
+            }}
+            onFixGroup={(_group, groupProblems) => {
+              for (const problem of groupProblems) {
+                const match = securityFindings.find(
+                  (finding) =>
+                    finding.file === problem.file &&
+                    (finding.line ?? 1) === (problem.line ?? 1) &&
+                    finding.message === problem.message,
+                );
+                if (match) void handleFixSecurityFinding(match);
+              }
+            }}
+          />
+        );
+      case 'security':
+        return (
+          <SecurityPanel
+            findings={visibleSecurityFindings}
+            onFix={(finding) => void handleFixSecurityFinding(finding)}
+            onGoToLine={(finding) => {
+              if (finding.file) handleRevealLine(finding.file, finding.line ?? 1);
+            }}
+            ignoredKeys={ignoredSecurityKeys}
+            onIgnore={handleIgnoreSecurityFinding}
+            scanStatus={effectiveScanStatus}
+            disabled={securityDisabled}
+          />
+        );
+      case 'ai':
+        return (
+          <AiAssistantPanel
+            conversation={railMessages}
+            proposals={remediationProposals}
+            stageFixProposals={stageFixProposals}
+            onAsk={handleAiAsk}
+            onAccept={(proposal) => void handleAcceptAiProposal(proposal)}
+            onReject={(proposal, reason) => void handleRejectAiProposal(proposal, reason)}
+            askDisabled={generationStatus === 'running' || isLoading}
+            className="flex-1 min-h-0"
+          />
+        );
+      case 'explorer':
+      default:
+        return (
+          <FileTree
+            files={generatedCode ?? []}
+            onFileSelect={setSelectedFile}
+            selectedFile={selectedFile}
+            grouped
+            cmTool={projectCmTool}
+          />
+        );
+    }
+  })();
+
   // F2 (kanban t_4eddb739) — React #310 fix: this early return MUST sit below
   // every hook in the component body. It used to live above the rail/stage
   // useMemo block; on the first authenticated load the project store had not
@@ -1521,11 +1999,7 @@ const GeneratorUI: React.FC = () => {
     ].filter(Boolean) as string[],
     conversation: railMessages,
     planSummary: railPlanSummary,
-    onAsk: (p: string) => {
-      setRailMessages((m) => [...m, { id: `rail-${++railMsgSeq}`, role: 'user', text: p }]);
-      handleIterate(p);
-      setRailMessages((m) => [...m, { id: `rail-${++railMsgSeq}`, role: 'system', text: 'Request sent to the AI pipeline — watch the Logs tab for progress.' }]);
-    },
+    onAsk: handleAiAsk,
     askDisabled: generationStatus === 'running' || isLoading,
   };
 
@@ -1584,6 +2058,78 @@ const GeneratorUI: React.FC = () => {
                 className="h-full w-full rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm"
                 topBar={ideTopBarProps}
                 sidePanel={ideSidePanelProps}
+                // ---- T9 (IDE Pro): shell-owned chrome — MAIN mount ONLY (R7).
+                // The two compact mounts below deliberately keep legacy
+                // internal chrome and NO activity bar/Runbar/dock.
+                activityBar={{
+                  items: ideActivityItems,
+                  activeId: activePanel,
+                  onSelect: (id) => setActivePanel(id as typeof activePanel),
+                }}
+                sidebarPanel={ideSidebarPanel}
+                bottomDock={dockVisible ? {
+                  tabs: [
+                    { id: 'terminal', label: 'Terminal' },
+                    { id: 'problems', label: 'Problems' },
+                    { id: 'security', label: 'Security' },
+                    { id: 'output', label: 'Output' },
+                  ],
+                  activeTab: dockTab,
+                  onTabChange: setDockTab,
+                  children: (
+                    <div data-testid="ide-dock-body" className="h-full min-h-0 overflow-auto p-2 font-mono text-[11px]" style={{ color: 'var(--theme-tx2)' }}>
+                      {dockTab === 0 && (
+                        <ul data-testid="dock-terminal-pane" className="flex flex-col gap-0.5">
+                          {validationLogs.length === 0 && (
+                            <li style={{ color: 'var(--theme-tx4)' }}>No log output yet.</li>
+                          )}
+                          {validationLogs.map((log, index) => (
+                            <li key={`${log.timestamp}-${index}`} data-testid="dock-log-row">
+                              <span style={{ color: 'var(--theme-tx4)' }}>{log.timestamp}</span>{' '}
+                              <span>[{log.stage}/{log.status}]</span> {log.message}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                      {dockTab === 1 && (
+                        <div data-testid="dock-problems-pane" className="flex flex-col gap-0.5">
+                          {securityProblems.length === 0 ? (
+                            <span style={{ color: 'var(--theme-tx4)' }}>No problems reported.</span>
+                          ) : (
+                            securityProblems.map((problem, index) => (
+                              <button
+                                key={`${problem.file ?? 'nofile'}:${problem.line ?? 0}:${index}`}
+                                type="button"
+                                className="text-left hover:underline"
+                                onClick={() => {
+                                  if (problem.file) handleRevealLine(problem.file, problem.line ?? 1);
+                                }}
+                              >
+                                {problem.severity}: {problem.file ?? '—'}{problem.line != null ? `:${problem.line}` : ''} — {problem.message}
+                              </button>
+                            ))
+                          )}
+                        </div>
+                      )}
+                      {dockTab === 2 && (
+                        <div data-testid="dock-security-pane" className="flex items-center gap-3">
+                          <span>scan: {effectiveScanStatus}</span>
+                          <span>{visibleSecurityFindings.length} finding(s){ignoredSecurityKeys.size > 0 ? ` (${ignoredSecurityKeys.size} hidden this session)` : ''}</span>
+                          <button
+                            type="button"
+                            className="underline"
+                            onClick={() => { setActivePanel('security'); void runSecurityScan(); }}
+                          >
+                            Run security scan
+                          </button>
+                        </div>
+                      )}
+                      {dockTab === 3 && (
+                        <pre data-testid="dock-output-pane" className="whitespace-pre-wrap">{wsLogs.map((log: any) => String(log?.message ?? log?.stage ?? '')).join('\n')}</pre>
+                      )}
+                    </div>
+                  ),
+                } : undefined}
                 statusBar={{
                   connection: wsStatus === 'connected' ? 'connected' : wsStatus === 'pending' ? 'connecting' : 'offline',
                   activeFile: selectedFile?.name,
@@ -1593,6 +2139,19 @@ const GeneratorUI: React.FC = () => {
                   status: generationStatus === 'running' ? 'running' : generationStatus === 'completed' ? 'success' : generationStatus === 'failed' ? 'error' : 'idle',
                 }}
               >
+              {/* T9 (IDE Pro): Runbar above the editor — stage state egresses
+                  from the panel (onRunbarStateChange); menu/chip selection rides
+                  the panel's run-stage seam; Approve & apply reuses the existing
+                  deploy-confirm path; the scan pill mirrors scan status. */}
+              <Runbar
+                cmTool={runbarState?.cmTool ?? projectCmTool}
+                stageStates={runbarState?.stageStates ?? {}}
+                scanStatus={effectiveScanStatus}
+                pendingApprovalStageId={runbarState?.pendingApprovalStageId ?? null}
+                onRunStage={handleRunStage}
+                onRequestDeploy={() => setDeployConfirmOpen(true)}
+                onOpenScan={() => setActivePanel('security')}
+              />
               <React.Suspense fallback={<div className="flex-1 flex items-center justify-center p-8"><span className="text-sm text-slate-500">Loading editor…</span></div>}>
                 <MonacoWorkspacePanel
                   files={generatedCode}
@@ -1626,6 +2185,12 @@ const GeneratorUI: React.FC = () => {
 ${errorLog}`);
                   }}
                   gitRepos={gitRepos}
+                  // ---- T9 (IDE Pro): external chrome + imperative seams.
+                  // Values only — the panel internals stay untouched (DO-NOT-EDIT).
+                  chrome="external"
+                  revealTarget={revealTarget ?? undefined}
+                  runStageRequest={runStageRequest ?? undefined}
+                  onRunbarStateChange={handleRunbarStateChange}
                 />
               </React.Suspense>
               </IdeWorkspaceShell>
