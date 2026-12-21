@@ -120,6 +120,23 @@ const RETRYABLE_STAGES: Record<string, TofuUiStageId> = {
 /** GT-3 §4: the non-2xx codes a user can act on — forbidden / gone / human gate. */
 const SESSION_NOTICE_STATUSES: number[] = [403, 404, 409];
 
+/**
+ * T3 (campaign): run-state snapshot egressed to the IDE Runbar host. The panel
+ * stays the owner of execution; this is a read-only projection of its EXISTING
+ * ribbon/stage state, emitted through the same callback discipline as
+ * onStageFixProposalsChange / onPlanSummaryChange.
+ */
+export interface RunbarState {
+  /** Project CM election the panel resolved tracks for ('ansible'|'chef'|'puppet'|null). */
+  cmTool: string | null;
+  /** Per-stage-id run state keyed by bare stage id (infra track wins shared ids). */
+  stageStates: Record<string, { status: string; running?: boolean }>;
+  /** Security scan status projected from the tofu `security` stage. */
+  scanStatus: 'idle' | 'running' | 'pass' | 'fail' | 'off';
+  /** First requiresApproval stage whose prerequisites passed but which has not yet succeeded/started. */
+  pendingApprovalStageId?: string | null;
+}
+
 interface MonacoWorkspacePanelProps {
   workspaceId?: string;
   files: GeneratedFile[];
@@ -175,6 +192,13 @@ interface MonacoWorkspacePanelProps {
    * Optional — absent keeps behaviour byte-identical.
    */
   onPlanSummaryChange?: (s: { add: number; change: number; destroy: number; approved: boolean } | null) => void;
+  /**
+   * T3: fires whenever the panel's existing ribbon/stage run state changes
+   * (stage statuses, security-scan projection, pending approval node) so the
+   * IDE Runbar can render without owning execution. Optional — absent keeps
+   * behaviour byte-identical (same discipline as onPlanSummaryChange).
+   */
+  onRunbarStateChange?: (s: RunbarState) => void;
 }
 
 const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
@@ -200,6 +224,7 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
   onStageFixProposalsChange,
   onRequestDeploy,
   onPlanSummaryChange,
+  onRunbarStateChange,
 }) => {
   // P3b (t_09bd9ab0): follow the app theme unless the caller pins themeMode.
   const appTheme = useThemeStore((s) => s.theme);
@@ -1409,6 +1434,55 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
     const summary = planResp?.plan?.resource_summary;
     onPlanSummaryChange(summary ? { add: summary.add, change: summary.change, destroy: summary.destroy, approved: planResp?.approved === true } : null);
   }, [onPlanSummaryChange, planResp?.plan?.resource_summary, planResp?.approved]);
+
+  // T3 — runbar egress. Projects the panel's EXISTING ribbon/stage state
+  // (useStageRuns tracks + the tofu security stage) into RunbarState. Purely
+  // additive: with onRunbarStateChange omitted nothing runs beyond the guard.
+  useEffect(() => {
+    if (!onRunbarStateChange) return;
+    const stageStates: RunbarState['stageStates'] = {};
+    let pendingApprovalStageId: string | null = null;
+    for (const { tool, stages } of resolvePipeline(cmTool)) {
+      const track = stageRuns.tracks[tool];
+      const statusById: Record<string, string> = {};
+      for (const stage of track.stages) statusById[stage.id] = stage.status;
+      for (const stage of track.stages) {
+        // First track wins on shared ids — the infra track precedes CM tracks,
+        // so the always-active opentofu state is authoritative for duplicates.
+        if (!(stage.id in stageStates)) {
+          stageStates[stage.id] = {
+            status: stage.status,
+            running: track.running.has(stage.id),
+          };
+        }
+      }
+      if (pendingApprovalStageId === null) {
+        for (const def of stages) {
+          if (!def.requiresApproval) continue;
+          const prereqsMet = def.prerequisites.every((pre) => statusById[pre] === 'success');
+          const selfStatus = statusById[def.id];
+          if (prereqsMet && selfStatus !== 'success' && selfStatus !== 'running') {
+            pendingApprovalStageId = def.id;
+            break;
+          }
+        }
+      }
+    }
+    const securityStage = tofu.stages.find((stage) => stage.id === 'security');
+    let scanStatus: RunbarState['scanStatus'] = 'off';
+    if (securityStage) {
+      if (securityStage.status === 'running') scanStatus = 'running';
+      else if (securityStage.status === 'success') scanStatus = 'pass';
+      else if (securityStage.status === 'failed') scanStatus = 'fail';
+      else scanStatus = 'idle';
+    }
+    onRunbarStateChange({
+      cmTool: cmTool ?? null,
+      stageStates,
+      scanStatus,
+      pendingApprovalStageId,
+    });
+  }, [onRunbarStateChange, stageRuns.tracks, tofu.stages, cmTool]);
 
   /** Live-truth buffer read (editor first, then cache, then prop content). */
   const stageFixContentFor = useCallback((path: string): string | null => {
