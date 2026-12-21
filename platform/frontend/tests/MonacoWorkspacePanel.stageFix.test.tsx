@@ -9,7 +9,9 @@
  * (/api/code/save called exactly once with the applied content) and AUTO re-runs
  * the stage exactly once → success closes the card; repeated failures walk the
  * attempt ladder to the capped hand-back (server-authoritative 409). The
- * reject path NEVER saves and NEVER re-runs — buffers stay untouched.
+ * reject path NEVER saves and NEVER re-runs — buffers stay untouched. T8:
+ * Esc/backdrop/X CLOSE is a dismiss without deciding (no audit, proposal
+ * stays pending); only the Reject button audits a refusal.
  *
  * Mock preamble copied from tests/MonacoWorkspacePanel.securityFix.test.tsx.
  */
@@ -488,5 +490,39 @@ describe('MonacoWorkspacePanel — T8 stage-fix loop (save-once + runStage-once)
     // Buffer untouched: the original content was never rewritten anywhere.
     expect(MAIN_TF.content).toBe(OLD_CONTENT);
     expect(logMessages().some((m) => m.includes('rejected') && m.includes('buffer unchanged'))).toBe(true);
+  }, 30000);
+
+  it('Esc-close path: card dismisses WITHOUT deciding — no audit log, buffers untouched, still recoverable', async () => {
+    const scenario: Scenario = { validateOk: false };
+    const calls = installFetch(scenario);
+    renderPanel();
+
+    await runFormatAndInit();
+    await failValidateAndWait();
+    fireEvent.click(screen.getByTestId('stagerunner-failure-fix-ai'));
+    await screen.findByTestId('stagefix-card');
+
+    const validatePostsBefore = callsTo(calls, '/api/tofu/', 'POST').filter((c) =>
+      c.url.endsWith('/validate')
+    ).length;
+
+    // Esc = dismiss without deciding (T8 contract).
+    fireEvent.keyDown(window, { key: 'Escape' });
+
+    await waitFor(() => expect(screen.queryByTestId('stagefix-card')).toBeNull());
+    // NO refusal audit on the close path.
+    expect(logMessages().some((m) => m.includes('rejected'))).toBe(false);
+    // Nothing mutated: zero saves, zero extra validate POSTs, buffer untouched.
+    expect(callsTo(calls, '/api/code/save', 'POST')).toHaveLength(0);
+    const validatePostsAfter = callsTo(calls, '/api/tofu/', 'POST').filter((c) =>
+      c.url.endsWith('/validate')
+    ).length;
+    expect(validatePostsAfter).toBe(validatePostsBefore);
+    expect(MAIN_TF.content).toBe(OLD_CONTENT);
+
+    // Recoverability: re-clicking Fix with AI commissions the loop again.
+    fireEvent.click(screen.getByTestId('stagerunner-failure-fix-ai'));
+    await screen.findByTestId('stagefix-card');
+    expect(callsTo(calls, '/stage-fixes', 'POST').length).toBeGreaterThanOrEqual(2);
   }, 30000);
 });

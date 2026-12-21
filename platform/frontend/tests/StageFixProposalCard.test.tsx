@@ -5,10 +5,11 @@
  *
  * Contract pinned here: the card NEVER mutates by itself. Mounting, selecting
  * or deselecting hunks fires NO save/rerun callback; onAcceptAll fires exactly
- * once per click and only with ≥1 selected hunk; Reject/Esc/close fire
- * onRejectProposal and never onAcceptAll; disabled primaries always carry a
- * reason. Stale and capped render visually distinct panels — capped is a
- * hand-back with ZERO AI buttons.
+ * once per click and only with ≥1 selected hunk; ONLY the explicit Reject
+ * button fires onRejectProposal (never onAcceptAll/onClose); Esc/close are a
+ * dismiss WITHOUT deciding (onClose only, no rejection); disabled primaries
+ * always carry a reason. Stale and capped render visually distinct panels
+ * — capped is a hand-back with ZERO AI buttons.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
@@ -187,18 +188,54 @@ describe('StageFixProposalCard — mutation safety (the core)', () => {
     expect(screen.getByTestId('stagefix-primary-reason').textContent).toMatch(/re-running/i);
   });
 
-  it('Reject fires onRejectProposal and never onAcceptAll', () => {
+  it('Reject button fires onRejectProposal only — never onAcceptAll, never onClose', () => {
     const props = renderCard();
     fireEvent.click(screen.getByTestId('stagefix-reject'));
     expect(props.onRejectProposal).toHaveBeenCalledTimes(1);
     expect(props.onAcceptAll).not.toHaveBeenCalled();
+    expect(props.onClose).not.toHaveBeenCalled();
   });
 
-  it('Esc closes = reject (buffers untouched path), never accept', () => {
+  it('Esc = dismiss without deciding: onClose fires, onRejectProposal NEVER does', () => {
     const props = renderCard();
     fireEvent.keyDown(window, { key: 'Escape' });
-    expect(props.onRejectProposal).toHaveBeenCalledTimes(1);
+    expect(props.onClose).toHaveBeenCalledTimes(1);
+    expect(props.onRejectProposal).not.toHaveBeenCalled();
     expect(props.onAcceptAll).not.toHaveBeenCalled();
+  });
+
+  it('header X close also dismisses without deciding (no rejection)', () => {
+    const props = renderCard();
+    fireEvent.click(screen.getByTestId('stagefix-close'));
+    expect(props.onClose).toHaveBeenCalledTimes(1);
+    expect(props.onRejectProposal).not.toHaveBeenCalled();
+  });
+
+  it('status pill shows proposed for a ready proposal (data-phase mirrors it)', () => {
+    renderCard();
+    expect(screen.getByTestId('stagefix-card').getAttribute('data-phase')).toBe('proposed');
+    expect(screen.getByTestId('proposal-status').textContent?.trim()).toBe('proposed');
+  });
+
+  it('status pill shows applying while busy=rerun (data-phase mirrors it)', () => {
+    renderCard({ busy: 'rerun' });
+    expect(screen.getByTestId('stagefix-card').getAttribute('data-phase')).toBe('applying');
+    expect(screen.getByTestId('proposal-status').textContent?.trim()).toBe('applying');
+  });
+
+  it('open-in-chat hatch fires onOpenInChat when provided', () => {
+    const onOpenInChat = vi.fn();
+    const props = renderCard({ onOpenInChat });
+    fireEvent.click(screen.getByTestId('proposal-open-chat'));
+    expect(onOpenInChat).toHaveBeenCalledTimes(1);
+    expect(props.onAcceptAll).not.toHaveBeenCalled();
+    expect(props.onRejectProposal).not.toHaveBeenCalled();
+    expect(props.onClose).not.toHaveBeenCalled();
+  });
+
+  it('open-in-chat hatch is ABSENT when onOpenInChat is omitted', () => {
+    renderCard();
+    expect(screen.queryByTestId('proposal-open-chat')).toBeNull();
   });
 
   it('reopened phase offers an explicit "Try another fix" click-through', () => {

@@ -11,10 +11,16 @@
  * is its first consumer.
  *
  * VARIANT: `decisionMode` retargets the same shell at a remediation-proposal
- * decision (F7.11) — the header reads "Remediation proposal", the primary
- * action becomes "Approve", and the repair-cycle Retry/Revert controls drop out
- * because a proposal has neither. Everything else (Esc-close, diff pane, file
- * picker) is identical, so there is ONE diff-review overlay in the app.
+ * decision (F7.11) — the header reads "Remediation proposal", the footer
+ * becomes the shared ProposalDecisionBar (Approve / Reject / Close / Open in
+ * chat), and the repair-cycle Retry/Revert controls drop out because a
+ * proposal has neither. Everything else (diff pane, file picker) is identical,
+ * so there is ONE diff-review overlay in the app.
+ *
+ * T8 DECISION CONTRACT: `onClose` (Esc/backdrop/X) is a DISMISS WITHOUT
+ * DECIDING — no audit log, the proposal stays pending/recoverable. The word
+ * "rejected" belongs exclusively to `onReject` (the explicit footer button,
+ * the ONLY audited refusal path).
  */
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Check, Play, RefreshCw, RotateCcw, X } from 'lucide-react';
@@ -25,6 +31,7 @@ import { Check, Play, RefreshCw, RotateCcw, X } from 'lucide-react';
 import MonacoDiffPreview from './MonacoDiffPreview';
 
 import { DiffPanel } from './DiffPanel';
+import ProposalDecisionBar from '../components/ProposalDecisionBar';
 import { mapToDiffResources } from './repairDiffUtils';
 import type { RepairFileDiff } from './repairDiffUtils';
 import { getLanguageFromExtension } from '../ui/monaco-themes';
@@ -62,8 +69,13 @@ export interface RepairDiffModalProps {
    * Omitted ⇒ classic repair-review behaviour, byte-for-byte as before.
    */
   decisionMode?: boolean;
+  /** Dismiss WITHOUT deciding (no audit; proposal state preserved). NOT a rejection. */
   onClose: () => void;
   onAccept: () => void;
+  /** decisionMode only: explicit Reject — the ONLY audited refusal of the proposal. */
+  onReject?: () => void;
+  /** decisionMode only: escape hatch inside the modal — hand the problem to chat. */
+  onOpenInChat?: () => void;
   /** Optional so decision-mode callers (proposals) need not invent a no-op. */
   onRevert?: () => void;
   onRetry?: () => void;
@@ -98,6 +110,8 @@ const RepairDiffModal: React.FC<RepairDiffModalProps> = ({
   decisionMode = false,
   onClose,
   onAccept,
+  onReject,
+  onOpenInChat,
   onRevert,
   onRetry,
   onRefresh,
@@ -300,19 +314,32 @@ const RepairDiffModal: React.FC<RepairDiffModalProps> = ({
 
         {/* Footer */}
         <div className="flex flex-wrap items-center justify-end gap-2 px-5 py-3 border-t border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/60">
-          {/* Only offer a control somebody wired up: an inert Refresh lies. */}
-          {onRefresh && (
-            <button
-              type="button"
-              onClick={onRefresh}
-              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
-            >
-              <RefreshCw size={12} />
-              Refresh
-            </button>
-          )}
-          {!decisionMode && (
+          {decisionMode ? (
+            /* T8 — shared decision footer: Approve (accept) / Reject (the ONLY
+               audited refusal) / Close (dismiss, no audit) / Open in chat. */
+            <ProposalDecisionBar
+              status="proposed"
+              busy={null}
+              onAccept={onAccept}
+              acceptLabel="Approve"
+              onReject={onReject}
+              onClose={onClose}
+              onOpenInChat={onOpenInChat}
+              acceptDisabled={busy !== null}
+            />
+          ) : (
             <>
+              {/* Only offer a control somebody wired up: an inert Refresh lies. */}
+              {onRefresh && (
+                <button
+                  type="button"
+                  onClick={onRefresh}
+                  className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                >
+                  <RefreshCw size={12} />
+                  Refresh
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => onRetry?.()}
@@ -331,16 +358,16 @@ const RepairDiffModal: React.FC<RepairDiffModalProps> = ({
                 <RotateCcw size={12} />
                 {busy === 'revert' ? 'Reverting…' : 'Revert'}
               </button>
+              <button
+                type="button"
+                onClick={onAccept}
+                className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md bg-emerald-600 text-white hover:bg-emerald-500 transition-colors"
+              >
+                <Check size={12} />
+                Accept
+              </button>
             </>
           )}
-          <button
-            type="button"
-            onClick={onAccept}
-            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md bg-emerald-600 text-white hover:bg-emerald-500 transition-colors"
-          >
-            <Check size={12} />
-            {decisionMode ? 'Approve' : 'Accept'}
-          </button>
         </div>
       </div>
     </div>

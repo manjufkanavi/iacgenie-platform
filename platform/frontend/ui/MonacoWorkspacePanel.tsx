@@ -1315,12 +1315,21 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
     void tofu.runStage('security');
   }, [appendLog, clearSecurityFix, securityFix.proposal, tofu, workspaceId]);
 
-  /** REJECT (modal close/Esc): buffers stay UNTOUCHED; the refusal is audited. */
+  /** REJECT (explicit Reject button ONLY): buffers stay UNTOUCHED; the refusal is audited. */
   const handleSecurityFixReject = useCallback((): void => {
     const proposal = securityFix.proposal;
     appendLog('info', `Security fix proposal ${proposal?.id ?? '(unknown)'} rejected \u2014 buffer unchanged.`);
     clearSecurityFix();
   }, [appendLog, clearSecurityFix, securityFix.proposal]);
+
+  /**
+   * CLOSE (Esc/backdrop/X): DISMISS WITHOUT DECIDING \u2014 NO audit log and the
+   * proposal is RETAINED (never call clearSecurityFix here; it nulls it).
+   * Re-clicking Fix-with-AI recovers the loop.
+   */
+  const handleSecurityFixClose = useCallback((): void => {
+    setSecurityModalOpen(false);
+  }, []);
 
   // =========================================================================
   // T8 — bounded stage-fix review loop ("Fix with AI" on a failed stage chip)
@@ -1606,7 +1615,7 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
     );
   }, [appendLog, files, stageFix, stageFixContentFor, stageRuns, upsertStageFixChip, workspaceId]);
 
-  /** REJECT (button/Esc/backdrop): buffers stay UNTOUCHED; the refusal is audited. */
+  /** REJECT (explicit Reject button ONLY): buffers stay UNTOUCHED; the refusal is audited. */
   const handleStageFixReject = useCallback((): void => {
     const st = stageFix;
     appendLog('info', `Stage fix proposal ${st.proposal?.proposal_id ?? '(none)'} for ${st.tool ?? '?'}/${st.stageId ?? '?'} rejected \u2014 buffer unchanged.`);
@@ -1618,6 +1627,14 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
     }
     setStageFix(STAGE_FIX_IDLE);
   }, [appendLog, stageFix, upsertStageFixChip]);
+
+  /**
+   * CLOSE (Esc/X): DISMISS WITHOUT DECIDING — NO audit log and NO reset:
+   * the proposal is retained and the chip stays 'proposed' (recoverable).
+   */
+  const handleStageFixClose = useCallback((): void => {
+    setStageFix((s) => ({ ...s, open: false }));
+  }, []);
 
   /** Jump to the hunk's file+line WITHOUT applying anything. */
   const handleStageFixEditInEditor = useCallback((hunkIndex: number): void => {
@@ -1761,6 +1778,11 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
   }, [languageOverride, resolvedLanguage, activeFile, applyMarkers, selectedFile]);
 
   /**
+   * T3/T8 routing map: ProblemsPane `onFixProblem` → `handleFixSecurityProblems`
+   * → security `RepairDiffModal`(decisionMode); lightbulb `commissionAiFix`
+   * → security chips take the same loop, others → `handleStageFixRequest`
+   * → `StageFixProposalCard`, else chat prefill. ONE of the two cards; no new instances.
+   *
    * T3 — generalized "Fix with AI" router (named so T8 can reuse it).
    * Security chips keep the P2c guarded remediation loop; everything else
    * commissions the bounded stage-fix loop against the MOST RECENT failed
@@ -2618,8 +2640,10 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
       />
 
       {/* T8 — stage-fix proposal review card (panel-level overlay, sibling of
-          the dock: backdrop + centered card, Esc-closes = reject). Renders
-          OUTSIDE the dock like every other modal (keep-alive panes untouched). */}
+          the dock: backdrop + centered card). Esc/backdrop/X close = DISMISS
+          without deciding (no audit; proposal stays pending); only the Reject
+          button audits a refusal. Renders OUTSIDE the dock like every other
+          modal (keep-alive panes untouched). */}
       {stageFix.open && stageFix.tool && stageFix.stageId && (
         <StageFixProposalCard
           proposal={stageFix.proposal}
@@ -2646,7 +2670,8 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
           onEditInEditor={handleStageFixEditInEditor}
           onRefreshContext={handleStageFixRefresh}
           onTryAgain={stageFix.phase === 'reopened' ? handleStageFixTryAgain : undefined}
-          onClose={handleStageFixReject}
+          onOpenInChat={onFixWithAi ? () => onFixWithAi(stageFix.stageId ?? '', stageFix.errorLog) : undefined}
+          onClose={handleStageFixClose}
         />
       )}
 
@@ -2747,8 +2772,10 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
         }
         diffs={securityFix.proposal?.diff_files ?? []}
         history={[]}
-        onClose={handleSecurityFixReject}
+        onClose={handleSecurityFixClose}
+        onReject={handleSecurityFixReject}
         onAccept={() => { void handleSecurityFixAccept(); }}
+        onOpenInChat={onFixWithAi ? () => onFixWithAi('security', securityFix.proposal?.id ?? '') : undefined}
       />
     </div>
   );

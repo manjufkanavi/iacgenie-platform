@@ -7,7 +7,9 @@
  * Problems pane; clicking "Fix with AI" commissions a remediation proposal,
  * polls it (immediate first poll), opens the decision-mode RepairDiffModal and
  * either ACCEPTS (explicit /api/code/save flush + security re-run) or REJECTS
- * (buffers untouched). A drafting refusal (suppression_violation) surfaces as a
+ * via the explicit footer button (buffers untouched). T8: modal CLOSE
+ * (Esc/backdrop/X) is a dismiss WITHOUT deciding — no audit, proposal stays
+ * pending. A drafting refusal (suppression_violation) surfaces as a
  * role="alert" without ever opening the diff modal.
  *
  * Mock preamble copied from tests/MonacoWorkspacePanel.tofuFlow.test.tsx.
@@ -420,7 +422,14 @@ describe('MonacoWorkspacePanel — security Fix-with-AI flow', () => {
     );
   });
 
-  it('scenario 2 — reject via modal close: buffers untouched, refusal audited', async () => {
+  const openDecisionModal = async () => {
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Fix security problem with AI: S3 bucket is publicly read' })
+    );
+    return screen.findByRole('dialog', { name: 'Remediation proposal' });
+  };
+
+  it('scenario 2a — close via X/Esc/backdrop: dismiss WITHOUT deciding, NO refusal audit, buffers untouched', async () => {
     const calls = installFetch({
       proposalRow: () =>
         draftedProposal({
@@ -434,15 +443,48 @@ describe('MonacoWorkspacePanel — security Fix-with-AI flow', () => {
     await waitFor(() => expect(chipIsBlocked('Format')).toBe(false), { timeout: 4000 });
     await runChainUpToSecurity();
 
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Fix security problem with AI: S3 bucket is publicly read' })
-    );
-
-    const dialog = await screen.findByRole('dialog', { name: 'Remediation proposal' });
+    // (i) Header X closes without deciding.
+    let dialog = await openDecisionModal();
     fireEvent.click(within(dialog).getByRole('button', { name: /Close repair diff/i }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+    // (ii) Esc closes without deciding (re-commission to reopen).
+    dialog = await openDecisionModal();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+    // (iii) Backdrop click closes without deciding (re-commission to reopen).
+    dialog = await openDecisionModal();
+    fireEvent.click(dialog.parentElement!);
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+    // Dismiss audits NOTHING: no refusal word anywhere in the log.
+    expect(logMessages().some((message) => message.includes('rejected'))).toBe(false);
+    // Nothing mutated: zero saves, buffer untouched.
+    expect(callsTo(calls, '/api/code/save', 'POST')).toHaveLength(0);
+    expect(MAIN_TF.content).toBe(OLD_CONTENT);
+  });
+
+  it('scenario 2b — explicit Reject button: buffers untouched, refusal audited', async () => {
+    installFetch({
+      proposalRow: () =>
+        draftedProposal({
+          diff_files: [
+            { path: 'main.tf', before: OLD_CONTENT, after: NEW_CONTENT, added: 1, removed: 1 },
+          ],
+        }),
+    });
+    renderPanel();
+
+    await waitFor(() => expect(chipIsBlocked('Format')).toBe(false), { timeout: 4000 });
+    await runChainUpToSecurity();
+
+    await openDecisionModal();
+    // The audited refusal lives ONLY on the explicit footer Reject button.
+    fireEvent.click(screen.getByTestId('proposal-reject'));
 
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-    expect(callsTo(calls, '/api/code/save', 'POST')).toHaveLength(0);
+    expect(MAIN_TF.content).toBe(OLD_CONTENT);
     await waitFor(() =>
       expect(
         logMessages().some((message) => message.includes(PROPOSAL_ID) && message.includes('rejected'))

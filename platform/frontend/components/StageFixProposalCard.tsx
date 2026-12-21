@@ -16,6 +16,10 @@
  * deselecting hunks, rejecting, closing and "Edit in editor" NEVER trigger a
  * save or a re-run (pinned in tests/StageFixProposalCard.test.tsx). Disabled
  * controls always carry the reason underneath them.
+ *
+ * DECISION VOCABULARY (T8): close/dismiss (Esc/X) is NOT a refusal — it fires
+ * onClose and the proposal stays pending/recoverable. The word "rejected" is
+ * reserved exclusively for the explicit Reject button (the only audited path).
  */
 import React, { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, Loader2, RotateCcw, Sparkles, X } from 'lucide-react';
@@ -23,6 +27,8 @@ import { AlertTriangle, Loader2, RotateCcw, Sparkles, X } from 'lucide-react';
 import type { ToolId } from '../constants/stagePipelines';
 import type { StageFixProposal } from '../services/stageFixService';
 import { hunkStartLine, parseHunkLines } from '../pipeline/hunkApply';
+import ProposalDecisionBar from './ProposalDecisionBar';
+import type { ProposalStatus } from './ProposalDecisionBar';
 
 export interface StageFixAttemptRow {
   attempt: number;
@@ -51,7 +57,7 @@ export interface StageFixProposalCardProps {
   onRejectHunk: (index: number) => void;
   /** 'Accept all hunks & re-run {stage}' — the ONLY mutating click. */
   onAcceptAll: () => void;
-  /** Close/Esc ⇒ audited refusal, buffers untouched. */
+  /** Explicit Reject button ⇒ audited refusal (the ONLY refusal path), buffers untouched. */
   onRejectProposal: () => void;
   /** Jump to file+hunk range WITHOUT applying. */
   onEditInEditor: (hunkIndex: number) => void;
@@ -59,6 +65,9 @@ export interface StageFixProposalCardProps {
   onRefreshContext: () => void;
   /** 'Try another fix' after a failed auto re-run (reopened phase). Optional. */
   onTryAgain?: () => void;
+  /** Escape hatch INSIDE the card: hand the problem to chat. Optional. */
+  onOpenInChat?: () => void;
+  /** Esc/backdrop/X ⇒ dismiss WITHOUT deciding (no audit; proposal stays pending). */
   onClose: () => void;
 }
 
@@ -91,6 +100,7 @@ const StageFixProposalCard: React.FC<StageFixProposalCardProps> = ({
   onEditInEditor,
   onRefreshContext,
   onTryAgain,
+  onOpenInChat,
   onClose,
 }) => {
   // Selection is LOCAL display state only — it never mutates anything.
@@ -109,14 +119,14 @@ const StageFixProposalCard: React.FC<StageFixProposalCardProps> = ({
     return selection.size;
   }, [proposal, selection]);
 
-  // Esc closes = reject (audited refusal, buffers untouched).
+  // Esc = dismiss without deciding (proposal stays pending; no audit log).
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onRejectProposal();
+      if (event.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onRejectProposal]);
+  }, [onClose]);
 
   const isSelected = (index: number): boolean =>
     selection === null ? true : selection.has(index);
@@ -193,6 +203,11 @@ const StageFixProposalCard: React.FC<StageFixProposalCardProps> = ({
   const readOnly = stale || capped;
   const primaryDisabled = readOnly || busy !== null || selectedCount === 0;
 
+  // T8 vocabulary: the card can only honestly show proposed/applying — the
+  // terminal applied/rejected words are panel-owned (C5 documented divergence).
+  const decisionStatus: ProposalStatus =
+    busy === 'save' || busy === 'rerun' ? 'applying' : 'proposed';
+
   let primaryReason: string | null = null;
   if (capped) primaryReason = `AI attempts exhausted (${maxAttempts}/${maxAttempts}).`;
   else if (stale) primaryReason = 'Context is stale — refresh before accepting.';
@@ -204,6 +219,7 @@ const StageFixProposalCard: React.FC<StageFixProposalCardProps> = ({
   return (
     <div
       data-testid="stagefix-card"
+      data-phase={decisionStatus}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
     >
       <div
@@ -384,25 +400,18 @@ const StageFixProposalCard: React.FC<StageFixProposalCardProps> = ({
           )}
           {!capped && (
             <>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  data-testid="stagefix-accept-all"
-                  disabled={primaryDisabled}
-                  onClick={onAcceptAll}
-                  className="flex-1 rounded-md bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed px-3 py-2 text-sm font-semibold text-white"
-                >
-                  Accept all hunks &amp; re-run {stage}
-                </button>
-                <button
-                  type="button"
-                  data-testid="stagefix-reject"
-                  onClick={onRejectProposal}
-                  className="rounded-md border border-slate-300 dark:border-slate-600 px-3 py-2 text-sm font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
-                >
-                  Reject
-                </button>
-              </div>
+              <ProposalDecisionBar
+                status={decisionStatus}
+                busy={busy}
+                onAccept={onAcceptAll}
+                onReject={onRejectProposal}
+                onClose={onClose}
+                onOpenInChat={onOpenInChat}
+                acceptLabel={`Accept all hunks & re-run ${stage}`}
+                acceptTestId="stagefix-accept-all"
+                rejectTestId="stagefix-reject"
+                acceptDisabled={primaryDisabled}
+              />
               {primaryDisabled && primaryReason && (
                 <p className={MUTED_REASON} data-testid="stagefix-primary-reason">
                   {primaryReason}
