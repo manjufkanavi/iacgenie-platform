@@ -73,6 +73,11 @@
   --theme-tab-inactive-text: #7c8db0;
   --theme-tab-hover-bg: rgba(167, 139, 250, 0.08);
   --theme-tab-dirty: #fbbf24;
+  /* --- activity bar (campaign T1) --- */
+  --theme-activity-bg: #0f1729;
+  --theme-activity-border: #1d2a44;
+  --theme-activity-fg: #7c8db0;
+  --theme-activity-hover: rgba(167, 139, 250, 0.12);
   /* --- toolbar & modal tokens (campaign T1) --- */
   --theme-toolbar-fg: #94a3b8;
   --theme-toolbar-fg-strong: #e2e8f0;
@@ -142,6 +147,11 @@
   --theme-tab-inactive-text: #6e7781;
   --theme-tab-hover-bg: rgba(124, 58, 237, 0.06);
   --theme-tab-dirty: #9a6700;
+  /* --- activity bar (campaign T1) --- */
+  --theme-activity-bg: #f6f8fa;
+  --theme-activity-border: #d8dee9;
+  --theme-activity-fg: #6e7781;
+  --theme-activity-hover: rgba(124, 58, 237, 0.10);
   /* --- toolbar & modal tokens (campaign T1) --- */
   --theme-toolbar-fg: #475569;
   --theme-toolbar-fg-strong: #1f2328;
