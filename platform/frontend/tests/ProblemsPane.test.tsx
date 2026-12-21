@@ -293,3 +293,84 @@ describe('ProblemsPane — CM lint advisories are non-blocking info items', () =
     expect(fixables[0].getAttribute('aria-label')).toContain(SEC_INFO.message);
   });
 });
+
+// ---------------------------------------------------------------------------
+// T6 (t_919fb786) — group classification gaps + the Lint group's no-fix
+// contract (ADDITIVE suite; nothing above changes, P4 fence kept).
+// ---------------------------------------------------------------------------
+
+const COOKSTYLE_ROW: NormalizedProblem = {
+  id: 'lint-cookstyle-0',
+  severity: 'info',
+  message: 'Line is longer than 80 characters',
+  source: 'cookstyle',
+};
+
+const ANSIBLE_LINT_ROW: NormalizedProblem = {
+  id: 'lint-ansible-0',
+  severity: 'info',
+  message: 'Playbook should use FQCN for module names',
+  source: 'ansible-lint',
+};
+
+describe('groupForSource — T6 gaps', () => {
+  it('classifies bare tofu as Validate and bare cookstyle as Lint', () => {
+    expect(groupForSource('tofu')).toBe('Validate');
+    expect(groupForSource('tofu')).not.toBe('Other');
+    expect(groupForSource('cookstyle')).toBe('Lint');
+    expect(groupForSource('ansible-lint')).toBe('Lint');
+    expect(groupForSource('puppet-lint')).toBe('Lint');
+    expect(groupForSource('checkov · CKV_X')).toBe('Security');
+  });
+});
+
+describe('ProblemsPane — Lint group never offers fixes (T6/P4)', () => {
+  it('renders NO fix buttons in the Lint group even with both callbacks supplied', () => {
+    const onFixProblem = vi.fn();
+    const onFixGroup = vi.fn();
+    render(
+      <ProblemsPane
+        problems={[COOKSTYLE_ROW, ANSIBLE_LINT_ROW]}
+        open
+        onToggle={() => undefined}
+        onJump={() => undefined}
+        onFixProblem={onFixProblem}
+        onFixGroup={onFixGroup}
+      />
+    );
+
+    expect(screen.getByText('Lint (2)')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Fix all/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Fix with AI/ })).not.toBeInTheDocument();
+    expect(onFixProblem).not.toHaveBeenCalled();
+    expect(onFixGroup).not.toHaveBeenCalled();
+  });
+
+  it('keeps lint rows clickable for jumping (read-only advisory UX)', () => {
+    const onJump = vi.fn();
+    render(
+      <ProblemsPane problems={[COOKSTYLE_ROW]} open onToggle={() => undefined} onJump={onJump} />
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: `info: ${COOKSTYLE_ROW.message}` }));
+    expect(onJump).toHaveBeenCalledWith(COOKSTYLE_ROW);
+  });
+
+  it('renders the absent-feeder case gracefully: no Lint header, no crash', () => {
+    // Every advisory was dropped upstream (malformed payloads) — the pane must
+    // show its empty state instead of a phantom "Lint (0)" group.
+    render(
+      <ProblemsPane
+        problems={[]}
+        open
+        onToggle={() => undefined}
+        onJump={() => undefined}
+        onFixProblem={() => undefined}
+        onFixGroup={() => undefined}
+      />
+    );
+
+    expect(screen.getByText('No problems detected')).toBeInTheDocument();
+    expect(screen.queryByText(/Lint \(/)).not.toBeInTheDocument();
+  });
+});

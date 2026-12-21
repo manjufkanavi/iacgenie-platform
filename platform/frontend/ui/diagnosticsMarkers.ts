@@ -254,6 +254,20 @@ export function markerEligibleProblems(list: NormalizedProblem[]): NormalizedPro
   return list.filter((problem) => problem && problem.fileScope !== true);
 }
 
+/**
+ * T6 (additive): pure staleness guard for ASYNC marker batches. Returns true
+ * when a batch was computed against a superseded model version — the caller
+ * must drop it instead of squiggling positions that no longer exist. A
+ * `undefined`/`null` origin marks the synchronous path (the batch was built
+ * from data already in hand), which is never stale.
+ */
+export function shouldDropStaleMarkers(
+  currentVersionId: number,
+  originVersionId: number | undefined | null
+): boolean {
+  return typeof originVersionId === 'number' && originVersionId !== currentVersionId;
+}
+
 // ---------------------------------------------------------------------------
 // F5 (t_5642a0b1) — CM lint-advisory ingestion (ADDITIVE only; nothing above
 // changes). The CM track runs ansible-lint / cookstyle / puppet-lint; until a

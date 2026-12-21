@@ -21,13 +21,18 @@ loader.config({ monaco });
 // "editor looks old/default" symptom. Both calls are idempotent, so this is
 // also safe under HMR / re-import.
 registerHCLLanguage();
+// T6: Ruby/Puppet Monarch tokenizers and the quick-fix code-action provider —
+// same module-scope idempotent-registration rationale as the block above.
+registerRubyLanguage();
+registerPuppetLanguage();
+registerIacgenieCodeActions();
 monaco.editor.defineTheme('iacgenieHclDark', iacgenieHclDark);
 monaco.editor.defineTheme('iacgenieHclLight', iacgenieHclLight);
 // P3b: Primer-tuned light theme used when the app theme is light.
 monaco.editor.defineTheme('iacgenieLight', iacgenieLight);
 
 import { GeneratedFile, ValidationIssue } from '@/types';
-import { getLanguageFromExtension, registerHCLLanguage, iacgenieHclDark, iacgenieHclLight, iacgenieLight } from './monaco-themes';
+import { getLanguageFromExtension, registerHCLLanguage, registerRubyLanguage, registerPuppetLanguage, iacgenieHclDark, iacgenieHclLight, iacgenieLight } from './monaco-themes';
 import { useThemeStore } from '../store/useThemeStore';
 import FileTree from '@/FileTree';
 import { workflowService } from '@/workflowService';
@@ -46,9 +51,13 @@ import {
   markerEligibleProblems,
   pickMarkerKey,
   securityFindingsToProblems,
+  shouldDropStaleMarkers,
   toProblemSeverity,
 } from './diagnosticsMarkers';
-import type { CmLintAdvisory, NormalizedProblem, SecurityFinding } from './diagnosticsMarkers';
+import type { CmLintAdvisory, IMarkerData, NormalizedProblem, SecurityFinding } from './diagnosticsMarkers';
+// T6: quick-fix code actions — pure builder unit-tested in isolation; hosts
+// inject handlers via setCodeActionHandlers (see the handler effect below).
+import { setCodeActionHandlers, registerIacgenieCodeActions } from './codeActions';
 import RepairDiffModal from '../pipeline/RepairDiffModal';
 import type { RepairAttemptMeta, RepairHistoryRow } from '../pipeline/RepairDiffModal';
 import { computeFileDiffs } from '../pipeline/repairDiffUtils';
@@ -157,9 +166,9 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
   const selectedFileRef = useRef<GeneratedFile | null>(selectedFile);
   selectedFileRef.current = selectedFile;
   const problemsRef = useRef<NormalizedProblem[]>([]);
-  const applyMarkersRef = useRef<(list: NormalizedProblem[], fileName: string | null) => void>(
-    () => undefined
-  );
+  const applyMarkersRef = useRef<
+    (list: NormalizedProblem[], fileName: string | null, originVersionId?: number) => void
+  >(() => undefined);
 
   // States
   const [isDiffMode, setIsDiffMode] = useState(false);
@@ -679,13 +688,24 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
   );
 
   // --- (b) Monaco markers --------------------------------------------------
-  const applyMarkers = useCallback((list: NormalizedProblem[], fileName: string | null) => {
-    const model = editorRef.current?.getModel();
-    if (!model) return;
-    const byFile = diagnosticsToFileMarkers(markerEligibleProblems(list));
-    const key = pickMarkerKey(byFile, fileName);
-    monaco.editor.setModelMarkers(model, MARKER_OWNER, key ? byFile.get(key) || [] : []);
-  }, []);
+  // T6: `originVersionId` threads the model version a batch was computed
+  // against. The synchronous problems-prop path passes none (always fresh);
+  // any future ASYNC producer must capture
+  // `editorRef.current?.getModel()?.getVersionId()` when its request starts
+  // and thread it through — late results against a superseded version are
+  // dropped instead of squiggling positions that no longer exist. Owner stays
+  // MARKER_OWNER ('iacgenie-diagnostics').
+  const applyMarkers = useCallback(
+    (list: NormalizedProblem[], fileName: string | null, originVersionId?: number) => {
+      const model = editorRef.current?.getModel();
+      if (!model) return;
+      if (shouldDropStaleMarkers(model.getVersionId(), originVersionId)) return;
+      const byFile = diagnosticsToFileMarkers(markerEligibleProblems(list));
+      const key = pickMarkerKey(byFile, fileName);
+      monaco.editor.setModelMarkers(model, MARKER_OWNER, key ? byFile.get(key) || [] : []);
+    },
+    []
+  );
 
   applyMarkersRef.current = applyMarkers;
 
@@ -1127,6 +1147,80 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
     appendLog('info', `Security fix proposal ${proposal?.id ?? '(unknown)'} rejected \u2014 buffer unchanged.`);
     clearSecurityFix();
   }, [appendLog, clearSecurityFix, securityFix.proposal]);
+
+  // --- T6: quick-fix code actions (lightbulb) -------------------------------
+  // Handlers are injected at module scope (ui/codeActions.ts) and read lazily
+  // by the provider. Real work lives behind this ref, refreshed every render,
+  // so the injection effect runs exactly once and never holds stale bindings
+  // (same ref discipline as applyMarkersRef / problemsRef above).
+  const codeActionBridgeRef = useRef<{
+    runFormat: () => void;
+    showLogs: () => void;
+    jumpToNext: () => void;
+    fixWithAI: (message: string, marker: IMarkerData) => void;
+  }>({
+    runFormat: () => undefined,
+    showLogs: () => undefined,
+    jumpToNext: () => undefined,
+    fixWithAI: () => undefined,
+  });
+
+  codeActionBridgeRef.current = {
+    // Deterministic HCL fix: wired through the EXISTING stage-retry path —
+    // tofu.runStage('format') is precisely what the repair Retry button calls
+    // (RETRYABLE_STAGES maps fmt → 'format'). No range-scoped fmt entry point
+    // exists, so the honest title is a stage-level re-run.
+    runFormat: () => {
+      void tofu.runStage(RETRYABLE_STAGES.fmt).then((ok) => {
+        appendLog(
+          ok ? 'success' : 'error',
+          ok ? 'Re-ran format stage \u2014 succeeded.' : 'Re-ran format stage \u2014 still failing.'
+        );
+      });
+    },
+    showLogs: () => handleDockPaneChange('logs'),
+    jumpToNext: () => {
+      const next = problemsRef.current[0];
+      if (next) jumpToProblem(next);
+    },
+    // The AI action never auto-applies: it routes into the SAME P2c guarded
+    // remediation flow the Problems pane "Fix with AI" already uses.
+    fixWithAI: (message: string, marker: IMarkerData) => {
+      const line = typeof marker.startLineNumber === 'number' ? marker.startLineNumber : null;
+      const column = typeof marker.startColumn === 'number' ? marker.startColumn : null;
+      void handleFixSecurityProblems(
+        [
+          {
+            id: `code-action-${line ?? 0}-${column ?? 0}`,
+            severity: marker.severity === 8 ? 'error' : marker.severity === 4 ? 'warning' : 'info',
+            message,
+            file: selectedFileRef.current?.name ?? null,
+            line,
+            column,
+            source: 'editor',
+          },
+        ],
+        'single'
+      );
+    },
+  };
+
+  useEffect(() => {
+    setCodeActionHandlers({
+      getDeterministicFixes: (lang, markers) =>
+        lang === 'hcl' &&
+        Array.isArray(markers) &&
+        markers.some(
+          (m) => m && typeof m.message === 'string' && m.message.toLowerCase().includes('format')
+        )
+          ? [{ title: 'Re-run format stage', run: () => codeActionBridgeRef.current.runFormat() }]
+          : [],
+      onFixWithAI: (message, marker) => codeActionBridgeRef.current.fixWithAI(message, marker),
+      onShowStageLog: () => codeActionBridgeRef.current.showLogs(),
+      onJumpToNextError: () => codeActionBridgeRef.current.jumpToNext(),
+    });
+    return () => setCodeActionHandlers(null);
+  }, []);
 
 
   // Determine active file content (resolve from cache for lazy-loaded files)

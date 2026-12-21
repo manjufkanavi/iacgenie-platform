@@ -298,14 +298,236 @@ export function registerHCLLanguage(): void {
 }
 
 // ============================================================
+// Ruby Monarch Tokenizer (T6 — Chef manifests)
+// ============================================================
+
+/**
+ * PURE tokenizer DATA (no side effects, no Monaco bootstrapping) so unit tests
+ * can assert its shape without loading the editor bundle. Emits ONLY token
+ * classes that already exist in the iacgenie themes above — never new colors.
+ * 'white' is structural (inherits the editor foreground), same precedent as
+ * the HCL tokenizer.
+ */
+export const RUBY_TOKENIZER: monaco.languages.IMonarchLanguage = {
+  tokenPostfix: '.ruby',
+
+  defaultToken: '',
+
+  keywords: [
+    'def',
+    'class',
+    'module',
+    'if',
+    'elsif',
+    'else',
+    'unless',
+    'end',
+    'do',
+    'begin',
+    'rescue',
+    'ensure',
+    'then',
+    'when',
+    'case',
+    'return',
+    'yield',
+    'break',
+    'next',
+    'redo',
+    'retry',
+  ],
+
+  operators: ['=>', '->', '===', '!~'],
+
+  tokenizer: {
+    root: [
+      // Comments
+      [/#.*$/, 'comment'],
+
+      // Heredocs (<<EOS, <<-EOS, <<~EOS, optionally quoted tag) — mirrors the
+      // HCL heredoc pattern; the dynamic state falls back to `heredoc`.
+      [/<<[~-]?['"]?(\w+)['"]?/, { token: 'tag', bracket: '@open', next: 'heredoc.$1' }],
+
+      // Double-quoted strings (enter the string state for #{...} interpolation)
+      [/"(?=.)/, { token: 'string', bracket: '@open', next: 'string' }],
+
+      // Single-quoted strings
+      [/'(?:[^'\\]|\\.)*'/, 'string'],
+
+      // Symbols (:name, :name?, :name!, :name=)
+      [/:[a-zA-Z_]\w*[?!=]?/, 'attribute'],
+
+      // Instance / class / global variables (@x, @@x, $x)
+      [/[@$]{1,2}[a-zA-Z_]\w*/, 'reference'],
+
+      // Constants (Chef resource names, module paths)
+      [/\b[A-Z]\w*\b/, 'tag'],
+
+      // Keywords
+      [/\b(def|class|module|if|elsif|else|unless|end|do|begin|rescue|ensure|then|when|case|return|yield|break|next|redo|retry)\b/, 'keyword'],
+      [/\b(true|false|nil|self|super|and|or|not)\b/, 'keyword.control'],
+
+      // Numbers
+      [/\d+(\.\d+)?/, 'number'],
+
+      // Operators (covers => -> === !~ and single-char arithmetic/logic)
+      [/[+*/%<>=&|^~?!:-]+/, 'operator'],
+
+      // Brackets
+      [/[{}[\]()]/, 'bracket'],
+
+      // Punctuation
+      [/[,;]/, 'punctuation'],
+
+      // Whitespace
+      [/ +/, 'white'],
+    ],
+
+    string: [
+      // Interpolation inside double quotes: #{ expr }
+      [/#\{/, { token: 'interpolation.bracket', bracket: '@open', next: 'interpolation' }],
+      [/[^"\\#]+/, 'string'],
+      // A bare '#' inside a string is content, not a comment opener.
+      [/#[^{\n]/, 'string'],
+      // Escape sequences stay 'string' (no new token classes).
+      [/\\./, 'string'],
+      [/"$/, { token: 'string', bracket: '@close', next: '@pop' }],
+      [/"(?=.)/, { token: 'string', bracket: '@open', next: 'string' }],
+    ],
+
+    interpolation: [
+      [/\}/, { token: 'interpolation.bracket', bracket: '@close', next: '@pop' }],
+      [/#\{/, { token: 'interpolation.bracket', bracket: '@open' }],
+      [/[^}]+/, 'interpolation'],
+    ],
+
+    heredoc: [
+      [/./, 'string'],
+    ],
+  },
+};
+
+export function registerRubyLanguage(): void {
+  if (monaco.languages.getLanguages().find((l) => l.id === 'ruby')) {
+    return;
+  }
+
+  monaco.languages.register({ id: 'ruby' });
+  monaco.languages.setMonarchTokensProvider('ruby', RUBY_TOKENIZER);
+}
+
+// ============================================================
+// Puppet Monarch Tokenizer (T6 — Puppet manifests)
+// ============================================================
+
+/**
+ * PURE tokenizer DATA — same purity/color rules as {@link RUBY_TOKENIZER}.
+ */
+export const PUPPET_TOKENIZER: monaco.languages.IMonarchLanguage = {
+  tokenPostfix: '.puppet',
+
+  defaultToken: '',
+
+  keywords: [
+    'class',
+    'define',
+    'node',
+    'site',
+    'inherits',
+    'contains',
+    'include',
+    'require',
+  ],
+
+  operators: ['=>', '->', '~>'],
+
+  tokenizer: {
+    root: [
+      // Comments
+      [/#.*$/, 'comment'],
+
+      // Variables ($name, $fqdn::var)
+      [/\$[a-zA-Z0-9_:]+/, 'reference'],
+
+      // Resource type names — bare words and capitalized types/classes
+      [/\b(package|file|service|exec|user|group|cron|mount|schedule|notify|host|stage|vcsrepo|sshkey|telnet|yang|zone)\b/, 'tag'],
+      [/\b[A-Z]\w*\b/, 'tag'],
+
+      // Attribute names (identifier directly before =>)
+      [/[a-zA-Z_]\w*(?=\s*=>)/, 'attribute'],
+
+      // Double-quoted strings with ${...} interpolation
+      [/"(?=.)/, { token: 'string', bracket: '@open', next: 'string' }],
+
+      // Single-quoted strings
+      [/'(?:[^'\\]|\\.)*'/, 'string'],
+
+      // Keywords
+      [/\b(class|define|node|site|inherits|contains|include|require)\b/, 'keyword'],
+      [/\b(true|false|undef|if|elsif|else|case|default|and|or|not)\b/, 'keyword.control'],
+
+      // Numbers
+      [/\d+(\.\d+)?/, 'number'],
+
+      // Arrows and assignment operators
+      [/=>|->|~>|\+|-|=|<|>|\*|\/|%/, 'operator'],
+
+      // Brackets
+      [/[{}[\]()]/, 'bracket'],
+
+      // Punctuation (':'' doubles as the case-selector separator)
+      [/[,;:]/, 'punctuation'],
+
+      // Whitespace
+      [/ +/, 'white'],
+    ],
+
+    string: [
+      // Interpolation inside double quotes: ${ expr }
+      [/\$\{/, { token: 'interpolation.bracket', bracket: '@open', next: 'interpolation' }],
+      [/\$[a-zA-Z0-9_:]+/, 'string'],
+      [/[^"\\$]+/, 'string'],
+      // A bare '$' inside a string is content, not a variable opener.
+      [/\$[^{\n]/, 'string'],
+      [/\\./, 'string'],
+      [/"$/, { token: 'string', bracket: '@close', next: '@pop' }],
+      [/"(?=.)/, { token: 'string', bracket: '@open', next: 'string' }],
+    ],
+
+    interpolation: [
+      [/\}/, { token: 'interpolation.bracket', bracket: '@close', next: '@pop' }],
+      [/\$\{/, { token: 'interpolation.bracket', bracket: '@open' }],
+      [/[^}]+/, 'interpolation'],
+    ],
+  },
+};
+
+export function registerPuppetLanguage(): void {
+  if (monaco.languages.getLanguages().find((l) => l.id === 'puppet')) {
+    return;
+  }
+
+  monaco.languages.register({ id: 'puppet' });
+  monaco.languages.setMonarchTokensProvider('puppet', PUPPET_TOKENIZER);
+}
+
+// ============================================================
 // Language Detection
 // ============================================================
 
 export function getLanguageFromExtension(file: GeneratedFile): string {
   const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
+  // T6: .rb (Chef) and .pp (Puppet) get their own Monarch tokenizers above —
+  // before T6 they fell through to the 'hcl' default and CM manifests were
+  // highlighted as Terraform. YAML ansible-awareness is a deliberate no-op:
+  // Monaco's built-in yaml tokenizer already handles '#' comments and ansible
+  // playbooks are valid YAML; a custom yaml tokenizer is risk > reward.
+  // (.erb/.epp remain out of scope.)
   const langMap: Record<string, string> = {
     tf: 'hcl',
     tfvars: 'hcl',
+    rb: 'ruby',
+    pp: 'puppet',
     json: 'json',
     sh: 'shell',
     bash: 'shell',

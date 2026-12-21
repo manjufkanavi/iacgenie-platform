@@ -8,6 +8,7 @@ import {
   pickMarkerKey,
   securityFindingsToProblems,
   securitySourceChip,
+  shouldDropStaleMarkers,
   toProblemSeverity,
   toSecuritySeverity,
 } from '../ui/diagnosticsMarkers';
@@ -258,5 +259,29 @@ describe('markerEligibleProblems', () => {
     const markers = grouped.get('main.tf') || [];
     expect(markers).toHaveLength(1);
     expect(markers[0]).toMatchObject({ severity: 8, startLineNumber: 2, startColumn: 11 });
+  });
+});
+
+describe('shouldDropStaleMarkers (T6)', () => {
+  it('keeps batches whose origin matches the current model version', () => {
+    expect(shouldDropStaleMarkers(5, 5)).toBe(false);
+  });
+
+  it('drops batches computed against a superseded model version', () => {
+    expect(shouldDropStaleMarkers(6, 5)).toBe(true);
+    expect(shouldDropStaleMarkers(5, 6)).toBe(true);
+  });
+
+  it('never treats the synchronous path (undefined/null origin) as stale', () => {
+    expect(shouldDropStaleMarkers(3, undefined)).toBe(false);
+    expect(shouldDropStaleMarkers(3, null)).toBe(false);
+  });
+
+  it('degrades sanely on non-number inputs', () => {
+    // A non-number origin is ignored — treated as "no origin recorded".
+    expect(shouldDropStaleMarkers(3, 'x' as unknown as number)).toBe(false);
+    // A nonsensical current version conservatively drops async batches rather
+    // than squiggling positions we cannot verify.
+    expect(shouldDropStaleMarkers(Number.NaN, 2)).toBe(true);
   });
 });

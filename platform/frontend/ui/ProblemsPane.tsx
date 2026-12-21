@@ -57,10 +57,19 @@ export function groupForSource(source: string | undefined): ProblemGroup {
   if (normalized.includes(' · ') || normalized.startsWith('trivy') || normalized.startsWith('checkov')) {
     return 'Security';
   }
-  if (normalized === 'opentofu' || normalized === 'validator' || normalized.includes('validate')) {
+  // T6: a bare 'tofu' source belongs with the validate stage (the old check
+  // only matched 'opentofu'/'validator'/*validate* and dropped it to Other).
+  if (
+    normalized === 'opentofu' ||
+    normalized === 'tofu' ||
+    normalized === 'validator' ||
+    normalized.includes('validate')
+  ) {
     return 'Validate';
   }
-  if (normalized.includes('lint')) return 'Lint';
+  // T6: bare 'cookstyle' (a CM linter) lands in Lint even when a host feeds
+  // the raw tool name instead of the 'cmLintSource' '<tool>-lint' chip.
+  if (normalized.includes('lint') || normalized === 'cookstyle') return 'Lint';
   return 'Other';
 }
 
