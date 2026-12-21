@@ -18,9 +18,12 @@ telemetry {
 }
 
 # === Listener (HTTP — TLS terminated at Nginx) ===
-# OpenBao listens on 127.0.0.1 only. Nginx handles external TLS termination.
+# Bind 0.0.0.0 INSIDE the container: Docker's published-port forward targets the container IP,
+# not the container loopback, so a 127.0.0.1 inner bind makes the service unreachable from the
+# host (and from the playbook health check) despite the port being "published". External exposure
+# is unchanged — the host publish is 127.0.0.1-only and nginx/Cloudflare terminate external TLS.
 listener "tcp" {
-  address     = "127.0.0.1:8200"
+  address     = "0.0.0.0:8200"
   tls_disable = 1
 }
 
