@@ -199,6 +199,27 @@ interface MonacoWorkspacePanelProps {
    * behaviour byte-identical (same discipline as onPlanSummaryChange).
    */
   onRunbarStateChange?: (s: RunbarState) => void;
+  /**
+   * T8 (campaign): chrome escape hatch. 'internal' (default) renders the panel's
+   * own header, PipelineRibbon, sidebar FileTree and inner BottomDock exactly as
+   * today. 'external' suppresses ALL of them — the host shell owns chrome —
+   * while the editor and marker/tinting logic keep running untouched.
+   * Default-off: existing consumers never pass it.
+   */
+  chrome?: 'internal' | 'external';
+  /**
+   * T8: imperative reveal seam for external hosts (Security/Problems go-to-line).
+   * Any change of `nonce` reveals + focuses the named file at the given line; a
+   * file other than the selection is switched to first (pending-jump path).
+   */
+  revealTarget?: { file: string; line: number; nonce: number };
+  /**
+   * T8: imperative run-stage seam for external hosts (Runbar). Any change of
+   * `nonce` routes the given stageId through the panel's EXISTING stage-execution
+   * path (chip semantics: approval gates confirm first; everything else executes
+   * via useStageRuns). The panel remains the sole owner of execution (R4).
+   */
+  runStageRequest?: { stageId: string; nonce: number };
 }
 
 const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
@@ -225,10 +246,16 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
   onRequestDeploy,
   onPlanSummaryChange,
   onRunbarStateChange,
+  chrome = 'internal',
+  revealTarget,
+  runStageRequest,
 }) => {
   // P3b (t_09bd9ab0): follow the app theme unless the caller pins themeMode.
   const appTheme = useThemeStore((s) => s.theme);
   const resolvedTheme = themeModeProp ?? appTheme;
+  // T8: external-chrome mode — the host shell renders header/ribbon/tree/dock;
+  // the panel keeps only the editor column (+ modals/overlays). Default 'internal'.
+  const chromeExternal = chrome === 'external';
 
   const [internalSidebarOpen, setInternalSidebarOpen] = useState(true);
   const sidebarOpen = controlledSidebarOpen ?? internalSidebarOpen;
@@ -245,6 +272,16 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
   const applyMarkersRef = useRef<
     (list: NormalizedProblem[], fileName: string | null, originVersionId?: number) => void
   >(() => undefined);
+  // T8: line-tinting companion of applyMarkersRef — same normalized feed, same
+  // ref discipline (the memoised mount callback reaches it without capturing
+  // bindings declared further down).
+  const applyTintingsRef = useRef<(list: NormalizedProblem[], fileName: string | null) => void>(
+    () => undefined
+  );
+  // Which editor instance owns the current decorations collection (a diff-mode
+  // remount must not tint a stale widget).
+  const tintOwnerRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
+  const tintCollectionRef = useRef<monaco.editor.IEditorDecorationsCollection | null>(null);
 
   // States
   const [isDiffMode, setIsDiffMode] = useState(false);
@@ -422,6 +459,8 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
       // memoised, so it reaches the painter and the live problem list through
       // refs instead of capturing bindings declared further down.
       applyMarkersRef.current(problemsRef.current, selectedFileRef.current?.name ?? null);
+      // T8: paint the line tints we already know about (same feed as markers).
+      applyTintingsRef.current(problemsRef.current, selectedFileRef.current?.name ?? null);
 
       // T7: explicit save shortcut — editor-scoped AND window-level (Mac
       // semantics; works even when focus leaves the Monaco widget).
@@ -574,6 +613,43 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
   // confirm). Target carries the elected CM tool + the requiresApproval stage.
   const [cmConfirmOpen, setCmConfirmOpen] = useState(false);
   const [cmConfirmTarget, setCmConfirmTarget] = useState<{ tool: ToolId; stageId: string } | null>(null);
+
+  // T8(c) — Runbar seam: prop-driven stage execution. R4 verification: stage
+  // execution is hook-internal — PipelineRibbon chips render StageRunner whose
+  // onRunStage calls stageRuns.runStage(tool, id), with requiresApproval nodes
+  // routed through the confirm modals. This minimal prop-driven bridge replays
+  // THAT SAME path when runStageRequest.nonce changes (panel-only writes; no
+  // PipelineRibbon/StageRunner edits).
+  const lastRunStageNonceRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (!runStageRequest) return;
+    if (lastRunStageNonceRef.current === runStageRequest.nonce) return;
+    lastRunStageNonceRef.current = runStageRequest.nonce;
+    const { stageId } = runStageRequest;
+    for (const { tool, stages } of stageTracks) {
+      const def = stages.find((stage) => stage.id === stageId);
+      if (!def) continue;
+      if (def.requiresApproval) {
+        // Same confirmation gate the discrete chips use.
+        if (tool !== 'opentofu') {
+          setCmConfirmTarget({ tool, stageId });
+          setCmConfirmOpen(true);
+        } else {
+          pendingApprovalNodeRef.current = { tool, stageId };
+          setConfirmApplyOpen(true);
+        }
+        return;
+      }
+      void stageRuns.runStage(tool, stageId);
+      return;
+    }
+    // Unknown stage id for the active tracks — honest no-op, logged for operators.
+    onAddLog?.({
+      stage: 'run_stage_request',
+      status: 'error',
+      message: `Unknown stage "${stageId}" for the active pipeline tracks.`,
+    });
+  }, [runStageRequest, stageTracks, stageRuns.runStage, onAddLog]);
 
 
   /** (Re)read the reviewable plan for the connected session. `force` regenerates
@@ -846,6 +922,59 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
     applyMarkers(problems, selectedFile?.name ?? null);
   }, [applyMarkers, problems, selectedFile]);
 
+  // --- (b2) Line tinting (T8) --------------------------------------------------
+  // Same single diagnostics source as the gutter markers: markerEligibleProblems
+  // → diagnosticsToFileMarkers → pickMarkerKey. Error/warning lines of the CURRENT
+  // file get whole-line decorations (--theme-err-bg / --theme-warn-bg semantics via
+  // the class rules injected next to the root). The collection is recreated when
+  // the editor identity changes (diff-mode remount) and refreshed whenever the
+  // problems or the open file change. No second diagnostics source.
+  const applyLineTinting = useCallback((list: NormalizedProblem[], fileName: string | null) => {
+    const editor = editorRef.current;
+    if (!editor) return;
+    // Defensive: hosts whose editor stubs predate the decorations-collection API
+    // simply get no tinting (gutter markers are unaffected).
+    if (typeof editor.createDecorationsCollection !== 'function') return;
+    if (tintOwnerRef.current !== editor || !tintCollectionRef.current) {
+      tintOwnerRef.current = editor;
+      tintCollectionRef.current = editor.createDecorationsCollection();
+    }
+    const byFile = diagnosticsToFileMarkers(markerEligibleProblems(list));
+    const key = pickMarkerKey(byFile, fileName);
+    const markers = key ? byFile.get(key) || [] : [];
+    // Worst severity per line wins (Error 8 beats Warning 4).
+    const severityByLine = new Map<number, number>();
+    for (const marker of markers) {
+      const line = marker.startLineNumber;
+      const previous = severityByLine.get(line);
+      if (previous === undefined || marker.severity > previous) {
+        severityByLine.set(line, marker.severity);
+      }
+    }
+    const decorations: monaco.editor.IModelDeltaDecoration[] = [];
+    severityByLine.forEach((severity, line) => {
+      // monaco.MarkerSeverity literals mirror diagnosticsMarkers.ts (Warning 4, Error 8).
+      const className =
+        severity >= 8
+          ? 'iacgenie-line-tint-error'
+          : severity >= 4
+            ? 'iacgenie-line-tint-warning'
+            : null;
+      if (!className) return;
+      decorations.push({
+        range: { startLineNumber: line, startColumn: 1, endLineNumber: line, endColumn: 1000000 },
+        options: { isWholeLine: true, className },
+      });
+    });
+    tintCollectionRef.current.set(decorations);
+  }, []);
+
+  applyTintingsRef.current = applyLineTinting;
+
+  useEffect(() => {
+    applyLineTinting(problems, selectedFile?.name ?? null);
+  }, [applyLineTinting, problems, selectedFile]);
+
   useEffect(
     () => () => {
       const model = editorRef.current?.getModel();
@@ -1046,6 +1175,45 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
     });
     return () => cancelAnimationFrame(frame);
   }, [selectedFile, revealPosition]);
+
+  // --- T8(b) — external reveal seam -----------------------------------------
+  // Security/Problems go-to-line: on every revealTarget.nonce change, reveal +
+  // focus the named model at the requested line. Cross-file requests ride the
+  // SAME pending-jump stash as ProblemsPane jumps (buffer hydrates first, then
+  // the effect above reveals); same-file requests revealRangeInCenter + focus.
+  const lastRevealNonceRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (!revealTarget) return;
+    if (lastRevealNonceRef.current === revealTarget.nonce) return;
+    lastRevealNonceRef.current = revealTarget.nonce;
+    const target = typeof revealTarget.file === 'string' ? revealTarget.file.trim() : '';
+    const currentName = selectedFileRef.current?.name ?? null;
+    if (target && target !== currentName) {
+      const known = files.find((file) => file.name === target) || null;
+      pendingJumpRef.current = {
+        file: target,
+        line: Number.isFinite(revealTarget.line) ? Math.floor(revealTarget.line) : null,
+        column: null,
+      };
+      onFileSelect(known || { name: target, language: 'hcl', content: '' });
+      return;
+    }
+    const editor = editorRef.current;
+    const model = editor?.getModel();
+    if (!editor || !model) return;
+    const lineCount = Math.max(1, model.getLineCount());
+    const rawLine = Number.isFinite(revealTarget.line) ? Math.floor(revealTarget.line) : 1;
+    const line = Math.min(Math.max(1, rawLine), lineCount);
+    const maxColumn = Math.max(1, model.getLineMaxColumn(line));
+    editor.setPosition({ lineNumber: line, column: 1 });
+    editor.revealRangeInCenter({
+      startLineNumber: line,
+      startColumn: 1,
+      endLineNumber: line,
+      endColumn: maxColumn,
+    });
+    editor.focus();
+  }, [revealTarget, files, onFileSelect]);
 
   // --- (e) Repair diff orchestration --------------------------------------
   const [repairsOpen, setRepairsOpen] = useState(false);
@@ -1993,7 +2161,14 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
         background: 'var(--color-m7-editor-bg)',
       }}
     >
+      {/* T8: line-tint class rules (theme-token semantics; zero visual
+          footprint until tint decorations exist). */}
+      <style>{`
+.iacgenie-line-tint-error { background-color: var(--theme-err-bg, rgba(248, 113, 113, 0.12)); }
+.iacgenie-line-tint-warning { background-color: var(--theme-warn-bg, rgba(251, 191, 36, 0.12)); }
+`}</style>
       {/* Header bar: Explorer/File title + actions */}
+      {!chromeExternal && (
       <div className="flex items-center justify-between px-4 h-11 shrink-0 border-b border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#161b22]/30 select-none">
         <div className="flex items-center gap-2">
           <button
@@ -2095,10 +2270,12 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
           </button>
         </div>
       </div>
+      )}
 
       {/* T5 — pipeline ribbon: the stage runner plus (with a connected session)
           the plan preview and simulated apply. Replaces the old dock Pipeline /
           Plan / Apply tabs; sections are keep-alive inside the ribbon body. */}
+      {!chromeExternal && (
       <PipelineRibbon
         pulse={ribbonPulse}
         defaultExpanded={false}
@@ -2420,6 +2597,7 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
             : []),
         ]}
       />
+      )}
 
       {/* GT-3 §4 — session-notice banner (403 / 404 / 409), same family as the
           offline/connection band: one alert strip, dismissed by hand. */}
@@ -2462,6 +2640,7 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
           usable; the shrinkable sections below absorb the deficit instead. */}
       <div className="flex flex-1 min-h-[240px] overflow-hidden">
         {/* Sidebar Explorer */}
+        {!chromeExternal && (
         <div
           className="shrink-0 flex flex-col overflow-hidden transition-all"
           style={{
@@ -2524,6 +2703,7 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
             </div>
           )}
         </div>
+        )}
 
         {/* Monaco Editor / Diff Editor */}
         <div className="flex-1 min-w-0 h-full relative">
@@ -2768,6 +2948,7 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
           RepairDiffModal x2, save-conflict) still renders OUTSIDE the dock. Panes
           are keep-alive: inactive bodies stay mounted (display:none) so stage
           timers, mount probes and handlers keep parity across tab switches. */}
+      {!chromeExternal && (
       <BottomDock
         activePaneId={dockPane}
         onPaneChange={handleDockPaneChange}
@@ -2809,6 +2990,7 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
           },
         ]}
       />
+      )}
 
       {/* T8 — stage-fix proposal review card (panel-level overlay, sibling of
           the dock: backdrop + centered card). Esc/backdrop/X close = DISMISS
