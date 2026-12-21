@@ -95,7 +95,7 @@ describe('requestStageFix', () => {
     expect(headers['Content-Type']).toBe('application/json');
     expect(headers.Authorization).toBe(`Bearer ${TOKEN}`);
     expect(JSON.parse(String(call.init?.body))).toEqual({
-      tool: 'opentofu',
+      tool: 'tofu',
       stage: 'validate',
       error_log: 'main.tf:3 error',
       file_path: 'main.tf',

@@ -57,6 +57,18 @@ export interface StageFixProposalSummary {
 export const STAGE_FIX_STALE_CONTEXT = 'STAGE_FIX_STALE_CONTEXT';
 export const STAGE_FIX_ATTEMPT_CAP_EXCEEDED = 'STAGE_FIX_ATTEMPT_CAP_EXCEEDED';
 
+/**
+ * Translate the frontend {@link ToolId} vocabulary into the stage-fix router's
+ * wire vocabulary. The backend dispatches on exactly two tool families —
+ * `tofu` (OpenTofu provisioning) and `cm` (any configuration-management tool;
+ * the elected CM tool is resolved server-side at draft time) — while the UI
+ * tracks the concrete tool id. Sending the raw ToolId (e.g. "opentofu") makes
+ * the router reject the request with 400 UNKNOWN_STAGE.
+ */
+function toWireTool(tool: ToolId): 'tofu' | 'cm' {
+  return tool === 'opentofu' ? 'tofu' : 'cm';
+}
+
 /** Typed transport failure carrying HTTP status + machine-readable code. */
 export class StageFixError extends Error {
   readonly status: number;
@@ -143,7 +155,7 @@ export async function requestStageFix(opts: RequestStageFixOptions): Promise<Sta
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
     },
     body: JSON.stringify({
-      tool: opts.tool,
+      tool: toWireTool(opts.tool),
       stage: opts.stage,
       error_log: opts.errorLog,
       file_path: opts.filePath,

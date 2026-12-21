@@ -358,7 +358,7 @@ describe('MonacoWorkspacePanel — T8 stage-fix loop (save-once + runStage-once)
     // error_log carries the verbatim stage failure (built by useTofuStages
     // from exit code + stderr tail) — it must contain the diagnostic.
     expect(fixCalls[0]!.body).toMatchObject({
-      tool: 'opentofu',
+      tool: 'tofu',
       stage: 'validate',
       file_path: 'main.tf',
       content_sha256: createHash('sha256').update(OLD_CONTENT, 'utf8').digest('hex'),
