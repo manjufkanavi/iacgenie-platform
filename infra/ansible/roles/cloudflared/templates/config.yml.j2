@@ -23,5 +23,9 @@ ingress:
   - hostname: gitea.iacgenie.com
     service: http://localhost:{{ gitea_http_port | default(3000) }}
 
+  # Android emulator testing stack (homeserver, separate host - not a prod-local container)
+  - hostname: android.iacgenie.com
+    service: http://{{ android_emulator_origin | default('192.168.0.116:8080') }}
+
   # Default deny (unauthorized subdomain access)
   - service: http_status:404
