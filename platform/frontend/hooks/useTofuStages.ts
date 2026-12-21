@@ -19,7 +19,12 @@
  *    half-mounted workspace can never clobber server truth with empty files.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { TofuStage } from '../ui/TofuWorkflowStatusBar';
+export interface TofuStage {
+  id: string;
+  label: string;
+  status: 'idle' | 'running' | 'success' | 'failed';
+  errorLog?: string;
+}
 import { API_BASE } from '../apiBase';
 import { localAuthService } from '../services/localAuthService';
 import type { SecurityFinding } from '../ui/diagnosticsMarkers';

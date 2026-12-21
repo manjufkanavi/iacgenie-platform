@@ -2,7 +2,7 @@
 /**
  * EditorTabBar — file tabs for the IDE workspace (T1 chrome skeleton).
  *
- * Repurposed from the GenerativePreviewPane chrome pattern: horizontal tab
+ * Chrome pattern: horizontal tab
  * strip with active indicator, dirty dot, close button, and keyboard nav.
  * All colors via --theme-* tokens for dark/light coherence.
  */

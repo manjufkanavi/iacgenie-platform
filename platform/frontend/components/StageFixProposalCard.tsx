@@ -66,7 +66,7 @@ const DIFF_LINE_CLASS: Record<string, string> = {
   add: 'bg-[var(--theme-ok-bg)] text-[var(--theme-ok)]',
   del: 'bg-[var(--theme-err-bg)] text-[var(--theme-err)]',
   ctx: 'text-slate-500 dark:text-slate-400',
-  header: 'text-[var(--color-brand-primary,#60a5fa)] font-semibold',
+  header: 'text-[var(--theme-info)] font-semibold',
 };
 
 const AMBER_BANNER =

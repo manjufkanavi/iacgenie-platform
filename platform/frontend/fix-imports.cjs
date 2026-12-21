@@ -38,7 +38,6 @@ const replacements = [
   [/\.\.\/pipeline\/ConversationalClarifyAgent/g, './pipeline/ConversationalClarifyAgent'],
   [/\.\.\/pipeline\/InlineReviewPanel/g, './pipeline/InlineReviewPanel'],
   [/\.\.\/pipeline\/UnifiedAgentLog/g, './pipeline/UnifiedAgentLog'],
-  [/\.\.\/pipeline\/GenerativePreviewPane/g, './pipeline/GenerativePreviewPane'],
   [/\.\.\/forms\/CloudCredentialsForm/g, './forms/CloudCredentialsForm'],
   [/\.\.\/forms\/GitRepositoryForm/g, './forms/GitRepositoryForm'],
   [/\.\.\/styles\/tokens\.css/g, './styles/tokens.css'],

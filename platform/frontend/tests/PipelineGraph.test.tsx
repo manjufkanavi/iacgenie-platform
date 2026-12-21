@@ -11,7 +11,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import PipelineGraph from '../ui/PipelineGraph';
 import type { PipelineGraphProps } from '../ui/PipelineGraph';
-import type { TofuStage } from '../ui/TofuWorkflowStatusBar';
+import type { TofuStage } from '../hooks/useTofuStages';
 
 const IDS = ['format', 'init', 'validate', 'security', 'plan', 'apply'] as const;
 const LABELS: Record<(typeof IDS)[number], string> = {

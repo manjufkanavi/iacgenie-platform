@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { render } from '@testing-library/react';
 import PipelineGraph from '../ui/PipelineGraph';
 import type { PipelineGraphProps } from '../ui/PipelineGraph';
-import type { TofuStage } from '../ui/TofuWorkflowStatusBar';
+import type { TofuStage } from '../hooks/useTofuStages';
 
 const STAGES: TofuStage[] = ['format', 'init', 'validate', 'security', 'plan', 'apply'].map(
   (id) => ({ id, label: id, status: 'idle' }),

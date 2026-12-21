@@ -20,8 +20,7 @@
  */
 import React, { useEffect, useState } from 'react';
 import { AlertTriangle, Check, Play, Sparkles, X } from 'lucide-react';
-import type { TofuStage } from './TofuWorkflowStatusBar';
-import type { StageGate } from '../hooks/useTofuStages';
+import type { StageGate, TofuStage } from '../hooks/useTofuStages';
 import { STAGE_PIPELINES } from '../constants/stagePipelines';
 import './PipelineGraph.css';
 

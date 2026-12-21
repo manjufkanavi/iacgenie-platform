@@ -23,7 +23,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import PipelineGraph from '../ui/PipelineGraph';
 import type { PipelineGraphProps } from '../ui/PipelineGraph';
-import type { TofuStage } from '../ui/TofuWorkflowStatusBar';
+import type { TofuStage } from '../hooks/useTofuStages';
 import { LABELS, computeEligibility } from '../hooks/useTofuStages';
 import type { PlanApprovalState, TofuUiStageId } from '../hooks/useTofuStages';
 import {
