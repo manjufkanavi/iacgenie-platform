@@ -1,178 +1,149 @@
 // SPDX-License-Identifier: MPL-2.0
+/**
+ * EditorTabBar — file tabs for the IDE workspace (T1 chrome skeleton).
+ *
+ * Repurposed from the GenerativePreviewPane chrome pattern: horizontal tab
+ * strip with active indicator, dirty dot, close button, and keyboard nav.
+ * All colors via --theme-* tokens for dark/light coherence.
+ */
 import React from 'react';
-import { X, Plus } from 'lucide-react';
-import { EditorTab } from '../types';
+import { X } from 'lucide-react';
 
-interface EditorTabBarProps {
-  tabs: EditorTab[];
-  activeTabId: string | null;
-  onTabClick: (tab: EditorTab) => void;
-  onTabClose: (tab: EditorTab) => void;
-  onAddFile: () => void;
+export interface EditorTabItem {
+  id: string;
+  name: string;
+  isActive: boolean;
+  isDirty?: boolean;
+}
+
+export interface EditorTabBarProps {
+  tabs: EditorTabItem[];
+  onTabClick: (tab: EditorTabItem) => void;
+  onTabClose?: (tab: EditorTabItem) => void;
+  /** Additional className. */
+  className?: string;
 }
 
 const EditorTabBar: React.FC<EditorTabBarProps> = ({
   tabs,
-  activeTabId,
   onTabClick,
   onTabClose,
-  onAddFile,
+  className = '',
 }) => {
-  const handleTabClick = (tab: EditorTab) => {
-    if (tab.isClosed) return;
-    onTabClick(tab);
-  };
-
-  const handleTabClose = (e: React.MouseEvent, tab: EditorTab) => {
-    e.stopPropagation();
-    onTabClose(tab);
+  const handleKeyDown = (
+    e: React.KeyboardEvent<HTMLDivElement>,
+    tab: EditorTabItem,
+    index: number,
+  ) => {
+    if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      const next = tabs[index + 1];
+      if (next) onTabClick(next);
+    } else if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      const prev = tabs[index - 1];
+      if (prev) onTabClick(prev);
+    } else if ((e.key === 'Enter' || e.key === ' ') && !tab.isActive) {
+      e.preventDefault();
+      onTabClick(tab);
+    }
   };
 
   return (
     <div
-      className="flex items-center h-[36px] min-h-[36px] border-b"
+      className={`flex items-center h-9 min-h-[36px] shrink-0 overflow-x-auto scrollbar-none ${className}`}
       style={{
-        background: 'var(--color-m7-tabbar-bg)',
-        borderColor: 'var(--color-m7-tabbar-border)',
+        background: 'var(--theme-topbar-bg)',
+        borderBottom: '1px solid var(--theme-tab-active-border)',
       }}
       role="tablist"
-      aria-label="Editor tabs"
+      aria-label="Editor file tabs"
+      data-testid="editor-tab-bar"
     >
-      <div className="flex items-center overflow-x-auto flex-1 scrollbar-none gap-0">
-        {tabs.map((tab) => {
-          if (tab.isClosed) return null;
-          const isActive = tab.id === activeTabId;
-          return (
-            <div
-              key={tab.id}
-              role="tab"
-              aria-selected={isActive}
-              aria-label={`Tab: ${tab.file.name}`}
-              tabIndex={isActive ? 0 : -1}
-              onKeyDown={(e) => {
-                if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
-                  const tabList = e.currentTarget.parentElement;
-                  const allTabs = tabList?.children;
-                  const currentIndex = Array.from(allTabs || []).indexOf(e.currentTarget);
-                  const nextIndex =
-                    e.key === 'ArrowRight'
-                      ? Math.min(currentIndex + 1, allTabs?.length || 0 - 1)
-                      : Math.max(currentIndex - 1, 0);
-                  const nextEl = allTabs?.item(nextIndex) as HTMLElement | null;
-                  if (nextEl) { nextEl.focus(); }
-                }
-              }}
-              onClick={() => handleTabClick(tab)}
-              className={`
-                flex items-center gap-1.5 px-3 h-full cursor-pointer select-none
-                transition-colors duration-100 relative
-                max-w-[200px] min-w-[80px]
-                border-r border-r-transparent
-              `}
+      {tabs.map((tab, idx) => (
+        <div
+          key={tab.id}
+          role="tab"
+          aria-selected={tab.isActive}
+          aria-label={`File: ${tab.name}`}
+          tabIndex={tab.isActive ? 0 : -1}
+          className={`
+            relative flex items-center gap-1.5 px-3 h-full cursor-pointer select-none
+            transition-colors duration-100 max-w-[180px] min-w-[72px] border-r
+          `}
+          style={{
+            background: tab.isActive
+              ? 'var(--theme-tab-active-bg)'
+              : 'var(--theme-tab-inactive-bg)',
+            color: tab.isActive
+              ? 'var(--theme-tx)'
+              : 'var(--theme-tab-inactive-text)',
+            borderColor: 'var(--theme-dock-border)',
+          }}
+          onClick={() => onTabClick(tab)}
+          onKeyDown={(e) => handleKeyDown(e, tab, idx)}
+          onMouseEnter={(e) => {
+            if (!tab.isActive) {
+              (e.currentTarget as HTMLDivElement).style.background =
+                'var(--theme-tab-hover-bg)';
+            }
+          }}
+          onMouseLeave={(e) => {
+            if (!tab.isActive) {
+              (e.currentTarget as HTMLDivElement).style.background =
+                'var(--theme-tab-inactive-bg)';
+            }
+          }}
+        >
+          {/* File type icon placeholder */}
+          <span className="shrink-0 text-[10px] font-bold opacity-60">
+            {tab.name.endsWith('.tf') || tab.name.endsWith('.tfvars')
+              ? 'TF'
+              : tab.name.endsWith('.json')
+                ? '{ }'
+                : '⌥'}
+          </span>
+
+          {/* Tab label */}
+          <span className="truncate text-xs font-medium">{tab.name}</span>
+
+          {/* Dirty indicator */}
+          {tab.isDirty && (
+            <span
+              className="shrink-0 rounded-full"
               style={{
-                background: isActive
-                  ? 'var(--color-m7-tab-active-bg)'
-                  : tab.id === activeTabId
-                    ? 'var(--color-m7-tab-bg)'
-                    : 'transparent',
-                color: isActive
-                  ? 'var(--color-m7-tab-active-text)'
-                  : 'var(--color-m7-tab-text)',
+                width: '6px',
+                height: '6px',
+                background: 'var(--theme-tab-dirty)',
               }}
-              onMouseEnter={(e) => {
-                if (!isActive) {
-                  (e.currentTarget as HTMLDivElement).style.background =
-                    'var(--color-m7-tab-hover-bg)';
-                }
+              aria-label="Unsaved changes"
+            />
+          )}
+
+          {/* Close button */}
+          {onTabClose && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onTabClose(tab);
               }}
-              onMouseLeave={(e) => {
-                if (!isActive) {
-                  (e.currentTarget as HTMLDivElement).style.background = 'transparent';
-                }
-              }}
+              className="shrink-0 p-0.5 rounded opacity-50 hover:opacity-100 transition-opacity"
+              aria-label={`Close ${tab.name}`}
             >
-              {/* File icon (FileText from lucide) */}
-              <span className="shrink-0 opacity-70" style={{ fontSize: '16px' }}>
-                {tab.file.language === 'json' ? '{ }' : 'TF'}
-              </span>
+              <X size={11} />
+            </button>
+          )}
 
-              {/* Tab label */}
-              <span
-                className="truncate text-sm font-medium"
-                style={{
-                  maxWidth: '120px',
-                }}
-              >
-                {tab.file.name}
-              </span>
-
-              {/* Dirty indicator */}
-              {tab.isDirty && (
-                <span
-                  className="shrink-0 rounded-full"
-                  style={{
-                    width: '6px',
-                    height: '6px',
-                    background: 'var(--color-m7-tab-dirty)',
-                    transition: 'opacity 300ms ease-in',
-                  }}
-                  aria-label="Unsaved changes"
-                />
-              )}
-
-              {/* Close button */}
-              <button
-                onClick={(e) => handleTabClose(e, tab)}
-                className={`
-                  shrink-0 p-0.5 rounded opacity-60 hover:opacity-100
-                  flex items-center justify-center transition-opacity
-                `}
-                style={{
-                  fontSize: '14px',
-                  background: isActive
-                    ? 'transparent'
-                    : 'transparent',
-                }}
-                onMouseEnter={(e) => {
-                  (e.currentTarget as HTMLButtonElement).style.background =
-                    'var(--color-m7-tab-close-hover)';
-                  (e.currentTarget as HTMLButtonElement).style.color =
-                    'var(--color-m7-tab-close-hover-text)';
-                }}
-                onMouseLeave={(e) => {
-                  (e.currentTarget as HTMLButtonElement).style.background = 'transparent';
-                  (e.currentTarget as HTMLButtonElement).style.opacity = '0.6';
-                }}
-                aria-label={`Close ${tab.file.name}`}
-              >
-                <X size={12} />
-              </button>
-
-              {/* Active tab bottom border */}
-              {isActive && (
-                <div
-                  className="absolute bottom-0 left-0 right-0 h-[2px]"
-                  style={{
-                    background: 'var(--color-m7-tab-active-border)',
-                  }}
-                />
-              )}
-            </div>
-          );
-        })}
-      </div>
-
-      {/* Add file button */}
-      <button
-        onClick={onAddFile}
-        className="flex items-center justify-center p-2 shrink-0 opacity-60 hover:opacity-100 transition-opacity"
-        style={{
-          fontSize: '16px',
-        }}
-        aria-label="Add new file"
-      >
-        <Plus size={16} />
-      </button>
+          {/* Active tab bottom accent */}
+          {tab.isActive && (
+            <div
+              className="absolute bottom-0 left-0 right-0 h-[2px]"
+              style={{ background: 'var(--theme-tab-active-border)' }}
+            />
+          )}
+        </div>
+      ))}
     </div>
   );
 };

@@ -1506,6 +1506,16 @@ const GeneratorUI: React.FC = () => {
                 className="h-full w-full rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm"
                 topBar={ideTopBarProps}
                 sidePanel={ideSidePanelProps}
+                statusBar={{
+                  connection: wsStatus === 'connected' ? 'connected' : wsStatus === 'pending' ? 'connecting' : 'offline',
+                  activeFile: selectedFile?.name,
+                  stage: currentPhase || undefined,
+                  status: generationStatus === 'running' ? 'running' : generationStatus === 'completed' ? 'success' : generationStatus === 'failed' ? 'error' : 'idle',
+                }}
+                bottomDock={{
+                  tabs: ['Terminal', 'Output'],
+                  defaultCollapsed: true,
+                }}
               >
               <React.Suspense fallback={<div className="flex-1 flex items-center justify-center p-8"><span className="text-sm text-slate-500">Loading editor…</span></div>}>
                 <MonacoWorkspacePanel

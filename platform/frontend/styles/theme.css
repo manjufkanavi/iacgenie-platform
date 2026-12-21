@@ -53,6 +53,26 @@
   --syn-op: #89ddff;
   --syn-rf: #e5c07b;
   --syn-at: #56b6c2;
+
+  /* --- IDE chrome (T1) --- */
+  --theme-topbar-bg: #0f1729;
+  --theme-topbar-border: #1d2a44;
+  --theme-sidebar-bg: #0f1729;
+  --theme-sidebar-border: #1d2a44;
+  --theme-editor-bg: #0a0f1c;
+  --theme-dock-bg: #0f1729;
+  --theme-dock-border: #1d2a44;
+  --theme-dock-handle: #2a3a5c;
+  --theme-dock-handle-hover: #a78bfa;
+  --theme-statusbar-bg: #0f1729;
+  --theme-statusbar-border: #1d2a44;
+  --theme-statusbar-text: #7c8db0;
+  --theme-tab-active-bg: #141d33;
+  --theme-tab-active-border: #a78bfa;
+  --theme-tab-inactive-bg: transparent;
+  --theme-tab-inactive-text: #7c8db0;
+  --theme-tab-hover-bg: rgba(167, 139, 250, 0.08);
+  --theme-tab-dirty: #fbbf24;
 }
 
 [data-theme='light'] {
@@ -94,6 +114,26 @@
   --syn-op: #cf222e;
   --syn-rf: #953800;
   --syn-at: #0550ae;
+
+  /* --- IDE chrome (T1) --- */
+  --theme-topbar-bg: #ffffff;
+  --theme-topbar-border: #d8dee9;
+  --theme-sidebar-bg: #f6f8fa;
+  --theme-sidebar-border: #d8dee9;
+  --theme-editor-bg: #ffffff;
+  --theme-dock-bg: #f6f8fa;
+  --theme-dock-border: #d8dee9;
+  --theme-dock-handle: #c3ccd9;
+  --theme-dock-handle-hover: #7c3aed;
+  --theme-statusbar-bg: #ffffff;
+  --theme-statusbar-border: #d8dee9;
+  --theme-statusbar-text: #6e7781;
+  --theme-tab-active-bg: #ffffff;
+  --theme-tab-active-border: #7c3aed;
+  --theme-tab-inactive-bg: transparent;
+  --theme-tab-inactive-text: #6e7781;
+  --theme-tab-hover-bg: rgba(124, 58, 237, 0.06);
+  --theme-tab-dirty: #9a6700;
 }
 
 /* ----------------------------------------------------------------------

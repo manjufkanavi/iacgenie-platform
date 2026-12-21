@@ -1,0 +1,222 @@
+// SPDX-License-Identifier: MPL-2.0
+/**
+ * BottomDock — resizable bottom panel for the IDE workspace (T1 chrome skeleton).
+ *
+ * Features:
+ *   - Drag handle at top edge for resize (pointer events).
+ *   - Default height 264px, minimum 120px.
+ *   - Collapsible (double-click handle or chevron button).
+ *   - All colors via --theme-* tokens.
+ */
+import React, { useState, useCallback, useRef, useEffect } from 'react';
+import { ChevronDown, ChevronUp } from 'lucide-react';
+
+export interface BottomDockProps {
+  /** Content rendered inside the dock body. */
+  children?: React.ReactNode;
+  /** Tab labels for the dock header (e.g. ['Terminal', 'Output', 'Problems']). */
+  tabs?: string[];
+  /** Index of the active tab. */
+  activeTab?: number;
+  /** Callback when a tab is clicked. */
+  onTabChange?: (index: number) => void;
+  /** Whether the dock starts collapsed. */
+  defaultCollapsed?: boolean;
+  /** Additional className. */
+  className?: string;
+}
+
+const DOCK_DEFAULT_HEIGHT = 264;
+const DOCK_MIN_HEIGHT = 120;
+const DOCK_MAX_HEIGHT = 600;
+
+const BottomDock: React.FC<BottomDockProps> = ({
+  children,
+  tabs = ['Terminal', 'Output'],
+  activeTab = 0,
+  onTabChange,
+  defaultCollapsed = false,
+  className = '',
+}) => {
+  const [height, setHeight] = useState(defaultCollapsed ? 0 : DOCK_DEFAULT_HEIGHT);
+  const [collapsed, setCollapsed] = useState(defaultCollapsed);
+  const [isDragging, setIsDragging] = useState(false);
+  const dragStartY = useRef(0);
+  const startHeight = useRef(DOCK_DEFAULT_HEIGHT);
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  const handlePointerDown = useCallback(
+    (e: React.PointerEvent) => {
+      if (collapsed) return;
+      e.preventDefault();
+      setIsDragging(true);
+      dragStartY.current = e.clientY;
+      startHeight.current = height;
+      (e.target as HTMLElement).setPointerCapture(e.pointerId);
+    },
+    [collapsed, height],
+  );
+
+  const handlePointerMove = useCallback(
+    (e: React.PointerEvent) => {
+      if (!isDragging) return;
+      const delta = dragStartY.current - e.clientY;
+      const newHeight = Math.min(
+        DOCK_MAX_HEIGHT,
+        Math.max(DOCK_MIN_HEIGHT, startHeight.current + delta),
+      );
+      setHeight(newHeight);
+    },
+    [isDragging],
+  );
+
+  const handlePointerUp = useCallback((e: React.PointerEvent) => {
+    setIsDragging(false);
+    (e.target as HTMLElement).releasePointerCapture(e.pointerId);
+  }, []);
+
+  const toggleCollapsed = useCallback(() => {
+    setCollapsed((prev) => {
+      if (!prev) {
+        // Collapsing: store current height, set to 0
+        return true;
+      }
+      // Expanding: restore default
+      setHeight(DOCK_DEFAULT_HEIGHT);
+      return false;
+    });
+  }, []);
+
+  const handleDoubleClick = useCallback(() => {
+    toggleCollapsed();
+  }, [toggleCollapsed]);
+
+  // Keyboard accessibility for the drag handle
+  const handleKeyDown = useCallback(
+    (e: React.KeyboardEvent) => {
+      if (e.key === 'ArrowUp' && !collapsed) {
+        e.preventDefault();
+        setHeight((h) => Math.min(DOCK_MAX_HEIGHT, h + 20));
+      } else if (e.key === 'ArrowDown' && !collapsed) {
+        e.preventDefault();
+        setHeight((h) => Math.max(DOCK_MIN_HEIGHT, h - 20));
+      } else if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        toggleCollapsed();
+      }
+    },
+    [collapsed, toggleCollapsed],
+  );
+
+  useEffect(() => {
+    if (!isDragging) return;
+    const handleGlobalUp = () => setIsDragging(false);
+    window.addEventListener('pointerup', handleGlobalUp);
+    return () => window.removeEventListener('pointerup', handleGlobalUp);
+  }, [isDragging]);
+
+  const effectiveHeight = collapsed ? 0 : height;
+
+  return (
+    <div
+      ref={containerRef}
+      className={`flex flex-col shrink-0 ${className}`}
+      style={{
+        height: `${effectiveHeight}px`,
+        background: 'var(--theme-dock-bg)',
+        borderTop: '1px solid var(--theme-dock-border)',
+        transition: isDragging ? 'none' : 'height 150ms ease',
+      }}
+      data-testid="ide-bottom-dock"
+      aria-label="Bottom dock panel"
+    >
+      {/* Drag handle */}
+      <div
+        role="separator"
+        aria-orientation="horizontal"
+        aria-label="Resize bottom dock"
+        aria-valuenow={effectiveHeight}
+        aria-valuemin={DOCK_MIN_HEIGHT}
+        aria-valuemax={DOCK_MAX_HEIGHT}
+        tabIndex={0}
+        className="group flex items-center justify-center h-3 shrink-0 cursor-row-resize select-none"
+        style={{ borderBottom: '1px solid var(--theme-dock-border)' }}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+        onDoubleClick={handleDoubleClick}
+        onKeyDown={handleKeyDown}
+      >
+        <div
+          className="w-8 h-1 rounded-full transition-colors"
+          style={{
+            background: isDragging
+              ? 'var(--theme-dock-handle-hover)'
+              : 'var(--theme-dock-handle)',
+          }}
+        />
+      </div>
+
+      {/* Dock header with tabs + collapse toggle */}
+      {!collapsed && (
+        <div
+          className="flex items-center gap-1 px-3 h-8 shrink-0"
+          style={{ borderBottom: '1px solid var(--theme-dock-border)' }}
+        >
+          {tabs.map((tab, idx) => (
+            <button
+              key={tab}
+              type="button"
+              className={`px-2 py-0.5 text-[11px] font-semibold rounded transition-colors ${
+                idx === activeTab
+                  ? 'text-[var(--theme-ai)]'
+                  : 'text-[var(--theme-statusbar-text)] hover:text-[var(--theme-tx)]'
+              }`}
+              style={
+                idx === activeTab
+                  ? { background: 'var(--theme-ai-soft)' }
+                  : undefined
+              }
+              onClick={() => onTabChange?.(idx)}
+              aria-pressed={idx === activeTab}
+            >
+              {tab}
+            </button>
+          ))}
+          <div className="flex-1" />
+          <button
+            type="button"
+            className="p-1 rounded opacity-60 hover:opacity-100 transition-opacity"
+            onClick={toggleCollapsed}
+            aria-label={collapsed ? 'Expand dock' : 'Collapse dock'}
+          >
+            {collapsed ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+          </button>
+        </div>
+      )}
+
+      {/* Dock body */}
+      {!collapsed && children && (
+        <div className="flex-1 min-h-0 overflow-auto p-3">
+          {children}
+        </div>
+      )}
+
+      {/* Collapsed state: show expand button only */}
+      {collapsed && (
+        <div className="flex items-center justify-center h-full">
+          <button
+            type="button"
+            className="p-1 rounded opacity-60 hover:opacity-100 transition-opacity"
+            onClick={toggleCollapsed}
+            aria-label="Expand dock"
+          >
+            <ChevronUp size={14} />
+          </button>
+        </div>
+      )}
+    </div>
+  );
+};
+
+export default BottomDock;
