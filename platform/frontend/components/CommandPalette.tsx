@@ -30,6 +30,7 @@ import {
   type RunLike,
   type ScoredEntityItem,
 } from '../services/entityIndex';
+import { STAGE_PIPELINES, type ToolId } from '../constants/stagePipelines';
 
 /** Debounce applied to entity indexing (network fan-out) — spec: 150ms. */
 export const INDEX_DEBOUNCE_MS = 150;
@@ -55,8 +56,41 @@ export const COMMAND_ACTIONS: EntityItem[] = [
   { id: 'action:docs', title: 'Read the docs', subtitle: 'Guides and glossary', keywords: ['help'], href: '/docs' },
 ];
 
+/** T7 — event bridge: page-level IDE state listens, palette stays decoupled. */
+export const IDE_COMMAND_EVENT = 'iacgenie:ide-command';
+
+/** Fixed IDE command ids (stable contract; T9 routes them). */
+const IDE_PANEL_COMMANDS: EntityItem[] = [
+  { id: 'panel:explorer', title: 'Show Explorer', subtitle: 'File tree sidebar', keywords: ['ide', 'files', 'tree'] },
+  { id: 'panel:search', title: 'Show Search', subtitle: 'Search across generated files', keywords: ['ide', 'find', 'grep'] },
+  { id: 'panel:scm', title: 'Show Source Control', subtitle: 'Commit and repositories', keywords: ['ide', 'git', 'commit'] },
+  { id: 'panel:problems', title: 'Show Problems', subtitle: 'Diagnostics and errors', keywords: ['ide', 'errors', 'diagnostics'] },
+  { id: 'panel:security', title: 'Show Security', subtitle: 'Checkov and Trivy findings', keywords: ['ide', 'checkov', 'trivy'] },
+  { id: 'panel:ai', title: 'Show AI Assistant', subtitle: 'Conversation and patch proposals', keywords: ['ide', 'copilot', 'chat'] },
+  { id: 'view:toggle-terminal', title: 'Toggle Terminal', subtitle: 'Collapse or expand the bottom dock terminal', keywords: ['ide', 'dock', 'console'] },
+  { id: 'git:commit', title: 'Git Commit', subtitle: 'Commit staged changes', keywords: ['ide', 'scm', 'vcs'] },
+  { id: 'tofu:approve-apply', title: 'Approve & Apply', subtitle: 'Approve the pending OpenTofu apply', keywords: ['ide', 'approval', 'deploy'] },
+  { id: 'scan:security', title: 'Run Security Scan', subtitle: 'trivy config + checkov on demand', keywords: ['ide', 'scan', 'audit'] },
+];
+
+/** Run-stage commands derived from the pipeline catalog (ids stay unique per tool). */
+const RUN_STAGE_COMMANDS: EntityItem[] = (Object.keys(STAGE_PIPELINES) as ToolId[]).flatMap((tool) =>
+  STAGE_PIPELINES[tool].map((stage) => ({
+    id: `stage:${tool}:${stage.id}`,
+    title: `Run ${stage.label} (${tool})`,
+    subtitle: stage.cmd,
+    keywords: ['run', 'stage', 'pipeline', tool, stage.id],
+  }))
+);
+
+/** Default static IDE command catalog — consumers may pass their own via `ideCommands`. */
+export const IDE_COMMANDS: EntityItem[] = [...IDE_PANEL_COMMANDS, ...RUN_STAGE_COMMANDS];
+
 // P2-3 — 'settings' sits right after 'pages': deep links into every tab.
-const GROUP_ORDER: EntityGroup['id'][] = ['recents', 'pages', 'settings', 'projects', 'runs', 'generations', 'actions'];
+/** T7 — 'ide' appended additively; entityIndex.ts stays read-only. */
+type PaletteGroupId = EntityGroup['id'] | 'ide';
+
+const GROUP_ORDER: PaletteGroupId[] = ['recents', 'pages', 'settings', 'projects', 'runs', 'generations', 'actions', 'ide'];
 
 const FALLBACK_LABELS: Record<EntityGroup['id'], string> = {
   recents: 'Recently opened',
@@ -108,9 +142,15 @@ export interface CommandPaletteProps {
   /** Controlled escape hatch; omit to let the palette own its visibility. */
   isOpen?: boolean;
   onClose?: () => void;
+  /**
+   * T7 — optional IDE command entries rendered in the 'ide' group. Selecting
+   * one dispatches the `iacgenie:ide-command` CustomEvent instead of writing
+   * recents/navigating, so page-level IDE state stays decoupled (T9 consumes).
+   */
+  ideCommands?: EntityItem[];
 }
 
-const CommandPalette: React.FC<CommandPaletteProps> = ({ isOpen: controlledOpen, onClose }) => {
+const CommandPalette: React.FC<CommandPaletteProps> = ({ isOpen: controlledOpen, onClose, ideCommands }) => {
   const navigate = useNavigate();
   const [internalOpen, setInternalOpen] = useState(false);
   const isOpen = controlledOpen ?? internalOpen;
@@ -207,23 +247,44 @@ const CommandPalette: React.FC<CommandPaletteProps> = ({ isOpen: controlledOpen,
 
   const groups = useMemo<EntityGroup[]>(() => {
     const indexed = buildEntityGroups({ projects, runs, generations });
-    const assembled: EntityGroup[] = [
+    const assembled: (EntityGroup | { id: 'ide'; label: string; items: EntityItem[] })[] = [
       ...indexed,
       { id: 'actions', label: FALLBACK_LABELS.actions, items: COMMAND_ACTIONS },
     ];
     if (recents.length > 0) {
       assembled.unshift({ id: 'recents', label: FALLBACK_LABELS.recents, items: recents });
     }
+    // T7 — the 'ide' group only exists when the caller supplies commands.
+    if (ideCommands && ideCommands.length > 0) {
+      assembled.push({ id: 'ide', label: 'IDE commands', items: ideCommands });
+    }
     return GROUP_ORDER.map((id) => assembled.find((group) => group.id === id)).filter(
       (group): group is EntityGroup => Boolean(group)
     );
-  }, [projects, runs, generations, recents]);
+  }, [projects, runs, generations, recents, ideCommands]);
 
-  const visibleGroups = useMemo(() => searchEntities(groups, query), [groups, query]);
+  // 'ide' is a palette-local group id (entityIndex.ts stays read-only).
+  const visibleGroups = useMemo(
+    () => searchEntities(groups as EntityGroup[], query),
+    [groups, query]
+  );
   const flatItems = useMemo(() => flattenScoredGroups(visibleGroups), [visibleGroups]);
+
+  // T7 — membership set decides between the event bridge and legacy activation.
+  const ideCommandIds = useMemo(
+    () => new Set((ideCommands || []).map((item) => item.id)),
+    [ideCommands]
+  );
 
   const activate = useCallback(
     (item: ScoredEntityItem) => {
+      // T7 — IDE commands leave the app via the event bridge; no recents write,
+      // no navigation (they have no route — T9 owns routing).
+      if (ideCommandIds.has(item.id)) {
+        window.dispatchEvent(new CustomEvent(IDE_COMMAND_EVENT, { detail: { commandId: item.id } }));
+        close();
+        return;
+      }
       const stored: StoredRecent = {
         id: item.id.replace(/^recent:/, ''),
         title: item.title,
@@ -236,7 +297,7 @@ const CommandPalette: React.FC<CommandPaletteProps> = ({ isOpen: controlledOpen,
       close();
       if (item.href) navigate(item.href);
     },
-    [close, navigate]
+    [close, navigate, ideCommandIds]
   );
 
   const handleKeyDown = (event: React.KeyboardEvent) => {
