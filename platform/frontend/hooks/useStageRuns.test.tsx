@@ -264,7 +264,7 @@ describe('useStageRuns', () => {
     vi.stubGlobal('fetch', harness.responder);
     const { result } = renderRuns();
 
-    let pending: Promise<void> | undefined;
+    let pending: Promise<boolean> | undefined;
     act(() => {
       pending = result.current.runStage('opentofu', 'format');
     });

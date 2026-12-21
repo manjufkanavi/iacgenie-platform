@@ -14,6 +14,7 @@
 import React from 'react';
 import IdeTopBar from './IdeTopBar';
 import AiSidePanel, { IdeAuditLine } from './AiSidePanel';
+import type { StageFixProposalSummary } from '../services/stageFixService';
 import BottomDock from './BottomDock';
 import StatusBar, { StatusBarProps } from './StatusBar';
 
@@ -44,6 +45,8 @@ export interface IdeWorkspaceShellProps {
    */
   sidePanel?: {
     ctxChips?: string[];
+    /** T8: structured stage-fix loop chips forwarded to <AiSidePanel/>. */
+    stageFixProposals?: StageFixProposalSummary[];
     auditLines?: IdeAuditLine[];
     onAsk?: (prompt: string) => void;
     askDisabled?: boolean;
@@ -125,6 +128,7 @@ const IdeWorkspaceShell: React.FC<IdeWorkspaceShellProps> = ({
           <AiSidePanel
             className="hidden lg:flex w-[340px] shrink-0"
             ctxChips={sidePanel.ctxChips}
+            stageFixProposals={sidePanel.stageFixProposals}
             auditLines={sidePanel.auditLines}
             onAsk={sidePanel.onAsk}
             askDisabled={sidePanel.askDisabled}

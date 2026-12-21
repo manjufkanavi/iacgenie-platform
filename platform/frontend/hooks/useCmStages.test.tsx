@@ -324,7 +324,7 @@ describe('useStageRuns CM track (via useCmStages)', () => {
     vi.stubGlobal('fetch', fetchHarness.responder);
     const { result } = renderRuns();
 
-    let runPromise: Promise<void> | null = null;
+    let runPromise: Promise<boolean> | null = null;
     await act(async () => {
       runPromise = result.current.runStage('ansible', 'syntax-check');
       await Promise.resolve();

@@ -81,7 +81,12 @@ export interface UseStageRunsReturn {
   tracks: Record<ToolId, ToolRunState>;
   /** Any track currently executing. */
   isExecuting: boolean;
-  runStage: (tool: ToolId, stageId: string) => Promise<void>;
+  /**
+   * T8: resolves whether the stage PASSED (tofu delegates to useTofuStages'
+   * boolean; CM already reported ok). Purely additive — existing `void`-style
+   * callers ignore the value.
+   */
+  runStage: (tool: ToolId, stageId: string) => Promise<boolean>;
   runAll: (tool: ToolId) => Promise<void>;
   cancel: () => void;
   planApproval: PlanApprovalState | null;
@@ -372,14 +377,15 @@ export function useStageRuns(options: UseStageRunsOptions): UseStageRunsReturn {
   );
 
   const runStage = useCallback(
-    async (tool: ToolId, stageId: string): Promise<void> => {
+    async (tool: ToolId, stageId: string): Promise<boolean> => {
       const def = getPipeline(tool).find((stage) => stage.id === stageId);
-      if (!def) return;
+      if (!def) return false;
       if (def.runner === 'tofu') {
-        await tofu.runStage(stageId as TofuUiStageId);
-        return;
+        // T8: surface the resolved ok (same boolean codeActionBridgeRef.runFormat
+        // already consumes) so the stage-fix accept handler can observe it.
+        return await tofu.runStage(stageId as TofuUiStageId);
       }
-      await runCmStage(tool, stageId);
+      return await runCmStage(tool, stageId);
     },
     [runCmStage, tofu]
   );

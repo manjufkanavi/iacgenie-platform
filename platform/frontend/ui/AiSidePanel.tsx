@@ -14,6 +14,8 @@
 import React, { useState } from 'react';
 import { Send, Sparkles } from 'lucide-react';
 
+import type { StageFixPhase, StageFixProposalSummary } from '../services/stageFixService';
+
 export interface IdeAuditLine {
   /** ISO timestamp from ValidationStepLog. */
   ts: string;
@@ -25,6 +27,8 @@ export interface IdeAuditLine {
 interface AiSidePanelProps {
   /** Live context chips, e.g. ['main.tf', 'AWS', 'ansible', 'plan']. */
   ctxChips?: string[];
+  /** T8: structured stage-fix loop chips (empty ⇒ nothing rendered). */
+  stageFixProposals?: StageFixProposalSummary[];
   auditLines?: IdeAuditLine[];
   onAsk?: (prompt: string) => void;
   askDisabled?: boolean;
@@ -39,8 +43,20 @@ const STATUS_DOT: Record<IdeAuditLine['status'], string> = {
   retrying: 'bg-amber-500',
 };
 
+/** T8 stage-fix phase vocabulary — same dot palette as the audit trail. */
+const STAGE_FIX_PHASE_DOT: Record<StageFixPhase, string> = {
+  proposed: 'bg-sky-500',
+  verifying: 'bg-sky-500 animate-pulse',
+  passed: 'bg-emerald-500',
+  reopened: 'bg-amber-500',
+  capped: 'bg-red-500',
+  stale: 'bg-slate-400',
+  rejected: 'bg-slate-400',
+};
+
 const AiSidePanel: React.FC<AiSidePanelProps> = ({
   ctxChips = [],
+  stageFixProposals = [],
   auditLines = [],
   onAsk,
   askDisabled = false,
@@ -84,6 +100,39 @@ const AiSidePanel: React.FC<AiSidePanelProps> = ({
           </div>
         )}
       </div>
+
+      {/* T8 — STAGE FIXES rail chips (structured view of the bounded loop).
+          Empty ⇒ nothing rendered (the rail stays honest). */}
+      {stageFixProposals.length > 0 && (
+        <div className="px-4 pt-3 shrink-0" data-testid="ai-stage-fixes">
+          <div className="text-[10px] font-bold tracking-widest text-slate-400 dark:text-slate-500 mb-2">
+            STAGE FIXES
+          </div>
+          <ul className="space-y-1.5">
+            {stageFixProposals.map((chip) => (
+              <li
+                key={`${chip.tool}/${chip.stage}`}
+                data-testid={`ai-stage-fix-chip-${chip.tool}-${chip.stage}`}
+                className="flex items-center gap-2 text-[11px] leading-snug"
+              >
+                <span
+                  className={`w-1.5 h-1.5 rounded-full shrink-0 ${STAGE_FIX_PHASE_DOT[chip.phase] ?? 'bg-slate-400'}`}
+                  aria-hidden="true"
+                />
+                <span className="font-mono text-slate-600 dark:text-slate-300 truncate">
+                  {chip.tool}/{chip.stage}
+                </span>
+                <span className="text-slate-400 dark:text-slate-500">
+                  · {chip.attempt}/{chip.maxAttempts}
+                </span>
+                <span className="ml-auto text-[10px] uppercase tracking-wide text-slate-400 dark:text-slate-500">
+                  {chip.phase}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       {/* AI ACTION TRAIL */}
       <div className="flex-1 min-h-0 overflow-y-auto px-4 py-3" data-testid="ai-action-trail">

@@ -32,6 +32,7 @@ import InlineReviewPanel from './pipeline/InlineReviewPanel';
 import PlanApprovalPanel from './pipeline/PlanApprovalPanel';
 import { approveTofuPlan } from './services/tofuPlanService';
 import { parseSpecPayload, type SpecCmTool } from './pipeline/compositeSpec';
+import type { StageFixProposalSummary } from './services/stageFixService';
 // P5.1 — proactive CM-tool election at the review gate (mixed-request UX).
 import CmToolElectionHint, { electionNeeded } from './pipeline/CmToolElectionHint';
 import { projectService } from './services/projectService';
@@ -265,6 +266,8 @@ const GeneratorUI: React.FC = () => {
 
   const [gitRepos, setGitRepos] = useState<any[]>([]);
   const [promptValue, setPromptValue] = useState('');
+  // T8 — structured stage-fix loop chips for the AI rail (props-driven; no store).
+  const [stageFixProposals, setStageFixProposals] = useState<StageFixProposalSummary[]>([]);
 
   // Deploy Now — inline confirmation panel (no reusable deployment modal exists).
   const [deployConfirmOpen, setDeployConfirmOpen] = useState(false);
@@ -1474,6 +1477,7 @@ const GeneratorUI: React.FC = () => {
     modelName: model,
   };
   const ideSidePanelProps = {
+    stageFixProposals,
     ctxChips: [
       selectedFile?.name,
       String(provider || '').toUpperCase(),
@@ -1527,9 +1531,12 @@ const GeneratorUI: React.FC = () => {
                   workspaceId={jobId || lastCompletedJobId || undefined}
                   projectId={currentProjectId}
                   onAddLog={addLog}
+                  // T8 — stage-fix loop chips feed the AiSidePanel rail.
+                  onStageFixProposalsChange={setStageFixProposals}
                   // GT-3 closes the spec-section-7 gap: name the failing stage so the
                   // repair prompt carries stage context (AiChatPromptBar pre-fill ->
-                  // handleIterate).
+                  // handleIterate). Now the SECONDARY chat escape hatch ("Open in
+                  // chat") — the primary "Fix with AI" drives the review loop.
                   onFixWithAi={(stageId, errorLog) => {
                     const knownStage = stageId as keyof typeof LABELS;
                     const label = (LABELS[knownStage] ?? stageId).toLowerCase();

@@ -85,6 +85,17 @@ import RollbackControl from './RollbackControl';
 // P2c — "Fix with AI" for security findings (guarded remediation loop).
 import { createSecurityFixProposal, getProposal } from '../services/remediationService';
 import type { RemediationProposal } from '../services/remediationService';
+// T8 — bounded stage-fix review loop (proposal card + auto re-verify).
+import StageFixProposalCard from '../components/StageFixProposalCard';
+import {
+  requestStageFix,
+  computeContentSha256,
+  StageFixError,
+  STAGE_FIX_STALE_CONTEXT,
+  STAGE_FIX_ATTEMPT_CAP_EXCEEDED,
+} from '../services/stageFixService';
+import type { StageFixProposal, StageFixProposalSummary } from '../services/stageFixService';
+import { applyHunks, hunkStartLine } from '../pipeline/hunkApply';
 
 /** How many retained snapshots we replay before admitting defeat (VFY-1.4). */
 const SNAPSHOT_PROBE_LIMIT = 5;
@@ -130,6 +141,12 @@ interface MonacoWorkspacePanelProps {
    * SessionEventBridge, surfaced via the pipeline WebSocket.
    */
   cmAdvisories?: CmLintAdvisory[] | null;
+  /**
+   * T8: fires on every stage-fix phase transition with the structured chip
+   * summaries (GeneratorUI forwards them to the AiSidePanel rail). No global
+   * store — props-driven like the rest of the shell.
+   */
+  onStageFixProposalsChange?: (p: StageFixProposalSummary[]) => void;
 }
 
 const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
@@ -149,6 +166,7 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
   projectId = null,
   cmTool = null,
   cmAdvisories = null,
+  onStageFixProposalsChange,
 }) => {
   // P3b (t_09bd9ab0): follow the app theme unless the caller pins themeMode.
   const appTheme = useThemeStore((s) => s.theme);
@@ -436,11 +454,6 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
   // Which requiresApproval node the confirm modal was opened for (defaults to tofu apply).
   const pendingApprovalNodeRef = useRef<{ tool: ToolId; stageId: string } | null>(null);
 
-  const handleFixWithAi = (stageId: string, errorLog: string) => {
-    if (onFixWithAi) {
-      onFixWithAi(stageId, errorLog);
-    }
-  };
 
   /** (Re)read the reviewable plan for the connected session. `force` regenerates
    *  the CM dry-run preview server-side (P2.2 composite Re-run affordance). */
@@ -1148,6 +1161,349 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
     clearSecurityFix();
   }, [appendLog, clearSecurityFix, securityFix.proposal]);
 
+  // =========================================================================
+  // T8 — bounded stage-fix review loop ("Fix with AI" on a failed stage chip)
+  //
+  // SAFETY DOCTRINE (RemediationProposalCard): AI fixes are NEVER silently
+  // applied. Every mutation traces to an explicit click — only
+  // handleStageFixAcceptAll writes a buffer, saves and re-runs; reject/close
+  // leave every buffer untouched. Conflicted hunks abort the whole round
+  // (never partial-silent). The attempt counter is client-per-(tool,stage);
+  // the server re-enforces the cap via 409 STAGE_FIX_ATTEMPT_CAP_EXCEEDED.
+  // =========================================================================
+  interface StageFixLoopState {
+    open: boolean;
+    phase: 'idle' | 'requesting' | 'proposed' | 'saving' | 'rerunning' | 'passed' | 'reopened';
+    tool: ToolId | null;
+    stageId: string | null;
+    errorLog: string;
+    filePath: string | null;
+    proposal: StageFixProposal | null;
+    error: string | null;
+    stale: boolean;
+    capped: boolean;
+    attempt: number;
+    maxAttempts: number;
+    history: Array<{ attempt: number; outcome: string }>;
+  }
+  const STAGE_FIX_IDLE: StageFixLoopState = {
+    open: false, phase: 'idle', tool: null, stageId: null, errorLog: '', filePath: null,
+    proposal: null, error: null, stale: false, capped: false, attempt: 1, maxAttempts: 3, history: [],
+  };
+  const [stageFix, setStageFix] = useState<StageFixLoopState>(STAGE_FIX_IDLE);
+  /** One in-flight stage-fix POST at a time; superseded/unmounted requests abort. */
+  const stageFixControllerRef = useRef<AbortController | null>(null);
+  /** Client-side attempt counter per (tool, stage) loop — server-authoritative. */
+  const stageFixAttemptRef = useRef<Map<string, number>>(new Map());
+  /** Mirror of the card's local hunk selection (toggle callbacks keep it honest). */
+  const stageFixSelectedRef = useRef<Set<number>>(new Set());
+  /** Rail chips (AiSidePanel) — one per active (tool, stage) loop. */
+  const stageFixChipsRef = useRef<StageFixProposalSummary[]>([]);
+
+  useEffect(() => () => {
+    stageFixControllerRef.current?.abort();
+  }, []);
+
+  const upsertStageFixChip = useCallback((chip: StageFixProposalSummary) => {
+    if (!onStageFixProposalsChange) return;
+    const key = `${chip.tool}/${chip.stage}`;
+    const rest = stageFixChipsRef.current.filter((c) => `${c.tool}/${c.stage}` !== key);
+    stageFixChipsRef.current = [...rest, chip];
+    onStageFixProposalsChange(stageFixChipsRef.current.map((c) => ({ ...c })));
+  }, [onStageFixProposalsChange]);
+
+  /** Live-truth buffer read (editor first, then cache, then prop content). */
+  const stageFixContentFor = useCallback((path: string): string | null => {
+    if (selectedFileRef.current?.name === path) {
+      const live = editorRef.current?.getValue();
+      if (typeof live === 'string') return live;
+    }
+    const cached = contentCacheRef.current.get(path);
+    if (cached !== undefined) return cached;
+    const known = files.find((file) => file.name === path);
+    return known ? known.content : null;
+  }, [files]);
+
+  /** Which workspace file a stage failure names (basename scan, else selection). */
+  const stageFixTargetFile = useCallback((errorLog: string): GeneratedFile | null => {
+    const hit = files.find((file) => errorLog.includes(file.name));
+    return hit ?? selectedFileRef.current;
+  }, [files]);
+
+  /** POST one proposal attempt (shared by the initial request and stale refresh). */
+  const postStageFixAttempt = useCallback(async (params: {
+    tool: ToolId;
+    stageId: string;
+    errorLog: string;
+    filePath: string;
+    attempt: number;
+  }): Promise<void> => {
+    const sid = workspaceId;
+    if (!sid) {
+      const message = 'Cannot request a stage fix \u2014 no workspace session connected.';
+      setStageFix((s) => ({ ...s, phase: 'idle', error: message }));
+      appendLog('error', message);
+      return;
+    }
+    const content = stageFixContentFor(params.filePath);
+    if (content === null) {
+      const message = `Cannot commission stage fix \u2014 ${params.filePath} is not loaded in the editor.`;
+      setStageFix((s) => ({ ...s, phase: 'idle', error: message }));
+      appendLog('error', message);
+      return;
+    }
+    stageFixControllerRef.current?.abort();
+    const controller = new AbortController();
+    stageFixControllerRef.current = controller;
+    try {
+      const sha = await computeContentSha256(content);
+      const proposal = await requestStageFix({
+        sessionId: sid,
+        tool: params.tool,
+        stage: params.stageId,
+        errorLog: params.errorLog,
+        filePath: params.filePath,
+        contentSha256: sha,
+        attempt: params.attempt,
+        signal: controller.signal,
+      });
+      if (controller.signal.aborted) return;
+      stageFixAttemptRef.current.set(`${params.tool}:${params.stageId}`, proposal.attempt);
+      stageFixSelectedRef.current = new Set(proposal.hunks.map((_, i) => i));
+      setStageFix((s) => ({
+        ...s,
+        phase: 'proposed',
+        proposal,
+        attempt: proposal.attempt,
+        maxAttempts: proposal.max_attempts || s.maxAttempts,
+        stale: false,
+        error: null,
+      }));
+      upsertStageFixChip({
+        proposalId: proposal.proposal_id,
+        tool: params.tool,
+        stage: params.stageId,
+        attempt: proposal.attempt,
+        maxAttempts: proposal.max_attempts || 3,
+        phase: 'proposed',
+      });
+      appendLog('info', `Stage fix proposal ${proposal.proposal_id} ready \u2014 review it.`);
+    } catch (err) {
+      if ((err as { name?: string })?.name === 'AbortError') return;
+      if (err instanceof StageFixError && err.status === 409 && err.code === STAGE_FIX_STALE_CONTEXT) {
+        setStageFix((s) => ({ ...s, phase: 'proposed', proposal: null, stale: true, error: null }));
+        upsertStageFixChip({
+          proposalId: '', tool: params.tool, stage: params.stageId,
+          attempt: params.attempt, maxAttempts: 3, phase: 'stale',
+        });
+        appendLog('error', 'Stage fix context is stale \u2014 the file changed since the last snapshot. Refresh and retry.');
+        return;
+      }
+      if (err instanceof StageFixError && err.code === STAGE_FIX_ATTEMPT_CAP_EXCEEDED) {
+        setStageFix((s) => ({ ...s, phase: 'idle', capped: true, error: null }));
+        upsertStageFixChip({
+          proposalId: '', tool: params.tool, stage: params.stageId,
+          attempt: params.attempt, maxAttempts: 3, phase: 'capped',
+        });
+        appendLog('error', err.message);
+        return;
+      }
+      const message = err instanceof Error ? err.message : String(err);
+      setStageFix((s) => ({ ...s, phase: 'idle', error: message }));
+      appendLog('error', `Stage fix request failed: ${message}`);
+    }
+  }, [appendLog, stageFixContentFor, upsertStageFixChip, workspaceId]);
+
+  /** Primary entry: failed-chip "Fix with AI" opens the bounded review loop. */
+  const handleStageFixRequest = useCallback((tool: ToolId, stageId: string, errorLog: string): void => {
+    const target = stageFixTargetFile(errorLog);
+    if (!target) {
+      const message = 'Cannot commission stage fix \u2014 no target file resolved from the failure.';
+      setStageFix(() => ({ ...STAGE_FIX_IDLE, open: true, error: message }));
+      appendLog('error', message);
+      return;
+    }
+    const key = `${tool}:${stageId}`;
+    const prev = stageFixAttemptRef.current.get(key);
+    const attempt = prev === undefined ? 1 : prev + 1;
+    stageFixAttemptRef.current.set(key, attempt);
+    setStageFix((s) => ({
+      ...STAGE_FIX_IDLE,
+      open: true,
+      phase: 'requesting',
+      tool,
+      stageId,
+      errorLog,
+      filePath: target.name,
+      attempt,
+      // Retain prior-round outcomes for the capped hand-back narrative.
+      history: s.tool === tool && s.stageId === stageId ? s.history : [],
+    }));
+    upsertStageFixChip({ proposalId: '', tool, stage: stageId, attempt, maxAttempts: 3, phase: 'proposed' });
+    appendLog('info', `Commissioning AI stage fix for ${tool}/${stageId} (attempt ${attempt}).`);
+    void postStageFixAttempt({ tool, stageId, errorLog, filePath: target.name, attempt });
+  }, [appendLog, postStageFixAttempt, stageFixTargetFile, upsertStageFixChip]);
+
+  /**
+   * ACCEPT — the ONLY mutating click of the loop. Applies the SELECTED hunks
+   * to the buffer, flushes via the SAME /api/code/save path as auto-save
+   * (save-once), then AUTO re-runs the failed stage exactly once. Conflicts
+   * abort the round before anything is written.
+   */
+  const handleStageFixAcceptAll = useCallback(async (): Promise<void> => {
+    const st = stageFix;
+    if (!st.proposal || !st.tool || !st.stageId) return;
+    const hunks = st.proposal.hunks;
+    if (hunks.length === 0) return;
+    const hunkFile = hunks[0]?.file ?? '';
+    const baseName = hunkFile.split('/').pop() ?? hunkFile;
+    const targetPath = files.find((file) => file.name === baseName)?.name ?? st.filePath;
+    if (!targetPath) return;
+    const content = stageFixContentFor(targetPath);
+    if (content === null) {
+      const message = `Cannot apply stage fix \u2014 ${targetPath} is not loaded in the editor.`;
+      setStageFix((s) => ({ ...s, error: message }));
+      appendLog('error', message);
+      return;
+    }
+    const applied = applyHunks(
+      content,
+      hunks.map((hunk, index) => ({
+        hunk_text: hunk.hunk_text,
+        accepted: stageFixSelectedRef.current.has(index),
+      }))
+    );
+    if (applied.conflicts.length > 0) {
+      const message = `Stage fix aborted \u2014 hunk(s) ${applied.conflicts.join(', ')} no longer match ${targetPath}. Nothing was applied.`;
+      setStageFix((s) => ({ ...s, error: message }));
+      appendLog('error', message);
+      return; // never partial-silent
+    }
+    setStageFix((s) => ({ ...s, phase: 'saving', error: null }));
+    upsertStageFixChip({
+      proposalId: st.proposal.proposal_id, tool: st.tool, stage: st.stageId,
+      attempt: st.attempt, maxAttempts: st.maxAttempts, phase: 'verifying',
+    });
+    // Buffer write mirrors handleSecurityFixAccept (:1111-1142 discipline).
+    contentCacheRef.current.set(targetPath, applied.content);
+    if (selectedFileRef.current?.name === targetPath) {
+      editorRef.current?.setValue(applied.content);
+    }
+    setDirtyFiles((prev) => ({ ...prev, [targetPath]: false }));
+    try {
+      const token = localStorage.getItem('iacgenie_token');
+      await fetch('/api/code/save', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({ workspace_id: workspaceId, filepath: targetPath, content: applied.content }),
+      });
+    } catch (err) {
+      console.warn('[stage-fix] explicit save failed for', targetPath, err);
+      appendLog('error', `Failed to save ${targetPath} after applying the stage fix: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    appendLog('success', `Stage fix applied to ${targetPath} \u2014 re-running ${st.stageId}.`);
+    setStageFix((s) => ({ ...s, phase: 'rerunning' }));
+    const ok = await stageRuns.runStage(st.tool, st.stageId);
+    if (ok) {
+      stageFixAttemptRef.current.delete(`${st.tool}:${st.stageId}`);
+      setStageFix((s) => ({ ...s, phase: 'passed' }));
+      upsertStageFixChip({
+        proposalId: st.proposal.proposal_id, tool: st.tool, stage: st.stageId,
+        attempt: st.attempt, maxAttempts: st.maxAttempts, phase: 'passed',
+      });
+      appendLog('success', `Stage ${st.stageId} passed after the AI fix.`);
+      window.setTimeout(() => {
+        setStageFix((current) => (current.phase === 'passed' ? STAGE_FIX_IDLE : current));
+      }, 900);
+      return;
+    }
+    const nextAttempt = st.attempt + 1;
+    const cappedNow = nextAttempt > st.maxAttempts;
+    // NOTE: the attempt ref intentionally keeps st.attempt here — the NEXT
+    // request (explicit "Try another fix" click) derives prev + 1 itself, so
+    // the counter never double-increments.
+    setStageFix((s) => ({
+      ...s,
+      phase: cappedNow ? 'idle' : 'reopened',
+      capped: cappedNow,
+      attempt: cappedNow ? st.maxAttempts : nextAttempt,
+      history: [...s.history, { attempt: st.attempt, outcome: 'failed re-run' }],
+    }));
+    upsertStageFixChip({
+      proposalId: st.proposal.proposal_id, tool: st.tool, stage: st.stageId,
+      attempt: cappedNow ? st.maxAttempts : nextAttempt, maxAttempts: st.maxAttempts,
+      phase: cappedNow ? 'capped' : 'reopened',
+    });
+    appendLog(
+      cappedNow ? 'error' : 'info',
+      cappedNow
+        ? `AI could not fix ${st.stageId} in ${st.maxAttempts} attempts \u2014 handing back for manual repair.`
+        : `Re-run of ${st.stageId} failed \u2014 attempt ${nextAttempt}/${st.maxAttempts} available.`
+    );
+  }, [appendLog, files, stageFix, stageFixContentFor, stageRuns, upsertStageFixChip, workspaceId]);
+
+  /** REJECT (button/Esc/backdrop): buffers stay UNTOUCHED; the refusal is audited. */
+  const handleStageFixReject = useCallback((): void => {
+    const st = stageFix;
+    appendLog('info', `Stage fix proposal ${st.proposal?.proposal_id ?? '(none)'} for ${st.tool ?? '?'}/${st.stageId ?? '?'} rejected \u2014 buffer unchanged.`);
+    if (st.tool && st.stageId) {
+      upsertStageFixChip({
+        proposalId: st.proposal?.proposal_id ?? '', tool: st.tool, stage: st.stageId,
+        attempt: st.attempt, maxAttempts: st.maxAttempts, phase: 'rejected',
+      });
+    }
+    setStageFix(STAGE_FIX_IDLE);
+  }, [appendLog, stageFix, upsertStageFixChip]);
+
+  /** Jump to the hunk's file+line WITHOUT applying anything. */
+  const handleStageFixEditInEditor = useCallback((hunkIndex: number): void => {
+    const hunk = stageFix.proposal?.hunks[hunkIndex];
+    if (!hunk) return;
+    const baseName = (hunk.file || '').split('/').pop() ?? hunk.file;
+    const line = hunkStartLine(hunk.hunk_text);
+    if (!baseName) return;
+    const known = files.find((file) => file.name === baseName);
+    if (!known) return;
+    if (selectedFileRef.current?.name === baseName) {
+      revealPosition(line, 1);
+      return;
+    }
+    pendingJumpRef.current = { file: baseName, line, column: 1 };
+    onFileSelect(known);
+  }, [files, onFileSelect, revealPosition, stageFix.proposal]);
+
+  /** Stale recovery: recompute sha from the CURRENT buffer, re-POST same attempt. */
+  const handleStageFixRefresh = useCallback((): void => {
+    const st = stageFix;
+    if (!st.tool || !st.stageId || !st.filePath) return;
+    appendLog('info', `Refreshing stage-fix context for ${st.tool}/${st.stageId} (attempt ${st.attempt}).`);
+    void postStageFixAttempt({
+      tool: st.tool,
+      stageId: st.stageId,
+      errorLog: st.errorLog,
+      filePath: st.filePath,
+      attempt: st.attempt,
+    });
+  }, [appendLog, postStageFixAttempt, stageFix]);
+
+  /** Reopened phase: explicit "Try another fix" click starts the next attempt. */
+  const handleStageFixTryAgain = useCallback((): void => {
+    const st = stageFix;
+    if (!st.tool || !st.stageId || st.capped) return;
+    handleStageFixRequest(st.tool, st.stageId, st.errorLog);
+  }, [handleStageFixRequest, stageFix]);
+
+  /** Card hunk-selection toggles mirror into the apply-set ref (no mutation). */
+  const handleStageFixToggleHunk = useCallback((index: number, selected: boolean): void => {
+    const next = new Set(stageFixSelectedRef.current);
+    if (selected) next.add(index);
+    else next.delete(index);
+    stageFixSelectedRef.current = next;
+  }, []);
+
   // --- T6: quick-fix code actions (lightbulb) -------------------------------
   // Handlers are injected at module scope (ui/codeActions.ts) and read lazily
   // by the provider. Real work lives behind this ref, refreshed every render,
@@ -1602,7 +1958,16 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
                   }
                   void stageRuns.runStage(tool, id);
                 }}
-                onFixWithAi={(_tool, stageId, errorLog) => handleFixWithAi(stageId, errorLog)}
+                // T8: primary "Fix with AI" opens the bounded review loop; the
+                // chat pre-fill survives ONLY as the ghost "Open in chat" hatch.
+                onFixWithAi={(tool, stageId, errorLog) => {
+                  handleStageFixRequest(tool, stageId, errorLog);
+                }}
+                onFixWithAiChat={
+                  onFixWithAi
+                    ? (_tool, stageId, errorLog) => onFixWithAi(stageId, errorLog)
+                    : undefined
+                }
                 runDisabled={!tofu.ready}
                 runTooltip={tofu.ready ? undefined : 'Connect a workspace session to run OpenTofu stages'}
                 repairChip={
@@ -1870,6 +2235,39 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
             : []),
         ]}
       />
+
+      {/* T8 — stage-fix proposal review card (panel-level overlay, sibling of
+          the dock: backdrop + centered card, Esc-closes = reject). Renders
+          OUTSIDE the dock like every other modal (keep-alive panes untouched). */}
+      {stageFix.open && stageFix.tool && stageFix.stageId && (
+        <StageFixProposalCard
+          proposal={stageFix.proposal}
+          error={stageFix.error}
+          stale={stageFix.stale}
+          capped={stageFix.capped}
+          tool={stageFix.tool}
+          stage={stageFix.stageId}
+          busy={
+            stageFix.phase === 'requesting'
+              ? 'request'
+              : stageFix.phase === 'saving'
+                ? 'save'
+                : stageFix.phase === 'rerunning'
+                  ? 'rerun'
+                  : null
+          }
+          errorExcerpt={stageFix.errorLog || null}
+          history={stageFix.history}
+          onAcceptHunk={(index) => handleStageFixToggleHunk(index, true)}
+          onRejectHunk={(index) => handleStageFixToggleHunk(index, false)}
+          onAcceptAll={() => { void handleStageFixAcceptAll(); }}
+          onRejectProposal={handleStageFixReject}
+          onEditInEditor={handleStageFixEditInEditor}
+          onRefreshContext={handleStageFixRefresh}
+          onTryAgain={stageFix.phase === 'reopened' ? handleStageFixTryAgain : undefined}
+          onClose={handleStageFixReject}
+        />
+      )}
 
       {/* VFY-3.4 — simulated-apply confirmation (enumerates the real planned actions) */}
       <SimApplyConfirmModal

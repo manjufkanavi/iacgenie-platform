@@ -38,6 +38,12 @@ export interface StageRunnerProps {
   /** Panel guards apply/deploy behind the confirm modal. */
   onRunStage?: (tool: ToolId, stageId: string) => void;
   onFixWithAi: (tool: ToolId, stageId: string, errorLog: string) => void;
+  /**
+   * T8: secondary "Open in chat" escape hatch (chat pre-fill retained behind a
+   * ghost button). Rendered only when provided — the primary "Fix with AI"
+   * drives the bounded stage-fix review loop via the panel.
+   */
+  onFixWithAiChat?: (tool: ToolId, stageId: string, errorLog: string) => void;
   runDisabled?: boolean;
   runTooltip?: string;
   repairChip?: { tool: ToolId; stageId: string; attempt: number; maxAttempts: number } | null;
@@ -64,6 +70,7 @@ const StageRunner: React.FC<StageRunnerProps> = ({
   onCancel,
   onRunStage,
   onFixWithAi,
+  onFixWithAiChat,
   runDisabled,
   runTooltip,
   repairChip,
@@ -282,6 +289,19 @@ const StageRunner: React.FC<StageRunnerProps> = ({
               <Sparkles size={12} />
               Fix with AI
             </button>
+            {onFixWithAiChat && (
+              <button
+                type="button"
+                className="sr-btn"
+                data-testid={`stagerunner-fix-chat-${tool}-${def.id}`}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onFixWithAiChat(tool, def.id, stage?.errorLog || '');
+                }}
+              >
+                Open in chat
+              </button>
+            )}
           </div>
         )}
       </div>
@@ -383,6 +403,18 @@ const StageRunner: React.FC<StageRunnerProps> = ({
             <Sparkles size={13} />
             Fix with AI
           </button>
+          {onFixWithAiChat && (
+            <button
+              type="button"
+              className="sr-btn"
+              data-testid="stagerunner-failure-fix-chat"
+              onClick={() =>
+                onFixWithAiChat(firstFailure.tool, firstFailure.stage.id, firstFailure.stage.errorLog || '')
+              }
+            >
+              Open in chat
+            </button>
+          )}
         </div>
       )}
 
