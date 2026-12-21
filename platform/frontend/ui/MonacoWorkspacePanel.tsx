@@ -1633,7 +1633,7 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
           </button>
           <span className="text-xs font-semibold text-slate-700 dark:text-slate-400">Explorer</span>
           <span className="text-slate-300 dark:text-slate-600">|</span>
-          <span className="text-xs font-mono font-bold text-slate-900 dark:text-white truncate max-w-[180px]">
+          <span className="text-xs font-mono font-bold text-[var(--theme-toolbar-fg-strong)] truncate max-w-[180px]">
             {activeFile?.name || 'main.tf'}
           </span>
           {isDirty && (
@@ -1649,8 +1649,8 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
             aria-expanded={problemsOpen}
             className={`h-8 px-2.5 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 transition-colors ${
               problemsOpen
-                ? 'bg-orange-500/10 border border-orange-500 text-orange-500'
-                : 'text-[#475569] dark:text-[#94a3b8] hover:bg-[#f1f5f9] dark:hover:bg-[#334155]'
+                ? 'bg-orange-500/10 border border-[var(--theme-brand)] text-[var(--theme-brand)]'
+                : 'text-[var(--theme-toolbar-fg)] hover:bg-[var(--theme-toolbar-hover-bg)]'
             }`}
           >
             <AlertCircle size={13} />
@@ -1665,7 +1665,7 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
           {/* Manual repair review (VFY-1.4) */}
           <button
             onClick={() => { void probeRepairDiff(); }}
-            className="h-8 px-2.5 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 text-[#475569] dark:text-[#94a3b8] hover:bg-[#f1f5f9] dark:hover:bg-[#334155] transition-colors active:scale-95"
+            className="h-8 px-2.5 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 text-[var(--theme-toolbar-fg)] hover:bg-[var(--theme-toolbar-hover-bg)] transition-colors active:scale-95"
           >
             <GitPullRequestArrow size={13} />
             Repairs
@@ -1681,19 +1681,19 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
             onClick={() => setIsDiffMode(!isDiffMode)}
             className={`h-8 px-2.5 rounded-md text-xs font-semibold transition-colors ${
               isDiffMode
-                ? 'bg-orange-500/10 border border-orange-500 text-orange-500'
-                : 'text-[#475569] dark:text-[#94a3b8] hover:bg-[#f1f5f9] dark:hover:bg-[#334155]'
+                ? 'bg-orange-500/10 border border-[var(--theme-brand)] text-[var(--theme-brand)]'
+                : 'text-[var(--theme-toolbar-fg)] hover:bg-[var(--theme-toolbar-hover-bg)]'
             }`}
           >
             {isDiffMode ? 'Show Code' : 'Show Diff'}
           </button>
 
-          <span aria-hidden="true" className="w-px h-5 bg-[#e2e8f0] dark:bg-[#334155] mx-1" />
+          <span aria-hidden="true" className="w-px h-5 bg-[var(--theme-toolbar-border)] mx-1" />
 
           <button
             onClick={handleCopy}
             aria-label="Copy file contents"
-            className="h-8 px-2.5 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 text-[#475569] dark:text-[#94a3b8] hover:bg-[#f1f5f9] dark:hover:bg-[#334155] transition-colors active:scale-95"
+            className="h-8 px-2.5 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 text-[var(--theme-toolbar-fg)] hover:bg-[var(--theme-toolbar-hover-bg)] transition-colors active:scale-95"
           >
             <Clipboard size={13} />
             <span className="hidden sm:inline">Copy</span>
@@ -1702,7 +1702,7 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
             {/* The single FILLED action in the toolbar = the primary one. */}
             <button
               onClick={() => setIsGitDropdownOpen(!isGitDropdownOpen)}
-              className="flex items-center gap-1.5 h-8 px-3 rounded-md text-xs font-bold bg-orange-500 hover:bg-orange-600 active:scale-95 transition-all text-white shadow-sm"
+              className="flex items-center gap-1.5 h-8 px-3 rounded-md text-xs font-bold bg-[var(--theme-brand)] hover:bg-orange-600 active:scale-95 transition-all text-white shadow-sm"
             >
               Push to GitHub
             </button>
@@ -1868,7 +1868,7 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
           {/* Conflict Resolution Modal */}
           {showConflictModal && (
             <div className="absolute inset-0 bg-black/50 z-50 flex items-center justify-center backdrop-blur-sm">
-              <div className="bg-[#1e1e1e] border border-[#333333] p-5 rounded-lg shadow-xl w-[420px]">
+              <div className="bg-[var(--theme-modal-bg)] border border-[var(--theme-modal-border)] p-5 rounded-lg shadow-xl w-[420px]">
                 <h3 className="text-red-400 font-bold mb-2 flex items-center gap-2">
                   Save Conflict Detected
                 </h3>

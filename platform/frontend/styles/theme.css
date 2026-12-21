@@ -73,6 +73,14 @@
   --theme-tab-inactive-text: #7c8db0;
   --theme-tab-hover-bg: rgba(167, 139, 250, 0.08);
   --theme-tab-dirty: #fbbf24;
+  /* --- toolbar & modal tokens (campaign T1) --- */
+  --theme-toolbar-fg: #94a3b8;
+  --theme-toolbar-fg-strong: #e2e8f0;
+  --theme-toolbar-hover-bg: #334155;
+  --theme-toolbar-border: #334155;
+  --theme-modal-bg: #1e1e1e;
+  --theme-modal-border: #333333;
+  --theme-brand: #fb923c;
 }
 
 [data-theme='light'] {
@@ -134,6 +142,14 @@
   --theme-tab-inactive-text: #6e7781;
   --theme-tab-hover-bg: rgba(124, 58, 237, 0.06);
   --theme-tab-dirty: #9a6700;
+  /* --- toolbar & modal tokens (campaign T1) --- */
+  --theme-toolbar-fg: #475569;
+  --theme-toolbar-fg-strong: #1f2328;
+  --theme-toolbar-hover-bg: #f1f5f9;
+  --theme-toolbar-border: #e2e8f0;
+  --theme-modal-bg: #ffffff;
+  --theme-modal-border: #d8dee9;
+  --theme-brand: #c2410c;
 }
 
 /* ----------------------------------------------------------------------
