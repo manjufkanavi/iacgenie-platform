@@ -210,6 +210,12 @@ MAX_INLINE_PLAYBOOK_BYTES = 1024 * 1024
 #: File name the inline/generated playbook is materialised as.
 SITE_PLAYBOOK_FILENAME = "site.yml"
 
+#: Puppet manifest file name (card T5): puppet manifests are .pp files and
+#: `puppet parser validate` / `puppet apply` target them by extension, so a
+#: puppet binding materialises its manifest HERE instead of site.yml. The
+#: content ladder (repo > inline > pointer) is IDENTICAL for every tool.
+SITE_MANIFEST_FILENAME = "site.pp"
+
 #: Where a binding's HOST LIST came from (migration 024). ``tofu_outputs`` is
 #: the F1.2/F1.3 behaviour (hosts extracted from the OpenTofu state by
 #: :mod:`services.cm_inventory`); ``manual`` means an operator typed them in
@@ -897,7 +903,12 @@ def prepare_workspace(project_id: str, binding: Mapping[str, Any]) -> Path:
     if _materialize_bound_repository(binding, workspace):
         return workspace
 
-    destination = workspace / SITE_PLAYBOOK_FILENAME
+    # Card T5 (decision 9): puppet manifests carry the .pp extension; every
+    # other tool keeps the historical site.yml name.
+    manifest_name = (
+        SITE_MANIFEST_FILENAME if cm_type == "puppet" else SITE_PLAYBOOK_FILENAME
+    )
+    destination = workspace / manifest_name
     inline_playbook = config.get("playbook_content")
     wrote_inline = False
     if isinstance(inline_playbook, str) and inline_playbook.strip():

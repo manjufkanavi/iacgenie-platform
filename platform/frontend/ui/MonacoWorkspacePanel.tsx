@@ -399,12 +399,14 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
     return null;
   }, [planStatus, planResp]);
 
-  // T2: tool-aware stage runs. useTofuStages remains the executor for the tofu
-  // track internally (useStageRuns delegates); CM tracks render honest
-  // locked/unavailable states until the Card 5 execution endpoints land.
+  // T2/T5: tool-aware stage runs. useTofuStages remains the executor for the
+  // tofu track internally (useStageRuns delegates); CM tracks execute LIVE via
+  // POST /api/tofu/{sid}/cm/{stage} (useCmStages transport), with honest
+  // locked/unavailable states for catalog-unavailable stages (chef `test`).
   const stageRuns = useStageRuns({
     sessionId: workspaceId ?? null,
     cmTool,
+    projectId,
     getFiles: collectKnownFiles,
     onLog: onAddLog ? (entry) => onAddLog(entry) : undefined,
     planApproval,
@@ -1483,10 +1485,10 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
           {
             id: 'pipeline',
             label: 'Pipeline',
-            // T2 — tool-aware stage runner: one horizontal track per active tool
-            // (infra OpenTofu always + elected CM tool). Props-driven via useStageRuns;
-            // the CM execution endpoints land with Card 5 — until then CM chips render
-            // honest locked/unavailable states.
+            // T2/T5 — tool-aware stage runner: one horizontal track per active
+            // tool (infra OpenTofu always + elected CM tool). Props-driven via
+            // useStageRuns; CM tracks execute live via /api/tofu/{sid}/cm/{stage}
+            // (honest locked/unavailable states for unavailable stages only).
             content: (
               <StageRunner
                 tracks={stageTracks}

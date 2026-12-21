@@ -113,6 +113,8 @@ from services import sim_policy
 from services import sim_profiles
 from services import sim_templates
 from services.tofu_runner import TofuRunner, VALID_COMMANDS
+from services import cm_runner  # card T5: CM stage substrate (argv-only)
+from services import cm_stages  # card T5: CM stage catalog + orchestration
 from services.gates.session_scan import run_session_security_scan
 from services.gates.gate_runner import GateInputError
 from utils.workspace_security import check_edit_permissions, validate_path
@@ -2407,6 +2409,230 @@ async def run_tofu_stage(
         _last_results.pop(next(iter(_last_results)))
     await _audit(user, request, session_id, stage, body, files_saved)
     return body
+
+
+# ---------------------------------------------------------------------------
+# Card T5 — CONFIGURE-MANAGEMENT stage endpoint (session-scoped)
+# ---------------------------------------------------------------------------
+
+
+class CmStageRequest(BaseModel):
+    """Body for ``POST /{session_id}/cm/{stage}`` (mirrors TofuStageRequest).
+
+    ``files`` is ACCEPTED but IGNORED in v1: flushing editor buffers into CM
+    workspaces is a follow-up card. When files are supplied the response
+    discloses ``files_ignored: true`` rather than dropping them silently.
+    ``project_id`` is the fallback when the session's workspace metadata does
+    not name a project (bindings/runs are project-scoped; sessions are not).
+    """
+
+    files: Optional[List[FileIn]] = None
+    attempt: int = Field(default=1, ge=1, le=10)
+    project_id: Optional[str] = Field(default=None, max_length=128)
+
+
+_GET_CM_TOOL_SQL = "SELECT cm_tool FROM projects WHERE id = %(project_id)s"
+
+
+def _resolve_cm_project_id(session_id: str, payload: Optional[CmStageRequest]) -> Optional[str]:
+    """Resolve the project a CM stage run belongs to.
+
+    Order: the session's workspace metadata (``.iacgenie-tofu.json`` - the
+    same file ``_authorize_session`` reads) first, then the request body.
+    ``None`` when neither names one - the caller answers an honest 422.
+    """
+    meta_path = Path(get_runner().workspace_root) / session_id / META_FILENAME
+    if meta_path.is_file():
+        try:
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            meta = {}
+        pid = meta.get("project_id") if isinstance(meta, dict) else None
+        if pid and str(pid).strip():
+            return str(pid).strip()
+    if payload and payload.project_id and payload.project_id.strip():
+        return payload.project_id.strip()
+    return None
+
+
+async def _lookup_elected_cm_tool(project_id: str) -> Optional[str]:
+    """Best-effort read of the project's elected ``cm_tool`` (migration 019).
+
+    Mirrors routers/cm.py's ``_lookup_project_cm_tool``: a pre-019 database or
+    a driver quirk degrades to ``None`` (the caller refuses honestly with 409)
+    instead of sinking the endpoint.
+    """
+    db = db_provider.adapter
+    if db is None or not hasattr(db, "execute_query"):
+        return None
+    try:
+        result = db.execute_query(_GET_CM_TOOL_SQL, {"project_id": project_id})
+        if hasattr(result, "__await__"):
+            result = await result
+        rows = result if isinstance(result, (list, tuple)) else []
+        fetch_all = getattr(result, "fetchall", None)
+        if callable(fetch_all):
+            rows = fetch_all()
+    except Exception as exc:  # noqa: BLE001 - degradation beats a dead endpoint
+        logger.debug("projects.cm_tool unreadable for %s: %s", project_id, exc)
+        return None
+    rows = list(rows or [])
+    if not rows:
+        return None
+    record = cm_runner.row_to_dict(rows[0], ("cm_tool",))
+    value = record.get("cm_tool")
+    return str(value).strip().lower() if value else None
+
+
+@router.post(
+    "/{session_id}/cm/{stage}",
+    dependencies=[Depends(require_ability("tofu:stage"))],
+)
+async def run_cm_stage_endpoint(
+    session_id: str,
+    stage: str,
+    request: Request,
+    user: dict = Depends(verify_access_token),
+    payload: Optional[CmStageRequest] = None,
+) -> Dict[str, Any]:
+    """Run ONE CONFIGURE-MANAGEMENT stage inside the workspace session (T5).
+
+    Three path segments (``/cm/{stage}``) so it cannot collide with the
+    OpenTofu ``/{session_id}/{stage}`` route regardless of declaration order.
+    Guard order mirrors :func:`run_tofu_stage`: identifier validation FIRST
+    (hostile ids never burn rate-limit budget) -> stage vocabulary -> rate
+    limit -> payload ceiling -> session ownership -> project resolution ->
+    tool election. Refusals are structured HTTP errors; the EXECUTION outcome
+    travels in a 200 body (``ok:false`` on failure - tofu convention, never
+    a synthesized success). Chef ``test`` refuses HERE with a structured 409
+    (``cli_unavailable:inspec``) even if a buggy client bypasses its own
+    catalog gate - the pinned chef image ships no inspec executable by design.
+    """
+    # Ordering matters (same doctrine as run_tofu_stage): validation precedes
+    # quota accounting.
+    _check_session_id(session_id)
+    if stage not in cm_stages.VALID_CM_STAGES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unknown cm stage '{stage}'; valid: {sorted(cm_stages.VALID_CM_STAGES)}",
+        )
+    _enforce_rate_limit(request, stage_limiter, "cm_stage")
+    content_length = request.headers.get("Content-Length")
+    if content_length and int(content_length) > MAX_PAYLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="Payload too large")
+    await _authorize_session(session_id, user)
+
+    project_id = _resolve_cm_project_id(session_id, payload)
+    if not project_id:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "gate": "cm_project_resolution",
+                "reason": "PROJECT_UNRESOLVED",
+                "message": (
+                    f"Session '{session_id}' does not name a project and the "
+                    "request body carried no project_id - CM bindings and run "
+                    "rows are project-scoped."
+                ),
+                "remedy": "Pass {\"project_id\": ...} in the request body, or open the session from a project workspace.",
+            },
+        )
+
+    cm_tool = await _lookup_elected_cm_tool(project_id)
+    if cm_tool not in cm_runner.SUPPORTED_CM_TYPES:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "gate": "cm_tool",
+                "reason": "NO_CM_TOOL_ELECTED",
+                "message": (
+                    f"Project '{project_id}' has no usable CM tool elected "
+                    f"(resolved: {cm_tool!r}); there is no ansible/chef/puppet "
+                    "track to execute."
+                ),
+                "remedy": "Elect ansible, chef or puppet for the project (project settings).",
+            },
+        )
+    if stage not in cm_stages.CM_STAGES_BY_TOOL.get(cm_tool, frozenset()):
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"Unknown cm stage '{stage}' for tool '{cm_tool}'; valid: "
+                f"{sorted(cm_stages.CM_STAGES_BY_TOOL[cm_tool])}"
+            ),
+        )
+
+    adapter = cm_stages.current_adapter()
+    bridge = cm_stages.make_session_bridge(
+        _get_broadcaster(), session_id, stage=f"cm_{stage}"
+    )
+    try:
+        result = await cm_stages.run_cm_stage(
+            adapter,
+            session_id=session_id,
+            project_id=project_id,
+            tool=cm_tool,
+            stage=stage,
+            created_by=str(user.get("uid") or user.get("sub") or ""),
+            on_event=bridge,
+        )
+    except cm_stages.CmStageCliUnavailable as exc:
+        # Structured refusal - the honest-unavailable wall (chef test/inspec).
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "gate": "cm_cli_availability",
+                "reason": exc.reason,
+                "message": exc.message,
+                "remedy": exc.remedy,
+            },
+        ) from exc
+    except cm_stages.CmStageArgvRejected as exc:
+        raise HTTPException(
+            status_code=422,
+            detail={"error": "ARGV_REJECTED", "message": str(exc), "code": "ARGV_REJECTED"},
+        ) from exc
+    except cm_stages.CmStageRefused as exc:
+        # Sandbox-policy refusals propagate VERBATIM (handler parity codes).
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail={"error": exc.code, "message": exc.message, "code": exc.code},
+        ) from exc
+    except cm_runner.CmRuntimeError as exc:
+        # Substrate outage AFTER an honest failed row (runtime_unavailable).
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error": "RUNTIME_UNAVAILABLE",
+                "message": str(exc),
+                "code": "RUNTIME_UNAVAILABLE",
+            },
+        ) from exc
+    except cm_stages.CmStageUnavailable as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "gate": "cm_stage",
+                "reason": "CM_STAGE_UNAVAILABLE",
+                "message": str(exc),
+            },
+        ) from exc
+    except cm_stages.CmStageRejected as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    body = dict(result)
+    body["session_id"] = session_id
+    body["cm_tool"] = cm_tool
+    body["attempt"] = payload.attempt if payload else 1
+    if payload and payload.files:
+        # Explicit disclosure - v1 never flushes files into CM workspaces.
+        body["files_ignored"] = True
+    _last_results[f"{session_id}:cm_{stage}"] = body
+    while len(_last_results) > MAX_CACHED_RESULTS:
+        _last_results.pop(next(iter(_last_results)))
+    await _audit(user, request, session_id, f"cm/{stage}", body, 0)
+    return body
+
 
 
 @router.get("/{session_id}/status")

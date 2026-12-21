@@ -13,16 +13,13 @@
  *  - Stages marked availability:'unavailable' are refused client-side; their
  *    availabilityNote is surfaced verbatim and they never transition to
  *    running/success (chef `test` until inspec lands in the sandbox image).
- *  - The CM stage-execution endpoint lands with Card 5. Until then the
- *    adapter surfaces the server's 404/405 reason verbatim — honest state,
- *    never fake success.
+ *  - CM tracks execute LIVE (card T5) via POST /api/tofu/{sid}/cm/{stage}
+ *    through the useCmStages transport module; execution outcomes travel in
+ *    the response body (ok:false on failure) — honest state, never fake
+ *    success. The server refuses chef `test` independently (structured 409).
  */
 import { useCallback, useMemo, useRef, useState } from 'react';
-import {
-  describeTransportError,
-  renderFailure,
-  useTofuStages,
-} from './useTofuStages';
+import { renderFailure, useTofuStages } from './useTofuStages';
 import type {
   PlanApprovalState,
   StageArtifacts,
@@ -35,8 +32,12 @@ import type {
 } from './useTofuStages';
 import { STAGE_PIPELINES, getPipeline, resolvePipeline } from '../constants/stagePipelines';
 import type { StageDef, ToolId } from '../constants/stagePipelines';
-import { API_BASE } from '../apiBase';
 import { localAuthService } from '../services/localAuthService';
+import {
+  CmStageTransportError,
+  isCmStageUnavailable,
+  requestCmStage,
+} from './useCmStages';
 
 export type ToolRunStatus = 'idle' | 'running' | 'success' | 'failed';
 
@@ -62,6 +63,12 @@ export interface UseStageRunsOptions {
   sessionId?: string | null;
   /** Project CM election ('ansible'|'chef'|'puppet'|'none'|null|undefined). */
   cmTool?: string | null;
+  /**
+   * Active project (card T5): threaded into every CM stage request so the
+   * server can settle bindings/run rows (they are project-scoped). Optional —
+   * the session's workspace metadata may already name the project.
+   */
+  projectId?: string | null;
   /** Snapshot of editor buffers whose content is KNOWN (delegated to useTofuStages). */
   getFiles: () => Array<{ path: string; content: string }>;
   onLog?: (entry: TofuStageLogEntry) => void;
@@ -256,16 +263,18 @@ export function useStageRuns(options: UseStageRunsOptions): UseStageRunsReturn {
     [publishCm, runtimeFor]
   );
 
-  /** Thin CM adapter — hits the /api/cm stage endpoint (live with Card 5).
-   *  Any non-2xx (e.g. 404 while the endpoint is unbuilt) is surfaced VERBATIM
-   *  as the stage's failure reason. Never fabricates success. */
+  /** Thin CM adapter — POSTs to /api/tofu/{sid}/cm/{stage} via the useCmStages
+   *  transport module (card T5). Any non-2xx (structured refusals: chef test's
+   *  cli_unavailable:inspec 409, sandbox-policy 409s, ...) is surfaced VERBATIM
+   *  as the stage's failure reason. Execution outcomes travel in the body
+   *  (ok:false on failure). Never fabricates success. */
   const runCmStage = useCallback(
     async (tool: ToolId, stageId: string): Promise<boolean> => {
       const def = getPipeline(tool).find((stage) => stage.id === stageId);
       if (!def || def.runner !== 'cm') return false;
 
       // Hard refusal: unavailable stages never touch the network, never run.
-      if (def.availability === 'unavailable') {
+      if (isCmStageUnavailable(def)) {
         emitLog({
           stage: `cm_${stageId}`,
           status: 'info',
@@ -312,56 +321,39 @@ export function useStageRuns(options: UseStageRunsOptions): UseStageRunsReturn {
 
       let ok = false;
       try {
-        const res = await fetch(
-          `${API_BASE}/api/cm/${encodeURIComponent(sid)}/stages/${encodeURIComponent(backend)}`,
-          {
-            method: 'POST',
-            headers: {
-              Authorization: `Bearer ${authToken}`,
-              'Content-Type': 'application/json',
-            },
-            body: JSON.stringify({ attempt: 1 }),
-            signal: controller.signal,
-          }
-        );
-
-        if (res.ok) {
-          let body: TofuStageResult | null = null;
-          try {
-            body = (await res.json()) as TofuStageResult;
-          } catch (parseErr) {
-            console.debug('[stage-runs] unreadable CM stage result:', parseErr);
-          }
-          if (!body || typeof body !== 'object') {
-            runtime.results = { ...runtime.results, [stageId]: 'failed' };
-            patchCmStage(tool, stageId, 'failed', `cm ${backend} returned no parsable stage result (HTTP ${res.status}).`);
-            emitLog({ stage: `cm_${stageId}`, status: 'error', message: `cm ${backend} returned no parsable stage result (HTTP ${res.status}).` });
-          } else {
-            runtime.lastResults = { ...runtime.lastResults, [stageId]: body };
-            runtime.durations = { ...runtime.durations, [stageId]: body.duration_ms };
-            if (body.ok === true) {
-              runtime.results = { ...runtime.results, [stageId]: 'success' };
-              patchCmStage(tool, stageId, 'success');
-              emitLog({ stage: `cm_${stageId}`, status: 'success', message: `cm ${backend} finished (exit ${body.exit_code ?? 'n/a'}, ${body.duration_ms ?? 'unknown'} ms)` });
-              ok = true;
-            } else {
-              runtime.results = { ...runtime.results, [stageId]: 'failed' };
-              const failure = renderFailure(body, backend);
-              patchCmStage(tool, stageId, 'failed', failure);
-              emitLog({ stage: `cm_${stageId}`, status: 'error', message: failure.split('\n')[0] });
-            }
-          }
+        // requestCmStage: the single fetch (bearer auth, abort-aware). Throws
+        // CmStageTransportError on non-2xx (server reason verbatim) and on an
+        // unparsable 2xx body (HTTP-status message).
+        const body = await requestCmStage({
+          sid,
+          stage: backend,
+          tool,
+          projectId: optionsRef.current.projectId ?? null,
+          authToken,
+          signal: controller.signal,
+        });
+        runtime.lastResults = { ...runtime.lastResults, [stageId]: body };
+        runtime.durations = { ...runtime.durations, [stageId]: body.duration_ms };
+        if (body.ok === true) {
+          runtime.results = { ...runtime.results, [stageId]: 'success' };
+          patchCmStage(tool, stageId, 'success');
+          emitLog({ stage: `cm_${stageId}`, status: 'success', message: `cm ${backend} finished (exit ${body.exit_code ?? 'n/a'}, ${body.duration_ms ?? 'unknown'} ms)` });
+          ok = true;
         } else {
-          // Honest state until Card 5: surface the server's own reason verbatim.
-          const message = await describeTransportError(res, backend);
           runtime.results = { ...runtime.results, [stageId]: 'failed' };
-          patchCmStage(tool, stageId, 'failed', message);
-          emitLog({ stage: `cm_${stageId}`, status: 'error', message });
+          const failure = renderFailure(body, backend);
+          patchCmStage(tool, stageId, 'failed', failure);
+          emitLog({ stage: `cm_${stageId}`, status: 'error', message: failure.split('\n')[0] });
         }
       } catch (err) {
         if (isAbortError(err)) {
           patchCmStage(tool, stageId, 'idle');
           emitLog({ stage: `cm_${stageId}`, status: 'info', message: 'Run cancelled.' });
+        } else if (err instanceof CmStageTransportError) {
+          // Structured refusal / transport failure: server reason verbatim.
+          runtime.results = { ...runtime.results, [stageId]: 'failed' };
+          patchCmStage(tool, stageId, 'failed', err.message);
+          emitLog({ stage: `cm_${stageId}`, status: 'error', message: err.message });
         } else {
           const reason = err instanceof Error ? err.message : String(err);
           runtime.results = { ...runtime.results, [stageId]: 'failed' };
