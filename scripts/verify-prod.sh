@@ -265,13 +265,22 @@ check_cleanliness() {
         fail CLEANLINESS "'docker ps' returned nothing (is docker running?)" \
             "check that the docker daemon is up: docker info"
     fi
-    for bad in lightserp resume n8n clamav crowdsec searxng nsqd pagezen ollama grafana prometheus loki; do
+    # NOTE: this blocklist originally also covered lightserp, resume, clamav,
+    # crowdsec, searxng, nsqd, grafana, prometheus and loki. Those are no longer
+    # "legacy/unrelated": on the current unified single-VM architecture they are
+    # intentional platform components — cloudflared exposes them as iacgenie.com
+    # subdomains (search./clamav./crowdsec./resume./pagegen.), the CONTAINER check
+    # above requires them healthy (they are part of the compose model), and
+    # grafana/prometheus/loki/promtail are the monitoring stack. Keeping them here
+    # made CLEANLINESS contradict CONTAINER so verification could never pass.
+    # Only genuinely non-running legacy stacks remain guarded.
+    for bad in n8n pagezen ollama; do
         if grep -qi -- "$bad" <<< "$running"; then
             fail CLEANLINESS "unexpected container running: *${bad}*" \
                 "stop it: docker stop <container>; remove it from the compose profile if unwanted"
         fi
     done
-    pass "CLEANLINESS: none of the forbidden legacy stacks (lightserp, resume, n8n, clamav, crowdsec, searxng, nsqd, pagezen, ollama, grafana, prometheus, loki) are running"
+    pass "CLEANLINESS: none of the forbidden legacy stacks (n8n, pagezen, ollama) are running"
 }
 
 # -----------------------------------------------------------------------------
