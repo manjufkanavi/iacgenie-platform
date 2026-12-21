@@ -33,7 +33,11 @@ eval "$(grep -E '^export (OPENBAO_ROOT_TOKEN|OPENBAO_UNSEAL_KEY_[123])=' /home/m
 # (the originally planned `kv get -field=<field> secret/<svc>` returns
 #  "No value found at secret/data/<svc>"). All 12 paths verified readable.
 kv() { # kv <path-under-secret/> <field>
-  docker exec -i -e BAO_TOKEN="$OPENBAO_ROOT_TOKEN" iacgenie_openbao \
+  # BAO_ADDR must be explicit: the `bao` CLI defaults to HTTPS, but this dev/prod
+  # OpenBao serves plain HTTP on 127.0.0.1:8200. Without it every read fails with
+  # "server gave HTTP response to HTTPS client" and `|| true` turns that into a
+  # silent MISSING for every secret (root-caused 2026-12-21, prod-deploy task 24).
+  docker exec -i -e BAO_TOKEN="$OPENBAO_ROOT_TOKEN" -e BAO_ADDR="${BAO_ADDR:-http://127.0.0.1:8200}" iacgenie_openbao \
     bao kv get -field=value "secret/$1/$2" 2>/dev/null || true
 }
 envf() { grep -m1 -E "^$2=" "$ENVF" 2>/dev/null | cut -d= -f2- || true; }
