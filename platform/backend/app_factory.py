@@ -335,6 +335,10 @@ For detailed webhook documentation, see the Webhooks section.
     from routers.sandbox import router as sandbox_router
     from routers.code import router as code_router
     from routers.tofu import router as tofu_router
+    # T7: stage-fix AI loop backend. Mounted BEFORE tofu_router below -
+    # tofu's /{session_id}/{stage} catch-all would swallow 'stage-fixes'
+    # as a stage name if it matched first (card T7, decision D2).
+    from routers.stage_fixes import router as stage_fixes_router
     from routers.pipeline import router as pipeline_router
     from routers.ws_pipeline import router as ws_pipeline_router
     from routers.database import router as database_router
@@ -409,6 +413,9 @@ For detailed webhook documentation, see the Webhooks section.
     app.include_router(agents_router)
     app.include_router(sandbox_router)
     app.include_router(code_router)
+    # T7 order is load-bearing: stage_fixes MUST be included before tofu_router,
+    # whose /{session_id}/{stage} catch-all would otherwise capture 'stage-fixes'.
+    app.include_router(stage_fixes_router)
     app.include_router(tofu_router)
     app.include_router(projects_router)
     app.include_router(pipeline_router)
