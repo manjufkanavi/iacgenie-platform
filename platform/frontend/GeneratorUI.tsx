@@ -1500,7 +1500,7 @@ const GeneratorUI: React.FC = () => {
               key="workspace"
               initial={{ opacity: 0, y: 20 }}
               animate={{ opacity: 1, y: 0 }}
-              className="h-[calc(100vh-240px)] min-h-[520px] max-h-[860px] w-full"
+              className="flex-1 min-h-0 w-full"
             >
               <IdeWorkspaceShell
                 className="h-full w-full rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm"
@@ -1511,10 +1511,6 @@ const GeneratorUI: React.FC = () => {
                   activeFile: selectedFile?.name,
                   stage: currentPhase || undefined,
                   status: generationStatus === 'running' ? 'running' : generationStatus === 'completed' ? 'success' : generationStatus === 'failed' ? 'error' : 'idle',
-                }}
-                bottomDock={{
-                  tabs: ['Terminal', 'Output'],
-                  defaultCollapsed: true,
                 }}
               >
               <React.Suspense fallback={<div className="flex-1 flex items-center justify-center p-8"><span className="text-sm text-slate-500">Loading editor…</span></div>}>

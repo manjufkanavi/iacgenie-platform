@@ -1,18 +1,37 @@
 // SPDX-License-Identifier: MPL-2.0
 /**
- * BottomDock — resizable bottom panel for the IDE workspace (T1 chrome skeleton).
+ * BottomDock — resizable bottom panel for the IDE workspace (T1 chrome skeleton,
+ * extended in T3 with a panes registry).
  *
  * Features:
  *   - Drag handle at top edge for resize (pointer events).
  *   - Default height 264px, minimum 120px.
  *   - Collapsible (double-click handle or chevron button).
  *   - All colors via --theme-* tokens.
+ *   - T3: `panes` registry (Pipeline | Problems | Logs | Plan | Apply …) with
+ *     keep-alive rendering — every registered pane body stays mounted, the
+ *     inactive ones hidden via display:none, so stage timers, mount probes and
+ *     event handlers keep parity across tab switches. The legacy
+ *     tabs/activeTab/onTabChange/children API is untouched for IdeWorkspaceShell
+ *     and its consumers (falls back whenever `panes` is absent).
  */
 import React, { useState, useCallback, useRef, useEffect } from 'react';
 import { ChevronDown, ChevronUp } from 'lucide-react';
 
+/** One registered dock pane (T3 panes registry). */
+export interface DockPane {
+  /** Stable id — also used for `data-testid="dock-pane-tab-<id>"`. */
+  id: string;
+  /** Tab-bar label. */
+  label: string;
+  /** Optional trailing badge (counts, status dots). */
+  badge?: React.ReactNode;
+  /** Pane body — kept mounted (keep-alive) while the dock is expanded. */
+  content: React.ReactNode;
+}
+
 export interface BottomDockProps {
-  /** Content rendered inside the dock body. */
+  /** Content rendered inside the dock body (legacy single-child API). */
   children?: React.ReactNode;
   /** Tab labels for the dock header (e.g. ['Terminal', 'Output', 'Problems']). */
   tabs?: string[];
@@ -24,11 +43,38 @@ export interface BottomDockProps {
   defaultCollapsed?: boolean;
   /** Additional className. */
   className?: string;
+  /** T3: pane registry. When present it REPLACES the legacy tabs/children API. */
+  panes?: DockPane[];
+  /** T3: controlled active pane id (defaults to the first pane). */
+  activePaneId?: string;
+  /** T3: fired when a pane tab is clicked. */
+  onPaneChange?: (id: string) => void;
 }
 
 const DOCK_DEFAULT_HEIGHT = 264;
 const DOCK_MIN_HEIGHT = 120;
 const DOCK_MAX_HEIGHT = 600;
+
+/**
+ * Pure auto-switch resolver (T3): which pane SHOULD the dock take over when a
+ * noteworthy transition lands? running/failed → 'logs'; a freshly loaded plan →
+ * 'plan'; nothing pressing → null (the caller keeps whatever pane is open).
+ * Exported so panels can drive one-shot transition effects with it.
+ */
+export function resolveDefaultPaneId({
+  isExecuting,
+  hasFailed,
+  planReady,
+}: {
+  isExecuting: boolean;
+  hasFailed: boolean;
+  planReady: boolean;
+}): 'logs' | 'plan' | null {
+  if (isExecuting) return 'logs';
+  if (hasFailed) return 'logs';
+  if (planReady) return 'plan';
+  return null;
+}
 
 const BottomDock: React.FC<BottomDockProps> = ({
   children,
@@ -37,6 +83,9 @@ const BottomDock: React.FC<BottomDockProps> = ({
   onTabChange,
   defaultCollapsed = false,
   className = '',
+  panes,
+  activePaneId,
+  onPaneChange,
 }) => {
   const [height, setHeight] = useState(defaultCollapsed ? 0 : DOCK_DEFAULT_HEIGHT);
   const [collapsed, setCollapsed] = useState(defaultCollapsed);
@@ -44,6 +93,11 @@ const BottomDock: React.FC<BottomDockProps> = ({
   const dragStartY = useRef(0);
   const startHeight = useRef(DOCK_DEFAULT_HEIGHT);
   const containerRef = useRef<HTMLDivElement>(null);
+
+  const usePanes = Array.isArray(panes) && panes.length > 0;
+  const effectivePaneId = usePanes
+    ? activePaneId ?? panes![0].id
+    : undefined;
 
   const handlePointerDown = useCallback(
     (e: React.PointerEvent) => {
@@ -163,26 +217,59 @@ const BottomDock: React.FC<BottomDockProps> = ({
           className="flex items-center gap-1 px-3 h-8 shrink-0"
           style={{ borderBottom: '1px solid var(--theme-dock-border)' }}
         >
-          {tabs.map((tab, idx) => (
-            <button
-              key={tab}
-              type="button"
-              className={`px-2 py-0.5 text-[11px] font-semibold rounded transition-colors ${
-                idx === activeTab
-                  ? 'text-[var(--theme-ai)]'
-                  : 'text-[var(--theme-statusbar-text)] hover:text-[var(--theme-tx)]'
-              }`}
-              style={
-                idx === activeTab
-                  ? { background: 'var(--theme-ai-soft)' }
-                  : undefined
-              }
-              onClick={() => onTabChange?.(idx)}
-              aria-pressed={idx === activeTab}
-            >
-              {tab}
-            </button>
-          ))}
+          {usePanes
+            ? panes!.map((pane) => {
+                const active = pane.id === effectivePaneId;
+                return (
+                  <button
+                    key={pane.id}
+                    type="button"
+                    data-testid={`dock-pane-tab-${pane.id}`}
+                    className={`px-2 py-0.5 text-[11px] font-semibold rounded transition-colors inline-flex items-center gap-1 ${
+                      active
+                        ? 'text-[var(--theme-ai)]'
+                        : 'text-[var(--theme-statusbar-text)] hover:text-[var(--theme-tx)]'
+                    }`}
+                    style={
+                      active
+                        ? { background: 'var(--theme-ai-soft)' }
+                        : undefined
+                    }
+                    onClick={() => onPaneChange?.(pane.id)}
+                    aria-pressed={active}
+                  >
+                    {pane.label}
+                    {pane.badge != null && (
+                      <span
+                        className="px-1 rounded-full text-[10px] font-bold bg-[var(--theme-dock-handle)] text-[var(--theme-tx)]"
+                        data-testid={`dock-pane-badge-${pane.id}`}
+                      >
+                        {pane.badge}
+                      </span>
+                    )}
+                  </button>
+                );
+              })
+            : tabs.map((tab, idx) => (
+                <button
+                  key={tab}
+                  type="button"
+                  className={`px-2 py-0.5 text-[11px] font-semibold rounded transition-colors ${
+                    idx === activeTab
+                      ? 'text-[var(--theme-ai)]'
+                      : 'text-[var(--theme-statusbar-text)] hover:text-[var(--theme-tx)]'
+                  }`}
+                  style={
+                    idx === activeTab
+                      ? { background: 'var(--theme-ai-soft)' }
+                      : undefined
+                  }
+                  onClick={() => onTabChange?.(idx)}
+                  aria-pressed={idx === activeTab}
+                >
+                  {tab}
+                </button>
+              ))}
           <div className="flex-1" />
           <button
             type="button"
@@ -195,8 +282,28 @@ const BottomDock: React.FC<BottomDockProps> = ({
         </div>
       )}
 
-      {/* Dock body */}
-      {!collapsed && children && (
+      {/* Dock body — panes registry (keep-alive) OR legacy single child */}
+      {!collapsed && usePanes && (
+        <div className="flex-1 min-h-0 min-w-0">
+          {panes!.map((pane) => {
+            const active = pane.id === effectivePaneId;
+            return (
+              <div
+                key={pane.id}
+                role="tabpanel"
+                aria-label={pane.label}
+                aria-hidden={!active}
+                data-testid={`dock-pane-${pane.id}`}
+                className={active ? 'h-full overflow-auto p-3' : undefined}
+                style={active ? undefined : { display: 'none' }}
+              >
+                {pane.content}
+              </div>
+            );
+          })}
+        </div>
+      )}
+      {!collapsed && !usePanes && children && (
         <div className="flex-1 min-h-0 overflow-auto p-3">
           {children}
         </div>

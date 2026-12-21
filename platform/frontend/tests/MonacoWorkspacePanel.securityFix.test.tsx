@@ -308,6 +308,11 @@ const runChainUpToSecurity = async () => {
   const node = chipNode('Security');
   if (!node) throw new Error('stage chip "Security" is not rendered');
   fireEvent.click(node);
+  // T3: the Problems pane lives in the bottom dock. Wait for the finding to
+  // land (present even while the pane is hidden), then activate the Problems
+  // tab so the row is accessible before driving it.
+  await screen.findByText('S3 bucket is publicly read');
+  fireEvent.click(screen.getByTestId('dock-pane-tab-problems'));
   await screen.findByRole('button', { name: `Fix security problem with AI: S3 bucket is publicly read` });
 };
 

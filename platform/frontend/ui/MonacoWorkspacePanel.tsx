@@ -32,6 +32,8 @@ import { useThemeStore } from '../store/useThemeStore';
 import FileTree from '@/FileTree';
 import { workflowService } from '@/workflowService';
 import StageRunner from './StageRunner';
+import BottomDock, { resolveDefaultPaneId } from './BottomDock';
+import StageLogPane from './StageLogPane';
 import { getPipeline, resolvePipeline, TRACK_TITLES } from '../constants/stagePipelines';
 import type { ToolId } from '../constants/stagePipelines';
 import { useStageRuns } from '../hooks/useStageRuns';
@@ -708,6 +710,50 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
     problemsAutoOpenedRef.current = true; // announce the first findings exactly once
     setProblemsOpen(true);
   }, [problems.length]);
+
+  // --- T3: bottom dock pane state + one-shot auto-switch --------------------
+  // Manual tab clicks win BETWEEN transitions: the effect only acts on state
+  // EDGES (idle→running, running→failed, plan→loaded) tracked via a ref of the
+  // previous snapshot, so an operator's choice is never fought afterwards.
+  const [dockPane, setDockPane] = useState<string>('pipeline');
+  const dockPrevRef = useRef({ isExecuting: false, hasFailed: false, planReady: false });
+
+  const handleDockPaneChange = useCallback((id: string) => {
+    setDockPane(id);
+    // Opening the Problems tab also expands the pane body (its internal
+    // toggle stays live for standalone reuse).
+    if (id === 'problems') setProblemsOpen(true);
+  }, []);
+
+  useEffect(() => {
+    const prev = dockPrevRef.current;
+    const isExecuting = stageRuns.isExecuting;
+    const hasFailed = stageTracks.some((track) =>
+      (stageRuns.tracks[track.tool]?.stages ?? []).some((s) => s.status === 'failed'),
+    );
+    const planReady = planStatus === 'loaded';
+    const next = resolveDefaultPaneId({ isExecuting, hasFailed, planReady });
+    if (next === 'logs' && ((isExecuting && !prev.isExecuting) || (hasFailed && !prev.hasFailed))) {
+      setDockPane('logs');
+    } else if (next === 'plan' && planReady && !prev.planReady) {
+      setDockPane('plan');
+    }
+    dockPrevRef.current = { isExecuting, hasFailed, planReady };
+  }, [stageRuns.isExecuting, stageRuns.tracks, planStatus, stageTracks]);
+
+  // Which tool's stages own the Logs pane: the running stage's tool, else the
+  // failed stage's tool, else the first track.
+  const logActiveTool = useMemo<ToolId | undefined>(() => {
+    for (const track of stageTracks) {
+      const state = stageRuns.tracks[track.tool];
+      if (state?.stages.some((s) => s.status === 'running')) return track.tool;
+    }
+    for (const track of stageTracks) {
+      const state = stageRuns.tracks[track.tool];
+      if (state?.stages.some((s) => s.status === 'failed')) return track.tool;
+    }
+    return stageTracks[0]?.tool;
+  }, [stageTracks, stageRuns.tracks]);
 
   /** Clamp to the model's real geometry, then park the caret and scroll. */
   const revealPosition = useCallback((lineValue: number | null, columnValue: number | null) => {
@@ -1404,18 +1450,9 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
         </div>
       </div>
 
-      {/* Problems pane (VFY-1.4) */}
-      <ProblemsPane
-        problems={problems}
-        open={problemsOpen}
-        onToggle={() => setProblemsOpen(!problemsOpen)}
-        onJump={jumpToProblem}
-        // P2c: security rows/groups can commission an AI fix proposal.
-        onFixProblem={(problem) => { void handleFixSecurityProblems([problem], 'single'); }}
-        onFixGroup={(_group, groupProblems) => { void handleFixSecurityProblems(groupProblems, 'group'); }}
-      />
-
-      {/* P2c — visible failure surface for the security-fix flow (no silent failures) */}
+      {/* P2c — visible failure surface for the security-fix flow (no silent
+          failures). T3: stays a thin PANEL-LEVEL alert above the dock — never
+          a pane, never swallowed by a hidden tab. */}
       {securityFix.phase === 'error' && securityFix.error && (
         <div
           role="alert"
@@ -1434,246 +1471,308 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
         </div>
       )}
 
-      {/* VFY-2.3 — Real plan preview + approval gate drawer */}
-      {workspaceId && (
-        <div className="shrink-0 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/85">
-          {/* Drawer header */}
-          <div className="flex items-center gap-2 px-4 h-10 select-none">
-            <button
-              type="button"
-              onClick={() => setPlanPanelOpen((open) => !open)}
-              aria-expanded={planPanelOpen}
-              className="flex items-center gap-1.5 text-xs font-bold text-slate-700 dark:text-slate-300 hover:text-[var(--color-brand-primary)] transition-colors"
-            >
-              {planPanelOpen ? <ChevronDown size={15} /> : <ChevronUp size={15} />}
-              Plan preview
-            </button>
+      {/* T3 — bottom dock: Pipeline | Problems | Logs | Plan | Apply.
+          Every modal (SimApplyConfirmModal, RepairDiffModal x2, save-conflict)
+          renders OUTSIDE the dock, as a sibling of it. Panes are keep-alive:
+          inactive bodies stay mounted (display:none) so stage timers, mount
+          probes and handlers keep parity across tab switches. */}
+      <BottomDock
+        activePaneId={dockPane}
+        onPaneChange={handleDockPaneChange}
+        panes={[
+          {
+            id: 'pipeline',
+            label: 'Pipeline',
+            // T2 — tool-aware stage runner: one horizontal track per active tool
+            // (infra OpenTofu always + elected CM tool). Props-driven via useStageRuns;
+            // the CM execution endpoints land with Card 5 — until then CM chips render
+            // honest locked/unavailable states.
+            content: (
+              <StageRunner
+                tracks={stageTracks}
+                runs={stageRuns.tracks}
+                isExecuting={stageRuns.isExecuting}
+                onRunPipeline={(tool) => { void stageRuns.runAll(tool); }}
+                onCancel={stageRuns.cancel}
+                // VFY-3.4/T2: discrete Apply/Deploy/Converge clicks must pass the panel
+                // confirmation modal. "Run full pipeline" (runAll) is deliberately LEFT
+                // ALONE — it is the advanced path and the modal only guards chips.
+                onRunStage={(tool, id) => {
+                  const def = getPipeline(tool).find((stage) => stage.id === id);
+                  if (def?.requiresApproval) {
+                    pendingApprovalNodeRef.current = { tool, stageId: id };
+                    setConfirmApplyOpen(true);
+                    return;
+                  }
+                  void stageRuns.runStage(tool, id);
+                }}
+                onFixWithAi={(_tool, stageId, errorLog) => handleFixWithAi(stageId, errorLog)}
+                runDisabled={!tofu.ready}
+                runTooltip={tofu.ready ? undefined : 'Connect a workspace session to run OpenTofu stages'}
+                repairChip={
+                  tofu.repair
+                    ? {
+                        tool: 'opentofu' as ToolId,
+                        stageId: tofu.repair.stage,
+                        attempt: tofu.repair.attempt,
+                        maxAttempts: tofu.repair.maxAttempts,
+                      }
+                    : null
+                }
+                applySimulatedBadge={<SimulatedWatermarkBadge compact />}
+                securityOutcome={tofu.securityOutcome}
+              />
+            ),
+          },
+          {
+            id: 'problems',
+            label: 'Problems',
+            badge: problems.length > 0 ? problems.length : undefined,
+            // VFY-1.4 — problems strip. API unchanged; the dock tab merely owns
+            // WHO renders it (opening the tab expands the body).
+            content: (
+              <ProblemsPane
+                problems={problems}
+                open={problemsOpen}
+                onToggle={() => setProblemsOpen(!problemsOpen)}
+                onJump={jumpToProblem}
+                // P2c: security rows/groups can commission an AI fix proposal.
+                onFixProblem={(problem) => { void handleFixSecurityProblems([problem], 'single'); }}
+                onFixGroup={(_group, groupProblems) => { void handleFixSecurityProblems(groupProblems, 'group'); }}
+              />
+            ),
+          },
+          {
+            id: 'logs',
+            label: 'Logs',
+            // T3 — per-stage log tabs with streaming tails + failure auto-focus.
+            content: (
+              <StageLogPane
+                tracks={stageTracks}
+                runs={stageRuns.tracks}
+                activeTool={logActiveTool}
+              />
+            ),
+          },
+          // VFY-2.3 — real plan preview + approval gate, plus VFY-3.4 simulated
+          // apply: both ride the connected session, so they only exist WITH one.
+          ...(workspaceId
+            ? [
+                {
+                  id: 'plan',
+                  label: 'Plan',
+                  badge: planStatus === 'loaded' && planResp?.plan
+                    ? `+${planResp.plan.resource_summary.add}`
+                    : undefined,
+                  content: (
+                    <div className="flex flex-col h-full min-h-0">
+                      {/* Pane sub-header (was the drawer header) */}
+                      <div className="flex items-center gap-2 px-1 h-8 select-none shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => setPlanPanelOpen((open) => !open)}
+                          aria-expanded={planPanelOpen}
+                          className="flex items-center gap-1.5 text-xs font-bold text-slate-700 dark:text-slate-300 hover:text-[var(--color-brand-primary)] transition-colors"
+                        >
+                          {planPanelOpen ? <ChevronDown size={15} /> : <ChevronUp size={15} />}
+                          Plan preview
+                        </button>
 
-            {/* Compact summary chips (only once a plan is loaded) */}
-            {planStatus === 'loaded' && planResp?.plan && (
-              <div className="flex items-center gap-1.5 ml-2">
-                <span className="px-1.5 py-0.5 rounded text-xs font-bold bg-[var(--color-impact-create-bg)] text-[var(--color-plan-create)]">
-                  +{planResp.plan.resource_summary.add}
-                </span>
-                <span className="px-1.5 py-0.5 rounded text-xs font-bold bg-[var(--color-impact-update-bg)] text-[var(--color-plan-update)]">
-                  ~{planResp.plan.resource_summary.change}
-                </span>
-                <span className="px-1.5 py-0.5 rounded text-xs font-bold bg-[var(--color-impact-destroy-bg)] text-[var(--color-plan-destroy)]">
-                  −{planResp.plan.resource_summary.destroy}
-                </span>
-              </div>
-            )}
-
-            {/* Approval state pill */}
-            {planStatus === 'loaded' && (
-              <span
-                className={`ml-1 px-2 py-0.5 rounded-full text-xs font-bold ${
-                  planResp?.approved
-                    ? 'bg-[var(--color-impact-create-bg)] text-[var(--color-plan-create)]'
-                    : 'bg-[var(--color-permission-banner-bg)] text-[var(--color-permission-banner-text)]'
-                }`}
-              >
-                {planResp?.approved ? 'Approved' : 'Awaiting approval'}
-              </span>
-            )}
-
-            <div className="flex-1" />
-
-            {/* Reserved badge slot #1 (docs/GENERATOR_TOFU_FLOW_SPEC.md §3) — VFY-3.4
-                lights it with the shared SIMULATED watermark token. */}
-            <SimulatedWatermarkBadge compact className="hidden sm:inline-flex" />
-
-            {/* F7.9 — rollback rides with the plan it reverts (apply-adjacent
-                decision lives beside the plan, not on a dedicated row). */}
-            <RollbackControl
-              sessionId={workspaceId ?? ''}
-              disabled={tofu.isExecuting}
-              onRolledBack={() => { void loadPlan(); }}
-            />
-
-            <button
-              type="button"
-              onClick={() => {
-                void loadPlan();
-              }}
-              disabled={planStatus === 'loading' || approvalPending}
-              className="flex items-center gap-1 px-2 py-1 text-xs font-semibold rounded-md border border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50 transition-all active:scale-95"
-              title="Reload plan"
-            >
-              <RefreshCw size={12} className={planStatus === 'loading' ? 'animate-spin' : ''} />
-            </button>
-          </div>
-
-          {/* Drawer body */}
-          {planPanelOpen && (
-            <div className="border-t border-slate-200 dark:border-slate-800 max-h-[42vh] overflow-y-auto px-4 py-3">
-              {planStatus === 'loading' && (
-                <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400 py-6 justify-center">
-                  <Loader2 size={14} className="animate-spin" /> Loading plan…
-                </div>
-              )}
-
-              {planStatus === 'error' && (
-                <div className="flex items-start gap-2 px-3 py-2.5 rounded-lg border border-red-300 dark:border-red-900/60 bg-red-50 dark:bg-red-950/20 text-xs text-red-600 dark:text-red-400">
-                  <AlertCircle size={14} className="mt-0.5 shrink-0" />
-                  <span className="font-mono break-words flex-1">
-                    {planError || 'Could not load the plan.'}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      void loadPlan();
-                    }}
-                    className="shrink-0 font-bold underline"
-                  >
-                    Retry
-                  </button>
-                </div>
-              )}
-
-              {planStatus === 'none' && (
-                <div className="flex flex-col items-center gap-1.5 text-center py-8 text-slate-500 dark:text-slate-400">
-                  <Inbox size={20} />
-                  <p className="text-xs font-semibold">No plan recorded yet.</p>
-                  <p className="text-xs">
-                    Run Format → Init → Validate → Plan to generate a reviewable plan.
-                  </p>
-                </div>
-              )}
-
-              {planStatus === 'loaded' && planResp?.plan && (
-                <>
-                  {confirmingApprove && !planResp.approved && (
-                    <div className="flex flex-wrap items-center gap-2 mb-3 px-3 py-2 rounded-lg border border-amber-300 dark:border-amber-700/50 bg-amber-50 dark:bg-amber-950/20">
-                      <ShieldCheck size={14} className="text-amber-600 dark:text-amber-400 shrink-0" />
-                      <span className="text-xs font-semibold text-amber-700 dark:text-amber-300 flex-1">
-                        {planResp.review_mode === 'composite' ? (
-                          <>
-                            Approve the infrastructure plan AND the configuration dry-run? One
-                            approval stamps both.
-                          </>
-                        ) : (
-                          <>
-                            Approve this plan and unlock Apply? The approval binds to the plan&apos;s
-                            current sha256.
-                          </>
+                        {/* Compact summary chips (only once a plan is loaded) */}
+                        {planStatus === 'loaded' && planResp?.plan && (
+                          <div className="flex items-center gap-1.5 ml-2">
+                            <span className="px-1.5 py-0.5 rounded text-xs font-bold bg-[var(--color-impact-create-bg)] text-[var(--color-plan-create)]">
+                              +{planResp.plan.resource_summary.add}
+                            </span>
+                            <span className="px-1.5 py-0.5 rounded text-xs font-bold bg-[var(--color-impact-update-bg)] text-[var(--color-plan-update)]">
+                              ~{planResp.plan.resource_summary.change}
+                            </span>
+                            <span className="px-1.5 py-0.5 rounded text-xs font-bold bg-[var(--color-impact-destroy-bg)] text-[var(--color-plan-destroy)]">
+                              −{planResp.plan.resource_summary.destroy}
+                            </span>
+                          </div>
                         )}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          void doApprove();
-                        }}
-                        disabled={approvalPending}
-                        className="px-3 py-1.5 text-xs font-bold rounded-md bg-[var(--color-brand-primary)] text-white hover:bg-[var(--color-brand-primary-hover)] disabled:opacity-50 active:scale-95 transition-all"
-                      >
-                        {approvalPending ? 'Approving…' : 'Confirm & approve'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={handleCancelApprove}
-                        disabled={approvalPending}
-                        className="px-3 py-1.5 text-xs font-bold rounded-md border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50 transition-all"
-                      >
-                        Cancel
-                      </button>
+
+                        {/* Approval state pill */}
+                        {planStatus === 'loaded' && (
+                          <span
+                            className={`ml-1 px-2 py-0.5 rounded-full text-xs font-bold ${
+                              planResp?.approved
+                                ? 'bg-[var(--color-impact-create-bg)] text-[var(--color-plan-create)]'
+                                : 'bg-[var(--color-permission-banner-bg)] text-[var(--color-permission-banner-text)]'
+                            }`}
+                          >
+                            {planResp?.approved ? 'Approved' : 'Awaiting approval'}
+                          </span>
+                        )}
+
+                        <div className="flex-1" />
+
+                        {/* Reserved badge slot #1 (docs/GENERATOR_TOFU_FLOW_SPEC.md §3) — VFY-3.4
+                            lights it with the shared SIMULATED watermark token. */}
+                        <SimulatedWatermarkBadge compact className="hidden sm:inline-flex" />
+
+                        {/* F7.9 — rollback rides with the plan it reverts (apply-adjacent
+                            decision lives beside the plan, not on a dedicated row). */}
+                        <RollbackControl
+                          sessionId={workspaceId}
+                          disabled={tofu.isExecuting}
+                          onRolledBack={() => { void loadPlan(); }}
+                        />
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void loadPlan();
+                          }}
+                          disabled={planStatus === 'loading' || approvalPending}
+                          className="flex items-center gap-1 px-2 py-1 text-xs font-semibold rounded-md border border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50 transition-all active:scale-95"
+                          title="Reload plan"
+                        >
+                          <RefreshCw size={12} className={planStatus === 'loading' ? 'animate-spin' : ''} />
+                        </button>
+                      </div>
+
+                      {/* Pane body */}
+                      {planPanelOpen && (
+                        <div className="border-t border-slate-200 dark:border-slate-800 overflow-y-auto px-1 py-2 flex-1 min-h-0">
+                          {planStatus === 'loading' && (
+                            <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400 py-6 justify-center">
+                              <Loader2 size={14} className="animate-spin" /> Loading plan…
+                            </div>
+                          )}
+
+                          {planStatus === 'error' && (
+                            <div className="flex items-start gap-2 px-3 py-2.5 rounded-lg border border-red-300 dark:border-red-900/60 bg-red-50 dark:bg-red-950/20 text-xs text-red-600 dark:text-red-400">
+                              <AlertCircle size={14} className="mt-0.5 shrink-0" />
+                              <span className="font-mono break-words flex-1">
+                                {planError || 'Could not load the plan.'}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  void loadPlan();
+                                }}
+                                className="shrink-0 font-bold underline"
+                              >
+                                Retry
+                              </button>
+                            </div>
+                          )}
+
+                          {planStatus === 'none' && (
+                            <div className="flex flex-col items-center gap-1.5 text-center py-8 text-slate-500 dark:text-slate-400">
+                              <Inbox size={20} />
+                              <p className="text-xs font-semibold">No plan recorded yet.</p>
+                              <p className="text-xs">
+                                Run Format → Init → Validate → Plan to generate a reviewable plan.
+                              </p>
+                            </div>
+                          )}
+
+                          {planStatus === 'loaded' && planResp?.plan && (
+                            <>
+                              {confirmingApprove && !planResp.approved && (
+                                <div className="flex flex-wrap items-center gap-2 mb-3 px-3 py-2 rounded-lg border border-amber-300 dark:border-amber-700/50 bg-amber-50 dark:bg-amber-950/20">
+                                  <ShieldCheck size={14} className="text-amber-600 dark:text-amber-400 shrink-0" />
+                                  <span className="text-xs font-semibold text-amber-700 dark:text-amber-300 flex-1">
+                                    {planResp.review_mode === 'composite' ? (
+                                      <>
+                                        Approve the infrastructure plan AND the configuration dry-run? One
+                                        approval stamps both.
+                                      </>
+                                    ) : (
+                                      <>
+                                        Approve this plan and unlock Apply? The approval binds to the plan&apos;s
+                                        current sha256.
+                                      </>
+                                    )}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      void doApprove();
+                                    }}
+                                    disabled={approvalPending}
+                                    className="px-3 py-1.5 text-xs font-bold rounded-md bg-[var(--color-brand-primary)] text-white hover:bg-[var(--color-brand-primary-hover)] disabled:opacity-50 active:scale-95 transition-all"
+                                  >
+                                    {approvalPending ? 'Approving…' : 'Confirm & approve'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={handleCancelApprove}
+                                    disabled={approvalPending}
+                                    className="px-3 py-1.5 text-xs font-bold rounded-md border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50 transition-all"
+                                  >
+                                    Cancel
+                                  </button>
+                                </div>
+                              )}
+                              {planResp.review_mode === 'composite' && (
+                                <div
+                                  data-testid="combined-review-strip"
+                                  className="mb-3 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/40 text-xs font-bold text-slate-700 dark:text-slate-300"
+                                >
+                                  Combined review — infrastructure plan + configuration dry-run
+                                </div>
+                              )}
+                              <TofuPlanOutput
+                                output=""
+                                planData={planResp.plan}
+                                planMeta={{
+                                  planSha256: planResp.plan_sha256,
+                                  approved: planResp.approved,
+                                  approvedAt: planResp.approval?.approved_at ?? null,
+                                  approvedBy: planResp.approval?.approved_by ?? null,
+                                  comment: planResp.approval?.comment ?? null,
+                                }}
+                                onApprove={handleApproveClick}
+                                onRevoke={() => {
+                                  void doRevoke();
+                                }}
+                                approvalPending={approvalPending}
+                                onResourceClick={(address) => toast.success(`Resource: ${address}`)}
+                              />
+                              {/* P2.2: the CM half of the combined review. Legacy sessions
+                                  never carry `review_mode === 'composite'` — nothing here
+                                  renders for them. TofuPlanOutput's banner Approve button
+                                  stays the SINGLE approve control (one POST stamps both). */}
+                              {planResp.review_mode === 'composite' && (
+                                <ConfigPreviewPanel
+                                  preview={planResp.config_preview ?? null}
+                                  onRegenerate={() => {
+                                    // force=1 regenerates the preview server-side; the whole
+                                    // pane body unmounts while planStatus flips to loading.
+                                    void loadPlan(true);
+                                  }}
+                                />
+                              )}
+                            </>
+                          )}
+                        </div>
+                      )}
                     </div>
-                  )}
-                  {planResp.review_mode === 'composite' && (
-                    <div
-                      data-testid="combined-review-strip"
-                      className="mb-3 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/40 text-xs font-bold text-slate-700 dark:text-slate-300"
-                    >
-                      Combined review — infrastructure plan + configuration dry-run
-                    </div>
-                  )}
-                  <TofuPlanOutput
-                    output=""
-                    planData={planResp.plan}
-                    planMeta={{
-                      planSha256: planResp.plan_sha256,
-                      approved: planResp.approved,
-                      approvedAt: planResp.approval?.approved_at ?? null,
-                      approvedBy: planResp.approval?.approved_by ?? null,
-                      comment: planResp.approval?.comment ?? null,
-                    }}
-                    onApprove={handleApproveClick}
-                    onRevoke={() => {
-                      void doRevoke();
-                    }}
-                    approvalPending={approvalPending}
-                    onResourceClick={(address) => toast.success(`Resource: ${address}`)}
-                  />
-                  {/* P2.2: the CM half of the combined review. Legacy sessions
-                      never carry `review_mode === 'composite'` — nothing here
-                      renders for them. TofuPlanOutput's banner Approve button
-                      stays the SINGLE approve control (one POST stamps both). */}
-                  {planResp.review_mode === 'composite' && (
-                    <ConfigPreviewPanel
-                      preview={planResp.config_preview ?? null}
-                      onRegenerate={() => {
-                        // force=1 regenerates the preview server-side; the whole
-                        // drawer body unmounts while planStatus flips to loading.
-                        void loadPlan(true);
-                      }}
+                  ),
+                },
+                {
+                  id: 'apply',
+                  label: 'Apply',
+                  // VFY-3.4 — simulated apply (Floci local AWS emulator, :4566).
+                  // Same session, same plan document, same apply result. Interactive
+                  // here (NOT readOnly — PipelineDetailView keeps the readOnly form).
+                  content: (
+                    <SimulatedApplySection
+                      sessionId={workspaceId}
+                      planDoc={planResp?.plan ?? null}
+                      applyResult={tofu.lastResults.apply ?? null}
+                      applyStageStatus={tofu.stages.find((s) => s.id === 'apply')?.status}
+                      onAddLog={onAddLog}
                     />
-                  )}
-                </>
-              )}
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* VFY-3.4 — simulated apply (Floci local AWS emulator, :4566). Sits directly
-          under the plan drawer: same session, same plan document, same apply result. */}
-      {workspaceId && (
-        <SimulatedApplySection
-          sessionId={workspaceId}
-          planDoc={planResp?.plan ?? null}
-          applyResult={tofu.lastResults.apply ?? null}
-          applyStageStatus={tofu.stages.find((s) => s.id === 'apply')?.status}
-          onAddLog={onAddLog}
-        />
-      )}
-
-      {/* T2 — tool-aware stage runner: one horizontal track per active tool
-          (infra OpenTofu always + elected CM tool). Props-driven via useStageRuns;
-          the CM execution endpoints land with Card 5 — until then CM chips render
-          honest locked/unavailable states. */}
-      <StageRunner
-        tracks={stageTracks}
-        runs={stageRuns.tracks}
-        isExecuting={stageRuns.isExecuting}
-        onRunPipeline={(tool) => { void stageRuns.runAll(tool); }}
-        onCancel={stageRuns.cancel}
-        // VFY-3.4/T2: discrete Apply/Deploy/Converge clicks must pass the panel
-        // confirmation modal. "Run full pipeline" (runAll) is deliberately LEFT
-        // ALONE — it is the advanced path and the modal only guards chips.
-        onRunStage={(tool, id) => {
-          const def = getPipeline(tool).find((stage) => stage.id === id);
-          if (def?.requiresApproval) {
-            pendingApprovalNodeRef.current = { tool, stageId: id };
-            setConfirmApplyOpen(true);
-            return;
-          }
-          void stageRuns.runStage(tool, id);
-        }}
-        onFixWithAi={(_tool, stageId, errorLog) => handleFixWithAi(stageId, errorLog)}
-        runDisabled={!tofu.ready}
-        runTooltip={tofu.ready ? undefined : 'Connect a workspace session to run OpenTofu stages'}
-        repairChip={
-          tofu.repair
-            ? {
-                tool: 'opentofu' as ToolId,
-                stageId: tofu.repair.stage,
-                attempt: tofu.repair.attempt,
-                maxAttempts: tofu.repair.maxAttempts,
-              }
-            : null
-        }
-        applySimulatedBadge={<SimulatedWatermarkBadge compact />}
-        securityOutcome={tofu.securityOutcome}
+                  ),
+                },
+              ]
+            : []),
+        ]}
       />
 
       {/* VFY-3.4 — simulated-apply confirmation (enumerates the real planned actions) */}

@@ -495,6 +495,9 @@ describe('MonacoWorkspacePanel — OpenTofu flow against a mocked API', () => {
     renderPanel();
 
     await waitFor(() => expect(chipIsBlocked('Format')).toBe(false), { timeout: 4000 });
+    // T3: the plan drawer lives in the bottom dock's Plan pane — activate that
+    // tab before driving its header toggle.
+    fireEvent.click(screen.getByTestId('dock-pane-tab-plan'));
     fireEvent.click(screen.getByRole('button', { name: /Plan preview/i }));
 
     expect(await screen.findByText('No plan recorded yet.')).toBeInTheDocument();
