@@ -53,7 +53,7 @@ export interface BottomDockProps {
   onPaneChange?: (id: string) => void;
 }
 
-const DOCK_DEFAULT_HEIGHT = 264;
+const DOCK_DEFAULT_HEIGHT = 160;
 const DOCK_MIN_HEIGHT = 120;
 const DOCK_MAX_HEIGHT = 600;
 

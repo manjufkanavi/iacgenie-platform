@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertCircle, Check, GitPullRequestArrow, Lock, PanelLeftClose, PanelLeftOpen, RefreshCw, ChevronDown, ChevronUp, Loader2, ShieldCheck, Inbox, X, Clipboard, MoreHorizontal } from 'lucide-react';
+import { AlertCircle, Check, FileCode, GitPullRequestArrow, Lock, PanelLeftClose, PanelLeftOpen, RefreshCw, ChevronDown, ChevronUp, Loader2, ShieldCheck, Inbox, X, Clipboard, MoreHorizontal } from 'lucide-react';
 import toast from 'react-hot-toast';
 import * as monaco from 'monaco-editor';
 import Editor, { DiffEditor, loader } from '@monaco-editor/react';
@@ -40,6 +40,7 @@ import FileTree from '@/FileTree';
 import { workflowService } from '@/workflowService';
 import StageRunner from './StageRunner';
 import BottomDock from './BottomDock';
+import { Skeleton } from './Skeleton';
 import PipelineRibbon from './PipelineRibbon';
 import type { RibbonCta } from './PipelineRibbon';
 import CmApplyConfirmModal from './CmApplyConfirmModal';
@@ -129,6 +130,8 @@ interface MonacoWorkspacePanelProps {
   validationIssues?: ValidationIssue[];
   sidebarOpen?: boolean;
   onToggleSidebar?: () => void;
+  /** T11: empty-state CTA handler. Optional — the button renders even when undefined. */
+  onEmptyStateCta?: () => void;
   themeMode?: 'dark' | 'light';
   className?: string;
   onAddLog?: (log: any) => void;
@@ -183,6 +186,7 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
   validationIssues,
   sidebarOpen: controlledSidebarOpen,
   onToggleSidebar,
+  onEmptyStateCta,
   themeMode: themeModeProp,
   className = '',
   onAddLog,
@@ -1879,6 +1883,15 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
           <div className="text-sm text-slate-500 dark:text-slate-400">
             Generate infrastructure code to see it here
           </div>
+          {/* T11: empty-state CTA — handler optional, button always renders. */}
+          <button
+            data-testid="empty-state-cta"
+            onClick={onEmptyStateCta}
+            className="mt-4 px-4 py-2 rounded-md text-sm font-semibold text-white transition-opacity hover:opacity-90"
+            style={{ background: 'var(--theme-brand)' }}
+          >
+            Start a generation
+          </button>
         </div>
       </div>
     );
@@ -2373,33 +2386,69 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
           row was squeezed to ZERO and Monaco collapsed to its ~5px floor —
           the "broken/old editor" symptom. A min-height floor keeps the editor
           usable; the shrinkable sections below absorb the deficit instead. */}
-      <div className="flex flex-1 min-h-[160px] overflow-hidden">
+      <div className="flex flex-1 min-h-[240px] overflow-hidden">
         {/* Sidebar Explorer */}
         <div
           className="shrink-0 flex flex-col overflow-hidden transition-all"
           style={{
-            width: sidebarOpen ? 'var(--size-m7-sidebar-width)' : '0px',
-            minWidth: sidebarOpen ? 'var(--size-m7-sidebar-width)' : '0px',
-            maxWidth: sidebarOpen ? 'var(--size-m7-sidebar-width)' : '0px',
+            width: sidebarOpen ? 'var(--size-m7-sidebar-width)' : '48px',
+            minWidth: sidebarOpen ? 'var(--size-m7-sidebar-width)' : '48px',
+            maxWidth: sidebarOpen ? 'var(--size-m7-sidebar-width)' : '48px',
             transition:
               'width var(--duration-m7-sidebar-transition) ease, min-width var(--duration-m7-sidebar-transition) ease, max-width var(--duration-m7-sidebar-transition) ease',
           }}
         >
-          <div
-            className="flex flex-col h-full overflow-auto border-r"
-            style={{
-              background: 'var(--color-m7-sidebar-bg)',
-              borderColor: 'var(--color-m7-sidebar-border)',
-            }}
-          >
-            <div className="flex-1 overflow-auto py-2">
-              <FileTree
-                files={files}
-                onFileSelect={onFileSelect}
-                selectedFile={selectedFile}
-              />
+          {sidebarOpen ? (
+            <div
+              className="flex flex-col h-full overflow-auto border-r"
+              style={{
+                background: 'var(--color-m7-sidebar-bg)',
+                borderColor: 'var(--color-m7-sidebar-border)',
+              }}
+            >
+              <div className="flex-1 overflow-auto py-2">
+                <FileTree
+                  files={files}
+                  onFileSelect={onFileSelect}
+                  selectedFile={selectedFile}
+                />
+              </div>
             </div>
-          </div>
+          ) : (
+            /* T11: collapsed → 48px icon rail — one FileCode button per file. */
+            <div
+              className="flex flex-col items-center gap-1 h-full overflow-y-auto py-2 border-r"
+              style={{
+                background: 'var(--theme-sidebar-bg)',
+                borderColor: 'var(--color-m7-sidebar-border)',
+              }}
+              data-testid="sidebar-icon-rail"
+            >
+              {files.map((file) => {
+                const isActive = selectedFile?.name === file.name;
+                return (
+                  <button
+                    key={file.name}
+                    title={file.name}
+                    aria-label={file.name}
+                    onClick={() => onFileSelect(file)}
+                    className="flex items-center justify-center w-8 h-8 rounded-md transition-colors text-slate-500 dark:text-slate-400 hover:opacity-80"
+                    style={
+                      isActive
+                        ? {
+                            background: 'var(--theme-tab-active-bg)',
+                            border: '1px solid var(--theme-brand)',
+                            color: 'var(--theme-brand)',
+                          }
+                        : undefined
+                    }
+                  >
+                    <FileCode size={14} />
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         {/* Monaco Editor / Diff Editor */}
@@ -2512,9 +2561,24 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
             />
           )}
 
-          {/* Loading overlay for lazy-loaded files */}
+          {/* T11: skeleton curtain for lazy-loaded files — light token panel,
+              no black dim, no CSS backdrop filter (TW 3.4 var-alpha is
+              unreliable; color-mix inline instead). Absolute so Monaco never
+              reflows. */}
           {activeFile && loadingFiles.has(activeFile.name) && (
-            <div className="absolute inset-0 bg-black/40 backdrop-blur-sm flex items-center justify-center z-45">
+            <div
+              data-testid="file-loading-skeleton"
+              className="absolute inset-0 z-45 flex flex-col items-center justify-center gap-2 p-6"
+              style={{ backgroundColor: 'color-mix(in srgb, var(--theme-panel) 80%, transparent)' }}
+            >
+              <Skeleton variant="text" className="w-3/4 max-w-[320px]" />
+              <Skeleton variant="text" className="w-1/2 max-w-[320px]" />
+              <Skeleton variant="text" className="w-2/3 max-w-[320px]" />
+              <Skeleton variant="text" className="w-1/3 max-w-[320px]" />
+              <Skeleton variant="text" className="w-3/5 max-w-[320px]" />
+              <Skeleton variant="text" className="w-2/5 max-w-[320px]" />
+              <Skeleton variant="text" className="w-1/2 max-w-[320px]" />
+              <Skeleton variant="text" className="w-3/4 max-w-[320px]" />
               <div className="text-slate-300 text-sm font-mono animate-pulse">
                 Loading {activeFile.name}...
               </div>
@@ -2523,7 +2587,10 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
 
           {/* Conflict Resolution Modal */}
           {showConflictModal && (
-            <div className="absolute inset-0 bg-black/50 z-50 flex items-center justify-center backdrop-blur-sm">
+            <div
+              className="absolute inset-0 z-50 flex items-center justify-center"
+              style={{ backgroundColor: 'color-mix(in srgb, var(--theme-modal-bg) 95%, transparent)' }}
+            >
               <div className="bg-[var(--theme-modal-bg)] border border-[var(--theme-modal-border)] p-5 rounded-lg shadow-xl w-[420px]">
                 <h3 className="text-red-400 font-bold mb-2 flex items-center gap-2">
                   Save Conflict Detected

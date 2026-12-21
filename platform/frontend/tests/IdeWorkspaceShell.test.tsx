@@ -104,6 +104,34 @@ describe('IdeWorkspaceShell', () => {
     expect(screen.getByTestId('ai-side-panel')).toBeInTheDocument();
   });
 
+  it('T11: collapses the AI rail to a 48px icon rail and expands again', async () => {
+    render(
+      <IdeWorkspaceShell
+        topBar={{ projectName: 'p', provider: 'AWS', cmTool: 'none' }}
+        sidePanel={{ ctxChips: [] }}
+      >
+        <div data-testid="center-slot">editor</div>
+      </IdeWorkspaceShell>,
+    );
+
+    // Rail starts expanded — collapse chevron is present.
+    expect(screen.getByTestId('ai-side-panel')).toBeInTheDocument();
+    expect(screen.queryByTestId('ai-rail-collapsed')).toBeNull();
+    const collapseBtn = screen.getByTitle('Collapse AI rail');
+    await userEvent.click(collapseBtn);
+
+    // Collapsed: icon rail with exactly 3 icon buttons (Sparkles/Inbox/Layers).
+    const rail = screen.getByTestId('ai-rail-collapsed');
+    expect(rail).toBeInTheDocument();
+    expect(screen.queryByTestId('ai-side-panel')).toBeNull();
+    expect(rail.querySelectorAll('button')).toHaveLength(3);
+
+    // Expand via the Sparkles button → panel content returns.
+    await userEvent.click(screen.getByTitle('Expand AI rail'));
+    expect(screen.queryByTestId('ai-rail-collapsed')).toBeNull();
+    expect(screen.getByTestId('ai-side-panel')).toBeInTheDocument();
+  });
+
   it('omits the AI rail when sidePanel is not supplied (narrow embeds)', () => {
     render(
       <IdeWorkspaceShell topBar={{ projectName: 'p', compact: true }}>

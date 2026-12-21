@@ -11,7 +11,8 @@
  *
  * Props-driven only — no fetching, no store access inside this component.
  */
-import React from 'react';
+import React, { useState } from 'react';
+import { Sparkles, Inbox, Layers, PanelRightClose } from 'lucide-react';
 import IdeTopBar from './IdeTopBar';
 import AiSidePanel, { RailPlanSummary } from './AiSidePanel';
 import type { StageFixProposalSummary } from '../services/stageFixService';
@@ -68,6 +69,10 @@ export interface IdeWorkspaceShellProps {
   statusBar?: Omit<StatusBarProps, 'className'> | false;
   /** Main editor content (MonacoWorkspacePanel or similar). */
   children: React.ReactNode;
+  /** T11: collapsed-rail Jump → Problems dock pane. Optional (unwired in GeneratorUI). */
+  onRailProblemsJump?: () => void;
+  /** T11: collapsed-rail Jump → pipeline ribbon. Optional (unwired in GeneratorUI). */
+  onRailRibbonJump?: () => void;
 }
 
 const IdeWorkspaceShell: React.FC<IdeWorkspaceShellProps> = ({
@@ -78,7 +83,12 @@ const IdeWorkspaceShell: React.FC<IdeWorkspaceShellProps> = ({
   bottomDock,
   statusBar,
   children,
+  onRailProblemsJump,
+  onRailRibbonJump,
 }) => {
+  // T11: shell-local AI rail collapse state (AiSidePanel itself is untouched).
+  const [railCollapsed, setRailCollapsed] = useState(false);
+
   return (
     <div
       className={`flex flex-col min-h-0 overflow-hidden ${className}`}
@@ -125,18 +135,65 @@ const IdeWorkspaceShell: React.FC<IdeWorkspaceShellProps> = ({
           )}
         </div>
 
-        {/* Region 3 (right): AI rail (340px) — hidden below lg */}
-        {sidePanel && (
-          <AiSidePanel
-            className="hidden lg:flex w-[340px] shrink-0"
-            ctxChips={sidePanel.ctxChips}
-            stageFixProposals={sidePanel.stageFixProposals}
-            conversation={sidePanel.conversation}
-            planSummary={sidePanel.planSummary}
-            onAsk={sidePanel.onAsk}
-            askDisabled={sidePanel.askDisabled}
-            askLoading={sidePanel.askLoading}
-          />
+        {/* Region 3 (right): AI rail (340px) — hidden below lg.
+            T11: collapsible to a 48px icon rail (shell-local state). */}
+        {sidePanel && railCollapsed && (
+          <div
+            data-testid="ai-rail-collapsed"
+            className="hidden lg:flex flex-col items-center gap-1 py-2 shrink-0 w-[48px]"
+            style={{ background: 'var(--theme-sidebar-bg)' }}
+          >
+            <button
+              title="Expand AI rail"
+              aria-label="Expand AI rail"
+              onClick={() => setRailCollapsed(false)}
+              className="flex items-center justify-center w-8 h-8 rounded-md hover:bg-slate-200/50 dark:hover:bg-slate-800 transition-colors text-slate-500 dark:text-slate-400"
+            >
+              <Sparkles size={16} />
+            </button>
+            <button
+              title="Problems"
+              aria-label="Problems"
+              onClick={() => onRailProblemsJump?.()}
+              className="flex items-center justify-center w-8 h-8 rounded-md hover:bg-slate-200/50 dark:hover:bg-slate-800 transition-colors text-slate-500 dark:text-slate-400"
+            >
+              <Inbox size={16} />
+            </button>
+            <button
+              title="Pipeline ribbon"
+              aria-label="Pipeline ribbon"
+              onClick={() => onRailRibbonJump?.()}
+              className="flex items-center justify-center w-8 h-8 rounded-md hover:bg-slate-200/50 dark:hover:bg-slate-800 transition-colors text-slate-500 dark:text-slate-400"
+            >
+              <Layers size={16} />
+            </button>
+          </div>
+        )}
+        {sidePanel && !railCollapsed && (
+          <>
+            {/* Thin shell-rendered strip with the collapse chevron — AiSidePanel
+                owns its own header and stays untouched (DO-NOT-EDIT). */}
+            <div className="hidden lg:flex flex-col items-center w-6 shrink-0 border-l">
+              <button
+                title="Collapse AI rail"
+                aria-label="Collapse AI rail"
+                onClick={() => setRailCollapsed(true)}
+                className="mt-2 flex items-center justify-center w-5 h-6 rounded-md hover:bg-slate-200/50 dark:hover:bg-slate-800 transition-colors text-slate-500 dark:text-slate-400"
+              >
+                <PanelRightClose size={14} />
+              </button>
+            </div>
+            <AiSidePanel
+              className="hidden lg:flex w-[340px] shrink-0"
+              ctxChips={sidePanel.ctxChips}
+              stageFixProposals={sidePanel.stageFixProposals}
+              conversation={sidePanel.conversation}
+              planSummary={sidePanel.planSummary}
+              onAsk={sidePanel.onAsk}
+              askDisabled={sidePanel.askDisabled}
+              askLoading={sidePanel.askLoading}
+            />
+          </>
         )}
       </div>
 
