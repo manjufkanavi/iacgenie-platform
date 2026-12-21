@@ -76,6 +76,12 @@ DEFAULT_CM_TOOL = "none"
 #: the migration's CHECK constraint.
 DEFAULT_DEPLOYMENT_MODE = "aws"
 
+#: Cloud-provider default (migration 060, T4). Plain literal for the same
+#: reason as DEFAULT_DEPLOYMENT_MODE: the DB layer does not import
+#: request-layer modules; the authoritative vocabulary lives in
+#: middleware/validation.CLOUD_PROVIDERS and the migration's CHECK constraint.
+DEFAULT_CLOUD_PROVIDER = "aws"
+
 logger = get_logger("db.postgres")
 
 #: DBAPI pyformat placeholder (%(name)s) -> SQLAlchemy named bind (:name).
@@ -322,6 +328,10 @@ class PostgreSQLAdapter:
             # is applied. 'aws' = the production default every project carried
             # implicitly (browser-local) before this column existed.
             Column("deployment_mode", String, default=DEFAULT_DEPLOYMENT_MODE),
+            # Cloud provider (migration 060, T4): which cloud this project's
+            # generated infra targets. 'aws' = the value every project carried
+            # implicitly (generator runtime state only) before this column.
+            Column("cloud_provider", String, nullable=False, default=DEFAULT_CLOUD_PROVIDER),
             # CM deployment sandbox (migration 057, CM platform design features 1-2):
             # whether converges run in a sandbox first, and which strategy. NULL
             # profile means "not chosen yet"; the DB CHECK

@@ -24,13 +24,22 @@ from routers.abilities import require_ability
 
 from db.db_provider import db_provider
 
+from typing import get_args
+
 from middleware.validation import (
     CM_DRIFT_CHANNELS,
     CM_DRIFT_INTERVAL_MAX_MINUTES,
     CM_SIM_PROFILES,
+    CLOUD_PROVIDERS,
+    CmToolValue,
     ProjectCreate,
     ProjectUpdate,
 )
+
+#: CM-tool vocabulary mirrored by the request models (migration 019) and the
+#: DB CHECK projects_cmToolAllowed. Derived from the Literal so the two can
+#: never drift apart.
+CM_TOOL_VALUES = tuple(get_args(CmToolValue))
 
 logger = logging.getLogger(__name__)
 
@@ -137,6 +146,70 @@ def validate_cm_settings(payload: Dict[str, Any]) -> Dict[str, Any]:
     return updates
 
 
+def validate_workspace_combination(payload: Dict[str, Any]) -> Dict[str, Any]:
+    """Validate the T4 workspace elections (``cloud_provider`` x ``cm_tool``).
+
+    Vocabulary-only boundary (migration 060 decision): ALL 12 cloud x CM-tool
+    pairs are supported - infra is always OpenTofu regardless of provider and
+    the CM tools are cloud-neutral config layers - so NO cross-field combo is
+    ever rejected; only an out-of-vocabulary word dies here.
+
+    Args:
+        payload: Raw or pydantic-dumped request dict. Absent keys are left
+            untouched (partial-update semantics). Explicit nulls are dropped
+            (same convention as validate_cm_settings) so the DB defaults keep
+            applying instead of poisoning the NOT NULL columns.
+
+    Raises:
+        HTTPException: 422 in the house shape
+            (``{error: VALIDATION_ERROR, message, code}``) with codes
+            UNSUPPORTED_CLOUD_PROVIDER / UNSUPPORTED_CM_TOOL when a value
+            slips past the pydantic Literals (e.g. via a raw dict body) or
+            needs normalization (strip/lower, like cm_sim_profile).
+    """
+    updates = dict(payload)
+
+    for key in ("cloud_provider", "cm_tool"):
+        if key in updates and updates[key] is None:
+            del updates[key]
+
+    if updates.get("cloud_provider") is not None:
+        provider = str(updates["cloud_provider"]).strip().lower()
+        if provider not in CLOUD_PROVIDERS:
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "error": "VALIDATION_ERROR",
+                    "message": (
+                        f"Unsupported cloud_provider '{updates['cloud_provider']}'. "
+                        f"Supported providers: {', '.join(CLOUD_PROVIDERS)}."
+                    ),
+                    "code": "UNSUPPORTED_CLOUD_PROVIDER",
+                    "supported_cloud_providers": list(CLOUD_PROVIDERS),
+                },
+            )
+        updates["cloud_provider"] = provider
+
+    if updates.get("cm_tool") is not None:
+        tool = str(updates["cm_tool"]).strip().lower()
+        if tool not in CM_TOOL_VALUES:
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "error": "VALIDATION_ERROR",
+                    "message": (
+                        f"Unsupported cm_tool '{updates['cm_tool']}'. "
+                        f"Supported tools: {', '.join(CM_TOOL_VALUES)}."
+                    ),
+                    "code": "UNSUPPORTED_CM_TOOL",
+                    "supported_cm_tools": list(CM_TOOL_VALUES),
+                },
+            )
+        updates["cm_tool"] = tool
+
+    return updates
+
+
 def with_cm_sandbox(project: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     """Make sure a project payload always advertises the migration-057 knobs.
 
@@ -150,6 +223,11 @@ def with_cm_sandbox(project: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any
         return project
     enriched = dict(project)
     defaults: Dict[str, Any] = {
+        # T4 (migration 060): every response advertises both workspace
+        # elections, so a lagging-replica row normalizes to the documented
+        # defaults instead of surfacing `undefined`.
+        "cloud_provider": "aws",
+        "cm_tool": "none",
         "cm_sim_enabled": False,
         "cm_sim_profile": "container-native",
         "cm_drift_enabled": False,
@@ -245,7 +323,7 @@ async def create_project(request: Request, body: ProjectCreate = Body(...)) -> A
         # CM sandbox/drift knobs (migration 057): validated before the write so
         # a bad vocabulary value is a structured 422, never a poisoned row or a
         # CHECK-constraint 500 from the database.
-        create_payload = validate_cm_settings(body.dict())
+        create_payload = validate_workspace_combination(validate_cm_settings(body.dict()))
         project = await db.create_project(user["uid"], create_payload)
         if project and project.get("id"):
             # Auto-assign creator as owner in team_members so hasProjectEditAccess works
@@ -360,6 +438,9 @@ async def update_project(
         # CM sandbox/drift knobs (migration 057): structured 422 before any
         # write; exclude_unset already keeps omitted fields out of the update.
         updates = validate_cm_settings(updates)
+        # T4: cloud_provider x cm_tool vocabulary check (structured 422 before
+        # any write); no cross-field rejection - all 12 combos are supported.
+        updates = validate_workspace_combination(updates)
         if (
             "name" in updates
             and (updates["name"] or "").strip() != (project.get("name") or "").strip()

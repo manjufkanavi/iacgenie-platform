@@ -49,6 +49,16 @@ CmToolValue = Literal["none", "ansible", "chef", "puppet"]
 DeploymentModeValue = Literal["aws", "localstack", "offline"]
 
 
+#: Cloud providers a project may elect (migration 060, T4). Mirrors the DB CHECK
+#: constraint projects_cloud_provider_allowed and the frontend CloudProvider enum;
+#: routers/projects.validate_workspace_combination re-checks the vocabulary and
+#: answers the structured UNSUPPORTED_CLOUD_PROVIDER 422 for dict bodies that
+#: slip past pydantic.
+CLOUD_PROVIDERS = ("aws", "gcp", "azure")
+
+#: Typed literal twin of CLOUD_PROVIDERS for the request models below.
+CloudProviderValue = Literal["aws", "gcp", "azure"]
+
 #: CM deployment-sandbox strategies a project may elect (migration 057). Values mirror
 #: the DB CHECK constraint projects_cm_sim_profile_allowed. Deliberately NOT pinned
 #: here as a Literal: routers/projects.validate_cm_settings re-checks the vocabulary
@@ -85,6 +95,13 @@ class ProjectCreate(BaseRequest):
         None,
         description=(
             "Where this project's IaC is applied; 'aws' when omitted (the default)."
+        ),
+    )
+    cloud_provider: Optional[CloudProviderValue] = Field(
+        None,
+        description=(
+            "Which cloud this project targets; 'aws' when omitted (the default). "
+            "Any cloud x CM-tool combination is supported."
         ),
     )
     cm_sim_enabled: bool = Field(
@@ -153,6 +170,13 @@ class ProjectUpdate(BaseRequest):
         None,
         description=(
             "Switch the deployment target for this project; omitting the field "
+            "leaves the current choice untouched."
+        ),
+    )
+    cloud_provider: Optional[CloudProviderValue] = Field(
+        None,
+        description=(
+            "Switch the cloud provider for this project; omitting the field "
             "leaves the current choice untouched."
         ),
     )

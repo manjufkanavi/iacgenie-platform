@@ -9,6 +9,10 @@ export interface Project {
   status?: string;
   /** Deployment target per backend ProjectUpdate pattern ^(aws|localstack|offline)$ (migration 051, ST-3). */
   deployment_mode?: string;
+  /** Cloud provider per backend ProjectUpdate pattern ^(aws|gcp|azure)$ (migration 060, T4). */
+  cloud_provider?: 'aws' | 'gcp' | 'azure';
+  /** Elected configuration-management tool (migration 019); backend rows always carry it. */
+  cm_tool?: string;
 }
 
 export interface ModelConfig {

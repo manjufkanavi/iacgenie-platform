@@ -3,6 +3,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ServerCog,
   Boxes,
+  Cloud,
   FlaskConical,
   GitBranch,
   KeyRound,
@@ -105,6 +106,34 @@ const TOOL_OPTIONS: ToolOption[] = [
 
 const toolLabel = (id: CmTool): string => TOOL_OPTIONS.find((option) => option.id === id)?.label ?? id;
 
+/** T4 (migration 060): cloud-provider election cards, mirroring TOOL_OPTIONS.
+ *  ALL provider x CM-tool pairs are supported — no cross-field restrictions. */
+type CloudProviderId = 'aws' | 'gcp' | 'azure';
+
+interface CloudOption {
+  id: CloudProviderId;
+  label: string;
+  gloss: string;
+}
+
+const CLOUD_OPTIONS: CloudOption[] = [
+  {
+    id: 'aws',
+    label: 'AWS',
+    gloss: 'Amazon Web Services — the default target every project started on.',
+  },
+  {
+    id: 'gcp',
+    label: 'GCP',
+    gloss: 'Google Cloud Platform — generated modules target Google providers.',
+  },
+  {
+    id: 'azure',
+    label: 'Azure',
+    gloss: 'Microsoft Azure — generated modules target Azure providers.',
+  },
+];
+
 const INVENTORY_MODE_LABELS: Record<InventoryMode, { label: string; hint: string }> = {
   tofu_outputs: {
     label: 'Derived from Terraform outputs',
@@ -191,6 +220,10 @@ const CmSettingsPanel: React.FC<CmSettingsPanelProps> = ({ projectId }) => {
 
   const storedTool = ((currentProject as { cm_tool?: string } | null)?.cm_tool || 'none') as CmTool;
   const [tool, setTool] = useState<CmTool>(storedTool);
+  // T4: cloud provider rides the SAME project verb as cm_tool (migration 060).
+  const storedCloud = ((currentProject as { cloud_provider?: string } | null)?.cloud_provider || 'aws') as CloudProviderId;
+  const [cloud, setCloud] = useState<CloudProviderId>(storedCloud);
+  const cloudDirty = cloud !== storedCloud;
   /** Card clicked while an unsaved selection exists: awaiting confirm-or-cancel. */
   const [pendingTool, setPendingTool] = useState<CmTool | null>(null);
   const toolDirty = tool !== storedTool;
@@ -272,6 +305,11 @@ const CmSettingsPanel: React.FC<CmSettingsPanelProps> = ({ projectId }) => {
     setPendingTool(null);
   }, [storedTool]);
 
+  // Re-sync the cloud selection whenever the persisted row changes.
+  useEffect(() => {
+    setCloud(storedCloud);
+  }, [storedCloud]);
+
   // Re-sync sandbox/drift state whenever the persisted project row changes
   // (initial load, or after a save wrote fresh values into the store).
   const storedChannelsKey = storedDriftChannels.join(',');
@@ -303,6 +341,7 @@ const CmSettingsPanel: React.FC<CmSettingsPanelProps> = ({ projectId }) => {
       // backend validates and echoes all of them back (PUT /api/projects).
       const patch = {
         cm_tool: tool,
+        cloud_provider: cloud,
         cm_sim_enabled: simEnabled,
         cm_sim_profile: simProfile,
         cm_drift_enabled: driftEnabled,
@@ -315,7 +354,12 @@ const CmSettingsPanel: React.FC<CmSettingsPanelProps> = ({ projectId }) => {
       setProject({ ...(currentProject ?? {}), ...saved, ...patch } as never);
       toast.success(tool === 'none' ? 'Configuration management disabled.' : `Saved: ${tool}.`);
     } catch (error) {
+      // House honesty doctrine: surface the server's message (a structured 422
+      // names the offending vocabulary word) and revert the card selections so
+      // the panel never shows an election that was not persisted.
       toast.error(errorMessage(error, 'Could not save the configuration tool.'));
+      setTool(storedTool);
+      setCloud(storedCloud);
     } finally {
       setSavingTool(false);
     }
@@ -419,6 +463,63 @@ const CmSettingsPanel: React.FC<CmSettingsPanelProps> = ({ projectId }) => {
           You have read-only access to this project — only owners and admins can change configuration management.
         </div>
       )}
+
+      {/* 0. Cloud provider (T4, migration 060) ------------------------------ */}
+      <Card className="border-slate-200 dark:border-slate-700" data-testid="settings-cm-cloud">
+        <div className="flex items-center gap-2">
+          <Cloud className="w-5 h-5 text-brand-primary" />
+          <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-50">Cloud provider</h2>
+        </div>
+        <p
+          className="mt-1 text-sm text-slate-500 dark:text-slate-400"
+          data-testid="settings-cm-cloud-copy"
+        >
+          Which cloud this project targets. Saved with the configuration tool below — every provider works
+          with every tool; the infrastructure stage stays OpenTofu regardless.
+        </p>
+
+        <div className="mt-4 grid grid-cols-1 sm:grid-cols-3 gap-3">
+          {CLOUD_OPTIONS.map((option) => {
+            const selected = cloud === option.id;
+            return (
+              <button
+                key={option.id}
+                type="button"
+                disabled={!canEdit}
+                aria-pressed={selected}
+                data-testid={`settings-cm-cloud-${option.id}`}
+                onClick={() => setCloud(option.id)}
+                className={`min-h-[44px] text-left rounded-xl border px-4 py-3 transition-all disabled:cursor-not-allowed disabled:opacity-60 ${
+                  selected
+                    ? 'border-brand-primary ring-2 ring-brand-primary/30 bg-brand-primary/5'
+                    : 'border-slate-200 dark:border-slate-700 hover:border-brand-primary/40'
+                }`}
+              >
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-slate-900 dark:text-slate-50">{option.label}</span>
+                  {selected && <Check className="w-4 h-4 text-brand-primary" />}
+                </div>
+                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">{option.gloss}</p>
+              </button>
+            );
+          })}
+        </div>
+
+        {canEdit && cloudDirty && (
+          <div
+            className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50/70 px-4 py-3 text-sm text-amber-800 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-200"
+            data-testid="settings-cm-cloud-dirty"
+          >
+            <span>
+              Unsaved change — {CLOUD_OPTIONS.find((option) => option.id === cloud)?.label} selected but not
+              saved. Press &quot;Save tool&quot; to persist it.
+            </span>
+            <Button variant="ghost" size="sm" data-testid="settings-cm-cloud-discard" onClick={() => setCloud(storedCloud)}>
+              Discard
+            </Button>
+          </div>
+        )}
+      </Card>
 
       {/* 1. Tool picker ---------------------------------------------------- */}
       <Card className="border-slate-200 dark:border-slate-700" data-testid="settings-cm-tools">

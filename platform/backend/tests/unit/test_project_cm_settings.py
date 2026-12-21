@@ -165,12 +165,17 @@ def test_pre_migration_row_gets_documented_defaults() -> None:
 
 
 def test_existing_values_are_never_overwritten() -> None:
+    # T4 extended with_cm_sandbox to also advertise cloud_provider/cm_tool, so
+    # the "already carries every election" row includes them - the invariant
+    # (enrichment never overwrites a stored value) is unchanged.
     row = {
         "cm_sim_enabled": True,
         "cm_sim_profile": "plan-only",
         "cm_drift_enabled": True,
         "cm_drift_interval_minutes": 30,
         "cm_drift_channels": ["slack"],
+        "cloud_provider": "gcp",
+        "cm_tool": "ansible",
     }
     assert with_cm_sandbox(row) == row
 

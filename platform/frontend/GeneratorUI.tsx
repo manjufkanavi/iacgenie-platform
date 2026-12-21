@@ -1464,10 +1464,13 @@ const GeneratorUI: React.FC = () => {
     jobId: jobId || lastCompletedJobId || undefined,
     connected: Boolean(wsConnected),
     provider: String(provider || '').toUpperCase(),
-    onProviderChange: (p: string) =>
-      setGeneratorConfig({ provider: p.toLowerCase() as CloudProvider }),
+    // T4 (migration 060): CLOUD/CONFIG are write-through selectors now — the
+    // elections persist on the project row (optimistic flip + revert-on-failure
+    // lives inside IdeTopBar; setProjectCloudProvider seeds generatorConfig.provider
+    // on success so the next run uses the elected provider immediately).
+    projectId: currentProject?.id,
+    hasLiveSession: generationStatus === 'running' || Boolean(wsConnected),
     cmTool: projectCmTool,
-    onOpenCmSettings: () => useAppStore.getState().navigate('settings'),
     modelName: model,
   };
   const ideSidePanelProps = {

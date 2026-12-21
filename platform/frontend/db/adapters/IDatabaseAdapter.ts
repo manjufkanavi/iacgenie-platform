@@ -5,6 +5,11 @@ export interface Project {
   description: string;
   created_at?: string;
   updated_at?: string;
+  // T4 (migration 060): the workspace's two elections are project properties.
+  // Backend rows ALWAYS carry both (routers/projects.with_cm_sandbox enriches
+  // lagging-replica rows with the documented defaults 'aws'/'none').
+  cloud_provider?: 'aws' | 'gcp' | 'azure';
+  cm_tool?: string;
 }
 
 export interface ModelConfig {

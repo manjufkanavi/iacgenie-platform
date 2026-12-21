@@ -28,6 +28,10 @@ interface IdeTopBarShape {
   onOpenCmSettings?: () => void;
   modelName?: string;
   compact?: boolean;
+  // T4: write-through selector props passed straight to IdeTopBar.
+  projectId?: string;
+  hasLiveSession?: boolean;
+  onCmToolChange?: (tool: string) => void;
 }
 
 export interface IdeWorkspaceShellProps {

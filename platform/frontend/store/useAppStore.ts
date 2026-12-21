@@ -91,6 +91,10 @@ export interface Project {
     // ALWAYS enriches project rows with this ('none' when unset), so any row
     // fetched through the API reliably carries it.
     cm_tool?: string;
+    // T4 (migration 060): elected cloud provider. Backend
+    // `projects.with_cm_sandbox` ALWAYS enriches rows with this ('aws' when
+    // unset), so the column is the source of truth for generatorConfig.provider.
+    cloud_provider?: 'aws' | 'gcp' | 'azure';
 }
 
 export interface GenerationMetadata {
@@ -201,7 +205,10 @@ interface AppState {
     setProject: (project: Project) => void;
     setCurrentProjectId: (projectId: string) => Promise<void>;
     setGeneratorConfig: (config: Partial<GeneratorConfig>) => void;
-    
+    // T4: write-through cloud-provider election (PUT /api/projects carries
+    // cloud_provider alongside cm_tool; throws on failure so callers revert).
+    setProjectCloudProvider: (projectId: string, provider: CloudProvider | string) => Promise<void>;
+
     // Model Configuration Actions
     fetchModelConfigs: () => Promise<void>;
     createModelConfig: (config: Omit<ModelConfig, 'id' | 'userId' | 'createdAt' | 'updatedAt'> & { api_key: string }) => Promise<void>;
@@ -270,6 +277,23 @@ function hydrateDeploymentMode(set: DeploymentModeSetter, project: Project | nul
     if (mode !== 'aws' && mode !== 'localstack' && mode !== 'offline') return;
     localStorage.setItem('iacgenie_deployment_mode', mode);
     set({ deploymentMode: mode });
+}
+
+/** T4 (migration 060): SEED-ON-LOAD semantics — a loaded project's stored
+ *  cloud_provider WINS over the runtime generator config (the column is the
+ *  source of truth; reloads used to lose the topbar's CLOUD choice). Absent /
+ *  malformed values keep the current runtime state untouched. */
+type GeneratorProviderSetter = (
+    partial: Partial<Pick<AppState, 'generatorConfig'>> |
+        ((state: Pick<AppState, 'generatorConfig'>) => Partial<Pick<AppState, 'generatorConfig'>>)
+) => void;
+
+function seedGeneratorProvider(set: GeneratorProviderSetter, project: Project | null | undefined): void {
+    const provider = project?.cloud_provider;
+    if (provider !== 'aws' && provider !== 'gcp' && provider !== 'azure') return;
+    set((state) => ({
+        generatorConfig: { ...state.generatorConfig, provider: provider as CloudProvider },
+    }));
 }
 
 export const useAppStore = create<AppState>((set, get) => ({
@@ -380,6 +404,7 @@ export const useAppStore = create<AppState>((set, get) => ({
                 // Fetch project details from API
                 const project = await projectService.getProject(cachedProjectId);
                 hydrateDeploymentMode(set, project);
+                seedGeneratorProvider(set, project);
                 set({ currentProject: project });
                 // Sync with useProjectStore
                 useProjectStore.getState().setCurrentProjectId(cachedProjectId);
@@ -516,6 +541,7 @@ export const useAppStore = create<AppState>((set, get) => ({
             
             if (project && project.id) {
                 hydrateDeploymentMode(set, project);
+                seedGeneratorProvider(set, project);
                 set({ currentProject: project });
                 
                 // Persist to localStorage
@@ -535,6 +561,24 @@ export const useAppStore = create<AppState>((set, get) => ({
     setGeneratorConfig: (config) => set(state => ({
         generatorConfig: { ...state.generatorConfig, ...config }
     })),
+
+    // T4: the project row is the source of truth for the cloud election. Write
+    // through projectService.updateProject FIRST; local state updates only on
+    // success (callers do their own optimistic flip + revert-on-failure). On
+    // success also seed generatorConfig.provider so the NEXT generation run
+    // uses the elected provider immediately.
+    setProjectCloudProvider: async (projectId: string, provider: CloudProvider | string) => {
+        await projectService.updateProject(projectId, { cloud_provider: provider } as never);
+        const current = get().currentProject;
+        if (current && current.id === projectId) {
+            set({ currentProject: { ...current, cloud_provider: provider as Project['cloud_provider'] } });
+        }
+        // Explicit param annotation keeps the repo's degraded tsc pass (which
+        // cannot resolve zustand/types) free of NEW implicit-any errors.
+        set((state: Pick<AppState, 'generatorConfig'>) => ({
+            generatorConfig: { ...state.generatorConfig, provider: provider as CloudProvider },
+        }));
+    },
 
     // Generation Metadata Actions
     setGenerationMetadata: (metadata) => set(state => {
@@ -843,6 +887,7 @@ export const useAppStore = create<AppState>((set, get) => ({
                 // :467-487) minus the redundant getProject round-trip — we already hold the row.
                 localStorage.setItem('currentProjectId', active.id);
                 hydrateDeploymentMode(set, active);
+                seedGeneratorProvider(set, active);
                 set({ currentProject: active });
                 useProjectStore.getState().setCurrentProjectId(active.id); // writes cache again + fetches meta
             }
@@ -855,6 +900,7 @@ export const useAppStore = create<AppState>((set, get) => ({
             if (active) {
                 localStorage.setItem('currentProjectId', active.id);
                 hydrateDeploymentMode(set, active);
+                seedGeneratorProvider(set, active);
                 useProjectStore.getState().setCurrentProjectId(active.id);
             }
             set({
@@ -896,6 +942,7 @@ export const useAppStore = create<AppState>((set, get) => ({
                 localStorage.setItem('projects', JSON.stringify(newProjects));
                 
                 hydrateDeploymentMode(set, project);
+                seedGeneratorProvider(set, project);
                 // Update Zustand state SECOND (so it reads from localStorage)
                 set({ 
                     projects: newProjects, 
@@ -938,6 +985,7 @@ export const useAppStore = create<AppState>((set, get) => ({
             }));
             if (get().currentProject?.id === projectId) {
                 hydrateDeploymentMode(set, updated as Project);
+                seedGeneratorProvider(set, updated as Project);
             }
         } catch (error) {
             console.error('Failed to update project:', error);
@@ -973,6 +1021,7 @@ export const useAppStore = create<AppState>((set, get) => ({
                 return { projects, isLoadingProjects: false, currentProject };
             });
             if (get().currentProject) hydrateDeploymentMode(set, get().currentProject);
+            if (get().currentProject) seedGeneratorProvider(set, get().currentProject);
         } catch (error) {
             console.error('Failed to delete project:', error);
             set({ 
