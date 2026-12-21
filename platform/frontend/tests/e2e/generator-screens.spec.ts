@@ -256,7 +256,11 @@ test('capture six generator screens', async ({ page }) => {
     const agentLogBody = page.locator('#agent-log-body');
     const generatingPlaceholder = page.getByText('Generating Infrastructure Code');
     const completeHeading = page.getByRole('heading', { level: 2, name: 'Generation Complete' });
-    const deployNowButton = page.getByTestId('deploy-now-button');
+    // T6: the filled "Deploy Now" banner button moved into the IDE ribbon
+    // overflow menu ("Deploy…" item opens the inline deploy-confirm panel).
+    const ribbonOverflowTrigger = page.getByTestId('ribbon-overflow-trigger');
+    const ribbonDeployItem = page.getByTestId('ribbon-deploy-item');
+    const deployConfirmPanel = page.getByTestId('deploy-confirm-panel');
     const signinPage = page.getByTestId('signin-page');
     const signinEmailInput = page.getByTestId('signin-email-input');
     const signinPasswordInput = page.getByTestId('signin-password-input');
@@ -457,8 +461,21 @@ test('capture six generator screens', async ({ page }) => {
       600000,
     );
     await waitForVisible(
-      deployNowButton,
-      'deploy now button ([data-testid="deploy-now-button"])',
+      ribbonOverflowTrigger,
+      'ribbon overflow trigger ([data-testid="ribbon-overflow-trigger"])',
+      30000,
+    );
+    // Reach Deploy through the ribbon overflow, exactly like an operator would.
+    await ribbonOverflowTrigger.click();
+    await waitForVisible(
+      ribbonDeployItem,
+      'ribbon Deploy… item ([data-testid="ribbon-deploy-item"])',
+      10000,
+    );
+    await ribbonDeployItem.click();
+    await waitForVisible(
+      deployConfirmPanel,
+      'deploy confirm panel ([data-testid="deploy-confirm-panel"])',
       30000,
     );
     await captureScreen('06_post_approve_results.png');

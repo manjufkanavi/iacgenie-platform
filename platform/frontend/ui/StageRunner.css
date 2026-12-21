@@ -460,3 +460,17 @@
   font-size: 10px;
   color: var(--sr-tx3);
 }
+
+/* T6 (additive only): hybrid-track dependency hint. The adjacent-sibling
+   selector fires ONLY when a second track row exists (infra + CM), so the CSS
+   itself encodes "hybrid ⇒ connector". ::before content is decorative and
+   never enters the a11y tree (matches the aria-hidden intent); StageRunner.tsx
+   stays untouched by design. */
+.sr-tracks .sr-track + .sr-track::before {
+  content: '↓ depends on infra apply';
+  display: block;
+  font-size: 10px;
+  line-height: 1.4;
+  color: var(--sr-tx3);
+  padding: 2px 0 4px;
+}

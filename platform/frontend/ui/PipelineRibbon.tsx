@@ -46,6 +46,13 @@ export interface PipelineRibbonProps {
   statusLine: string;
   /** Optional primary action. */
   cta?: RibbonCta;
+  /**
+   * T6: optional STACK of CTAs (hybrid pipelines — infra row above, CM row
+   * below). When provided (non-empty) it REPLACES the single `cta`; consumers
+   * pass exactly one of the two. Each row keeps the same inline-disabled-reason
+   * contract as `cta` (never tooltip-only).
+   */
+  ctaStack?: RibbonCta[];
   /** Optional trailing overflow slot (menus, secondary actions). */
   overflow?: React.ReactNode;
   /** Optional simulation watermark badge. */
@@ -63,6 +70,7 @@ const PULSE_MS = 1200;
 const PipelineRibbon: React.FC<PipelineRibbonProps> = ({
   statusLine,
   cta,
+  ctaStack,
   overflow,
   simBadge,
   pulse = 0,
@@ -115,27 +123,46 @@ const PipelineRibbon: React.FC<PipelineRibbonProps> = ({
         {simBadge}
         {overflow}
         <div className="flex-1" />
-        {cta && (
-          <>
-            {cta.summary}
-            <button
-              type="button"
-              onClick={cta.onClick}
-              disabled={cta.disabled}
-              className="px-3 py-1 rounded-md text-xs font-bold bg-[var(--theme-brand)] text-white hover:bg-orange-600 disabled:opacity-50 transition-all active:scale-95"
-            >
-              {cta.label}
-            </button>
-            {cta.disabled && cta.disabledReason && (
-              <span
-                data-testid="ribbon-cta-reason"
-                className="text-xs text-[var(--theme-statusbar-text)]"
+        {(() => {
+          const renderRow = (row: RibbonCta) => (
+            <>
+              {row.summary}
+              <button
+                type="button"
+                onClick={row.onClick}
+                disabled={row.disabled}
+                className="px-3 py-1 rounded-md text-xs font-bold bg-[var(--theme-brand)] text-white hover:bg-orange-600 disabled:opacity-50 transition-all active:scale-95"
               >
-                {cta.disabledReason}
-              </span>
-            )}
-          </>
-        )}
+                {row.label}
+              </button>
+              {row.disabled && row.disabledReason && (
+                <span
+                  data-testid="ribbon-cta-reason"
+                  className="text-xs text-[var(--theme-statusbar-text)]"
+                >
+                  {row.disabledReason}
+                </span>
+              )}
+            </>
+          );
+          if (ctaStack && ctaStack.length > 0) {
+            // T6 hybrid: one stacked row per track CTA (infra above, CM below).
+            return (
+              <div className="flex flex-col items-end gap-1">
+                {ctaStack.map((row, index) => (
+                  <div
+                    key={`${row.label}-${index}`}
+                    data-testid={`ribbon-cta-row-${index}`}
+                    className="flex items-center gap-2"
+                  >
+                    {renderRow(row)}
+                  </div>
+                ))}
+              </div>
+            );
+          }
+          return cta ? <div className="flex items-center gap-2">{renderRow(cta)}</div> : null;
+        })()}
         <button
           type="button"
           data-testid="ribbon-toggle"

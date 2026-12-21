@@ -1600,6 +1600,9 @@ const GeneratorUI: React.FC = () => {
                   onAddLog={addLog}
                   // T8 — stage-fix loop chips feed the AiSidePanel rail.
                   onStageFixProposalsChange={setStageFixProposals}
+                  // T6 — "Deploy…" now lives in the ribbon overflow menu; the
+                  // filled banner button moved out, this opens its confirm panel.
+                  onRequestDeploy={() => setDeployConfirmOpen(true)}
                   // GT-3 closes the spec-section-7 gap: name the failing stage so the
                   // repair prompt carries stage context (AiChatPromptBar pre-fill ->
                   // handleIterate). Now the SECONDARY chat escape hatch ("Open in
@@ -1682,15 +1685,6 @@ ${errorLog}`);
                 <div className="flex items-center gap-2">
                   <Button variant="secondary" size="sm" onClick={handleDownloadZip}>
                     Download ZIP
-                  </Button>
-                  <Button
-                    variant="primary"
-                    size="sm"
-                    data-testid="deploy-now-button"
-                    onClick={() => setDeployConfirmOpen(true)}
-                    className="bg-brand-primary hover:bg-brand-primary-hover text-white border-none shadow-sm"
-                  >
-                    Deploy Now
                   </Button>
                   <button
                     type="button"

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertCircle, GitPullRequestArrow, PanelLeftClose, PanelLeftOpen, RefreshCw, ChevronDown, ChevronUp, Loader2, ShieldCheck, Inbox, X, Clipboard } from 'lucide-react';
+import { AlertCircle, GitPullRequestArrow, PanelLeftClose, PanelLeftOpen, RefreshCw, ChevronDown, ChevronUp, Loader2, ShieldCheck, Inbox, X, Clipboard, MoreHorizontal } from 'lucide-react';
 import toast from 'react-hot-toast';
 import * as monaco from 'monaco-editor';
 import Editor, { DiffEditor, loader } from '@monaco-editor/react';
@@ -41,6 +41,9 @@ import { workflowService } from '@/workflowService';
 import StageRunner from './StageRunner';
 import BottomDock from './BottomDock';
 import PipelineRibbon from './PipelineRibbon';
+import type { RibbonCta } from './PipelineRibbon';
+import CmApplyConfirmModal from './CmApplyConfirmModal';
+import type { CmTool } from './CmApplyConfirmModal';
 import StageLogPane from './StageLogPane';
 import { getPipeline, resolvePipeline, TRACK_TITLES } from '../constants/stagePipelines';
 import type { ToolId } from '../constants/stagePipelines';
@@ -155,6 +158,13 @@ interface MonacoWorkspacePanelProps {
    * store — props-driven like the rest of the shell.
    */
   onStageFixProposalsChange?: (p: StageFixProposalSummary[]) => void;
+  /**
+   * T6: fires when the operator picks "Deploy…" from the ribbon overflow menu
+   * (the filled header Deploy Now button moved there). GeneratorUI opens its
+   * inline deploy-confirm panel in response. Optional — absent hides nothing,
+   * the item just becomes a no-op.
+   */
+  onRequestDeploy?: () => void;
 }
 
 const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
@@ -177,6 +187,7 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
   onResolvedLanguage,
   cmAdvisories = null,
   onStageFixProposalsChange,
+  onRequestDeploy,
 }) => {
   // P3b (t_09bd9ab0): follow the app theme unless the caller pins themeMode.
   const appTheme = useThemeStore((s) => s.theme);
@@ -463,6 +474,11 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
   );
   // Which requiresApproval node the confirm modal was opened for (defaults to tofu apply).
   const pendingApprovalNodeRef = useRef<{ tool: ToolId; stageId: string } | null>(null);
+
+  // T6: CM confirmation gate (ansible dry-run/real-run, chef/puppet single
+  // confirm). Target carries the elected CM tool + the requiresApproval stage.
+  const [cmConfirmOpen, setCmConfirmOpen] = useState(false);
+  const [cmConfirmTarget, setCmConfirmTarget] = useState<{ tool: ToolId; stageId: string } | null>(null);
 
 
   /** (Re)read the reviewable plan for the connected session. `force` regenerates
@@ -822,6 +838,60 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
     const suffix = executing ? ' \u2014 running' : failed ? ' \u2014 failed' : '';
     return `${passed}/${total} stages passed${suffix}`;
   }, [stageTracks, stageRuns.tracks]);
+
+  // --- T6: adaptive deployment ribbon CTAs (per tool, hybrid stacked) --------
+  // The infra CTA is always "Approve & Apply" (gated on the plan approval).
+  // Hybrid pipelines (infra + CM track) get a SECOND stacked row per the elected
+  // CM tool, disabled with an INLINE reason until the infra apply succeeded.
+  const infraApplied = useMemo(
+    () =>
+      (stageRuns.tracks.opentofu?.stages ?? []).some(
+        (s) => s.id === 'apply' && s.status === 'success'
+      ),
+    [stageRuns.tracks]
+  );
+
+  const infraRibbonCta = useMemo<RibbonCta>(() => {
+    const summary = planResp?.plan?.resource_summary ? (
+      <span className="text-xs text-[var(--theme-statusbar-text)] font-mono">
+        +{planResp.plan.resource_summary.add} ~{planResp.plan.resource_summary.change} −
+        {planResp.plan.resource_summary.destroy} <span>Floci sandbox</span>
+      </span>
+    ) : undefined;
+    return {
+      label: 'Approve & Apply',
+      summary,
+      disabled: !planApproval?.approved,
+      disabledReason: 'Approve the plan first (Plan section → Confirm & approve).',
+      onClick: () => {
+        pendingApprovalNodeRef.current = { tool: 'opentofu', stageId: 'apply' };
+        setConfirmApplyOpen(true);
+      },
+    };
+  }, [planResp, planApproval]);
+
+  const cmRibbonCta = useMemo<RibbonCta | null>(() => {
+    if (stageTracks.length <= 1) return null;
+    const cmTrack = stageTracks[1];
+    if (!cmTrack || cmTrack.tool === 'opentofu') return null;
+    const tool = cmTrack.tool as CmTool;
+    const meta: Record<CmTool, { label: string; summary: string }> = {
+      ansible: { label: 'Run playbook', summary: '--check dry-run (safe)' },
+      chef: { label: 'Converge', summary: 'simulated convergence' },
+      puppet: { label: 'Apply catalog', summary: 'catalog apply (sandbox)' },
+    };
+    const approvalStage = getPipeline(tool).find((stage) => stage.requiresApproval);
+    return {
+      label: meta[tool].label,
+      summary: <span className="text-xs text-[var(--theme-statusbar-text)]">{meta[tool].summary}</span>,
+      disabled: !infraApplied,
+      disabledReason: 'Infrastructure apply must succeed before configuration runs.',
+      onClick: () => {
+        setCmConfirmTarget({ tool, stageId: approvalStage?.id ?? 'deploy' });
+        setCmConfirmOpen(true);
+      },
+    };
+  }, [stageTracks, infraApplied]);
 
   /** Clamp to the model's real geometry, then park the caret and scroll. */
   const revealPosition = useCallback((lineValue: number | null, columnValue: number | null) => {
@@ -1812,22 +1882,6 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
             <Clipboard size={13} />
             <span className="hidden sm:inline">Copy</span>
           </button>
-          <div className="relative">
-            {/* The single FILLED action in the toolbar = the primary one. */}
-            <button
-              onClick={() => setIsGitDropdownOpen(!isGitDropdownOpen)}
-              className="flex items-center gap-1.5 h-8 px-3 rounded-md text-xs font-bold bg-[var(--theme-brand)] hover:bg-orange-600 active:scale-95 transition-all text-white shadow-sm"
-            >
-              Push to GitHub
-            </button>
-            <GithubPushDropdown
-              workspaceId={workspaceId || 'default-workspace'}
-              modifiedFiles={files.map(f => f.name)}
-              isOpen={isGitDropdownOpen}
-              onClose={() => setIsGitDropdownOpen(false)}
-              gitRepos={gitRepos}
-            />
-          </div>
         </div>
       </div>
 
@@ -1839,6 +1893,41 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
         defaultExpanded={false}
         statusLine={ribbonStatusLine}
         simBadge={<SimulatedWatermarkBadge compact />}
+        {...(cmRibbonCta
+          ? // T6 hybrid: infra row above, CM row below (both with inline reasons).
+            { ctaStack: [infraRibbonCta, cmRibbonCta] }
+          : // Single track: the classic one-shot CTA.
+            { cta: infraRibbonCta })}
+        overflow={
+          // T6: Push moved out of the header into the ribbon overflow menu.
+          <div className="relative flex items-center gap-1">
+            <button
+              type="button"
+              data-testid="ribbon-overflow-trigger"
+              aria-label="Push to GitHub"
+              aria-expanded={isGitDropdownOpen}
+              onClick={() => setIsGitDropdownOpen(!isGitDropdownOpen)}
+              className="h-8 px-2 rounded-md text-xs font-semibold inline-flex items-center text-[var(--theme-toolbar-fg)] hover:bg-[var(--theme-toolbar-hover-bg)] transition-colors active:scale-95"
+            >
+              <MoreHorizontal size={14} />
+            </button>
+            <GithubPushDropdown
+              workspaceId={workspaceId || 'default-workspace'}
+              modifiedFiles={files.map(f => f.name)}
+              isOpen={isGitDropdownOpen}
+              onClose={() => setIsGitDropdownOpen(false)}
+              gitRepos={gitRepos}
+            />
+            <button
+              type="button"
+              data-testid="ribbon-deploy-item"
+              onClick={() => onRequestDeploy?.()}
+              className="h-8 px-2 rounded-md text-xs font-semibold inline-flex items-center text-[var(--theme-toolbar-fg)] hover:bg-[var(--theme-toolbar-hover-bg)] transition-colors active:scale-95"
+            >
+              Deploy…
+            </button>
+          </div>
+        }
         sections={[
           {
             id: 'pipeline',
@@ -1860,6 +1949,13 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
                 onRunStage={(tool, id) => {
                   const def = getPipeline(tool).find((stage) => stage.id === id);
                   if (def?.requiresApproval) {
+                    if (tool !== 'opentofu') {
+                      // T6: CM approval gates get their OWN confirm modal
+                      // (dry-run-first for ansible, single confirm elsewhere).
+                      setCmConfirmTarget({ tool, stageId: id });
+                      setCmConfirmOpen(true);
+                      return;
+                    }
                     pendingApprovalNodeRef.current = { tool, stageId: id };
                     setConfirmApplyOpen(true);
                     return;
@@ -2412,6 +2508,51 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
           }
         }}
         onCancel={() => setConfirmApplyOpen(false)}
+      />
+
+      {/* T6 — CM confirmation gate: ansible dry-run-first + host-naming second
+          step; chef/puppet single confirm naming their simulated target. NO
+          destroy entry point lives here. */}
+      <CmApplyConfirmModal
+        open={cmConfirmOpen}
+        tool={
+          cmConfirmTarget && cmConfirmTarget.tool !== 'opentofu'
+            ? (cmConfirmTarget.tool as CmTool)
+            : 'ansible'
+        }
+        stageId={cmConfirmTarget?.stageId ?? 'deploy'}
+        busy={
+          cmConfirmTarget != null &&
+          (stageRuns.tracks[cmConfirmTarget.tool]?.stages ?? []).some(
+            (s) => s.status === 'running'
+          )
+        }
+        onConfirmed={({ dryRun }) => {
+          setCmConfirmOpen(false);
+          const target = cmConfirmTarget;
+          setCmConfirmTarget(null);
+          if (!target || target.tool === 'opentofu') return;
+          // Log the operator's explicit choice (ansible dry-run vs real run).
+          onAddLog?.({
+            stage: 'cm_confirm',
+            status: 'info',
+            message:
+              target.tool === 'ansible'
+                ? dryRun
+                  ? `Confirmed ansible ${target.stageId} as DRY RUN (--check)`
+                  : `Confirmed ansible ${target.stageId} as REAL RUN`
+                : `Confirmed ${target.tool} ${target.stageId}`,
+          });
+          if (target.tool === 'ansible') {
+            void stageRuns.runStage('ansible', dryRun ? 'check' : target.stageId);
+          } else {
+            void stageRuns.runStage(target.tool, target.stageId);
+          }
+        }}
+        onCancel={() => {
+          setCmConfirmOpen(false);
+          setCmConfirmTarget(null);
+        }}
       />
 
       {/* AI repair review modal (VFY-1.4) */}
