@@ -5,7 +5,26 @@ import toast from 'react-hot-toast';
 import * as monaco from 'monaco-editor';
 import Editor, { DiffEditor, loader } from '@monaco-editor/react';
 
-loader.config({ monaco, paths: { vs: 'https://cdn.jsdelivr.net/npm/monaco-editor@0.45.0/min/vs' } });
+// Supply the bundled Monaco instance directly to @monaco-editor/react. No CDN
+// `paths.vs` pin: the installed monaco-editor is 0.58.x, and a stale CDN pin
+// (previously 0.45.0) would mismatch the bundled API/workers. Passing the
+// instance means the library never loads Monaco from a CDN at all.
+loader.config({ monaco });
+
+// Register the HCL language and the custom themes at MODULE SCOPE — i.e. when
+// this lazy chunk is evaluated, strictly BEFORE any <Editor> mounts. Defining
+// them inside a useEffect raced the editor's initial theme application: if
+// <Editor theme="iacgenieLight"> mounted before the effect ran, Monaco could
+// not resolve the theme name and silently kept the plain default vs/vs-dark
+// look for the entire session (the `theme` prop is applied once, at creation,
+// and is not re-applied when defineTheme later runs). That race is exactly the
+// "editor looks old/default" symptom. Both calls are idempotent, so this is
+// also safe under HMR / re-import.
+registerHCLLanguage();
+monaco.editor.defineTheme('iacgenieHclDark', iacgenieHclDark);
+monaco.editor.defineTheme('iacgenieHclLight', iacgenieHclLight);
+// P3b: Primer-tuned light theme used when the app theme is light.
+monaco.editor.defineTheme('iacgenieLight', iacgenieLight);
 
 import { GeneratedFile, ValidationIssue } from '@/types';
 import { getLanguageFromExtension, registerHCLLanguage, iacgenieHclDark, iacgenieHclLight, iacgenieLight } from './monaco-themes';
@@ -166,14 +185,10 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
     };
   }, []);
 
-  // Register HCL language on mount
-  useEffect(() => {
-    registerHCLLanguage();
-    monaco.editor.defineTheme('iacgenieHclDark', iacgenieHclDark);
-    monaco.editor.defineTheme('iacgenieHclLight', iacgenieHclLight);
-    // P3b: Primer-tuned light theme used when the app theme is light.
-    monaco.editor.defineTheme('iacgenieLight', iacgenieLight);
-  }, []);
+  // HCL language + custom themes are registered at MODULE SCOPE (top of file),
+  // before any <Editor> mounts — see the loader.config block above. A useEffect
+  // here would race the editor's initial theme application, so it is intentionally
+  // not used for theme/language registration.
 
   // Auto-select first file if none selected
   useEffect(() => {
@@ -1211,8 +1226,14 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
         </div>
       )}
 
-      {/* Main content: sidebar + editor */}
-      <div className="flex flex-1 min-h-0 overflow-hidden">
+      {/* Main content: sidebar + editor.
+          Layout floor: inside short containers (e.g. the generator's h-[60vh]
+          card) the bottom chrome (status bar, plan drawer, PipelineGraph) can
+          exceed the available height. With plain `min-h-0` + flex-basis 0 this
+          row was squeezed to ZERO and Monaco collapsed to its ~5px floor —
+          the "broken/old editor" symptom. A min-height floor keeps the editor
+          usable; the shrinkable sections below absorb the deficit instead. */}
+      <div className="flex flex-1 min-h-[160px] overflow-hidden">
         {/* Sidebar Explorer */}
         <div
           className="shrink-0 flex flex-col overflow-hidden transition-all"
