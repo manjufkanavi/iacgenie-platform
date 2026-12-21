@@ -165,6 +165,13 @@ interface MonacoWorkspacePanelProps {
    * the item just becomes a no-op.
    */
   onRequestDeploy?: () => void;
+  /**
+   * T10: fires whenever the loaded tofu plan summary changes (add/change/
+   * destroy counts + approval flag) or clears (null when no plan is loaded).
+   * GeneratorUI forwards it to the AiSidePanel rail's PLAN SUMMARY block.
+   * Optional — absent keeps behaviour byte-identical.
+   */
+  onPlanSummaryChange?: (s: { add: number; change: number; destroy: number; approved: boolean } | null) => void;
 }
 
 const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
@@ -188,6 +195,7 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
   cmAdvisories = null,
   onStageFixProposalsChange,
   onRequestDeploy,
+  onPlanSummaryChange,
 }) => {
   // P3b (t_09bd9ab0): follow the app theme unless the caller pins themeMode.
   const appTheme = useThemeStore((s) => s.theme);
@@ -1390,6 +1398,13 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
     stageFixChipsRef.current = [...rest, chip];
     onStageFixProposalsChange(stageFixChipsRef.current.map((c) => ({ ...c })));
   }, [onStageFixProposalsChange]);
+
+  // T10 — plan summary → AiSidePanel rail. Emits null when no plan is loaded.
+  useEffect(() => {
+    if (!onPlanSummaryChange) return;
+    const summary = planResp?.plan?.resource_summary;
+    onPlanSummaryChange(summary ? { add: summary.add, change: summary.change, destroy: summary.destroy, approved: planResp?.approved === true } : null);
+  }, [onPlanSummaryChange, planResp?.plan?.resource_summary, planResp?.approved]);
 
   /** Live-truth buffer read (editor first, then cache, then prop content). */
   const stageFixContentFor = useCallback((path: string): string | null => {

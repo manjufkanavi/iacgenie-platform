@@ -15,6 +15,7 @@ const MonacoWorkspacePanel = React.lazy(() => import('./ui/MonacoWorkspacePanel'
 import { LABELS } from './hooks/useTofuStages';
 import AiChatPromptBar from './ui/AiChatPromptBar';
 import IdeWorkspaceShell from './ui/IdeWorkspaceShell';
+import type { RailPlanSummary } from './ui/AiSidePanel';
 import { LANGUAGES_FOR_OVERRIDE } from './ui/monaco-themes';
 
 // AI Infra IDE v2 promptBar slash commands (approved mock: promptBar row).
@@ -236,6 +237,10 @@ const FALLBACK_STARTER_PROMPT =
   'Deploy an EKS cluster with Redis and install OpenLiteSpeed with Helm and cert-manager in us-west-2';
 
 /** Compact token counts for the success banner chips (12400 -> "12.4k"). */
+// T10 — conversation rail message ids. jsdom has no crypto.randomUUID, so a
+// module-level monotonic counter keeps ids stable and unique per session.
+let railMsgSeq = 0;
+
 const compactTokenCount = (value: number): string =>
   value >= 1000 ? `${(value / 1000).toFixed(1)}k` : String(value);
 
@@ -264,6 +269,10 @@ const GeneratorUI: React.FC = () => {
   const [_loadingConfigs, setLoadingConfigs] = useState(false);
 
   const [selectedFile, setSelectedFile] = useState<GeneratedFile | null>(null);
+
+  // T10 — AI rail conversation + plan summary (rail restructure).
+  const [railMessages, setRailMessages] = useState<Array<{ id: string; role: 'user' | 'system'; text: string }>>([]);
+  const [railPlanSummary, setRailPlanSummary] = useState<RailPlanSummary | null>(null);
 
   // T2 — language detection + StatusBar chip override popover.
   const [detectedLanguage, setDetectedLanguage] = useState<string | null>(null);
@@ -1485,13 +1494,13 @@ const GeneratorUI: React.FC = () => {
   // control is live: CLOUD segment flips the generator provider (next run),
   // CONFIG segment opens Settings → CM, model chip is informational, theme
   // toggle is the shared P3b ThemeToggle. The AI rail's Ask box routes into
-  // the SAME iterate flow as the prompt bar (handleIterate), and its ACTION
-  // TRAIL replays real validationLogs — nothing fabricated.
+  // the SAME iterate flow as the prompt bar (handleIterate); its CONVERSATION
+  // list shows the user ask plus an honest system notice (progress lives in
+  // the Logs dock) — nothing fabricated.
   // ---------------------------------------------------------------------
   const ideTopBarProps = {
     projectName: currentProject?.name,
     jobId: jobId || lastCompletedJobId || undefined,
-    connected: Boolean(wsConnected),
     provider: String(provider || '').toUpperCase(),
     // T4 (migration 060): CLOUD/CONFIG are write-through selectors now — the
     // elections persist on the project row (optimistic flip + revert-on-failure
@@ -1510,13 +1519,13 @@ const GeneratorUI: React.FC = () => {
       projectCmTool && projectCmTool !== 'none' ? projectCmTool : undefined,
       stage,
     ].filter(Boolean) as string[],
-    auditLines: validationLogs.slice(-12).map((l) => ({
-      ts: l.timestamp,
-      stage: l.stage,
-      status: l.status,
-      message: l.message,
-    })),
-    onAsk: (p: string) => { handleIterate(p); },
+    conversation: railMessages,
+    planSummary: railPlanSummary,
+    onAsk: (p: string) => {
+      setRailMessages((m) => [...m, { id: `rail-${++railMsgSeq}`, role: 'user', text: p }]);
+      handleIterate(p);
+      setRailMessages((m) => [...m, { id: `rail-${++railMsgSeq}`, role: 'system', text: 'Request sent to the AI pipeline — watch the Logs tab for progress.' }]);
+    },
     askDisabled: generationStatus === 'running' || isLoading,
   };
 
@@ -1600,6 +1609,8 @@ const GeneratorUI: React.FC = () => {
                   onAddLog={addLog}
                   // T8 — stage-fix loop chips feed the AiSidePanel rail.
                   onStageFixProposalsChange={setStageFixProposals}
+                  // T10 — plan summary chips feed the AiSidePanel rail.
+                  onPlanSummaryChange={setRailPlanSummary}
                   // T6 — "Deploy…" now lives in the ribbon overflow menu; the
                   // filled banner button moved out, this opens its confirm panel.
                   onRequestDeploy={() => setDeployConfirmOpen(true)}

@@ -6,8 +6,10 @@
  * Mock sections, kept honest (no fabricated transcripts):
  *   - ai-head: "AI Assistant" + CONTEXT-AWARE badge + live context chips
  *     (active file · provider · CM tool · pipeline stage);
- *   - aiAudit: AI ACTION TRAIL — real pipeline events (validationLogs fed by
- *     addLog) rendered as timestamped status rows; empty state when quiet;
+ *   - PLAN SUMMARY: tofu plan resource counts (+add ~change −destroy chips)
+ *     + Approved / Awaiting approval pill — rendered only when a plan exists;
+ *   - CONVERSATION: user asks (right-aligned brand-tinted bubbles) and honest
+ *     system notices (muted rows); empty state invites the operator to ask;
  *   - aiInputRow: "Ask" composer wired to the SAME iterate flow as the main
  *     prompt bar (onAsk -> handleIterate), disabled while a run is live.
  */
@@ -16,12 +18,11 @@ import { Send, Sparkles } from 'lucide-react';
 
 import type { StageFixPhase, StageFixProposalSummary } from '../services/stageFixService';
 
-export interface IdeAuditLine {
-  /** ISO timestamp from ValidationStepLog. */
-  ts: string;
-  stage: string;
-  status: 'running' | 'success' | 'error' | 'retrying';
-  message: string;
+export interface RailPlanSummary {
+  add: number;
+  change: number;
+  destroy: number;
+  approved: boolean;
 }
 
 interface AiSidePanelProps {
@@ -29,21 +30,17 @@ interface AiSidePanelProps {
   ctxChips?: string[];
   /** T8: structured stage-fix loop chips (empty ⇒ nothing rendered). */
   stageFixProposals?: StageFixProposalSummary[];
-  auditLines?: IdeAuditLine[];
+  /** T10: conversation rail — user asks + honest system notices. */
+  conversation?: Array<{ id: string; role: 'user' | 'system'; text: string }>;
+  /** T10: tofu plan summary chips + approval pill (null/absent ⇒ hidden). */
+  planSummary?: RailPlanSummary | null;
   onAsk?: (prompt: string) => void;
   askDisabled?: boolean;
   askLoading?: boolean;
   className?: string;
 }
 
-const STATUS_DOT: Record<IdeAuditLine['status'], string> = {
-  running: 'bg-sky-500',
-  success: 'bg-emerald-500',
-  error: 'bg-red-500',
-  retrying: 'bg-amber-500',
-};
-
-/** T8 stage-fix phase vocabulary — same dot palette as the audit trail. */
+/** T8 stage-fix phase vocabulary — status dot palette for rail chips. */
 const STAGE_FIX_PHASE_DOT: Record<StageFixPhase, string> = {
   proposed: 'bg-sky-500',
   verifying: 'bg-sky-500 animate-pulse',
@@ -57,7 +54,8 @@ const STAGE_FIX_PHASE_DOT: Record<StageFixPhase, string> = {
 const AiSidePanel: React.FC<AiSidePanelProps> = ({
   ctxChips = [],
   stageFixProposals = [],
-  auditLines = [],
+  conversation = [],
+  planSummary = null,
   onAsk,
   askDisabled = false,
   askLoading = false,
@@ -134,31 +132,70 @@ const AiSidePanel: React.FC<AiSidePanelProps> = ({
         </div>
       )}
 
-      {/* AI ACTION TRAIL */}
-      <div className="flex-1 min-h-0 overflow-y-auto px-4 py-3" data-testid="ai-action-trail">
-        <div className="text-[10px] font-bold tracking-widest text-slate-400 dark:text-slate-500 mb-2">
-          AI ACTION TRAIL
-        </div>
-        {auditLines.length === 0 ? (
-          <p className="text-[11px] text-slate-400 dark:text-slate-500 italic">
-            No pipeline events yet — stage activity will stream here.
-          </p>
-        ) : (
-          <ul className="space-y-1.5">
-            {auditLines.map((line, i) => (
-              <li key={`${line.ts}-${i}`} className="flex items-start gap-2 text-[11px] leading-snug">
-                <span className={`mt-1 w-1.5 h-1.5 rounded-full shrink-0 ${STATUS_DOT[line.status] ?? 'bg-slate-400'}`} aria-hidden="true" />
-                <span className="min-w-0">
-                  <span className="font-mono text-slate-400 dark:text-slate-500 mr-1.5">
-                    {new Date(line.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
-                  </span>
-                  <span className="font-semibold text-slate-600 dark:text-slate-300 capitalize mr-1">{line.stage}</span>
-                  <span className="text-slate-500 dark:text-slate-400 break-words">{line.message}</span>
-                </span>
-              </li>
-            ))}
-          </ul>
+      {/* T10 — scroll container holds PLAN SUMMARY + CONVERSATION. */}
+      <div className="flex-1 min-h-0 overflow-y-auto px-4 py-3">
+        {/* PLAN SUMMARY (only once a plan exists) */}
+        {planSummary && (
+          <div data-testid="ai-plan-summary" className="mb-3">
+            <div className="text-[10px] font-bold tracking-widest text-slate-400 dark:text-slate-500 mb-2">
+              PLAN SUMMARY
+            </div>
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <span className="px-1.5 py-0.5 rounded text-xs font-bold bg-[var(--color-impact-create-bg)] text-[var(--color-plan-create)]">
+                +{planSummary.add}
+              </span>
+              <span className="px-1.5 py-0.5 rounded text-xs font-bold bg-[var(--color-impact-update-bg)] text-[var(--color-plan-update)]">
+                ~{planSummary.change}
+              </span>
+              <span className="px-1.5 py-0.5 rounded text-xs font-bold bg-[var(--color-impact-destroy-bg)] text-[var(--color-plan-destroy)]">
+                −{planSummary.destroy}
+              </span>
+              <span
+                className={`ml-1 px-2 py-0.5 rounded-full text-xs font-bold ${
+                  planSummary.approved
+                    ? 'bg-[var(--color-impact-create-bg)] text-[var(--color-plan-create)]'
+                    : 'bg-[var(--color-permission-banner-bg)] text-[var(--color-permission-banner-text)]'
+                }`}
+              >
+                {planSummary.approved ? 'Approved' : 'Awaiting approval'}
+              </span>
+            </div>
+          </div>
         )}
+
+        {/* CONVERSATION — user asks + honest system notices */}
+        <div data-testid="ai-conversation">
+          <div className="text-[10px] font-bold tracking-widest text-slate-400 dark:text-slate-500 mb-2">
+            CONVERSATION
+          </div>
+          {conversation.length === 0 ? (
+            <p className="text-[11px] text-slate-400 dark:text-slate-500 italic">
+              Ask the AI to modify the stack — replies stream here.
+            </p>
+          ) : (
+            <ul className="space-y-2">
+              {conversation.map((msg) =>
+                msg.role === 'user' ? (
+                  <li
+                    key={msg.id}
+                    data-testid={`ai-msg-${msg.id}`}
+                    className="ml-auto w-fit max-w-[90%] bg-orange-500/10 border border-orange-400/40 rounded-lg px-2.5 py-1.5 text-[11px] leading-snug text-slate-700 dark:text-slate-200 break-words"
+                  >
+                    {msg.text}
+                  </li>
+                ) : (
+                  <li
+                    key={msg.id}
+                    data-testid={`ai-msg-${msg.id}`}
+                    className="w-fit max-w-[90%] text-[11px] leading-snug text-slate-500 dark:text-slate-400 break-words"
+                  >
+                    {msg.text}
+                  </li>
+                ),
+              )}
+            </ul>
+          )}
+        </div>
       </div>
 
       {/* ask composer */}

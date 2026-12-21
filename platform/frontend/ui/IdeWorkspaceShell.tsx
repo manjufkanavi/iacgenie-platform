@@ -13,7 +13,7 @@
  */
 import React from 'react';
 import IdeTopBar from './IdeTopBar';
-import AiSidePanel, { IdeAuditLine } from './AiSidePanel';
+import AiSidePanel, { RailPlanSummary } from './AiSidePanel';
 import type { StageFixProposalSummary } from '../services/stageFixService';
 import BottomDock from './BottomDock';
 import StatusBar, { StatusBarProps } from './StatusBar';
@@ -22,7 +22,6 @@ import StatusBar, { StatusBarProps } from './StatusBar';
 interface IdeTopBarShape {
   projectName?: string;
   jobId?: string;
-  connected?: boolean;
   provider?: string;
   onProviderChange?: (provider: string) => void;
   cmTool?: string;
@@ -47,7 +46,10 @@ export interface IdeWorkspaceShellProps {
     ctxChips?: string[];
     /** T8: structured stage-fix loop chips forwarded to <AiSidePanel/>. */
     stageFixProposals?: StageFixProposalSummary[];
-    auditLines?: IdeAuditLine[];
+    /** T10: conversation rail rows (user asks + honest system notices). */
+    conversation?: Array<{ id: string; role: 'user' | 'system'; text: string }>;
+    /** T10: tofu plan summary chips + approval pill (null/absent ⇒ hidden). */
+    planSummary?: RailPlanSummary | null;
     onAsk?: (prompt: string) => void;
     askDisabled?: boolean;
     askLoading?: boolean;
@@ -129,7 +131,8 @@ const IdeWorkspaceShell: React.FC<IdeWorkspaceShellProps> = ({
             className="hidden lg:flex w-[340px] shrink-0"
             ctxChips={sidePanel.ctxChips}
             stageFixProposals={sidePanel.stageFixProposals}
-            auditLines={sidePanel.auditLines}
+            conversation={sidePanel.conversation}
+            planSummary={sidePanel.planSummary}
             onAsk={sidePanel.onAsk}
             askDisabled={sidePanel.askDisabled}
             askLoading={sidePanel.askLoading}

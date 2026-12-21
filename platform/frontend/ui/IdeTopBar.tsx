@@ -4,7 +4,8 @@
  * (design reference: iacgenie-monaco-ai-ide-v2.html, header#topbar).
  *
  * Segments mirror the mock exactly:
- *   brand + GENERATOR tag · session pill (project · job · connection state)
+ *   brand + GENERATOR tag · session pill (project · job) — connection state
+ *   lives in the StatusBar only (T10 unification)
  *   · CLOUD segment (AWS/GCP/Azure) · CONFIG segment (None/Ansible/Chef/Puppet)
  *   · model chip · theme toggle.
  *
@@ -31,7 +32,6 @@ export const IDE_CM_OPTIONS = ['none', 'ansible', 'chef', 'puppet'] as const;
 interface IdeTopBarProps {
   projectName?: string;
   jobId?: string;
-  connected?: boolean;
   /** Current cloud provider label, e.g. 'AWS'. */
   provider?: string;
   onProviderChange?: (provider: string) => void;
@@ -68,7 +68,6 @@ const failureMessage = (error: unknown, fallback: string): string =>
 const IdeTopBar: React.FC<IdeTopBarProps> = ({
   projectName,
   jobId,
-  connected,
   provider,
   onProviderChange,
   cmTool,
@@ -168,13 +167,6 @@ const IdeTopBar: React.FC<IdeTopBarProps> = ({
           <span className="hidden md:inline-flex items-center gap-1.5 ml-2 px-2 py-0.5 rounded-full border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 text-[11px] font-medium text-slate-600 dark:text-slate-300 truncate max-w-[220px]">
             <span className="truncate">{projectName}</span>
             {jobId && <span className="text-slate-400 dark:text-slate-500 font-mono">· {jobId.slice(0, 8)}</span>}
-            <span
-              className={`inline-flex items-center gap-1 ${connected ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400 dark:text-slate-500'}`}
-              data-testid="ide-ws-state"
-            >
-              <span className={`w-1.5 h-1.5 rounded-full ${connected ? 'bg-emerald-500' : 'bg-slate-400'}`} aria-hidden="true" />
-              {connected ? 'connected' : 'offline'}
-            </span>
           </span>
         )}
       </div>

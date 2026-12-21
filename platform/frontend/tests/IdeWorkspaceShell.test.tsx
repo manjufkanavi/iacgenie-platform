@@ -9,18 +9,19 @@ import { describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import IdeTopBar from '../ui/IdeTopBar';
-import AiSidePanel, { IdeAuditLine } from '../ui/AiSidePanel';
+import AiSidePanel from '../ui/AiSidePanel';
 import IdeWorkspaceShell from '../ui/IdeWorkspaceShell';
 
 describe('IdeTopBar', () => {
-  it('renders brand, session pill and connection state', () => {
+  it('renders brand and session pill', () => {
     render(
-      <IdeTopBar projectName="prod-webstack" jobId="8f3c21aa-1234" connected provider="AWS" cmTool="ansible" modelName="qwen4-35b" />,
+      <IdeTopBar projectName="prod-webstack" jobId="8f3c21aa-1234" provider="AWS" cmTool="ansible" modelName="qwen4-35b" />,
     );
     expect(screen.getByTestId('ide-topbar')).toBeInTheDocument();
     expect(screen.getByText('GENERATOR')).toBeInTheDocument();
     expect(screen.getByText('prod-webstack')).toBeInTheDocument();
-    expect(screen.getByTestId('ide-ws-state')).toHaveTextContent('connected');
+    // T10: connection state lives in the StatusBar only — no topbar indicator.
+    expect(screen.queryByTestId('ide-ws-state')).toBeNull();
   });
 
   it('marks the active cloud and CM segment options with aria-pressed', () => {
@@ -59,23 +60,16 @@ describe('IdeTopBar', () => {
 });
 
 describe('AiSidePanel', () => {
-  const audit: IdeAuditLine[] = [
-    { ts: new Date().toISOString(), stage: 'plan', status: 'success', message: 'tofu plan ok' },
-    { ts: new Date().toISOString(), stage: 'apply', status: 'error', message: 'boom' },
-  ];
-
-  it('renders CONTEXT-AWARE badge, ctx chips and the action trail', () => {
-    render(<AiSidePanel ctxChips={['main.tf', 'AWS']} auditLines={audit} onAsk={() => undefined} />);
+  it('renders CONTEXT-AWARE badge and ctx chips', () => {
+    render(<AiSidePanel ctxChips={['main.tf', 'AWS']} onAsk={() => undefined} />);
     expect(screen.getByTestId('ai-side-panel')).toBeInTheDocument();
     expect(screen.getByText('CONTEXT-AWARE')).toBeInTheDocument();
     expect(screen.getByTestId('ai-ctx-chips')).toHaveTextContent('main.tf');
-    expect(screen.getByTestId('ai-action-trail')).toHaveTextContent('tofu plan ok');
-    expect(screen.getByTestId('ai-action-trail')).toHaveTextContent('boom');
   });
 
-  it('shows an honest empty state when there are no events', () => {
+  it('conversation rail shows an honest empty state', () => {
     render(<AiSidePanel onAsk={() => undefined} />);
-    expect(screen.getByTestId('ai-action-trail')).toHaveTextContent(/no pipeline events yet/i);
+    expect(screen.getByTestId('ai-conversation')).toHaveTextContent(/ask the ai to modify the stack/i);
   });
 
   it('Ask composer submits the draft and clears it', async () => {
