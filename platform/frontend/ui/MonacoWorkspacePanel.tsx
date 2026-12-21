@@ -25,6 +25,8 @@ registerHCLLanguage();
 // same module-scope idempotent-registration rationale as the block above.
 registerRubyLanguage();
 registerPuppetLanguage();
+// T2: Chef/Ansible Monarch languages — same module-scope idempotent rationale.
+registerChefLanguage(); registerAnsibleLanguage();
 registerIacgenieCodeActions();
 monaco.editor.defineTheme('iacgenieHclDark', iacgenieHclDark);
 monaco.editor.defineTheme('iacgenieHclLight', iacgenieHclLight);
@@ -32,7 +34,7 @@ monaco.editor.defineTheme('iacgenieHclLight', iacgenieHclLight);
 monaco.editor.defineTheme('iacgenieLight', iacgenieLight);
 
 import { GeneratedFile, ValidationIssue } from '@/types';
-import { getLanguageFromExtension, registerHCLLanguage, registerRubyLanguage, registerPuppetLanguage, iacgenieHclDark, iacgenieHclLight, iacgenieLight } from './monaco-themes';
+import { resolveLanguage, registerHCLLanguage, registerRubyLanguage, registerPuppetLanguage, registerChefLanguage, registerAnsibleLanguage, iacgenieHclDark, iacgenieHclLight, iacgenieLight } from './monaco-themes';
 import { useThemeStore } from '../store/useThemeStore';
 import FileTree from '@/FileTree';
 import { workflowService } from '@/workflowService';
@@ -131,6 +133,10 @@ interface MonacoWorkspacePanelProps {
   projectId?: string | null;
   /** T2: project CM election ('ansible'|'chef'|'puppet'|'none') — resolves the StageRunner tracks. Absent → infra track only. */
   cmTool?: string | null;
+  /** T2: manual language override from the StatusBar chip popover (null/undefined → auto-detect). */
+  languageOverride?: string | null;
+  /** T2: reports the auto-resolved language for the active file (StatusBar chip). */
+  onResolvedLanguage?: (lang: string) => void;
   /**
    * F5 (t_5642a0b1): CM lint advisories (ansible-lint / cookstyle /
    * puppet-lint) flowing into the Problems pane's Lint group as non-blocking
@@ -165,6 +171,8 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
   gitRepos = [],
   projectId = null,
   cmTool = null,
+  languageOverride = null,
+  onResolvedLanguage,
   cmAdvisories = null,
   onStageFixProposalsChange,
 }) => {
@@ -1581,6 +1589,19 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
 
   // Determine active file content (resolve from cache for lazy-loaded files)
   const activeFile = selectedFile;
+  // T2: project-aware language resolution (chef/ansible aware; plaintext fallback).
+  const resolvedLanguage = activeFile ? resolveLanguage(activeFile, cmTool) : 'plaintext';
+
+  // T2: report the auto-resolved language upward (StatusBar chip) and keep the
+  // live editor model in sync when the override changes mid-session. Guarded —
+  // the model only exists once Monaco has mounted.
+  useEffect(() => {
+    onResolvedLanguage?.(resolvedLanguage);
+    const model = editorRef.current?.getModel();
+    if (model) {
+      monaco.editor.setModelLanguage(model, languageOverride ?? resolvedLanguage);
+    }
+  }, [languageOverride, resolvedLanguage, activeFile]);
   const resolvedContent = activeFile?.content || contentCacheRef.current.get(activeFile?.name || '') || '';
   const isDirty = activeFile ? !!dirtyFiles[activeFile.name] : false;
 
@@ -1791,7 +1812,7 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
             <Editor
               height="100%"
               width="100%"
-              language={getLanguageFromExtension(activeFile)}
+              language={languageOverride ?? resolvedLanguage}
               theme={resolvedTheme === 'dark' ? 'iacgenieHclDark' : 'iacgenieLight'}
               value={resolvedContent}
               onMount={handleEditorDidMount}
@@ -1834,7 +1855,7 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
             <DiffEditor
               height="100%"
               width="100%"
-              language={getLanguageFromExtension(activeFile)}
+              language={languageOverride ?? resolvedLanguage}
               theme={resolvedTheme === 'dark' ? 'iacgenieHclDark' : 'iacgenieLight'}
               original={originalContentForDiff || resolvedContent}
               modified={resolvedContent}

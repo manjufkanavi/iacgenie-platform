@@ -16,6 +16,10 @@ export interface StatusBarProps {
   stage?: string;
   /** Pipeline run status. */
   status?: 'idle' | 'running' | 'success' | 'error';
+  /** T2: resolved language id shown as an override chip (absent/null → hidden). */
+  language?: string | null;
+  /** T2: opens the language-override popover when the chip is clicked. */
+  onLanguageClick?: () => void;
   /** Additional className for the outer container. */
   className?: string;
 }
@@ -38,6 +42,8 @@ const StatusBar: React.FC<StatusBarProps> = ({
   activeFile,
   stage,
   status = 'idle',
+  language,
+  onLanguageClick,
   className = '',
 }) => {
   return (
@@ -84,7 +90,18 @@ const StatusBar: React.FC<StatusBarProps> = ({
       {/* Spacer */}
       <div className="flex-1" />
 
-      {/* Right segment: active file */}
+      {/* Right segment: language chip + active file */}
+      {language && (
+        <button
+          data-testid="ide-language-chip"
+          onClick={onLanguageClick}
+          title="Change language mode"
+          className="hover:underline"
+          style={{ color: 'var(--theme-statusbar-text)' }}
+        >
+          {language}
+        </button>
+      )}
       {activeFile && (
         <span className="truncate max-w-[240px]" title={activeFile}>
           {activeFile}

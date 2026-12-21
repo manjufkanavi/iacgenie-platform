@@ -15,6 +15,7 @@ const MonacoWorkspacePanel = React.lazy(() => import('./ui/MonacoWorkspacePanel'
 import { LABELS } from './hooks/useTofuStages';
 import AiChatPromptBar from './ui/AiChatPromptBar';
 import IdeWorkspaceShell from './ui/IdeWorkspaceShell';
+import { LANGUAGES_FOR_OVERRIDE } from './ui/monaco-themes';
 
 // AI Infra IDE v2 promptBar slash commands (approved mock: promptBar row).
 // Defined HERE rather than exported from AiChatPromptBar because several
@@ -263,6 +264,31 @@ const GeneratorUI: React.FC = () => {
   const [_loadingConfigs, setLoadingConfigs] = useState(false);
 
   const [selectedFile, setSelectedFile] = useState<GeneratedFile | null>(null);
+
+  // T2 — language detection + StatusBar chip override popover.
+  const [detectedLanguage, setDetectedLanguage] = useState<string | null>(null);
+  const [languageOverride, setLanguageOverride] = useState<string | null>(null);
+  const [langMenuOpen, setLangMenuOpen] = useState(false);
+
+  // T2 — close the language menu on outside mousedown and on Esc (menu only —
+  // unrelated to the T8 stage-fix Esc handling).
+  useEffect(() => {
+    if (!langMenuOpen) return;
+    const onDocMouseDown = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && target.closest('[data-testid="ide-language-menu"]')) return;
+      setLangMenuOpen(false);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setLangMenuOpen(false);
+    };
+    document.addEventListener('mousedown', onDocMouseDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onDocMouseDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [langMenuOpen]);
 
   const [gitRepos, setGitRepos] = useState<any[]>([]);
   const [promptValue, setPromptValue] = useState('');
@@ -1507,8 +1533,44 @@ const GeneratorUI: React.FC = () => {
               key="workspace"
               initial={{ opacity: 0, y: 20 }}
               animate={{ opacity: 1, y: 0 }}
-              className="flex-1 min-h-0 w-full"
+              className="relative flex-1 min-h-0 w-full"
             >
+              {/* T2 — language override popover anchored above the statusbar. */}
+              {langMenuOpen && (
+                <div
+                  role="menu"
+                  data-testid="ide-language-menu"
+                  aria-label="Language mode"
+                  className="absolute bottom-7 right-3 z-50 max-h-64 overflow-y-auto rounded-md border py-1 shadow-lg text-[11px] font-mono"
+                  style={{
+                    background: 'var(--theme-panel2)',
+                    borderColor: 'var(--theme-line2)',
+                    color: 'var(--theme-tx)',
+                  }}
+                >
+                  <button
+                    role="menuitem"
+                    onClick={() => { setLanguageOverride(null); setLangMenuOpen(false); }}
+                    className="block w-full text-left px-3 py-1 hover:bg-slate-500/10"
+                    style={{ color: 'var(--theme-tx2)' }}
+                  >
+                    Auto (detect)
+                  </button>
+                  {LANGUAGES_FOR_OVERRIDE.map((lang) => (
+                    <button
+                      key={lang}
+                      role="menuitem"
+                      onClick={() => { setLanguageOverride(lang); setLangMenuOpen(false); }}
+                      className={`block w-full text-left px-3 py-1 hover:bg-slate-500/10 ${
+                        languageOverride === lang ? 'font-semibold' : ''
+                      }`}
+                      style={languageOverride === lang ? { color: 'var(--theme-ai)' } : { color: 'var(--theme-tx2)' }}
+                    >
+                      {lang}
+                    </button>
+                  ))}
+                </div>
+              )}
               <IdeWorkspaceShell
                 className="h-full w-full rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm"
                 topBar={ideTopBarProps}
@@ -1516,6 +1578,8 @@ const GeneratorUI: React.FC = () => {
                 statusBar={{
                   connection: wsStatus === 'connected' ? 'connected' : wsStatus === 'pending' ? 'connecting' : 'offline',
                   activeFile: selectedFile?.name,
+                  language: languageOverride ?? detectedLanguage,
+                  onLanguageClick: () => setLangMenuOpen(true),
                   stage: currentPhase || undefined,
                   status: generationStatus === 'running' ? 'running' : generationStatus === 'completed' ? 'success' : generationStatus === 'failed' ? 'error' : 'idle',
                 }}
@@ -1530,6 +1594,9 @@ const GeneratorUI: React.FC = () => {
                   // the panel keeps talking to /api/tofu/<sid>/* for the same session.
                   workspaceId={jobId || lastCompletedJobId || undefined}
                   projectId={currentProjectId}
+                  cmTool={projectCmTool}
+                  languageOverride={languageOverride}
+                  onResolvedLanguage={setDetectedLanguage}
                   onAddLog={addLog}
                   // T8 — stage-fix loop chips feed the AiSidePanel rail.
                   onStageFixProposalsChange={setStageFixProposals}
@@ -1720,6 +1787,9 @@ ${errorLog}`);
                         onFileSelect={setSelectedFile}
                         workspaceId={jobId || lastCompletedJobId || undefined}
                         projectId={currentProjectId}
+                        cmTool={projectCmTool}
+                        languageOverride={languageOverride}
+                        onResolvedLanguage={setDetectedLanguage}
                         onAddLog={addLog}
                         onFixWithAi={(stageId, errorLog) => {
                           const knownStage = stageId as keyof typeof LABELS;
@@ -1809,6 +1879,9 @@ ${errorLog}`);
                         onFileSelect={setSelectedFile}
                         workspaceId={jobId || lastCompletedJobId || undefined}
                         projectId={currentProjectId}
+                        cmTool={projectCmTool}
+                        languageOverride={languageOverride}
+                        onResolvedLanguage={setDetectedLanguage}
                         onAddLog={addLog}
                         onFixWithAi={(stageId, errorLog) => {
                           const knownStage = stageId as keyof typeof LABELS;

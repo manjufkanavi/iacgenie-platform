@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 import * as monaco from 'monaco-editor';
-import { GeneratedFile } from './types';
+import { GeneratedFile } from '@/types';
 
 // ============================================================
 // HCL Monaco Theme Definitions
@@ -543,5 +543,147 @@ export function getLanguageFromExtension(file: GeneratedFile): string {
     ts: 'typescript',
     go: 'go',
   };
-  return langMap[ext] ?? 'hcl';
+  return langMap[ext] ?? 'plaintext';
 }
+
+// ============================================================
+// T2 — Project-aware language resolution (Chef / Ansible)
+// ============================================================
+
+/**
+ * T2: resolve the Monaco language id for a generated file, taking the project's
+ * elected configuration-management tool into account.
+ *
+ * - `.rb`: Chef manifests get the dedicated chef tokenizer when the project
+ *   elected Chef; otherwise plain Ruby.
+ * - `.yml`/`.yaml`: ansible playbooks are detected by content sniffing
+ *   (hosts:/tasks:/- name:/- hosts:) OR by an ansible-elected project;
+ *   anything else stays plain yaml.
+ * - everything else: the static extension map ({@link getLanguageFromExtension}).
+ */
+export function resolveLanguage(file: GeneratedFile, projectTool: string | null | undefined): string {
+  const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
+  if (ext === 'rb') {
+    return projectTool === 'chef' ? 'chef' : 'ruby';
+  }
+  if (ext === 'yml' || ext === 'yaml') {
+    const content = file.content ?? '';
+    const looksLikePlaybook = /(^|\n)\s*(hosts:|tasks:|- name:|- hosts:)/.test(content);
+    if (looksLikePlaybook || projectTool === 'ansible') {
+      return 'ansible';
+    }
+    return 'yaml';
+  }
+  return getLanguageFromExtension(file);
+}
+
+/**
+ * T2: Chef Monarch tokenizer — the Ruby tokenizer plus resource-keyword tag
+ * rules and node references PREPENDED to root (so they win over the Ruby
+ * capitalized-word and instance-variable rules). RUBY_TOKENIZER itself is
+ * never mutated — its object identity/shape is pinned by unit tests.
+ * Emits ONLY token classes the themes already paint.
+ */
+export const CHEF_TOKENIZER: monaco.languages.IMonarchLanguage = {
+  ...RUBY_TOKENIZER,
+  tokenPostfix: '.chef',
+  tokenizer: {
+    ...RUBY_TOKENIZER.tokenizer,
+    root: [
+      // Chef resource keywords (service/package/file/…) — must precede the
+      // capitalized-word rule below.
+      [/\b(service|package|file|directory|template|remote_file|execute|user|group|cron|cookbook_file|web_app|apt|yum|dpkg_package|mount|sysctl|hostname|timezone|file_line|alternatives|iis_pool|powershell_script|batch)\b(?=\s+)/, 'tag'],
+      // Node objects: node['role[web]'] and node.normal_attr chains.
+      [/\bnode\[[^\]]*\]/, 'reference'],
+      [/\bnode\.[a-zA-Z_]\w*/, 'reference'],
+      ...(RUBY_TOKENIZER.tokenizer!.root),
+    ],
+  },
+};
+
+export function registerChefLanguage(): void {
+  if (monaco.languages.getLanguages().find((l) => l.id === 'chef')) {
+    return;
+  }
+
+  monaco.languages.register({ id: 'chef' });
+  monaco.languages.setMonarchTokensProvider('chef', CHEF_TOKENIZER);
+}
+
+/**
+ * T2: Ansible Monarch tokenizer — YAML skeleton + Jinja2 interpolation states.
+ * PURE data (no side effects). Emits ONLY token classes the themes already
+ * paint ('comment'/'string'/'attribute'/'tag'/'keyword'/'keyword.control'/
+ * 'reference'/'number'/'bracket'/'punctuation'/'operator'/'white'/
+ * 'interpolation'/'interpolation.bracket'); unknown constructs fall through
+ * to defaultToken ''.
+ */
+export const ANSIBLE_TOKENIZER: monaco.languages.IMonarchLanguage = {
+  tokenPostfix: '.ansible',
+
+  defaultToken: '',
+
+  tokenizer: {
+    root: [
+      // Comments
+      [/#.*$/, 'comment'],
+
+      // Jinja2 openers — {{ expr }} and {% statement %} enter the jinja state.
+      [/\{\{/, { token: 'interpolation.bracket', bracket: '@open', next: 'jinja' }],
+      [/\{%/, { token: 'keyword.control', bracket: '@open', next: 'jinja' }],
+
+      // Quoted strings
+      [/"(?:[^"\\]|\\.)*"/, 'string'],
+      [/'(?:[^'\\]|\\.)*'/, 'string'],
+
+      // Numbers
+      [/\b\d+(\.\d+)?\b/, 'number'],
+
+      // Boolean / null scalars
+      [/\b(true|false|null|yes|no)\b/, 'keyword.control'],
+
+      // YAML mapping keys (identifier followed by ':')
+      [/[a-zA-Z_][\w.-]*(?=\s*:)/, 'attribute'],
+
+      // Ansible module names (fully-qualified or bare)
+      [/\b(ansible\.builtin\.[a-z_]+|copy|template|file|service|package|debug|set_fact|assert|command|shell|include_tasks|import_tasks|meta|block|rescue|always)\b/, 'tag'],
+
+      // List-dash markers at line start
+      [/^\s*- /, 'operator'],
+
+      // Bare variables ($fact) — reuse the reference class
+      [/\$[a-zA-Z_][\w]*/, 'reference'],
+
+      // Brackets / punctuation
+      [/[{}[\]()]/, 'bracket'],
+      [/[,;]/, 'punctuation'],
+
+      // Whitespace
+      [/\s+/, 'white'],
+    ],
+
+    jinja: [
+      // Closers pop back to root.
+      [/\}\}|%\}/, { token: 'interpolation.bracket', bracket: '@close', next: '@pop' }],
+      // Nested Jinja openers reopen a nested jinja context.
+      [/\{\{/, { token: 'interpolation.bracket', bracket: '@open', next: 'jinja' }],
+      [/\{%/, { token: 'keyword.control', bracket: '@open', next: 'jinja' }],
+      // Jinja expression content.
+      [/[^{}%]+/, 'interpolation'],
+      // Stray braces inside jinja stay interpolation-colored.
+      [/[{}%]/, 'interpolation'],
+    ],
+  },
+};
+
+export function registerAnsibleLanguage(): void {
+  if (monaco.languages.getLanguages().find((l) => l.id === 'ansible')) {
+    return;
+  }
+
+  monaco.languages.register({ id: 'ansible' });
+  monaco.languages.setMonarchTokensProvider('ansible', ANSIBLE_TOKENIZER);
+}
+
+/** Languages offered by the StatusBar chip override popover (T2). */
+export const LANGUAGES_FOR_OVERRIDE = ['hcl','ruby','chef','puppet','ansible','yaml','json','shell','markdown','plaintext'] as const;
