@@ -26,7 +26,16 @@ const toastMock = vi.hoisted(() => {
   const error = vi.fn(() => '');
   const loading = vi.fn(() => '');
   const dismiss = vi.fn();
-  const api = { success, error, loading, dismiss, custom: vi.fn(() => ''), remove: dismiss };
+  // T5: the panel's ribbon effect calls bare toast(msg, {icon}) on run edges,
+  // so the mocked default export must be CALLABLE (not just a bag of spies).
+  const api = Object.assign(vi.fn(() => ''), {
+    success,
+    error,
+    loading,
+    dismiss,
+    custom: vi.fn(() => ''),
+    remove: dismiss,
+  });
   return { success, error, api };
 });
 

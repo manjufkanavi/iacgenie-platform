@@ -43,7 +43,16 @@ const toastMock = vi.hoisted(() => {
   const error = vi.fn(() => '');
   const loading = vi.fn(() => '');
   const dismiss = vi.fn();
-  const api = { success, error, loading, dismiss, custom: vi.fn(() => ''), remove: dismiss };
+  // T5: the panel's ribbon effect calls bare toast(msg, {icon}) on run edges,
+  // so the mocked default export must be CALLABLE (not just a bag of spies).
+  const api = Object.assign(vi.fn(() => ''), {
+    success,
+    error,
+    loading,
+    dismiss,
+    custom: vi.fn(() => ''),
+    remove: dismiss,
+  });
   return { success, error, api };
 });
 
@@ -442,6 +451,10 @@ describe('MonacoWorkspacePanel — OpenTofu flow against a mocked API', () => {
 
     // The plan stage succeeding re-reads GET /plan; the drawer auto-opens with server truth.
     await waitFor(() => expect(tofuCalls(calls, `/${SID}/plan`, 'GET').length).toBeGreaterThanOrEqual(1));
+    // T5: the plan lives in the pipeline ribbon's Plan section — expand the
+    // ribbon and activate that section before driving its header toggle.
+    fireEvent.click(screen.getByTestId('ribbon-toggle'));
+    fireEvent.click(screen.getByTestId('ribbon-section-plan'));
     // Summary chips live in the drawer header; the resource rows prove the BODY
     // auto-opened rather than staying collapsed.
     const header = drawerHeader();
@@ -495,9 +508,10 @@ describe('MonacoWorkspacePanel — OpenTofu flow against a mocked API', () => {
     renderPanel();
 
     await waitFor(() => expect(chipIsBlocked('Format')).toBe(false), { timeout: 4000 });
-    // T3: the plan drawer lives in the bottom dock's Plan pane — activate that
-    // tab before driving its header toggle.
-    fireEvent.click(screen.getByTestId('dock-pane-tab-plan'));
+    // T5: the plan drawer lives in the pipeline ribbon's Plan section — expand
+    // the ribbon and activate that section before driving its header toggle.
+    fireEvent.click(screen.getByTestId('ribbon-toggle'));
+    fireEvent.click(screen.getByTestId('ribbon-section-plan'));
     fireEvent.click(screen.getByRole('button', { name: /Plan preview/i }));
 
     expect(await screen.findByText('No plan recorded yet.')).toBeInTheDocument();

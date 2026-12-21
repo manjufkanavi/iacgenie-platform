@@ -22,7 +22,16 @@ const toastMock = vi.hoisted(() => {
   const error = vi.fn((_message?: string) => '');
   const loading = vi.fn(() => '');
   const dismiss = vi.fn();
-  const api = { success, error, loading, dismiss, custom: vi.fn(() => ''), remove: dismiss };
+  // T5: the panel's ribbon effect calls bare toast(msg, {icon}) on run edges,
+  // so the mocked default export must be CALLABLE (not just a bag of spies).
+  const api = Object.assign(vi.fn(() => ''), {
+    success,
+    error,
+    loading,
+    dismiss,
+    custom: vi.fn(() => ''),
+    remove: dismiss,
+  });
   return { success, error, api };
 });
 
@@ -238,6 +247,13 @@ const renderPanel = () =>
     />
   );
 
+/** T5: plan-approval buttons live inside the ribbon's Plan section — expand
+ *  the ribbon and activate that section so role queries can reach them. */
+const openRibbonPlanSection = () => {
+  fireEvent.click(screen.getByTestId('ribbon-toggle'));
+  fireEvent.click(screen.getByTestId('ribbon-section-plan'));
+};
+
 beforeEach(() => {
   localStorage.setItem('iacgenie_token', TOKEN);
   toastMock.success.mockClear();
@@ -271,6 +287,7 @@ describe('MonacoWorkspacePanel \u2014 composite combined review (P2.2)', () => {
     const calls = installFetch();
     renderPanel();
 
+    openRibbonPlanSection();
     await waitFor(() => expect(screen.getByRole('button', { name: /Approve plan/i })).toBeInTheDocument(), { timeout: 4000 });
     fireEvent.click(screen.getByRole('button', { name: /Approve plan/i }));
 
@@ -291,6 +308,7 @@ describe('MonacoWorkspacePanel \u2014 composite combined review (P2.2)', () => {
     installFetch({ approveStatus: 409 });
     renderPanel();
 
+    openRibbonPlanSection();
     await waitFor(() => expect(screen.getByRole('button', { name: /Approve plan/i })).toBeInTheDocument(), { timeout: 4000 });
     fireEvent.click(screen.getByRole('button', { name: /Approve plan/i }));
     await waitFor(() =>

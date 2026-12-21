@@ -39,7 +39,8 @@ import { useThemeStore } from '../store/useThemeStore';
 import FileTree from '@/FileTree';
 import { workflowService } from '@/workflowService';
 import StageRunner from './StageRunner';
-import BottomDock, { resolveDefaultPaneId } from './BottomDock';
+import BottomDock from './BottomDock';
+import PipelineRibbon from './PipelineRibbon';
 import StageLogPane from './StageLogPane';
 import { getPipeline, resolvePipeline, TRACK_TITLES } from '../constants/stagePipelines';
 import type { ToolId } from '../constants/stagePipelines';
@@ -745,11 +746,13 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
     setProblemsOpen(true);
   }, [problems.length]);
 
-  // --- T3: bottom dock pane state + one-shot auto-switch --------------------
-  // Manual tab clicks win BETWEEN transitions: the effect only acts on state
-  // EDGES (idle→running, running→failed, plan→loaded) tracked via a ref of the
-  // previous snapshot, so an operator's choice is never fought afterwards.
-  const [dockPane, setDockPane] = useState<string>('pipeline');
+  // --- T5: bottom dock pane state + ribbon pulse ------------------------------
+  // Manual tab clicks win BETWEEN transitions: noteworthy EDGES (idle→running,
+  // running→failed) never yank the operator out of the pane they chose — they
+  // only pulse the pipeline ribbon and toast once. Tracked via a ref of the
+  // previous snapshot so each edge fires exactly once.
+  const [dockPane, setDockPane] = useState<string>('logs');
+  const [ribbonPulse, setRibbonPulse] = useState(0);
   const dockPrevRef = useRef({ isExecuting: false, hasFailed: false, planReady: false });
 
   const handleDockPaneChange = useCallback((id: string) => {
@@ -766,11 +769,12 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
       (stageRuns.tracks[track.tool]?.stages ?? []).some((s) => s.status === 'failed'),
     );
     const planReady = planStatus === 'loaded';
-    const next = resolveDefaultPaneId({ isExecuting, hasFailed, planReady });
-    if (next === 'logs' && ((isExecuting && !prev.isExecuting) || (hasFailed && !prev.hasFailed))) {
-      setDockPane('logs');
-    } else if (next === 'plan' && planReady && !prev.planReady) {
-      setDockPane('plan');
+    if (isExecuting && !prev.isExecuting) {
+      setRibbonPulse((n) => n + 1);
+      toast('Pipeline running \u2026', { icon: '\u2699\ufe0f' });
+    } else if (hasFailed && !prev.hasFailed) {
+      setRibbonPulse((n) => n + 1);
+      toast('Pipeline stage failed \u2014 see Logs.', { icon: '\u274c' });
     }
     dockPrevRef.current = { isExecuting, hasFailed, planReady };
   }, [stageRuns.isExecuting, stageRuns.tracks, planStatus, stageTracks]);
@@ -799,6 +803,24 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
       if (state?.stages.some((s) => s.status === 'failed')) return track.tool;
     }
     return stageTracks[0]?.tool;
+  }, [stageTracks, stageRuns.tracks]);
+
+  // T5 — compact ribbon status: passed/total across every active track, with
+  // an executing/failed suffix on the live edge.
+  const ribbonStatusLine = useMemo(() => {
+    let passed = 0;
+    let total = 0;
+    let executing = false;
+    let failed = false;
+    for (const track of stageTracks) {
+      const stages = stageRuns.tracks[track.tool]?.stages ?? [];
+      total += stages.length;
+      passed += stages.filter((s) => s.status === 'success').length;
+      if (stages.some((s) => s.status === 'running')) executing = true;
+      if (stages.some((s) => s.status === 'failed')) failed = true;
+    }
+    const suffix = executing ? ' \u2014 running' : failed ? ' \u2014 failed' : '';
+    return `${passed}/${total} stages passed${suffix}`;
   }, [stageTracks, stageRuns.tracks]);
 
   /** Clamp to the model's real geometry, then park the caret and scroll. */
@@ -1730,11 +1752,15 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
         </div>
         
         <div className="flex items-center gap-2">
-          {/* Problems toggle (VFY-1.4) — text button; ACTIVE keeps the orange treatment */}
+          {/* Problems badge (T5) — opens the dock's Problems tab instead of
+              toggling a panel-level drawer. */}
           <button
-            onClick={() => setProblemsOpen(!problemsOpen)}
+            data-testid="header-problems-badge"
+            onClick={() => {
+              handleDockPaneChange('problems');
+              setProblemsOpen(true);
+            }}
             aria-label="Problems"
-            aria-expanded={problemsOpen}
             className={`h-8 px-2.5 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 transition-colors ${
               problemsOpen
                 ? 'bg-orange-500/10 border border-[var(--theme-brand)] text-[var(--theme-brand)]'
@@ -1805,221 +1831,15 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
         </div>
       </div>
 
-      {/* GT-3 §4 — session-notice banner (403 / 404 / 409), same family as the
-          offline/connection band: one alert strip, dismissed by hand. */}
-      {sessionNotice && (
-        <div
-          role="alert"
-          className={`flex items-start gap-2 px-4 py-2.5 border-b text-xs ${
-            sessionNotice.status === 409
-              ? 'border-amber-300 dark:border-amber-700/50 bg-amber-50 dark:bg-amber-950/20 text-amber-700 dark:text-amber-300'
-              : 'border-red-300 dark:border-red-900/60 bg-red-50 dark:bg-red-950/20 text-red-600 dark:text-red-400'
-          }`}
-        >
-          {sessionNotice.status === 409 ? (
-            <ShieldCheck size={14} className="mt-0.5 shrink-0" />
-          ) : (
-            <AlertCircle size={14} className="mt-0.5 shrink-0" />
-          )}
-          <div className="min-w-0 flex-1 space-y-0.5">
-            {sessionNoticeLead && <p className="font-bold">{sessionNoticeLead}</p>}
-            <p className="font-mono break-words">{sessionNotice.message}</p>
-            {sessionNoticeAdvice && <p>{sessionNoticeAdvice}</p>}
-          </div>
-          <button
-            type="button"
-            aria-label="Dismiss notification"
-            onClick={() => setSessionNotice(null)}
-            className="shrink-0 p-0.5 rounded-md hover:bg-black/5 dark:hover:bg-white/10 transition-colors"
-          >
-            <X size={13} />
-          </button>
-        </div>
-      )}
-
-      {/* Main content: sidebar + editor.
-          Layout floor: inside short containers (e.g. the generator's h-[60vh]
-          card) the bottom chrome (status bar, plan drawer, PipelineGraph) can
-          exceed the available height. With plain `min-h-0` + flex-basis 0 this
-          row was squeezed to ZERO and Monaco collapsed to its ~5px floor —
-          the "broken/old editor" symptom. A min-height floor keeps the editor
-          usable; the shrinkable sections below absorb the deficit instead. */}
-      <div className="flex flex-1 min-h-[160px] overflow-hidden">
-        {/* Sidebar Explorer */}
-        <div
-          className="shrink-0 flex flex-col overflow-hidden transition-all"
-          style={{
-            width: sidebarOpen ? 'var(--size-m7-sidebar-width)' : '0px',
-            minWidth: sidebarOpen ? 'var(--size-m7-sidebar-width)' : '0px',
-            maxWidth: sidebarOpen ? 'var(--size-m7-sidebar-width)' : '0px',
-            transition:
-              'width var(--duration-m7-sidebar-transition) ease, min-width var(--duration-m7-sidebar-transition) ease, max-width var(--duration-m7-sidebar-transition) ease',
-          }}
-        >
-          <div
-            className="flex flex-col h-full overflow-auto border-r"
-            style={{
-              background: 'var(--color-m7-sidebar-bg)',
-              borderColor: 'var(--color-m7-sidebar-border)',
-            }}
-          >
-            <div className="flex-1 overflow-auto py-2">
-              <FileTree
-                files={files}
-                onFileSelect={onFileSelect}
-                selectedFile={selectedFile}
-              />
-            </div>
-          </div>
-        </div>
-
-        {/* Monaco Editor / Diff Editor */}
-        <div className="flex-1 min-w-0 h-full relative">
-          {activeFile && !isDiffMode && (
-            <Editor
-              height="100%"
-              width="100%"
-              language={languageOverride ?? resolvedLanguage}
-              theme={resolvedTheme === 'dark' ? 'iacgenieHclDark' : 'iacgenieLight'}
-              value={resolvedContent}
-              onMount={handleEditorDidMount}
-              options={{
-                fontSize: 13,
-                lineHeight: 1.5,
-                fontFamily: 'var(--font-mono)',
-                minimap: { enabled: true, scale: 0.75, showSlider: 'mouseover' },
-                scrollbar: {
-                  verticalScrollbarSize: 12,
-                  horizontalScrollbarSize: 12,
-                  useShadows: false,
-                },
-                scrollBeyondLastLine: false,
-                renderWhitespace: 'selection',
-                bracketPairColorization: {
-                  enabled: true,
-                },
-                suggestOnTriggerCharacters: true,
-                quickSuggestions: true,
-                wordWrap: 'on',
-                lineNumbers: 'on',
-                folding: true,
-                tabSize: 2,
-                insertSpaces: true,
-                formatOnPaste: true,
-                formatOnType: true,
-                renderLineHighlight: 'line',
-                selectionHighlight: true,
-                occurrencesHighlight: 'off',
-                smoothScrolling: true,
-                cursorBlinking: 'smooth',
-                cursorSmoothCaretAnimation: 'on',
-                readOnly: tofu.isExecuting,
-              }}
-            />
-          )}
-
-          {activeFile && isDiffMode && (
-            <DiffEditor
-              height="100%"
-              width="100%"
-              language={languageOverride ?? resolvedLanguage}
-              theme={resolvedTheme === 'dark' ? 'iacgenieHclDark' : 'iacgenieLight'}
-              original={originalContentForDiff || resolvedContent}
-              modified={resolvedContent}
-              options={{
-                fontSize: 13,
-                lineHeight: 1.5,
-                fontFamily: 'var(--font-mono)',
-                minimap: { enabled: true, scale: 0.75, showSlider: 'mouseover' },
-                scrollbar: {
-                  verticalScrollbarSize: 12,
-                  horizontalScrollbarSize: 12,
-                  useShadows: false,
-                },
-                renderSideBySide: true,
-                scrollBeyondLastLine: false,
-                wordWrap: 'on',
-                readOnly: true,
-              }}
-            />
-          )}
-
-          {/* Loading overlay for lazy-loaded files */}
-          {activeFile && loadingFiles.has(activeFile.name) && (
-            <div className="absolute inset-0 bg-black/40 backdrop-blur-sm flex items-center justify-center z-45">
-              <div className="text-slate-300 text-sm font-mono animate-pulse">
-                Loading {activeFile.name}...
-              </div>
-            </div>
-          )}
-
-          {/* Conflict Resolution Modal */}
-          {showConflictModal && (
-            <div className="absolute inset-0 bg-black/50 z-50 flex items-center justify-center backdrop-blur-sm">
-              <div className="bg-[var(--theme-modal-bg)] border border-[var(--theme-modal-border)] p-5 rounded-lg shadow-xl w-[420px]">
-                <h3 className="text-red-400 font-bold mb-2 flex items-center gap-2">
-                  Save Conflict Detected
-                </h3>
-                <p className="text-gray-300 text-sm mb-4">
-                  The file was modified externally or by another user while you were offline. Do you want to review the differences or overwrite the external changes with your local version?
-                </p>
-                <div className="flex justify-end gap-3">
-                  <button 
-                    onClick={() => {
-                      setShowConflictModal(false);
-                      setIsDiffMode(true);
-                      setOriginalContentForDiff('// Server version\n\n' + (activeFile?.content || '')); 
-                    }} 
-                    className="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded text-sm transition-colors"
-                  >
-                    Review Diff
-                  </button>
-                  <button 
-                    onClick={() => {
-                      setShowConflictModal(false);
-                      localStorage.removeItem('iacgenie_offline_files');
-                    }}
-                    className="px-4 py-2 bg-gray-700 hover:bg-gray-600 text-white rounded text-sm transition-colors"
-                  >
-                    Overwrite Server
-                  </button>
-                </div>
-              </div>
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* P2c — visible failure surface for the security-fix flow (no silent
-          failures). T3: stays a thin PANEL-LEVEL alert above the dock — never
-          a pane, never swallowed by a hidden tab. */}
-      {securityFix.phase === 'error' && securityFix.error && (
-        <div
-          role="alert"
-          className="flex items-start gap-2 px-4 py-2 border-t border-red-300 dark:border-red-900/60 bg-red-50 dark:bg-red-950/20 text-xs text-red-600 dark:text-red-400"
-        >
-          <AlertCircle size={13} className="mt-0.5 shrink-0" />
-          <p className="flex-1 min-w-0 break-words">{securityFix.error}</p>
-          <button
-            type="button"
-            onClick={clearSecurityFix}
-            aria-label="Dismiss security fix error"
-            className="shrink-0 text-xs font-semibold hover:underline"
-          >
-            Dismiss
-          </button>
-        </div>
-      )}
-
-      {/* T3 — bottom dock: Pipeline | Problems | Logs | Plan | Apply.
-          Every modal (SimApplyConfirmModal, RepairDiffModal x2, save-conflict)
-          renders OUTSIDE the dock, as a sibling of it. Panes are keep-alive:
-          inactive bodies stay mounted (display:none) so stage timers, mount
-          probes and handlers keep parity across tab switches. */}
-      <BottomDock
-        activePaneId={dockPane}
-        onPaneChange={handleDockPaneChange}
-        panes={[
+      {/* T5 — pipeline ribbon: the stage runner plus (with a connected session)
+          the plan preview and simulated apply. Replaces the old dock Pipeline /
+          Plan / Apply tabs; sections are keep-alive inside the ribbon body. */}
+      <PipelineRibbon
+        pulse={ribbonPulse}
+        defaultExpanded={false}
+        statusLine={ribbonStatusLine}
+        simBadge={<SimulatedWatermarkBadge compact />}
+        sections={[
           {
             id: 'pipeline',
             label: 'Pipeline',
@@ -2070,36 +1890,6 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
                 }
                 applySimulatedBadge={<SimulatedWatermarkBadge compact />}
                 securityOutcome={tofu.securityOutcome}
-              />
-            ),
-          },
-          {
-            id: 'problems',
-            label: 'Problems',
-            badge: problems.length > 0 ? problems.length : undefined,
-            // VFY-1.4 — problems strip. API unchanged; the dock tab merely owns
-            // WHO renders it (opening the tab expands the body).
-            content: (
-              <ProblemsPane
-                problems={problems}
-                open={problemsOpen}
-                onToggle={() => setProblemsOpen(!problemsOpen)}
-                onJump={jumpToProblem}
-                // P2c: security rows/groups can commission an AI fix proposal.
-                onFixProblem={(problem) => { void handleFixSecurityProblems([problem], 'single'); }}
-                onFixGroup={(_group, groupProblems) => { void handleFixSecurityProblems(groupProblems, 'group'); }}
-              />
-            ),
-          },
-          {
-            id: 'logs',
-            label: 'Logs',
-            // T3 — per-stage log tabs with streaming tails + failure auto-focus.
-            content: (
-              <StageLogPane
-                tracks={stageTracks}
-                runs={stageRuns.tracks}
-                activeTool={logActiveTool}
               />
             ),
           },
@@ -2321,6 +2111,254 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
                 },
               ]
             : []),
+        ]}
+      />
+
+      {/* GT-3 §4 — session-notice banner (403 / 404 / 409), same family as the
+          offline/connection band: one alert strip, dismissed by hand. */}
+      {sessionNotice && (
+        <div
+          role="alert"
+          className={`flex items-start gap-2 px-4 py-2.5 border-b text-xs ${
+            sessionNotice.status === 409
+              ? 'border-amber-300 dark:border-amber-700/50 bg-amber-50 dark:bg-amber-950/20 text-amber-700 dark:text-amber-300'
+              : 'border-red-300 dark:border-red-900/60 bg-red-50 dark:bg-red-950/20 text-red-600 dark:text-red-400'
+          }`}
+        >
+          {sessionNotice.status === 409 ? (
+            <ShieldCheck size={14} className="mt-0.5 shrink-0" />
+          ) : (
+            <AlertCircle size={14} className="mt-0.5 shrink-0" />
+          )}
+          <div className="min-w-0 flex-1 space-y-0.5">
+            {sessionNoticeLead && <p className="font-bold">{sessionNoticeLead}</p>}
+            <p className="font-mono break-words">{sessionNotice.message}</p>
+            {sessionNoticeAdvice && <p>{sessionNoticeAdvice}</p>}
+          </div>
+          <button
+            type="button"
+            aria-label="Dismiss notification"
+            onClick={() => setSessionNotice(null)}
+            className="shrink-0 p-0.5 rounded-md hover:bg-black/5 dark:hover:bg-white/10 transition-colors"
+          >
+            <X size={13} />
+          </button>
+        </div>
+      )}
+
+      {/* Main content: sidebar + editor.
+          Layout floor: inside short containers (e.g. the generator's h-[60vh]
+          card) the bottom chrome (status bar, plan drawer, PipelineGraph) can
+          exceed the available height. With plain `min-h-0` + flex-basis 0 this
+          row was squeezed to ZERO and Monaco collapsed to its ~5px floor —
+          the "broken/old editor" symptom. A min-height floor keeps the editor
+          usable; the shrinkable sections below absorb the deficit instead. */}
+      <div className="flex flex-1 min-h-[160px] overflow-hidden">
+        {/* Sidebar Explorer */}
+        <div
+          className="shrink-0 flex flex-col overflow-hidden transition-all"
+          style={{
+            width: sidebarOpen ? 'var(--size-m7-sidebar-width)' : '0px',
+            minWidth: sidebarOpen ? 'var(--size-m7-sidebar-width)' : '0px',
+            maxWidth: sidebarOpen ? 'var(--size-m7-sidebar-width)' : '0px',
+            transition:
+              'width var(--duration-m7-sidebar-transition) ease, min-width var(--duration-m7-sidebar-transition) ease, max-width var(--duration-m7-sidebar-transition) ease',
+          }}
+        >
+          <div
+            className="flex flex-col h-full overflow-auto border-r"
+            style={{
+              background: 'var(--color-m7-sidebar-bg)',
+              borderColor: 'var(--color-m7-sidebar-border)',
+            }}
+          >
+            <div className="flex-1 overflow-auto py-2">
+              <FileTree
+                files={files}
+                onFileSelect={onFileSelect}
+                selectedFile={selectedFile}
+              />
+            </div>
+          </div>
+        </div>
+
+        {/* Monaco Editor / Diff Editor */}
+        <div className="flex-1 min-w-0 h-full relative">
+          {activeFile && !isDiffMode && (
+            <Editor
+              height="100%"
+              width="100%"
+              language={languageOverride ?? resolvedLanguage}
+              theme={resolvedTheme === 'dark' ? 'iacgenieHclDark' : 'iacgenieLight'}
+              value={resolvedContent}
+              onMount={handleEditorDidMount}
+              options={{
+                fontSize: 13,
+                lineHeight: 1.5,
+                fontFamily: 'var(--font-mono)',
+                minimap: { enabled: true, scale: 0.75, showSlider: 'mouseover' },
+                scrollbar: {
+                  verticalScrollbarSize: 12,
+                  horizontalScrollbarSize: 12,
+                  useShadows: false,
+                },
+                scrollBeyondLastLine: false,
+                renderWhitespace: 'selection',
+                bracketPairColorization: {
+                  enabled: true,
+                },
+                suggestOnTriggerCharacters: true,
+                quickSuggestions: true,
+                wordWrap: 'on',
+                lineNumbers: 'on',
+                folding: true,
+                tabSize: 2,
+                insertSpaces: true,
+                formatOnPaste: true,
+                formatOnType: true,
+                renderLineHighlight: 'line',
+                selectionHighlight: true,
+                occurrencesHighlight: 'off',
+                smoothScrolling: true,
+                cursorBlinking: 'smooth',
+                cursorSmoothCaretAnimation: 'on',
+                readOnly: tofu.isExecuting,
+              }}
+            />
+          )}
+
+          {activeFile && isDiffMode && (
+            <DiffEditor
+              height="100%"
+              width="100%"
+              language={languageOverride ?? resolvedLanguage}
+              theme={resolvedTheme === 'dark' ? 'iacgenieHclDark' : 'iacgenieLight'}
+              original={originalContentForDiff || resolvedContent}
+              modified={resolvedContent}
+              options={{
+                fontSize: 13,
+                lineHeight: 1.5,
+                fontFamily: 'var(--font-mono)',
+                minimap: { enabled: true, scale: 0.75, showSlider: 'mouseover' },
+                scrollbar: {
+                  verticalScrollbarSize: 12,
+                  horizontalScrollbarSize: 12,
+                  useShadows: false,
+                },
+                renderSideBySide: true,
+                scrollBeyondLastLine: false,
+                wordWrap: 'on',
+                readOnly: true,
+              }}
+            />
+          )}
+
+          {/* Loading overlay for lazy-loaded files */}
+          {activeFile && loadingFiles.has(activeFile.name) && (
+            <div className="absolute inset-0 bg-black/40 backdrop-blur-sm flex items-center justify-center z-45">
+              <div className="text-slate-300 text-sm font-mono animate-pulse">
+                Loading {activeFile.name}...
+              </div>
+            </div>
+          )}
+
+          {/* Conflict Resolution Modal */}
+          {showConflictModal && (
+            <div className="absolute inset-0 bg-black/50 z-50 flex items-center justify-center backdrop-blur-sm">
+              <div className="bg-[var(--theme-modal-bg)] border border-[var(--theme-modal-border)] p-5 rounded-lg shadow-xl w-[420px]">
+                <h3 className="text-red-400 font-bold mb-2 flex items-center gap-2">
+                  Save Conflict Detected
+                </h3>
+                <p className="text-gray-300 text-sm mb-4">
+                  The file was modified externally or by another user while you were offline. Do you want to review the differences or overwrite the external changes with your local version?
+                </p>
+                <div className="flex justify-end gap-3">
+                  <button 
+                    onClick={() => {
+                      setShowConflictModal(false);
+                      setIsDiffMode(true);
+                      setOriginalContentForDiff('// Server version\n\n' + (activeFile?.content || '')); 
+                    }} 
+                    className="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded text-sm transition-colors"
+                  >
+                    Review Diff
+                  </button>
+                  <button 
+                    onClick={() => {
+                      setShowConflictModal(false);
+                      localStorage.removeItem('iacgenie_offline_files');
+                    }}
+                    className="px-4 py-2 bg-gray-700 hover:bg-gray-600 text-white rounded text-sm transition-colors"
+                  >
+                    Overwrite Server
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* P2c — visible failure surface for the security-fix flow (no silent
+          failures). T3: stays a thin PANEL-LEVEL alert above the dock — never
+          a pane, never swallowed by a hidden tab. */}
+      {securityFix.phase === 'error' && securityFix.error && (
+        <div
+          role="alert"
+          className="flex items-start gap-2 px-4 py-2 border-t border-red-300 dark:border-red-900/60 bg-red-50 dark:bg-red-950/20 text-xs text-red-600 dark:text-red-400"
+        >
+          <AlertCircle size={13} className="mt-0.5 shrink-0" />
+          <p className="flex-1 min-w-0 break-words">{securityFix.error}</p>
+          <button
+            type="button"
+            onClick={clearSecurityFix}
+            aria-label="Dismiss security fix error"
+            className="shrink-0 text-xs font-semibold hover:underline"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {/* T5 — bottom dock consolidated to Logs + Problems. Pipeline / Plan /
+          Apply moved up into the PipelineRibbon; every modal (SimApplyConfirmModal,
+          RepairDiffModal x2, save-conflict) still renders OUTSIDE the dock. Panes
+          are keep-alive: inactive bodies stay mounted (display:none) so stage
+          timers, mount probes and handlers keep parity across tab switches. */}
+      <BottomDock
+        activePaneId={dockPane}
+        onPaneChange={handleDockPaneChange}
+        panes={[
+          {
+            id: 'logs',
+            label: 'Logs',
+            // T3 — per-stage log tabs with streaming tails + failure auto-focus.
+            content: (
+              <StageLogPane
+                tracks={stageTracks}
+                runs={stageRuns.tracks}
+                activeTool={logActiveTool}
+              />
+            ),
+          },
+          {
+            id: 'problems',
+            label: 'Problems',
+            badge: problems.length > 0 ? problems.length : undefined,
+            // VFY-1.4 — problems strip. API unchanged; the dock tab merely owns
+            // WHO renders it (opening the tab expands the body).
+            content: (
+              <ProblemsPane
+                problems={problems}
+                open={problemsOpen}
+                onToggle={() => setProblemsOpen(!problemsOpen)}
+                onJump={jumpToProblem}
+                // P2c: security rows/groups can commission an AI fix proposal.
+                onFixProblem={(problem) => { void handleFixSecurityProblems([problem], 'single'); }}
+                onFixGroup={(_group, groupProblems) => { void handleFixSecurityProblems(groupProblems, 'group'); }}
+              />
+            ),
+          },
         ]}
       />
 

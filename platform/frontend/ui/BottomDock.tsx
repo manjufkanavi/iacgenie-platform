@@ -41,6 +41,8 @@ export interface BottomDockProps {
   onTabChange?: (index: number) => void;
   /** Whether the dock starts collapsed. */
   defaultCollapsed?: boolean;
+  /** Height restored on expand / used as the initial height (T5). */
+  defaultHeight?: number;
   /** Additional className. */
   className?: string;
   /** T3: pane registry. When present it REPLACES the legacy tabs/children API. */
@@ -55,39 +57,19 @@ const DOCK_DEFAULT_HEIGHT = 264;
 const DOCK_MIN_HEIGHT = 120;
 const DOCK_MAX_HEIGHT = 600;
 
-/**
- * Pure auto-switch resolver (T3): which pane SHOULD the dock take over when a
- * noteworthy transition lands? running/failed → 'logs'; a freshly loaded plan →
- * 'plan'; nothing pressing → null (the caller keeps whatever pane is open).
- * Exported so panels can drive one-shot transition effects with it.
- */
-export function resolveDefaultPaneId({
-  isExecuting,
-  hasFailed,
-  planReady,
-}: {
-  isExecuting: boolean;
-  hasFailed: boolean;
-  planReady: boolean;
-}): 'logs' | 'plan' | null {
-  if (isExecuting) return 'logs';
-  if (hasFailed) return 'logs';
-  if (planReady) return 'plan';
-  return null;
-}
-
 const BottomDock: React.FC<BottomDockProps> = ({
   children,
   tabs = ['Terminal', 'Output'],
   activeTab = 0,
   onTabChange,
   defaultCollapsed = false,
+  defaultHeight = DOCK_DEFAULT_HEIGHT,
   className = '',
   panes,
   activePaneId,
   onPaneChange,
 }) => {
-  const [height, setHeight] = useState(defaultCollapsed ? 0 : DOCK_DEFAULT_HEIGHT);
+  const [height, setHeight] = useState(defaultCollapsed ? 0 : defaultHeight);
   const [collapsed, setCollapsed] = useState(defaultCollapsed);
   const [isDragging, setIsDragging] = useState(false);
   const dragStartY = useRef(0);
@@ -136,10 +118,10 @@ const BottomDock: React.FC<BottomDockProps> = ({
         return true;
       }
       // Expanding: restore default
-      setHeight(DOCK_DEFAULT_HEIGHT);
+      setHeight(defaultHeight);
       return false;
     });
-  }, []);
+  }, [defaultHeight]);
 
   const handleDoubleClick = useCallback(() => {
     toggleCollapsed();
