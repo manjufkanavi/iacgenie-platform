@@ -117,7 +117,10 @@
     # Stage 4: Database Provisioning (idempotent; mirrors scripts/provision-dev-dbs.sh)
     # ------------------------------------------------------------------
     - name: "Stage 4 | Get postgres container ID"
-      ansible.builtin.command: docker ps -q --filter name=iacgenie_postgres
+      # Exact-name match: `--filter name=iacgenie_postgres` is a SUBSTRING match and also catches
+      # iacgenie_postgres_exporter, yielding two container IDs and breaking every `docker exec` below.
+      # Anchor with ^...$ so only the real postgres container is returned.
+      ansible.builtin.command: docker ps -q --filter name=^iacgenie_postgres$
       register: pg_cid
       changed_when: false
 

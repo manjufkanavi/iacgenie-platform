@@ -23,7 +23,7 @@ if [[ -z "$GITEA_DB_PASSWORD" ]]; then
     exit 0
 fi
 
-PG_CID="$(docker ps -q --filter name=iacgenie_postgres | head -n1)"
+PG_CID="$(docker ps -q --filter name=^iacgenie_postgres$ | head -n1)"
 if [[ -z "$PG_CID" ]]; then
     echo "[provision] postgres container not running; skipping."
     exit 0
