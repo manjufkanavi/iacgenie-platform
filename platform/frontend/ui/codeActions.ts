@@ -145,7 +145,7 @@ export function registerIacgenieCodeActions(): void {
   if (typeof languagesApi.registerCodeActionProvider !== 'function') return;
   registered = true;
 
-  languagesApi.registerCodeActionProvider(['hcl', 'ruby', 'puppet', 'yaml'], {
+  languagesApi.registerCodeActionProvider(['hcl', 'ruby', 'chef', 'puppet', 'ansible', 'yaml'], {
     provideCodeActions: (model, _range, context) => {
       const languageId =
         model && typeof model.getLanguageId === 'function' ? model.getLanguageId() : '';

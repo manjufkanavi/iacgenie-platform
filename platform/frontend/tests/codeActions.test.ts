@@ -123,6 +123,17 @@ describe('buildQuickFixActions', () => {
     expect(actions.some((a) => a.command.id === COMMAND_SHOW_STAGE_LOG)).toBe(true);
   });
 
+  // T3: buildQuickFixActions is marker-driven and language-agnostic — any
+  // registered language (ansible included) still gets the AI fix action.
+  it('offers Fix with AI for ansible markers too (language-agnostic builder)', () => {
+    const actions = buildQuickFixActions('ansible', [marker({})], handlersWith([]));
+    const ai = actions.filter((a) => a.command.id === COMMAND_FIX_WITH_AI);
+    expect(ai).toHaveLength(1);
+    expect(ai[0].title.startsWith('Fix with AI:')).toBe(true);
+    expect(ai[0].isPreferred).toBeUndefined();
+    expect(actions.slice(-2).map((a) => a.command.id)).toEqual([COMMAND_SHOW_STAGE_LOG, COMMAND_JUMP_TO_NEXT_ERROR]);
+  });
+
   it('drops malformed deterministic fixes but keeps valid ones', () => {
     const broken = [
       null,

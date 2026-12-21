@@ -2,17 +2,26 @@
 import { describe, expect, it } from 'vitest';
 import {
   MARKER_OWNER,
+  MISSING_MESSAGE_PLACEHOLDER,
+  ansibleLintAdapter,
+  ansibleSyntaxAdapter,
+  chefCookstyleAdapter,
+  chefSyntaxAdapter,
   diagnosticsToFileMarkers,
   markerEligibleProblems,
   monacoSeverity,
+  opentofuAdapter,
   pickMarkerKey,
+  puppetLintAdapter,
+  puppetParserAdapter,
   securityFindingsToProblems,
   securitySourceChip,
   shouldDropStaleMarkers,
   toProblemSeverity,
   toSecuritySeverity,
+  toolDiagnosticsToProblems,
 } from '../ui/diagnosticsMarkers';
-import type { NormalizedProblem, SecurityFinding } from '../ui/diagnosticsMarkers';
+import type { NormalizedProblem, SecurityFinding, ToolDiagnostic } from '../ui/diagnosticsMarkers';
 
 const problem = (overrides: Partial<NormalizedProblem>): NormalizedProblem => ({
   id: 'prob-0',
@@ -283,5 +292,350 @@ describe('shouldDropStaleMarkers (T6)', () => {
     // A nonsensical current version conservatively drops async batches rather
     // than squiggling positions we cannot verify.
     expect(shouldDropStaleMarkers(Number.NaN, 2)).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// T3 — adapter registry + generalized mapper
+// ---------------------------------------------------------------------------
+
+const expectUnavailable = (result: ReturnType<typeof opentofuAdapter>) => {
+  expect(result.available).toBe(false);
+  expect(typeof result.unavailableNote).toBe('string');
+  expect((result.unavailableNote ?? '').length).toBeGreaterThan(0);
+  expect(result.diagnostics).toEqual([]);
+};
+
+describe('opentofuAdapter', () => {
+  it('maps {diagnostics:[…]} payloads field-for-field (severity/file/line/column/snippet)', () => {
+    const result = opentofuAdapter({
+      diagnostics: [
+        {
+          severity: 'error',
+          message: 'Reference to undeclared variable "aws_subnet.id"',
+          file: 'main.tf',
+          line: 3,
+          column: 5,
+          snippet: 'subnet_id = aws_subnet.id',
+        },
+      ],
+    });
+    expect(result.available).toBe(true);
+    expect(result.diagnostics).toHaveLength(1);
+    expect(result.diagnostics[0]).toMatchObject({
+      severity: 'error',
+      message: 'Reference to undeclared variable "aws_subnet.id"',
+      file: 'main.tf',
+      line: 3,
+      column: 5,
+      snippet: 'subnet_id = aws_subnet.id',
+      source: 'opentofu',
+      fixable: false,
+    });
+  });
+
+  it('accepts a bare array payload too', () => {
+    const result = opentofuAdapter([
+      { severity: 'warning', message: 'deprecated attribute', file: 'vars.tf', line: 1 },
+    ]);
+    expect(result.available).toBe(true);
+    expect(result.diagnostics[0]).toMatchObject({
+      severity: 'warning',
+      file: 'vars.tf',
+      line: 1,
+      column: null,
+      snippet: null,
+      source: 'opentofu',
+    });
+  });
+
+  it('replaces empty/whitespace messages with the placeholder', () => {
+    const result = opentofuAdapter([
+      { severity: 'error', message: '' },
+      { severity: 'error', message: '   ' },
+      { severity: 'error' },
+    ]);
+    expect(result.available).toBe(true);
+    for (const diag of result.diagnostics) {
+      expect(diag.message).toBe(MISSING_MESSAGE_PLACEHOLDER);
+    }
+  });
+
+  it('flags format-related diagnostics as fixable', () => {
+    const result = opentofuAdapter([{ severity: 'info', message: 'Format issues found' }]);
+    expect(result.diagnostics[0].fixable).toBe(true);
+  });
+
+  it('degrades malformed payloads to an honest unavailable result', () => {
+    expectUnavailable(opentofuAdapter(null));
+    expectUnavailable(opentofuAdapter(undefined));
+    expectUnavailable(opentofuAdapter('not-a-payload'));
+    expectUnavailable(opentofuAdapter({}));
+    expectUnavailable(opentofuAdapter({ diagnostics: 'nope' }));
+  });
+});
+
+describe('ansibleLintAdapter', () => {
+  it('maps matches[] entries (path/line/column/code/level/message)', () => {
+    const result = ansibleLintAdapter({
+      matches: [
+        {
+          path: 'site.yml',
+          line: 4,
+          column: 2,
+          code: 'yaml[line-length]',
+          level: 'error',
+          message: 'Line too long',
+        },
+      ],
+    });
+    expect(result.available).toBe(true);
+    expect(result.diagnostics[0]).toMatchObject({
+      file: 'site.yml',
+      line: 4,
+      column: 2,
+      code: 'yaml[line-length]',
+      severity: 'error',
+      message: 'Line too long',
+      source: 'ansible-lint',
+      fixable: false,
+    });
+  });
+
+  it('accepts files[] with filename/rule_id and defaults severity to warning', () => {
+    const result = ansibleLintAdapter({
+      files: [{ filename: 'roles/web/tasks/main.yml', rule_id: 'no-changed-when', message: 'Should not use changed_when' }],
+    });
+    expect(result.available).toBe(true);
+    expect(result.diagnostics[0]).toMatchObject({
+      file: 'roles/web/tasks/main.yml',
+      line: null,
+      code: 'no-changed-when',
+      severity: 'warning',
+      source: 'ansible-lint',
+      fixable: false,
+    });
+  });
+
+  it('degrades malformed payloads to unavailable', () => {
+    expectUnavailable(ansibleLintAdapter(null));
+    expectUnavailable(ansibleLintAdapter('junk'));
+    expectUnavailable(ansibleLintAdapter({ matches: 'nope' }));
+  });
+});
+
+describe('ansibleSyntaxAdapter', () => {
+  it('parses "<file>:<line>: <msg>" stderr lines', () => {
+    const result = ansibleSyntaxAdapter('site.yml:12: unexpected token');
+    expect(result.available).toBe(true);
+    expect(result.diagnostics[0]).toMatchObject({
+      file: 'site.yml',
+      line: 12,
+      severity: 'error',
+      message: 'unexpected token',
+      source: 'ansible-syntax',
+      fixable: false,
+    });
+  });
+
+  it('tolerates lines without a position (file-only errors)', () => {
+    const result = ansibleSyntaxAdapter({ stderr: 'playbook.yml: FAILED!\n' });
+    expect(result.available).toBe(true);
+    expect(result.diagnostics).toHaveLength(1);
+    expect(result.diagnostics[0]).toMatchObject({ file: 'playbook.yml', line: null, message: 'FAILED!' });
+  });
+
+  it('empty stderr means clean, missing text means unavailable', () => {
+    expect(ansibleSyntaxAdapter('').available).toBe(true);
+    expect(ansibleSyntaxAdapter('').diagnostics).toEqual([]);
+    expectUnavailable(ansibleSyntaxAdapter(null));
+    expectUnavailable(ansibleSyntaxAdapter(42));
+  });
+});
+
+describe('chefCookstyleAdapter', () => {
+  it('flattens files[].offenders[] into cookstyle diagnostics', () => {
+    const result = chefCookstyleAdapter({
+      files: [
+        {
+          path: 'recipes/default.rb',
+          offenders: [{ message: 'Line is longer than 80 characters', line: 3, rule: 'Metrics/LineLength' }],
+        },
+      ],
+    });
+    expect(result.available).toBe(true);
+    expect(result.diagnostics[0]).toMatchObject({
+      file: 'recipes/default.rb',
+      line: 3,
+      code: 'Metrics/LineLength',
+      severity: 'warning',
+      message: 'Line is longer than 80 characters',
+      source: 'cookstyle',
+      fixable: false,
+    });
+  });
+
+  it('tolerates a bare array of file records', () => {
+    const result = chefCookstyleAdapter([{ path: 'a.rb', offenders: [] }]);
+    expect(result.available).toBe(true);
+    expect(result.diagnostics).toEqual([]);
+  });
+
+  it('degrades malformed payloads to unavailable', () => {
+    expectUnavailable(chefCookstyleAdapter(null));
+    expectUnavailable(chefCookstyleAdapter({}));
+    expectUnavailable(chefCookstyleAdapter('oops'));
+  });
+});
+
+describe('chefSyntaxAdapter', () => {
+  it("'Syntax OK' means available with zero diagnostics", () => {
+    const result = chefSyntaxAdapter('Syntax OK');
+    expect(result.available).toBe(true);
+    expect(result.diagnostics).toEqual([]);
+  });
+
+  it('parses "file:line: msg" stderr', () => {
+    const result = chefSyntaxAdapter({ stderr: 'recipes/default.rb:7: syntax error found' });
+    expect(result.available).toBe(true);
+    expect(result.diagnostics[0]).toMatchObject({
+      file: 'recipes/default.rb',
+      line: 7,
+      severity: 'error',
+      message: 'syntax error found',
+      source: 'chef-syntax',
+      fixable: false,
+    });
+  });
+
+  it('surfaces unparseable non-empty lines position-less rather than dropping them', () => {
+    const result = chefSyntaxAdapter('ruby: command not found');
+    expect(result.diagnostics[0]).toMatchObject({ file: null, line: null, message: 'ruby: command not found' });
+  });
+
+  it('degrades missing text to unavailable', () => {
+    expectUnavailable(chefSyntaxAdapter(null));
+    expectUnavailable(chefSyntaxAdapter({}));
+  });
+});
+
+describe('puppetLintAdapter', () => {
+  it('maps lint records (kind/file/line/column/message/check)', () => {
+    const result = puppetLintAdapter([
+      {
+        kind: 'error',
+        file: 'init.pp',
+        line: 5,
+        column: 1,
+        message: 'scope code not allowed inside class',
+        check: 'variable_is_not_literal',
+      },
+    ]);
+    expect(result.available).toBe(true);
+    expect(result.diagnostics[0]).toMatchObject({
+      file: 'init.pp',
+      line: 5,
+      column: 1,
+      severity: 'error',
+      code: 'variable_is_not_literal',
+      message: 'scope code not allowed inside class',
+      source: 'puppet-lint',
+      fixable: false,
+    });
+  });
+
+  it('non-error kinds degrade to warning', () => {
+    const result = puppetLintAdapter([{ kind: 'warning', message: 'docs without ref' }]);
+    expect(result.diagnostics[0].severity).toBe('warning');
+  });
+
+  it('degrades malformed payloads to unavailable', () => {
+    expectUnavailable(puppetLintAdapter(null));
+    expectUnavailable(puppetLintAdapter('junk'));
+    expectUnavailable(puppetLintAdapter({ findings: 'nope' }));
+  });
+});
+
+describe('puppetParserAdapter', () => {
+  it('parses "Could not parse … at line N" stderr', () => {
+    const result = puppetParserAdapter(
+      'Could not parse for environment production: Syntax error at } at line 3'
+    );
+    expect(result.available).toBe(true);
+    expect(result.diagnostics[0]).toMatchObject({
+      file: null,
+      line: 3,
+      severity: 'error',
+      source: 'puppet-parser',
+      fixable: false,
+    });
+    expect(result.diagnostics[0].message).toContain('Could not parse');
+  });
+
+  it('parses "file:line: msg" stderr and "at file:line" phrasing', () => {
+    const result = puppetParserAdapter('init.pp:3: Syntax error\nCould not parse resource at site.pp:9');
+    expect(result.diagnostics).toHaveLength(2);
+    expect(result.diagnostics[0]).toMatchObject({ file: 'init.pp', line: 3, message: 'Syntax error' });
+    expect(result.diagnostics[1]).toMatchObject({ file: 'site.pp', line: 9 });
+  });
+
+  it('degrades missing text to unavailable', () => {
+    expectUnavailable(puppetParserAdapter(null));
+    expectUnavailable(puppetParserAdapter(7));
+  });
+});
+
+describe('toolDiagnosticsToProblems', () => {
+  const diag = (overrides: Partial<ToolDiagnostic>): ToolDiagnostic => ({
+    file: 'main.tf',
+    line: 1,
+    severity: 'error',
+    message: 'boom',
+    source: 'opentofu',
+    ...overrides,
+  });
+
+  it('returns [] for non-array input and skips junk entries', () => {
+    expect(toolDiagnosticsToProblems(null as unknown as ToolDiagnostic[])).toEqual([]);
+    expect(toolDiagnosticsToProblems(undefined as unknown as ToolDiagnostic[])).toEqual([]);
+    expect(toolDiagnosticsToProblems([null as unknown as ToolDiagnostic])).toEqual([]);
+  });
+
+  it('ids are "<source>-<index>" and fileScope is true exactly when line is null', () => {
+    const problems = toolDiagnosticsToProblems([
+      diag({}),
+      diag({ line: null }),
+    ]);
+    expect(problems.map((problem) => problem.id)).toEqual(['opentofu-0', 'opentofu-1']);
+    expect(problems[0].fileScope).toBe(false);
+    expect(problems[1].fileScope).toBe(true);
+  });
+
+  it('builds the "source · code" chip only when a code exists', () => {
+    const problems = toolDiagnosticsToProblems([
+      diag({ source: 'ansible-lint', code: 'yaml[line-length]' }),
+      diag({ source: 'ansible-lint' }),
+      diag({ source: 'ansible-lint', code: '   ' }),
+    ]);
+    expect(problems[0].source).toBe('ansible-lint \u00b7 yaml[line-length]');
+    expect(problems[1].source).toBe('ansible-lint');
+    expect(problems[2].source).toBe('ansible-lint');
+  });
+
+  it('carries snippet, file, line (null preserved) and column through leniently', () => {
+    const problems = toolDiagnosticsToProblems([
+      diag({ file: 'main.tf', line: 9, column: 3, snippet: 'aws_subnet = x' }),
+      diag({ file: '   ', line: null, column: null, snippet: null }),
+    ]);
+    expect(problems[0]).toMatchObject({ file: 'main.tf', line: 9, column: 3, snippet: 'aws_subnet = x' });
+    expect(problems[1]).toMatchObject({ file: null, line: null, column: null, snippet: null });
+  });
+
+  it('coerces unknown severities and missing messages defensively', () => {
+    const problems = toolDiagnosticsToProblems([
+      { file: null, line: null, severity: 'fatal' as unknown as ToolDiagnostic['severity'], message: undefined as unknown as string, source: 'x' },
+    ]);
+    expect(problems[0].severity).toBe('warning');
+    expect(problems[0].message).toBe('');
   });
 });

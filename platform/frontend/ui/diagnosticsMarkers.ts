@@ -352,4 +352,390 @@ export function cmAdvisoriesToProblems(
   return problems;
 }
 
+// ---------------------------------------------------------------------------
+// T3 — Diagnostics adapter registry (ADDITIVE only; nothing above changes)
+// ---------------------------------------------------------------------------
+
+/**
+ * One normalized diagnostic as produced by a {@link DiagnosticAdapter}. The
+ * common currency between every tool track and {@link toolDiagnosticsToProblems}:
+ * adapters translate THEIR tool's payload vocabulary, the mapper turns this
+ * shape into pane/marker problems.
+ */
+export interface ToolDiagnostic {
+  file: string | null;
+  line: number | null;
+  column?: number | null;
+  severity: ProblemSeverity;
+  message: string;
+  code?: string | null;
+  fixable?: boolean;
+  source: string;
+  /** Source excerpt, preserved for the Problems pane (never for markers). */
+  snippet?: string | null;
+}
+
+/** Result envelope every adapter returns — never throws, always honest. */
+export interface DiagnosticAdapterResult {
+  /** false ⇒ the payload carried no usable diagnostics source (yet). */
+  available: boolean;
+  /** Shown verbatim when unavailable — names the stage that would populate it. */
+  unavailableNote?: string;
+  diagnostics: ToolDiagnostic[];
+}
+
+/** Pure payload→diagnostics translator. Lenient in, never throwing. */
+export type DiagnosticAdapter = (payload: unknown) => DiagnosticAdapterResult;
+
+/**
+ * Single source of truth for a diagnostic that carries no message. An empty
+ * message must never render as '' in the pane or on a squiggle.
+ */
+export const MISSING_MESSAGE_PLACEHOLDER = '(diagnostic without a message)';
+
+/** Shared honest "unavailable" envelope factory (keeps adapters side-effect free). */
+const unavailable = (tool: string, stage: string): DiagnosticAdapterResult => ({
+  available: false,
+  unavailableNote: `${tool} diagnostics source unavailable — run the ${stage} stage to populate.`,
+  diagnostics: [],
+});
+
+/* --- lenient coercion helpers (guard EVERY payload access) ---------------- */
+
+const asRecord = (value: unknown): Record<string, unknown> | null =>
+  value !== null && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+
+const strOrNull = (value: unknown): string | null =>
+  typeof value === 'string' && value.trim() ? value.trim() : null;
+
+const numOrNull = (value: unknown): number | null =>
+  typeof value === 'number' && Number.isFinite(value) ? value : null;
+
+const messageOrPlaceholder = (value: unknown): string => strOrNull(value) ?? MISSING_MESSAGE_PLACEHOLDER;
+
+/** Extract raw stderr/stdout-ish text from a string or {stderr|output} record. */
+const textPayload = (payload: unknown): string | null => {
+  if (typeof payload === 'string') return payload;
+  const record = asRecord(payload);
+  if (record) {
+    if (typeof record.stderr === 'string') return record.stderr;
+    if (typeof record.output === 'string') return record.output;
+  }
+  return null;
+};
+
+/**
+ * OpenTofu track — REFACTOR of the panel's inline mapping, field-for-field
+ * identical: untrimmed file/snippet strings, `toProblemSeverity` coercion,
+ * `MISSING_MESSAGE_PLACEHOLDER` fallback, plus the new `fixable` flag for
+ * format-related diagnostics. Accepts `{diagnostics:[…]}` OR a bare array.
+ */
+export const opentofuAdapter: DiagnosticAdapter = (payload) => {
+  try {
+    let list: unknown[];
+    if (Array.isArray(payload)) {
+      list = payload;
+    } else {
+      const record = asRecord(payload);
+      if (!record || !Array.isArray(record.diagnostics)) {
+        return unavailable('opentofu', 'validate');
+      }
+      list = record.diagnostics;
+    }
+    const diagnostics: ToolDiagnostic[] = [];
+    for (const entry of list) {
+      if (!entry || typeof entry !== 'object') continue;
+      const item = entry as Record<string, unknown>;
+      const message =
+        typeof item.message === 'string' && item.message.trim()
+          ? item.message
+          : MISSING_MESSAGE_PLACEHOLDER;
+      diagnostics.push({
+        severity: toProblemSeverity(typeof item.severity === 'string' ? item.severity : undefined),
+        message,
+        file: typeof item.file === 'string' ? item.file : null,
+        line: typeof item.line === 'number' ? item.line : null,
+        column: typeof item.column === 'number' ? item.column : null,
+        snippet: typeof item.snippet === 'string' ? item.snippet : null,
+        source: 'opentofu',
+        fixable: /format/i.test(message),
+      });
+    }
+    return { available: true, diagnostics };
+  } catch {
+    return unavailable('opentofu', 'validate');
+  }
+};
+
+/**
+ * ansible-lint track — lenient `{matches|files:[{path|filename,line,column?,
+ * code|rule_id?,level|severity?,message}]}`. Lint findings are advisory by
+ * definition: fixable is ALWAYS false here.
+ */
+export const ansibleLintAdapter: DiagnosticAdapter = (payload) => {
+  try {
+    const record = asRecord(payload);
+    if (!record) return unavailable('ansible-lint', 'lint');
+    const list = Array.isArray(record.matches)
+      ? record.matches
+      : Array.isArray(record.files)
+        ? record.files
+        : null;
+    if (!list) return unavailable('ansible-lint', 'lint');
+    const diagnostics: ToolDiagnostic[] = [];
+    for (const entryRaw of list) {
+      const entry = asRecord(entryRaw);
+      if (!entry) continue;
+      const level = strOrNull(entry.level) ?? strOrNull(entry.severity) ?? 'warning';
+      diagnostics.push({
+        file: strOrNull(entry.path) ?? strOrNull(entry.filename),
+        line: numOrNull(entry.line),
+        column: numOrNull(entry.column),
+        severity: toProblemSeverity(level),
+        message: messageOrPlaceholder(entry.message),
+        code: strOrNull(entry.code) ?? strOrNull(entry.rule_id),
+        fixable: false,
+        source: 'ansible-lint',
+      });
+    }
+    return { available: true, diagnostics };
+  } catch {
+    return unavailable('ansible-lint', 'lint');
+  }
+};
+
+/**
+ * ansible `--syntax-check` track — parses stderr lines shaped
+ * `<file>:<line>?: <message>` (the trailing line number is optional).
+ */
+export const ansibleSyntaxAdapter: DiagnosticAdapter = (payload) => {
+  try {
+    const text = textPayload(payload);
+    if (text === null) return unavailable('ansible-syntax', 'syntax-check');
+    const diagnostics: ToolDiagnostic[] = [];
+    for (const rawLine of text.split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line) continue;
+      const parsed = /^(?<file>[^\s:]+):?(?<line>\d+)?:?\s*(?<msg>.*)$/.exec(line);
+      if (!parsed || !parsed.groups) continue;
+      diagnostics.push({
+        file: strOrNull(parsed.groups.file),
+        line: numOrNull(parsed.groups.line ? Number(parsed.groups.line) : null),
+        column: null,
+        severity: 'error',
+        message: messageOrPlaceholder(parsed.groups.msg),
+        fixable: false,
+        source: 'ansible-syntax',
+      });
+    }
+    return { available: true, diagnostics };
+  } catch {
+    return unavailable('ansible-syntax', 'syntax-check');
+  }
+};
+
+/**
+ * cookstyle track — lenient `{files:[{path,offenders:[{message,line,rule}]}]}`
+ * (a bare array of file records is tolerated too). Style findings are
+ * advisory: severity is always 'warning', fixable always false.
+ */
+export const chefCookstyleAdapter: DiagnosticAdapter = (payload) => {
+  try {
+    const fileRecords = Array.isArray(payload)
+      ? payload
+      : asRecord(payload) && Array.isArray((payload as { files?: unknown }).files)
+        ? ((payload as { files: unknown[] }).files)
+        : null;
+    if (!fileRecords) return unavailable('cookstyle', 'cookstyle');
+    const diagnostics: ToolDiagnostic[] = [];
+    for (const fileRaw of fileRecords) {
+      const fileRecord = asRecord(fileRaw);
+      if (!fileRecord) continue;
+      const path = strOrNull(fileRecord.path);
+      const offenders = Array.isArray(fileRecord.offenders) ? fileRecord.offenders : [];
+      for (const offenderRaw of offenders) {
+        const offender = asRecord(offenderRaw);
+        if (!offender) continue;
+        diagnostics.push({
+          file: path,
+          line: numOrNull(offender.line),
+          column: null,
+          severity: 'warning',
+          message: messageOrPlaceholder(offender.message),
+          code: strOrNull(offender.rule),
+          fixable: false,
+          source: 'cookstyle',
+        });
+      }
+    }
+    return { available: true, diagnostics };
+  } catch {
+    return unavailable('cookstyle', 'cookstyle');
+  }
+};
+
+/**
+ * chef `ruby -c` syntax track — 'Syntax OK' means CLEAN (available, zero
+ * diagnostics); anything else is parsed as `file:line: msg` stderr.
+ */
+export const chefSyntaxAdapter: DiagnosticAdapter = (payload) => {
+  try {
+    const text = textPayload(payload);
+    if (text === null) return unavailable('chef-syntax', 'converge');
+    if (text.trim() === 'Syntax OK') return { available: true, diagnostics: [] };
+    const diagnostics: ToolDiagnostic[] = [];
+    for (const rawLine of text.split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line) continue;
+      const parsed = /^(.+?):(\d+):\s*(.*)$/.exec(line);
+      if (parsed) {
+        diagnostics.push({
+          file: strOrNull(parsed[1]),
+          line: numOrNull(Number(parsed[2])),
+          column: null,
+          severity: 'error',
+          message: messageOrPlaceholder(parsed[3]),
+          fixable: false,
+          source: 'chef-syntax',
+        });
+      } else {
+        // Unparseable stderr still surfaces — honest, if position-less.
+        diagnostics.push({
+          file: null,
+          line: null,
+          column: null,
+          severity: 'error',
+          message: line,
+          fixable: false,
+          source: 'chef-syntax',
+        });
+      }
+    }
+    return { available: true, diagnostics };
+  } catch {
+    return unavailable('chef-syntax', 'converge');
+  }
+};
+
+/**
+ * puppet-lint track — lenient JSON array `[{kind,file,line,column,message,
+ * check}]` (or an object wrapping one under findings/diagnostics).
+ */
+export const puppetLintAdapter: DiagnosticAdapter = (payload) => {
+  try {
+    const list = Array.isArray(payload)
+      ? payload
+      : (() => {
+          const record = asRecord(payload);
+          if (!record) return null;
+          if (Array.isArray(record.findings)) return record.findings;
+          if (Array.isArray(record.diagnostics)) return record.diagnostics;
+          return null;
+        })();
+    if (!list) return unavailable('puppet-lint', 'validate');
+    const diagnostics: ToolDiagnostic[] = [];
+    for (const entryRaw of list) {
+      const entry = asRecord(entryRaw);
+      if (!entry) continue;
+      const kind = strOrNull(entry.kind)?.toLowerCase();
+      diagnostics.push({
+        file: strOrNull(entry.file),
+        line: numOrNull(entry.line),
+        column: numOrNull(entry.column),
+        severity: kind === 'error' ? 'error' : 'warning',
+        message: messageOrPlaceholder(entry.message),
+        code: strOrNull(entry.check),
+        fixable: false,
+        source: 'puppet-lint',
+      });
+    }
+    return { available: true, diagnostics };
+  } catch {
+    return unavailable('puppet-lint', 'validate');
+  }
+};
+
+/**
+ * puppet parser track — stderr lines: 'Could not parse … at line N' or
+ * 'file:line: msg'. Parser failures are always errors.
+ */
+export const puppetParserAdapter: DiagnosticAdapter = (payload) => {
+  try {
+    const text = textPayload(payload);
+    if (text === null) return unavailable('puppet-parser', 'validate');
+    const diagnostics: ToolDiagnostic[] = [];
+    for (const rawLine of text.split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line) continue;
+      const positioned = /^(.+?):(\d+):\s*(.*)$/.exec(line);
+      if (positioned) {
+        diagnostics.push({
+          file: strOrNull(positioned[1]),
+          line: numOrNull(Number(positioned[2])),
+          column: null,
+          severity: 'error',
+          message: messageOrPlaceholder(positioned[3]),
+          fixable: false,
+          source: 'puppet-parser',
+        });
+        continue;
+      }
+      const atLine = /\bat line (\d+)\b/.exec(line);
+      const atFile = /\bat ([^\s:]+):(\d+)\b/.exec(line);
+      diagnostics.push({
+        file: atFile ? strOrNull(atFile[1]) : null,
+        line: atFile
+          ? numOrNull(Number(atFile[2]))
+          : atLine
+            ? numOrNull(Number(atLine[1]))
+            : null,
+        column: null,
+        severity: 'error',
+        message: line,
+        fixable: false,
+        source: 'puppet-parser',
+      });
+    }
+    return { available: true, diagnostics };
+  } catch {
+    return unavailable('puppet-parser', 'validate');
+  }
+};
+
+/**
+ * Map adapter output onto pane/marker problems. Mirrors the guard style of
+ * {@link securityFindingsToProblems}: `line` PRESERVES null, `fileScope` marks
+ * position-less problems (listed, never squiggled), and the source chip follows
+ * the middot convention (`source · code`, U+00B7) — see securitySourceChip.
+ */
+export function toolDiagnosticsToProblems(diags: ToolDiagnostic[]): NormalizedProblem[] {
+  if (!Array.isArray(diags)) return [];
+  const problems: NormalizedProblem[] = [];
+  diags.forEach((diag, index) => {
+    if (!diag || typeof diag !== 'object') return;
+    const file =
+      typeof diag.file === 'string' && diag.file.trim() ? diag.file.trim() : null;
+    const line =
+      typeof diag.line === 'number' && Number.isFinite(diag.line) ? diag.line : null;
+    const column =
+      typeof diag.column === 'number' && Number.isFinite(diag.column) ? diag.column : null;
+    const source = typeof diag.source === 'string' && diag.source.trim() ? diag.source.trim() : 'tool';
+    const code = typeof diag.code === 'string' && diag.code.trim() ? diag.code.trim() : null;
+    problems.push({
+      id: `${source}-${index}`,
+      severity: toProblemSeverity(diag.severity),
+      message: typeof diag.message === 'string' ? diag.message : '',
+      file,
+      line,
+      column,
+      snippet: typeof diag.snippet === 'string' ? diag.snippet : null,
+      source: code ? `${source} · ${code}` : source,
+      fileScope: line == null,
+    });
+  });
+  return problems;
+}
+
 export default diagnosticsToFileMarkers;

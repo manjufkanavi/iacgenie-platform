@@ -51,10 +51,12 @@ import {
   cmAdvisoriesToProblems,
   diagnosticsToFileMarkers,
   markerEligibleProblems,
+  opentofuAdapter,
   pickMarkerKey,
   securityFindingsToProblems,
   shouldDropStaleMarkers,
   toProblemSeverity,
+  toolDiagnosticsToProblems,
 } from './diagnosticsMarkers';
 import type { CmLintAdvisory, IMarkerData, NormalizedProblem, SecurityFinding } from './diagnosticsMarkers';
 // T6: quick-fix code actions — pure builder unit-tested in isolation; hosts
@@ -110,7 +112,6 @@ const RETRYABLE_STAGES: Record<string, TofuUiStageId> = {
   apply: 'apply',
 };
 
-const MISSING_MESSAGE_PLACEHOLDER = '(diagnostic without a message)';
 /** GT-3 §4: the non-2xx codes a user can act on — forbidden / gone / human gate. */
 const SESSION_NOTICE_STATUSES: number[] = [403, 404, 409];
 
@@ -622,21 +623,11 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
   const problems: NormalizedProblem[] = useMemo(() => {
     const merged: Omit<NormalizedProblem, 'id'>[] = [];
 
-    for (const diagnostic of tofu.diagnostics) {
-      const message =
-        typeof diagnostic.message === 'string' && diagnostic.message.trim()
-          ? diagnostic.message
-          : MISSING_MESSAGE_PLACEHOLDER;
-      merged.push({
-        severity: toProblemSeverity(diagnostic.severity),
-        message,
-        file: typeof diagnostic.file === 'string' ? diagnostic.file : null,
-        line: typeof diagnostic.line === 'number' ? diagnostic.line : null,
-        column: typeof diagnostic.column === 'number' ? diagnostic.column : null,
-        snippet: typeof diagnostic.snippet === 'string' ? diagnostic.snippet : null,
-        source: 'opentofu',
-      });
-    }
+    // T3: field-for-field identical to the previous inline mapping — the
+    // opentofuAdapter owns the severity/message/file/line/column/snippet guards
+    // (incl. the MISSING_MESSAGE_PLACEHOLDER fallback); the mapper adds ids and
+    // fileScope before the shared dedupe below.
+    merged.push(...toolDiagnosticsToProblems(opentofuAdapter(tofu.diagnostics).diagnostics));
 
     for (const issue of validationIssues || []) {
       merged.push({
@@ -783,6 +774,18 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
     }
     dockPrevRef.current = { isExecuting, hasFailed, planReady };
   }, [stageRuns.isExecuting, stageRuns.tracks, planStatus, stageTracks]);
+
+  // T3: stale squiggles die the moment a re-run STARTS (rising edge only —
+  // between runs the server truth owns the markers via the problems effect
+  // above, which repaints on completion).
+  const execEdgePrevRef = useRef(false);
+  useEffect(() => {
+    const isExecuting = stageRuns.isExecuting;
+    if (isExecuting && !execEdgePrevRef.current) {
+      applyMarkers([], selectedFile?.name ?? null);
+    }
+    execEdgePrevRef.current = isExecuting;
+  }, [stageRuns.isExecuting, applyMarkers, selectedFile]);
 
   // Which tool's stages own the Logs pane: the running stage's tool, else the
   // failed stage's tool, else the first track.
@@ -1547,25 +1550,21 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
       const next = problemsRef.current[0];
       if (next) jumpToProblem(next);
     },
-    // The AI action never auto-applies: it routes into the SAME P2c guarded
-    // remediation flow the Problems pane "Fix with AI" already uses.
+    // T3: the AI action never auto-applies and is no longer security-only —
+    // commissionAiFix routes security chips to the P2c remediation loop and
+    // every other marker to the stage-fix loop / chat prefill.
     fixWithAI: (message: string, marker: IMarkerData) => {
       const line = typeof marker.startLineNumber === 'number' ? marker.startLineNumber : null;
       const column = typeof marker.startColumn === 'number' ? marker.startColumn : null;
-      void handleFixSecurityProblems(
-        [
-          {
-            id: `code-action-${line ?? 0}-${column ?? 0}`,
-            severity: marker.severity === 8 ? 'error' : marker.severity === 4 ? 'warning' : 'info',
-            message,
-            file: selectedFileRef.current?.name ?? null,
-            line,
-            column,
-            source: 'editor',
-          },
-        ],
-        'single'
-      );
+      commissionAiFix({
+        id: `code-action-${line ?? 0}-${column ?? 0}`,
+        severity: marker.severity === 8 ? 'error' : marker.severity === 4 ? 'warning' : 'info',
+        message,
+        file: selectedFileRef.current?.name ?? null,
+        line,
+        column,
+        source: 'editor',
+      });
     },
   };
 
@@ -1595,13 +1594,81 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
   // T2: report the auto-resolved language upward (StatusBar chip) and keep the
   // live editor model in sync when the override changes mid-session. Guarded —
   // the model only exists once Monaco has mounted.
+  const prevEffectiveLangRef = useRef<string | null>(null);
   useEffect(() => {
     onResolvedLanguage?.(resolvedLanguage);
+    const effectiveLanguage = languageOverride ?? resolvedLanguage;
     const model = editorRef.current?.getModel();
     if (model) {
-      monaco.editor.setModelLanguage(model, languageOverride ?? resolvedLanguage);
+      monaco.editor.setModelLanguage(model, effectiveLanguage);
     }
-  }, [languageOverride, resolvedLanguage, activeFile]);
+    // T3: markers belong to the PREVIOUS language's diagnostics — clear them
+    // when the effective language actually changes (not on every re-render).
+    if (prevEffectiveLangRef.current !== null && prevEffectiveLangRef.current !== effectiveLanguage) {
+      applyMarkers([], selectedFile?.name ?? null);
+    }
+    prevEffectiveLangRef.current = effectiveLanguage;
+  }, [languageOverride, resolvedLanguage, activeFile, applyMarkers, selectedFile]);
+
+  /**
+   * T3 — generalized "Fix with AI" router (named so T8 can reuse it).
+   * Security chips keep the P2c guarded remediation loop; everything else
+   * commissions the bounded stage-fix loop against the MOST RECENT failed
+   * stage (editor tool's track first, then opentofu, then the rest); with no
+   * failure anywhere it degrades honestly to chat prefill.
+   */
+  const commissionAiFix = useCallback(
+    (problem: NormalizedProblem): void => {
+      const source = typeof problem.source === 'string' ? problem.source : '';
+      const scannerPart = source.includes(' \u00b7 ') ? source.split(' \u00b7 ')[0].trim() : '';
+      const isSecurityChip =
+        source.startsWith('security') ||
+        (/^trivy/i.test(scannerPart) || /^checkov/i.test(scannerPart));
+      if (isSecurityChip) {
+        void handleFixSecurityProblems([problem], 'single');
+        return;
+      }
+      // Candidate tracks: the editor's own tool first (respecting the elected
+      // CM pipeline), then opentofu, then any remaining active track.
+      const lang = (languageOverride ?? resolvedLanguage).toLowerCase();
+      const editorTool: ToolId | null =
+        lang === 'hcl' ? 'opentofu'
+        : lang === 'ruby' || lang === 'chef' ? 'chef'
+        : lang === 'ansible' ? 'ansible'
+        : lang === 'puppet' ? 'puppet'
+        : null;
+      const activeTools = stageTracks.map((track) => track.tool);
+      const ordered: ToolId[] = [];
+      for (const candidate of [editorTool, 'opentofu' as ToolId | null, ...activeTools]) {
+        if (candidate && activeTools.includes(candidate) && !ordered.includes(candidate)) {
+          ordered.push(candidate);
+        }
+      }
+      for (const tool of ordered) {
+        const stages = stageRuns.tracks[tool]?.stages ?? [];
+        for (let i = stages.length - 1; i >= 0; i -= 1) {
+          const stage = stages[i];
+          if (stage?.status === 'failed') {
+            // Prefer the stage's own error log: stageFixTargetFile resolves the
+            // target file FROM it (a bare marker message usually names none).
+            handleStageFixRequest(tool, stage.id, stage.errorLog ?? problem.message);
+            return;
+          }
+        }
+      }
+      // Nothing failed yet — fall back to the chat prefill (prop is optional).
+      onFixWithAi?.('editor', problem.message);
+    },
+    [
+      handleFixSecurityProblems,
+      handleStageFixRequest,
+      languageOverride,
+      onFixWithAi,
+      resolvedLanguage,
+      stageRuns.tracks,
+      stageTracks,
+    ]
+  );
   const resolvedContent = activeFile?.content || contentCacheRef.current.get(activeFile?.name || '') || '';
   const isDirty = activeFile ? !!dirtyFiles[activeFile.name] : false;
 
