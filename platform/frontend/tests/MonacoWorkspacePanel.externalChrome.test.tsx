@@ -3,9 +3,9 @@
  * T8 — external-chrome mode + reveal/run-stage seams + line tinting.
  *
  * What this file proves (and only this file):
- *   (a) chrome='external' suppresses the panel's OWN header / PipelineRibbon /
- *       FileTree sidebar / inner BottomDock while the editor keeps rendering;
- *       the default ('internal') renders every piece of chrome as before;
+ *   (a) T10 REMOVAL: the panel no longer renders ANY internal chrome (header /
+ *       ribbon / file tree / inner dock are gone for good — the host shell owns
+ *       them) while the editor keeps rendering;
  *   (b) revealTarget nonce changes reveal + focus the named model (and switch
  *       files first for cross-file targets);
  *   (c) runStageRequest nonce changes drive the panel's EXISTING stage-execution
@@ -213,61 +213,31 @@ describe('MonacoWorkspacePanel — T8 external chrome + reveal/run seams + tinti
     delete (globalThis as Record<string, unknown>).__t8FakeEditor;
   });
 
-  // -- (a) chrome escape hatch -------------------------------------------------
+  // -- (a) T10: internal chrome removal ----------------------------------------
 
-  it("(a) chrome='external' hides header / ribbon / file tree / inner dock; editor stays", () => {
+  it("(a) the panel renders NO internal chrome at all — editor + seams stay", () => {
     render(
       <MonacoWorkspacePanel
         workspaceId={SID}
         files={[MAIN_TF, VARS_TF]}
         selectedFile={MAIN_TF}
         onFileSelect={vi.fn()}
-        chrome="external"
       />
     );
 
     // Editor column survives…
     expect(screen.getByTestId('monaco-stub')).toBeInTheDocument();
-    // …while every piece of internal chrome is gone.
+    // …while every piece of former internal chrome is gone for good (T10
+    // deleted the branches; the host shell renders its equivalents).
     expect(screen.queryByTestId('header-problems-badge')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('save-indicator')).not.toBeInTheDocument();
     expect(screen.queryByTestId('pipeline-ribbon')).not.toBeInTheDocument();
     expect(screen.queryByTestId('ribbon-deploy-item')).not.toBeInTheDocument();
     expect(screen.queryByTestId('file-tree-stub')).not.toBeInTheDocument();
     expect(screen.queryByTestId('sidebar-icon-rail')).not.toBeInTheDocument();
     expect(screen.queryByTestId('ide-bottom-dock')).not.toBeInTheDocument();
     expect(screen.queryByTestId('dock-pane-tab-logs')).not.toBeInTheDocument();
-  });
-
-  it("(a) default (no chrome prop) renders ALL internal chrome — behavior unchanged", () => {
-    render(
-      <MonacoWorkspacePanel
-        workspaceId={SID}
-        files={[MAIN_TF, VARS_TF]}
-        selectedFile={MAIN_TF}
-        onFileSelect={vi.fn()}
-      />
-    );
-
-    expect(screen.getByTestId('monaco-stub')).toBeInTheDocument();
-    expect(screen.getByTestId('header-problems-badge')).toBeInTheDocument();
-    expect(screen.getByTestId('pipeline-ribbon')).toBeInTheDocument();
-    expect(screen.getByTestId('file-tree-stub')).toBeInTheDocument();
-    expect(screen.getByTestId('ide-bottom-dock')).toBeInTheDocument();
-  });
-
-  it("(a) chrome='internal' is identical to the default", () => {
-    render(
-      <MonacoWorkspacePanel
-        workspaceId={SID}
-        files={[MAIN_TF]}
-        selectedFile={MAIN_TF}
-        onFileSelect={vi.fn()}
-        chrome="internal"
-      />
-    );
-    expect(screen.getByTestId('pipeline-ribbon')).toBeInTheDocument();
-    expect(screen.getByTestId('ide-bottom-dock')).toBeInTheDocument();
-    expect(screen.getByTestId('file-tree-stub')).toBeInTheDocument();
+    expect(screen.queryByTestId('dock-pane-tab-problems')).not.toBeInTheDocument();
   });
 
   // -- (b) revealTarget seam ---------------------------------------------------

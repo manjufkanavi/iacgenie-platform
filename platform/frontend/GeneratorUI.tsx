@@ -2187,7 +2187,6 @@ ${errorLog}`);
                   gitRepos={gitRepos}
                   // ---- T9 (IDE Pro): external chrome + imperative seams.
                   // Values only — the panel internals stay untouched (DO-NOT-EDIT).
-                  chrome="external"
                   revealTarget={revealTarget ?? undefined}
                   runStageRequest={runStageRequest ?? undefined}
                   onRunbarStateChange={handleRunbarStateChange}

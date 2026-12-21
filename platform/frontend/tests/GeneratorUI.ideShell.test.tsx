@@ -281,11 +281,13 @@ describe('GeneratorUI — T9 IDE shell composition', () => {
     expect(screen.getByTestId('ide-dock-body')).toBeTruthy();
   });
 
-  it('passes chrome="external" to MonacoWorkspacePanel on the main mount ONLY', async () => {
+  it('main mount renders the panel without internal chrome (always external post-T10)', async () => {
     const rerender = await mountAndStart();
     await completeGeneration(rerender);
 
-    expect(captures.panel?.chrome).toBe('external');
+    // T10 removed the `chrome` prop — the panel is now ALWAYS external (it no
+    // longer renders its own header/ribbon/filetree/dock). No chrome prop is passed.
+    expect(captures.panel?.chrome).toBeUndefined();
   });
 
   it('swaps the visible sidebar panel when an activity item is clicked', async () => {

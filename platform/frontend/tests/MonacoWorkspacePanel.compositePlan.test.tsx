@@ -1,18 +1,23 @@
 // SPDX-License-Identifier: MPL-2.0
 /**
- * Card P2.2 \u2014 combined review drawer for COMPOSITE sessions (extends the
- * MonacoWorkspacePanel.tofuFlow mock harness: real panel + real
- * tofuPlanService against a mocked global.fetch).
+ * Card P2.2 -> T10 REALIGNED - combined review for COMPOSITE sessions.
  *
- *   1. Composite envelope \u2192 drawer shows the infra table AND the
- *      ConfigPreviewPanel + combined-review strip; approve is a SINGLE POST to
- *      /plan/approve stamped through ONE "Confirm & approve" click.
- *   2. Composite 409 `{error_code:"CONFIG_PREVIEW_REQUIRED", reason}` \u2192 the
- *      server reason surfaces in the toast + session notice (not raw JSON).
+ * T10 note: the composite review UI (combined-review strip, infra table,
+ * ConfigPreviewPanel, approve controls) lived inside the panel's INTERNAL
+ * PipelineRibbon Plan section - deleted chrome; the host shell now renders
+ * plan/review surfaces. What remains of the panel's side of this contract,
+ * and what this file now proves against the mocked global.fetch:
+ *   1. the panel renders NO internal chrome at all (no ribbon / review strip /
+ *      dock / tree) while the editor keeps rendering;
+ *   2. the plan plumbing survives: driving the chain through the runStageRequest
+ *      seam re-reads GET /plan when the Plan stage succeeds (server truth stays
+ *      authoritative), and the Runbar seam (onRunbarStateChange) tracks every
+ *      stage verdict end-to-end.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import MonacoWorkspacePanel from '../ui/MonacoWorkspacePanel';
+import type { RunbarState } from '../ui/MonacoWorkspacePanel';
 import type { GeneratedFile } from '../types';
 
 // --- Module mocks (same factories as the tofuFlow suite) -------------------
@@ -134,6 +139,43 @@ const SUCCESS_PREVIEW = {
   sha256: PREVIEW_SHA,
 };
 
+const BASE_RESULT = {
+  attempt: 1,
+  stdout_tail: '',
+  stderr_tail: '',
+  diagnostics: [],
+  artifacts: {},
+  log_ref: `/workspace/sandboxes/_logs/${SID}/tofu_fmt.log`,
+  session_id: SID,
+  files_saved: 0,
+};
+
+const STAGE_RESULT: Record<string, Record<string, unknown>> = {
+  fmt: { ...BASE_RESULT, stage: 'fmt', exit_code: 0, ok: true, duration_ms: 18 },
+  init: { ...BASE_RESULT, stage: 'init', exit_code: 0, ok: true, duration_ms: 45 },
+  validate: { ...BASE_RESULT, stage: 'validate', exit_code: 0, ok: true, duration_ms: 31 },
+  security: {
+    stage: 'security',
+    verdict: 'pass',
+    findings: [],
+    severity_counts: {},
+    meta: {},
+    warnings: [],
+    reasons: [],
+    session_id: SID,
+    blocking: false,
+  },
+  plan: {
+    ...BASE_RESULT,
+    stage: 'plan',
+    exit_code: 0,
+    ok: true,
+    duration_ms: 121,
+    artifacts: { tfplan: `/workspace/sandboxes/${SID}/terraform.tfplan` },
+  },
+  apply: { ...BASE_RESULT, stage: 'apply', exit_code: 0, ok: true, duration_ms: 900 },
+};
+
 interface ScenarioState { approved: boolean; }
 
 interface ScenarioOverrides {
@@ -219,6 +261,9 @@ const route = (
     }
 
     if (/\/sim-[a-z-]+\/?$/.test(path)) return jsonResponse(404, { detail: 'not found' });
+
+    const stage = /(fmt|init|validate|security|plan|apply)$/.exec(path)?.[1];
+    if (stage) return jsonResponse(200, STAGE_RESULT[stage]);
   }
   return jsonResponse(200, {});
 };
@@ -236,28 +281,47 @@ const installFetch = (overrides: ScenarioOverrides = {}) => {
   return calls;
 };
 
-const renderPanel = () =>
-  render(
-    <MonacoWorkspacePanel
-      workspaceId={SID}
-      files={[MAIN_TF]}
-      selectedFile={MAIN_TF}
-      onFileSelect={vi.fn()}
-      onAddLog={vi.fn()}
-    />
-  );
+const onRunbar = vi.fn();
+let stageNonce = 0;
 
-/** T5: plan-approval buttons live inside the ribbon's Plan section — expand
- *  the ribbon and activate that section so role queries can reach them. */
-const openRibbonPlanSection = () => {
-  fireEvent.click(screen.getByTestId('ribbon-toggle'));
-  fireEvent.click(screen.getByTestId('ribbon-section-plan'));
+const panelJsx = (runStageRequest?: { stageId: string; nonce: number }) => (
+  <MonacoWorkspacePanel
+    workspaceId={SID}
+    files={[MAIN_TF]}
+    selectedFile={MAIN_TF}
+    onFileSelect={vi.fn()}
+    onAddLog={vi.fn()}
+    onRunbarStateChange={onRunbar}
+    {...(runStageRequest ? { runStageRequest } : {})}
+  />
+);
+
+const runStageViaSeam = async (
+  rerender: (ui: React.ReactElement) => void,
+  stageId: string,
+  expectedStatus = 'success'
+) => {
+  stageNonce += 1;
+  rerender(panelJsx({ stageId, nonce: stageNonce }));
+  await waitFor(() => {
+    const last = onRunbar.mock.calls.at(-1)?.[0] as RunbarState | undefined;
+    expect(last?.stageStates[stageId]?.status).toBe(expectedStatus);
+  }, { timeout: 4000 });
+};
+
+const runChainUpTo = async (rerender: (ui: React.ReactElement) => void, stop: string) => {
+  const order = ['format', 'init', 'validate', 'security', 'plan', 'apply'];
+  for (const stage of order.slice(0, order.indexOf(stop) + 1)) {
+    await runStageViaSeam(rerender, stage);
+  }
 };
 
 beforeEach(() => {
   localStorage.setItem('iacgenie_token', TOKEN);
   toastMock.success.mockClear();
   toastMock.error.mockClear();
+  onRunbar.mockClear();
+  stageNonce = 0;
   vi.stubGlobal('WebSocket', undefined);
 });
 
@@ -266,64 +330,56 @@ afterEach(() => {
   localStorage.clear();
 });
 
-describe('MonacoWorkspacePanel \u2014 composite combined review (P2.2)', () => {
-  it('shows the infra table AND the ConfigPreviewPanel under a combined-review strip', async () => {
+describe('MonacoWorkspacePanel - composite session after T10 chrome removal', () => {
+  it('(a) renders NO internal chrome (no ribbon / review strip / dock / tree) - editor stays', () => {
     installFetch();
-    renderPanel();
+    render(panelJsx());
 
-    // Drawer auto-opens once the composite plan loads.
-    await waitFor(() => expect(screen.getByTestId('combined-review-strip')).toBeInTheDocument(), { timeout: 4000 });
-    expect(screen.getByTestId('combined-review-strip').textContent).toContain(
-      'infrastructure plan + configuration dry-run'
-    );
-    // Infra half: TofuPlanOutput renders its resource rows.
-    expect(screen.getByText('aws_instance.web')).toBeInTheDocument();
-    // CM half: the dry-run panel with the relabelled SIMULATED watermark.
-    expect(screen.getByTestId('config-preview-panel')).toBeInTheDocument();
-    expect(screen.getByTestId('config-preview-pass')).toBeInTheDocument();
+    expect(screen.getByTestId('monaco-stub')).toBeInTheDocument();
+    // Every piece of the former composite-review home is gone.
+    expect(screen.queryByTestId('pipeline-ribbon')).toBeNull();
+    expect(screen.queryByTestId('ribbon-section-plan')).toBeNull();
+    expect(screen.queryByTestId('combined-review-strip')).toBeNull();
+    expect(screen.queryByTestId('config-preview-panel')).toBeNull();
+    expect(screen.queryAllByTestId(/^dock-pane-tab-/)).toHaveLength(0);
+    expect(screen.queryByTestId('file-tree-stub')).toBeNull();
+    expect(screen.queryByTestId('header-problems-badge')).toBeNull();
   });
 
-  it('approves BOTH halves with exactly ONE POST to /plan/approve', async () => {
+  it('(b) the plan-seam survives: Plan-stage success re-reads GET /plan and the Runbar seam tracks every verdict', async () => {
     const calls = installFetch();
-    renderPanel();
+    const { rerender } = render(panelJsx());
 
-    openRibbonPlanSection();
-    await waitFor(() => expect(screen.getByRole('button', { name: /Approve plan/i })).toBeInTheDocument(), { timeout: 4000 });
-    fireEvent.click(screen.getByRole('button', { name: /Approve plan/i }));
-
-    // Composite confirm copy mentions both halves.
+    // Mount already read the composite plan once.
     await waitFor(() =>
-      expect(screen.getByText(/infrastructure plan AND the configuration dry-run/i)).toBeInTheDocument()
+      expect(calls.filter((c) => c.url.includes('/api/tofu/') && c.url.endsWith('/plan') && c.method === 'GET').length)
+        .toBeGreaterThanOrEqual(1)
     );
-    fireEvent.click(screen.getByRole('button', { name: /Confirm & approve/i }));
 
-    await waitFor(() => expect(toastMock.success).toHaveBeenCalled(), { timeout: 4000 });
-    const approveCalls = calls.filter(
-      (call) => call.url.includes('/api/tofu/') && call.url.endsWith('/plan/approve') && call.method === 'POST'
+    await runChainUpTo(rerender, 'plan');
+
+    // Exactly one POST /plan ...
+    const planPosts = calls.filter(
+      (c) => c.url.includes('/api/tofu/') && c.url.endsWith('/plan') && c.method === 'POST'
     );
-    expect(approveCalls).toHaveLength(1);
-  });
+    expect(planPosts).toHaveLength(1);
 
-  it('surfaces the CONFIG_PREVIEW_REQUIRED reason (toast + notice) on a composite 409', async () => {
-    installFetch({ approveStatus: 409 });
-    renderPanel();
-
-    openRibbonPlanSection();
-    await waitFor(() => expect(screen.getByRole('button', { name: /Approve plan/i })).toBeInTheDocument(), { timeout: 4000 });
-    fireEvent.click(screen.getByRole('button', { name: /Approve plan/i }));
+    // ... and the fresh plan flips the server-truth re-read (the document
+    // itself is now rendered by the SHELL, not the panel).
     await waitFor(() =>
-      expect(screen.getByRole('button', { name: /Confirm & approve/i })).toBeInTheDocument()
+      expect(calls.filter((c) => c.url.includes('/api/tofu/') && c.url.endsWith('/plan') && c.method === 'GET').length)
+        .toBeGreaterThanOrEqual(2)
     );
-    fireEvent.click(screen.getByRole('button', { name: /Confirm & approve/i }));
 
-    await waitFor(() => expect(toastMock.error).toHaveBeenCalled(), { timeout: 4000 });
-    const toasted = toastMock.error.mock.calls.map((args) => String(args[0])).join('\n');
-    expect(toasted).toContain("preview status 'no_playbook'");
-    // No raw JSON degradation anywhere in the user-facing copy.
-    expect(toasted).not.toContain('"error_code"');
-    // The session notice banner carries the same server reason.
-    await waitFor(() =>
-      expect(document.body.textContent || '').toContain("preview status 'no_playbook'")
-    );
+    // The Runbar seam tracked every stage verdict of the chain.
+    const last = onRunbar.mock.calls.at(-1)?.[0] as RunbarState;
+    for (const id of ['format', 'init', 'validate', 'security', 'plan']) {
+      expect(last.stageStates[id]?.status).toBe('success');
+    }
+
+    // Every tofu call is addressed to OUR workspace session - no stray ids.
+    const tofuUrls = calls.filter((call) => call.url.includes('/api/tofu/')).map((call) => call.url);
+    expect(tofuUrls.length).toBeGreaterThan(0);
+    for (const url of tofuUrls) expect(url).toContain(`/api/tofu/${SID}/`);
   });
 });

@@ -1,22 +1,27 @@
 // SPDX-License-Identifier: MPL-2.0
 /**
- * T5 — dock consolidation + kill pane auto-switch + PipelineRibbon.
- *
- * What this file proves (and only this file):
- *   (a) the bottom dock carries EXACTLY two panes — Logs + Problems;
- *   (b) the old pipeline/plan/apply dock tabs are gone (they live in the
- *       PipelineRibbon now);
- *   (c) a failing stage NEVER steals the active dock tab (auto-switch is dead):
- *       Logs stays aria-pressed, the failed edge fires exactly one toast and
- *       the ribbon's data-pulse counter increments;
- *   (d) the header Problems badge opens the dock's Problems tab.
+ * T10 REWRITE (was: T5 dock consolidation + PipelineRibbon, risk R9) —
+ * the panel-internal dock/ribbon/header were DELETED; the host shell owns
+ * those regions since T9. What this file proves now:
+ *   (a) the panel renders NO internal chrome at all (no dock tabs, no ribbon,
+ *       no header badge, no file tree) while the editor keeps rendering;
+ *   (b) the surviving run-edge behaviours still hold WITHOUT the dock to
+ *       "steal" a tab from: a failing stage fires exactly ONE toast on the
+ *       failed edge, and the Runbar seam (onRunbarStateChange) reflects the
+ *       failure (replaces the retired data-pulse counter);
+ *   (c) the failing diagnostics still feed the EDITOR marker pipeline
+ *       (setModelMarkers) — the segmented-count intent survives as the marker
+ *       feed instead of the retired dock badge.
  *
  * Harness cribbed from tests/MonacoWorkspacePanel.stageFix.test.tsx: REAL
- * MonacoWorkspacePanel + REAL useStageRuns against a fake fetch router.
+ * MonacoWorkspacePanel + REAL useStageRuns against a fake fetch router, with
+ * stages driven through the T8 runStageRequest nonce seam (the chips it used
+ * to drive were internal chrome).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import MonacoWorkspacePanel from '../ui/MonacoWorkspacePanel';
+import type { RunbarState } from '../ui/MonacoWorkspacePanel';
 import type { GeneratedFile } from '../types';
 
 // --- Module mocks (same factories as the other panel suites) ----------------
@@ -26,7 +31,7 @@ const toastMock = vi.hoisted(() => {
   const error = vi.fn(() => '');
   const loading = vi.fn(() => '');
   const dismiss = vi.fn();
-  // T5: the panel's ribbon effect calls bare toast(msg, {icon}) on run edges,
+  // The panel's run-edge effect calls bare toast(msg, {icon}) on run edges,
   // so the mocked default export must be CALLABLE (not just a bag of spies).
   const api = Object.assign(vi.fn(() => ''), {
     success,
@@ -41,6 +46,10 @@ const toastMock = vi.hoisted(() => {
 
 vi.mock('react-hot-toast', () => ({ __esModule: true, default: toastMock.api }));
 
+// Marker capture: the panel paints editor gutter markers via setModelMarkers;
+// (c) below asserts the failing diagnostics reach that KEEP-listed seam.
+const markerMock = vi.hoisted(() => ({ calls: [] as Array<[unknown, string, unknown[]]> }));
+
 vi.mock('monaco-editor', () => ({
   __esModule: true,
   languages: {
@@ -48,34 +57,41 @@ vi.mock('monaco-editor', () => ({
     register: () => undefined,
     setMonarchTokensProvider: () => undefined,
     setLanguageConfiguration: () => undefined,
+    registerCodeActionProvider: () => undefined,
   },
   editor: {
     defineTheme: () => undefined,
-    setModelMarkers: () => undefined,
+    setModelMarkers: (model: unknown, owner: string, markers: unknown[]) => {
+      markerMock.calls.push([model, owner, markers]);
+    },
     getModel: () => null,
     getModels: () => [],
     createModel: () => null,
     setColorTheme: () => undefined,
+    setModelLanguage: () => undefined,
   },
+  // handleEditorDidMount binds Cmd/Ctrl+S with these — the editor stub below
+  // DOES fire onMount, so the constants must exist.
+  KeyMod: { CtrlCmd: 2048 },
+  KeyCode: { KeyS: 46 },
 }));
 
+// The editor stub FIRES onMount with a harness-owned fake editor so the
+// KEEP-listed marker seam (setModelMarkers with a real model) is observable.
 vi.mock('@monaco-editor/react', async () => {
-  const { createElement } = await import('react');
-  const MonacoStub = () => createElement('div', { 'data-testid': 'monaco-stub' });
-  return { __esModule: true, default: MonacoStub, DiffEditor: MonacoStub, loader: { config: vi.fn() } };
-});
-
-vi.mock('@/FileTree', async () => {
-  const { createElement } = await import('react');
-  return {
-    __esModule: true,
-    default: ({ files }: { files: Array<{ name: string }> }) =>
-      createElement(
-        'div',
-        { 'data-testid': 'file-tree-stub' },
-        files.map((file) => createElement('span', { key: file.name }, file.name))
-      ),
+  const { createElement, useEffect } = await import('react');
+  const MonacoStub = (props: { onMount?: (editor: unknown, monaco: unknown) => void }) => {
+    useEffect(() => {
+      const g = globalThis as Record<string, unknown>;
+      const harness = g.__dockEditorHarness as { mounted: boolean } | undefined;
+      if (harness && !harness.mounted) {
+        harness.mounted = true;
+        props.onMount?.(g.__dockFakeEditor, {});
+      }
+    }, []);
+    return createElement('div', { 'data-testid': 'monaco-stub' });
   };
+  return { __esModule: true, default: MonacoStub, DiffEditor: MonacoStub, loader: { config: vi.fn() } };
 });
 
 vi.mock('@/workflowService', () => {
@@ -85,7 +101,7 @@ vi.mock('@/workflowService', () => {
 
 // --- Fixtures ---------------------------------------------------------------
 
-const SID = 'dock-t5-job';
+const SID = 'dock-t10-job';
 const TOKEN = 'test.jwt.token';
 
 const MAIN_TF: GeneratedFile = {
@@ -112,7 +128,7 @@ const FMT_FAIL_BODY = {
   ok: false,
   stderr_tail: 'hclfmt: unexpected token "resource"',
   duration_ms: 9,
-  // T9(e): diagnostics feed the Problems pane so the segmented badges light up.
+  // Diagnostics feed the marker pipeline so (c) can prove the survival.
   diagnostics: [
     { severity: 'error', message: 'Reference to undeclared variable "aws_subnet.id"', file: 'main.tf', line: 3, column: 5, snippet: 'subnet_id = aws_subnet.id' },
     { severity: 'warning', message: 'Deprecated attribute', file: 'main.tf', line: 7 },
@@ -167,41 +183,62 @@ const installFetch = () => {
   vi.stubGlobal('fetch', impl);
 };
 
-const renderPanel = () =>
-  render(
-    <MonacoWorkspacePanel
-      workspaceId={SID}
-      files={[MAIN_TF]}
-      selectedFile={MAIN_TF}
-      onFileSelect={vi.fn()}
-      onAddLog={vi.fn()}
-    />
-  );
+// --- Runbar-seam helpers (the chips that used to drive stages are gone) -----
 
-// --- Stage-rail helpers (copied from the tofuFlow suite) --------------------
+const onRunbar = vi.fn();
+let stageNonce = 0;
 
-const chipNode = (label: string): HTMLElement | null => {
-  for (const element of screen.queryAllByText(label)) {
-    const parent = element.parentElement;
-    if (parent && parent.classList.contains('cursor-pointer')) return parent;
-  }
-  return null;
+const panelJsx = (runStageRequest?: { stageId: string; nonce: number }) => (
+  <MonacoWorkspacePanel
+    workspaceId={SID}
+    files={[MAIN_TF]}
+    selectedFile={MAIN_TF}
+    onFileSelect={vi.fn()}
+    onAddLog={vi.fn()}
+    onRunbarStateChange={onRunbar}
+    {...(runStageRequest ? { runStageRequest } : {})}
+  />
+);
+
+const runStageViaSeam = async (
+  rerender: (ui: React.ReactElement) => void,
+  stageId: string,
+  expectedStatus = 'success'
+) => {
+  stageNonce += 1;
+  rerender(panelJsx({ stageId, nonce: stageNonce }));
+  await waitFor(() => {
+    const last = onRunbar.mock.calls.at(-1)?.[0] as RunbarState | undefined;
+    expect(last?.stageStates[stageId]?.status).toBe(expectedStatus);
+  }, { timeout: 4000 });
 };
 
-const chipShowsColour = (label: string, fragment: string): boolean => {
-  const node = chipNode(label);
-  return node ? node.querySelector(`[class*="${fragment}"]`) !== null : false;
-};
+// --- Fake editor harness -----------------------------------------------------
 
-const chipIsBlocked = (label: string): boolean =>
-  chipNode(label)?.classList.contains('cursor-not-allowed') ?? true;
+const buildFakeEditor = () => ({
+  getModel: () => ({ getLineCount: () => 25, getLineMaxColumn: () => 120, getVersionId: () => 7 }),
+  getValue: () => MAIN_TF.content,
+  addCommand: vi.fn(),
+  onDidChangeModelContent: vi.fn(() => ({ dispose: vi.fn() })),
+  onDidDispose: vi.fn(),
+  setPosition: vi.fn(),
+  revealLineInCenter: vi.fn(),
+  revealRangeInCenter: vi.fn(),
+  focus: vi.fn(),
+  createDecorationsCollection: vi.fn(() => ({ set: vi.fn(() => [] as string[]), clear: vi.fn() })),
+});
 
 // --- Suite ------------------------------------------------------------------
 
-describe('MonacoWorkspacePanel — T5 dock consolidation + pipeline ribbon', () => {
+describe('MonacoWorkspacePanel — T10: no internal dock/ribbon; run-edge seams survive', () => {
   beforeEach(() => {
     localStorage.setItem('iacgenie_token', TOKEN);
     toastMock.api.mockClear();
+    markerMock.calls.length = 0;
+    onRunbar.mockClear();
+    stageNonce = 0;
+    (globalThis as Record<string, unknown>).__dockEditorHarness = { mounted: false };
+    (globalThis as Record<string, unknown>).__dockFakeEditor = buildFakeEditor();
     // The supplementary WS mirror must never dial out from jsdom; REST is truth.
     vi.stubGlobal('WebSocket', undefined);
   });
@@ -209,48 +246,35 @@ describe('MonacoWorkspacePanel — T5 dock consolidation + pipeline ribbon', () 
   afterEach(() => {
     vi.unstubAllGlobals();
     localStorage.clear();
+    delete (globalThis as Record<string, unknown>).__dockEditorHarness;
+    delete (globalThis as Record<string, unknown>).__dockFakeEditor;
   });
 
-  it('(a)+(b) the dock carries exactly Logs + Problems — pipeline/plan/apply moved to the ribbon', () => {
+  it('(a) the panel renders NO internal dock / ribbon / header / tree — editor stays', () => {
     installFetch();
-    renderPanel();
+    render(panelJsx());
 
-    const tabs = screen.queryAllByTestId(/^dock-pane-tab-/);
-    expect(tabs).toHaveLength(2);
-    const ids = tabs.map((tab) => tab.getAttribute('data-testid'));
-    expect(ids).toContain('dock-pane-tab-logs');
-    expect(ids).toContain('dock-pane-tab-problems');
+    expect(screen.getByTestId('monaco-stub')).toBeInTheDocument();
 
-    // The retired tabs are gone for good.
-    expect(screen.queryByTestId('dock-pane-tab-pipeline')).toBeNull();
-    expect(screen.queryByTestId('dock-pane-tab-plan')).toBeNull();
-    expect(screen.queryByTestId('dock-pane-tab-apply')).toBeNull();
-
-    // And their homes exist in the ribbon instead.
-    expect(screen.getByTestId('pipeline-ribbon')).toBeInTheDocument();
-    expect(screen.getByTestId('ribbon-section-pipeline')).toBeInTheDocument();
-    expect(screen.getByTestId('ribbon-section-plan')).toBeInTheDocument();
-    expect(screen.getByTestId('ribbon-section-apply')).toBeInTheDocument();
+    // The consolidated dock is gone: the shell renders its own dock since T9.
+    expect(screen.queryAllByTestId(/^dock-pane-tab-/)).toHaveLength(0);
+    expect(screen.queryByTestId('ide-bottom-dock')).toBeNull();
+    // The ribbon (pipeline/plan/apply sections) is gone.
+    expect(screen.queryByTestId('pipeline-ribbon')).toBeNull();
+    expect(screen.queryByTestId('ribbon-section-pipeline')).toBeNull();
+    // The header Problems badge is gone.
+    expect(screen.queryByTestId('header-problems-badge')).toBeNull();
+    // The internal file tree is gone.
+    expect(screen.queryByTestId('file-tree-stub')).toBeNull();
   });
 
-  it('(c) a failed stage never steals the dock tab — one toast on the failed edge, data-pulse increments', async () => {
+  it('(b) a failed stage fires exactly ONE failed-edge toast — no dock tab is stolen (there is no dock)', async () => {
     installFetch();
-    renderPanel();
+    const { rerender } = render(panelJsx());
 
-    // Ribbon starts un-pulsed.
-    expect(screen.getByTestId('pipeline-ribbon').getAttribute('data-pulse')).toBe('0');
-
-    // Rail is interactive once the session + bearer token are visible to the hook.
-    await waitFor(() => expect(chipIsBlocked('Format')).toBe(false), { timeout: 4000 });
-    const node = chipNode('Format');
-    expect(node).not.toBeNull();
-    fireEvent.click(node!);
-
-    // The chip went red = the stage failed server-side.
-    await waitFor(() => expect(chipShowsColour('Format', 'red')).toBe(true), { timeout: 4000 });
-
-    // The dead auto-switch: Logs REMAINS the active dock pane.
-    expect(screen.getByTestId('dock-pane-tab-logs').getAttribute('aria-pressed')).toBe('true');
+    // Drive the format stage through the surviving runStageRequest seam; the
+    // server refuses it (FMT_FAIL_BODY).
+    await runStageViaSeam(rerender, 'format', 'failed');
 
     // Exactly ONE toast fires on the failed edge.
     await waitFor(() => {
@@ -260,35 +284,24 @@ describe('MonacoWorkspacePanel — T5 dock consolidation + pipeline ribbon', () 
       expect(failedToasts).toHaveLength(1);
     });
 
-    // The ribbon pulses instead of the dock switching.
-    await waitFor(() =>
-      expect(Number(screen.getByTestId('pipeline-ribbon').getAttribute('data-pulse'))).toBeGreaterThan(0)
-    );
+    // The Runbar seam carries the failure (replaces the retired data-pulse
+    // counter): the emitted state shows format failed.
+    const last = onRunbar.mock.calls.at(-1)?.[0] as RunbarState;
+    expect(last.stageStates.format?.status).toBe('failed');
   });
 
-  it('(d) the header Problems badge opens the dock Problems tab', () => {
+  it('(c) failing diagnostics still feed the editor marker pipeline (setModelMarkers)', async () => {
     installFetch();
-    renderPanel();
+    const { rerender } = render(panelJsx());
 
-    expect(screen.getByTestId('dock-pane-tab-problems').getAttribute('aria-pressed')).toBe('false');
-    fireEvent.click(screen.getByTestId('header-problems-badge'));
-    expect(screen.getByTestId('dock-pane-tab-problems').getAttribute('aria-pressed')).toBe('true');
-  });
+    await runStageViaSeam(rerender, 'format', 'failed');
 
-  it('(e) the problems tab badge is segmented', async () => {
-    installFetch();
-    renderPanel();
-
-    await waitFor(() => expect(chipIsBlocked('Format')).toBe(false), { timeout: 4000 });
-    fireEvent.click(chipNode('Format')!);
-
-    const tab = await waitFor(() => {
-      const node = within(screen.getByTestId('dock-pane-tab-problems')).queryByTestId('problems-segmented-badge');
-      expect(node).not.toBeNull();
-      return node!;
-    }, { timeout: 4000 });
-    expect(within(tab).getByText('1')).toHaveClass('text-red-500');      // errors
-    expect(within(tab).getByText('/1')).toHaveClass('text-amber-500');   // warnings
-    expect(within(screen.getByTestId('header-problems-badge')).getByTestId('problems-segmented-badge')).toBeInTheDocument();
+    // The failed fmt diagnostics reach the KEEP-listed marker seam.
+    await waitFor(() => {
+      const painted = markerMock.calls.flatMap(([, , markers]) => markers as Array<{ message?: string }>);
+      expect(
+        painted.some((marker) => String(marker.message ?? '').includes('aws_subnet.id'))
+      ).toBe(true);
+    });
   });
 });

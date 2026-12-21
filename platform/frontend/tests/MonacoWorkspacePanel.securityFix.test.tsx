@@ -1,26 +1,32 @@
 // SPDX-License-Identifier: MPL-2.0
 /**
- * P2c — mocked-API integration for the security "Fix with AI" loop.
+ * P2c -> T10 REALIGNED - mocked-API integration for the security "Fix with AI"
+ * story AFTER the internal chrome removal.
  *
- * The REAL MonacoWorkspacePanel + REAL useTofuStages cooperate against a fake
- * global.fetch router: a failing security stage produces findings in the
- * Problems pane; clicking "Fix with AI" commissions a remediation proposal,
- * polls it (immediate first poll), opens the decision-mode RepairDiffModal and
- * either ACCEPTS (explicit /api/code/save flush + security re-run) or REJECTS
- * via the explicit footer button (buffers untouched). T8: modal CLOSE
- * (Esc/backdrop/X) is a dismiss WITHOUT deciding — no audit, proposal stays
- * pending. A drafting refusal (suppression_violation) surfaces as a
- * role="alert" without ever opening the diff modal.
- *
- * Mock preamble copied from tests/MonacoWorkspacePanel.tofuFlow.test.tsx.
+ * T10 note: the commissioning button these scenarios clicked ("Fix security
+ * problem with AI: …") lived in the ProblemsPane INSIDE the panel's internal
+ * bottom dock - deleted chrome. The guarded P2c remediation-proposal loop now
+ * lives in the host shell's SecurityPanel (ui/ide/SecurityPanel, T4) with its
+ * own coverage; the panel keeps the editor-side half of the contract, which is
+ * what this file proves against a fake fetch router:
+ *   1. the panel renders NO internal chrome at all (no dock, no ribbon, no
+ *       problems pane fix buttons) while the editor keeps rendering;
+ *   2. a FAILING security stage still projects its findings into the KEEP-listed
+ *       editor marker seam (setModelMarkers) - the operator-visible feed;
+ *   3. the editor lightbulb "Fix with AI" command bus (the surviving
+ *       commissioning seam) drives the stage-fix review loop against the failed
+ *       SECURITY stage - explicit reject leaves every buffer untouched and is
+ *       audited (safety doctrine unchanged).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import MonacoWorkspacePanel from '../ui/MonacoWorkspacePanel';
+import type { RunbarState } from '../ui/MonacoWorkspacePanel';
+import { COMMAND_FIX_WITH_AI } from '../ui/codeActions';
 import type { GeneratedFile } from '../types';
 
 // ---------------------------------------------------------------------------
-// Module mocks (factories are hoisted above the imports they protect)
+// Module mocks
 // ---------------------------------------------------------------------------
 
 const toastMock = vi.hoisted(() => {
@@ -28,7 +34,7 @@ const toastMock = vi.hoisted(() => {
   const error = vi.fn(() => '');
   const loading = vi.fn(() => '');
   const dismiss = vi.fn();
-  // T5: the panel's ribbon effect calls bare toast(msg, {icon}) on run edges,
+  // The panel's run-edge effect calls bare toast(msg, {icon}) on run edges,
   // so the mocked default export must be CALLABLE (not just a bag of spies).
   const api = Object.assign(vi.fn(() => ''), {
     success,
@@ -43,7 +49,12 @@ const toastMock = vi.hoisted(() => {
 
 vi.mock('react-hot-toast', () => ({ __esModule: true, default: toastMock.api }));
 
-/** monaco-editor: namespaces touched at import/mount time + diff preview calls. */
+// Marker capture + command-bus capture (both seams asserted below).
+const markerMock = vi.hoisted(() => ({ calls: [] as Array<[unknown, string, unknown[]]> }));
+const commandMock = vi.hoisted(() => ({
+  commands: new Map<string, (...args: unknown[]) => void>(),
+}));
+
 vi.mock('monaco-editor', () => ({
   __esModule: true,
   languages: {
@@ -51,10 +62,17 @@ vi.mock('monaco-editor', () => ({
     register: () => undefined,
     setMonarchTokensProvider: () => undefined,
     setLanguageConfiguration: () => undefined,
+    registerCodeActionProvider: () => ({ dispose: () => undefined }),
   },
   editor: {
+    registerCommand: (id: string, fn: (...args: unknown[]) => void) => {
+      commandMock.commands.set(id, fn);
+    },
     defineTheme: () => undefined,
-    setModelMarkers: () => undefined,
+    setModelMarkers: (model: unknown, owner: string, markers: unknown[]) => {
+      markerMock.calls.push([model, owner, markers]);
+    },
+    setModelLanguage: () => undefined,
     setTheme: () => undefined,
     getModel: () => null,
     getModels: () => [],
@@ -69,25 +87,28 @@ vi.mock('monaco-editor', () => ({
     }),
     setColorTheme: () => undefined,
   },
+  // handleEditorDidMount binds Cmd/Ctrl+S with these - the editor stub below
+  // DOES fire onMount, so the constants must exist.
+  KeyMod: { CtrlCmd: 2048 },
+  KeyCode: { KeyS: 46 },
 }));
 
+// The editor stub FIRES onMount with a harness-owned fake editor so the
+// KEEP-listed marker seam is observable.
 vi.mock('@monaco-editor/react', async () => {
-  const { createElement } = await import('react');
-  const MonacoStub = () => createElement('div', { 'data-testid': 'monaco-stub' });
-  return { __esModule: true, default: MonacoStub, DiffEditor: MonacoStub, loader: { config: vi.fn() } };
-});
-
-vi.mock('@/FileTree', async () => {
-  const { createElement } = await import('react');
-  return {
-    __esModule: true,
-    default: ({ files }: { files: Array<{ name: string }> }) =>
-      createElement(
-        'div',
-        { 'data-testid': 'file-tree-stub' },
-        files.map((file) => createElement('span', { key: file.name }, file.name))
-      ),
+  const { createElement, useEffect } = await import('react');
+  const MonacoStub = (props: { onMount?: (editor: unknown, monaco: unknown) => void }) => {
+    useEffect(() => {
+      const g = globalThis as Record<string, unknown>;
+      const harness = g.__secEditorHarness as { mounted: boolean } | undefined;
+      if (harness && !harness.mounted) {
+        harness.mounted = true;
+        props.onMount?.(g.__secFakeEditor, {});
+      }
+    }, []);
+    return createElement('div', { 'data-testid': 'monaco-stub' });
   };
+  return { __esModule: true, default: MonacoStub, DiffEditor: MonacoStub, loader: { config: vi.fn() } };
 });
 
 vi.mock('@/workflowService', () => {
@@ -99,35 +120,32 @@ vi.mock('@/workflowService', () => {
 // Fixtures
 // ---------------------------------------------------------------------------
 
-const SID = 'sess-1';
+const SID = 'sess-sec-t10';
 const PROJECT_ID = 'proj-1';
-const PROPOSAL_ID = 'prop-sec-1';
 const TOKEN = 'test.jwt.token';
 
 const OLD_CONTENT = 'resource "aws_s3_bucket" "b" { acl = "public-read" }\n';
-const NEW_CONTENT = 'resource "aws_s3_bucket" "b" {\n  acl = "private"\n}\n';
-
 const MAIN_TF: GeneratedFile = {
   name: 'main.tf',
   language: 'hcl',
   content: OLD_CONTENT,
 };
 
-const FINDINGS = [
-  {
-    scanner: 'checkov',
-    check_id: 'CKV_AWS_20',
-    severity: 'HIGH',
-    file: 'main.tf',
-    line: 1,
-    message: 'S3 bucket is publicly read',
-  },
-];
+const FINDING_MESSAGE = 'S3 bucket is publicly read';
 
 const SECURITY_FAIL_BODY = {
   stage: 'security',
   verdict: 'fail',
-  findings: FINDINGS,
+  findings: [
+    {
+      scanner: 'checkov',
+      check_id: 'CKV_AWS_20',
+      severity: 'HIGH',
+      file: 'main.tf',
+      line: 1,
+      message: FINDING_MESSAGE,
+    },
+  ],
   severity_counts: { HIGH: 1 },
   meta: {},
   warnings: [],
@@ -156,43 +174,12 @@ const STAGE_RESULT: Record<string, Record<string, unknown>> = {
   apply: { ...BASE_RESULT, stage: 'apply', exit_code: 0, ok: true, duration_ms: 900 },
 };
 
-const draftedProposal = (overrides: Record<string, unknown> = {}) => ({
-  id: PROPOSAL_ID,
-  project_id: PROJECT_ID,
-  drift_event_id: null,
-  status: 'drafted',
-  title: null,
-  summary: null,
-  diff_files: [],
-  impacted_resources: [],
-  gates: [],
-  blast_radius: null,
-  rollback_plan: null,
-  change_windows: null,
-  emergency_roles: [],
-  created_by_agent: 'security-fix-agent',
-  created_at: '2026-12-08T17:00:00Z',
-  approved_by: null,
-  approved_at: null,
-  window_ok: null,
-  draft_error: null,
-  ...overrides,
+const proposalBody = () => ({
+  proposal_id: 'sf-sec-1',
+  hunks: [{ file: 'main.tf', hunk_text: '@@ -1,1 +1,1 @@\n-acl = "public-read"\n+acl = "private"', base_sha: 'sha-base' }],
+  attempt: 1,
+  max_attempts: 3,
 });
-
-// ---------------------------------------------------------------------------
-// Fake transport (router keyed on method + url; bodies recorded for assertions)
-// ---------------------------------------------------------------------------
-
-interface CallRecord {
-  url: string;
-  method: string;
-  body?: any;
-}
-
-interface ScenarioOptions {
-  /** What GET /api/remediation/proposals/<id> answers. */
-  proposalRow?: () => Record<string, unknown>;
-}
 
 const jsonResponse = (status: number, body: unknown): Promise<Response> => {
   const text = JSON.stringify(body);
@@ -206,16 +193,10 @@ const jsonResponse = (status: number, body: unknown): Promise<Response> => {
   }) as unknown as Promise<Response>;
 };
 
-const route = (url: string, method: string, opts: ScenarioOptions): Promise<Response> => {
-  // Remediation proposals (P2c).
-  if (method === 'POST' && url.includes('/api/remediation/proposals/security-fixes')) {
-    return jsonResponse(201, { item: draftedProposal() });
-  }
-  if (method === 'GET' && url.includes(`/api/remediation/proposals/${PROPOSAL_ID}`)) {
-    return jsonResponse(200, opts.proposalRow ? opts.proposalRow() : draftedProposal());
-  }
+interface CallRecord { url: string; method: string; body?: any; }
 
-  // Explicit accept-time save flush.
+const route = (url: string, method: string): Promise<Response> => {
+  // Explicit accept-time save flush (never exercised on the reject path).
   if (method === 'POST' && url.includes('/api/code/save')) {
     return jsonResponse(200, {});
   }
@@ -223,6 +204,11 @@ const route = (url: string, method: string, opts: ScenarioOptions): Promise<Resp
   const marker = url.indexOf('/api/tofu/');
   if (marker >= 0) {
     const path = url.slice(marker);
+
+    // T8 - the stage-fix commissioning endpoint (surviving loop).
+    if (method === 'POST' && path.endsWith('/stage-fixes')) {
+      return jsonResponse(200, proposalBody());
+    }
 
     if (method === 'GET' && path.endsWith('/status')) {
       return jsonResponse(200, {
@@ -249,7 +235,7 @@ const route = (url: string, method: string, opts: ScenarioOptions): Promise<Resp
   return jsonResponse(200, {});
 };
 
-const installFetch = (opts: ScenarioOptions = {}): CallRecord[] => {
+const installFetch = (): CallRecord[] => {
   const calls: CallRecord[] = [];
   const impl = vi.fn((input: unknown, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : String(input);
@@ -261,7 +247,7 @@ const installFetch = (opts: ScenarioOptions = {}): CallRecord[] => {
       body = undefined;
     }
     calls.push({ url, method, body });
-    return route(url, method, opts);
+    return route(url, method);
   });
   vi.stubGlobal('fetch', impl);
   return calls;
@@ -271,70 +257,89 @@ const callsTo = (calls: CallRecord[], needle: string, method?: string) =>
   calls.filter((call) => call.url.includes(needle) && (!method || call.method === method));
 
 // ---------------------------------------------------------------------------
-// Rendering + stage-rail helpers (mirrored from tofuFlow.test.tsx)
+// Rendering + seam helpers
 // ---------------------------------------------------------------------------
 
 const onAddLog = vi.fn();
+const onRunbar = vi.fn();
+let stageNonce = 0;
 
-const renderPanel = () =>
-  render(
-    <MonacoWorkspacePanel
-      workspaceId={SID}
-      projectId={PROJECT_ID}
-      files={[MAIN_TF]}
-      selectedFile={MAIN_TF}
-      onFileSelect={vi.fn()}
-      onAddLog={onAddLog}
-    />
-  );
+const panelJsx = (runStageRequest?: { stageId: string; nonce: number }) => (
+  <MonacoWorkspacePanel
+    workspaceId={SID}
+    projectId={PROJECT_ID}
+    files={[MAIN_TF]}
+    selectedFile={MAIN_TF}
+    onFileSelect={vi.fn()}
+    onAddLog={onAddLog}
+    onRunbarStateChange={onRunbar}
+    {...(runStageRequest ? { runStageRequest } : {})}
+  />
+);
 
-const chipNode = (label: string): HTMLElement | null => {
-  for (const element of screen.queryAllByText(label)) {
-    const parent = element.parentElement;
-    if (parent && parent.classList.contains('cursor-pointer')) return parent;
+const renderPanel = () => {
+  stageNonce = 0;
+  return render(panelJsx());
+};
+
+const runStageViaSeam = async (
+  rerender: (ui: React.ReactElement) => void,
+  stageId: string,
+  expectedStatus = 'success'
+) => {
+  stageNonce += 1;
+  rerender(panelJsx({ stageId, nonce: stageNonce }));
+  await waitFor(() => {
+    const last = onRunbar.mock.calls.at(-1)?.[0] as RunbarState | undefined;
+    expect(last?.stageStates[stageId]?.status).toBe(expectedStatus);
+  }, { timeout: 4000 });
+};
+
+/** Chain the prerequisites so the security stage runs, then FAIL it. */
+const runChainToFailingSecurity = async (rerender: (ui: React.ReactElement) => void) => {
+  for (const stage of ['format', 'init', 'validate']) {
+    await runStageViaSeam(rerender, stage);
   }
-  return null;
+  await runStageViaSeam(rerender, 'security', 'failed');
 };
 
-const chipShowsColour = (label: string, fragment: string): boolean => {
-  const node = chipNode(label);
-  return node ? node.querySelector(`[class*="${fragment}"]`) !== null : false;
-};
-
-const chipIsBlocked = (label: string): boolean =>
-  chipNode(label)?.classList.contains('cursor-not-allowed') ?? true;
-
-const runStageChip = async (label: string) => {
-  const node = chipNode(label);
-  if (!node) throw new Error(`stage chip "${label}" is not rendered`);
-  fireEvent.click(node);
-  await waitFor(() => expect(chipShowsColour(label, 'emerald')).toBe(true), { timeout: 4000 });
-};
-
-const runChainUpToSecurity = async () => {
-  for (const stop of ['Format', 'Init', 'Validate']) {
-    await runStageChip(stop);
-  }
-  // Security FAILS on purpose — wait for its findings to land in the pane.
-  const node = chipNode('Security');
-  if (!node) throw new Error('stage chip "Security" is not rendered');
-  fireEvent.click(node);
-  // T3: the Problems pane lives in the bottom dock. Wait for the finding to
-  // land (present even while the pane is hidden), then activate the Problems
-  // tab so the row is accessible before driving it.
-  await screen.findByText('S3 bucket is publicly read');
-  fireEvent.click(screen.getByTestId('dock-pane-tab-problems'));
-  await screen.findByRole('button', { name: `Fix security problem with AI: S3 bucket is publicly read` });
+/** Commission "Fix with AI" through the editor lightbulb command bus. */
+const fireFixWithAi = () => {
+  const cmd = commandMock.commands.get(COMMAND_FIX_WITH_AI);
+  if (!cmd) throw new Error('iacgenie.fixWithAI command was never registered');
+  act(() => {
+    cmd(FINDING_MESSAGE, {
+      severity: 8,
+      message: FINDING_MESSAGE,
+      startLineNumber: 1,
+      startColumn: 1,
+    });
+  });
 };
 
 const logMessages = (): string[] =>
   onAddLog.mock.calls.map((call) => String(call[0]?.message ?? ''));
 
+// --- Fake editor harness -----------------------------------------------------
+
+const buildFakeEditor = () => ({
+  getModel: () => ({ getLineCount: () => 25, getLineMaxColumn: () => 120, getVersionId: () => 7 }),
+  getValue: () => MAIN_TF.content,
+  addCommand: vi.fn(),
+  onDidChangeModelContent: vi.fn(() => ({ dispose: vi.fn() })),
+  onDidDispose: vi.fn(),
+  setPosition: vi.fn(),
+  revealLineInCenter: vi.fn(),
+  revealRangeInCenter: vi.fn(),
+  focus: vi.fn(),
+  createDecorationsCollection: vi.fn(() => ({ set: vi.fn(() => [] as string[]), clear: vi.fn() })),
+});
+
 // ---------------------------------------------------------------------------
 // Suite
 // ---------------------------------------------------------------------------
 
-describe('MonacoWorkspacePanel — security Fix-with-AI flow', () => {
+describe('MonacoWorkspacePanel — security findings after T10 chrome removal', () => {
   let originalScrollTo: typeof window.scrollTo;
 
   beforeEach(() => {
@@ -342,8 +347,14 @@ describe('MonacoWorkspacePanel — security Fix-with-AI flow', () => {
     originalScrollTo = window.scrollTo;
     window.scrollTo = (() => undefined) as typeof window.scrollTo;
     onAddLog.mockClear();
+    onRunbar.mockClear();
+    markerMock.calls.length = 0;
+    stageNonce = 0;
     toastMock.success.mockClear();
     toastMock.error.mockClear();
+    (globalThis as Record<string, unknown>).__secEditorHarness = { mounted: false };
+    (globalThis as Record<string, unknown>).__secFakeEditor = buildFakeEditor();
+    // The supplementary WS mirror must never dial out from jsdom; REST is truth.
     vi.stubGlobal('WebSocket', undefined);
   });
 
@@ -351,172 +362,58 @@ describe('MonacoWorkspacePanel — security Fix-with-AI flow', () => {
     vi.unstubAllGlobals();
     window.scrollTo = originalScrollTo;
     localStorage.clear();
+    delete (globalThis as Record<string, unknown>).__secEditorHarness;
+    delete (globalThis as Record<string, unknown>).__secFakeEditor;
   });
 
-  it('scenario 1 — commission → poll → approve: saves the fix and re-runs security', async () => {
-    const calls = installFetch({
-      proposalRow: () =>
-        draftedProposal({
-          status: 'drafted',
-          title: 'Close CKV_AWS_20',
-          summary: 'Set the bucket ACL to private.',
-          diff_files: [
-            { path: 'main.tf', before: OLD_CONTENT, after: NEW_CONTENT, added: 1, removed: 1 },
-          ],
-        }),
-    });
+  it('(a) renders NO internal chrome — no dock/ribbon/problems-pane fix buttons; editor stays', () => {
+    installFetch();
     renderPanel();
 
-    await waitFor(() => expect(chipIsBlocked('Format')).toBe(false), { timeout: 4000 });
-    await runChainUpToSecurity();
+    expect(screen.getByTestId('monaco-stub')).toBeInTheDocument();
+    expect(screen.queryAllByTestId(/^dock-pane-tab-/)).toHaveLength(0);
+    expect(screen.queryByTestId('ide-bottom-dock')).toBeNull();
+    expect(screen.queryByTestId('pipeline-ribbon')).toBeNull();
+    expect(screen.queryByTestId('header-problems-badge')).toBeNull();
+    // The former commissioning affordance is gone for good.
+    expect(
+      screen.queryByRole('button', { name: `Fix security problem with AI: ${FINDING_MESSAGE}` })
+    ).toBeNull();
+  });
 
-    // Commission: click the finding's Fix button.
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Fix security problem with AI: S3 bucket is publicly read' })
-    );
+  it('(b) a failing security stage still feeds the editor marker seam (setModelMarkers)', async () => {
+    installFetch();
+    const { rerender } = renderPanel();
 
-    const commissionCalls = await waitFor(() => {
-      const found = callsTo(calls, '/api/remediation/proposals/security-fixes', 'POST');
-      expect(found.length).toBeGreaterThanOrEqual(1);
-      return found;
-    });
-    const sentBody = commissionCalls[0].body;
-    expect(sentBody.project_id).toBe(PROJECT_ID);
-    expect(sentBody.source_session_id).toBe(SID);
-    expect(sentBody.findings[0].check_id).toBe('CKV_AWS_20');
-    expect(sentBody.findings[0].scanner).toBe('checkov');
-    expect(sentBody.findings[0].severity).toBe('HIGH');
-    expect(sentBody.files[0].path).toBe('main.tf');
-    expect(sentBody.files[0].content).toBe(OLD_CONTENT);
-
-    // The decision modal appears with the proposal's diff.
-    const dialog = await screen.findByRole('dialog', { name: 'Remediation proposal' });
-    expect(within(dialog).getByRole('button', { name: 'Show diff for main.tf' })).toBeInTheDocument();
-    expect(within(dialog).getByText(new RegExp(PROPOSAL_ID))).toBeInTheDocument();
-
-    // Audit: the ready entry names the proposal.
-    await waitFor(() =>
-      expect(logMessages().some((message) => message.includes(PROPOSAL_ID) && message.includes('ready'))).toBe(true)
-    );
-
-    // Approve → explicit save flush + security re-run.
-    fireEvent.click(within(dialog).getByRole('button', { name: /Approve/ }));
+    await runChainToFailingSecurity(rerender);
 
     await waitFor(() => {
-      const saves = callsTo(calls, '/api/code/save', 'POST');
-      expect(saves.length).toBeGreaterThanOrEqual(1);
-      const save = saves[saves.length - 1];
-      expect(save.body.filepath).toBe('main.tf');
-      expect(save.body.content).toBe(NEW_CONTENT);
-      expect(save.body.workspace_id).toBe(SID);
+      const painted = markerMock.calls.flatMap(([, , markers]) => markers as Array<{ message?: string }>);
+      expect(painted.some((marker) => String(marker.message ?? '').includes(FINDING_MESSAGE))).toBe(true);
     });
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-    await waitFor(
-      () => expect(callsTo(calls, `/api/tofu/${SID}/security`, 'POST').length).toBeGreaterThanOrEqual(2),
-      { timeout: 4000 }
-    );
-    await waitFor(() =>
-      expect(
-        logMessages().some((message) => message.includes(PROPOSAL_ID) && message.includes('applied'))
-      ).toBe(true)
-    );
   });
 
-  const openDecisionModal = async () => {
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Fix security problem with AI: S3 bucket is publicly read' })
-    );
-    return screen.findByRole('dialog', { name: 'Remediation proposal' });
-  };
+  it('(c) lightbulb Fix-with-AI commissions the stage-fix loop on the failed SECURITY stage; explicit Reject audits and leaves buffers untouched', async () => {
+    const calls = installFetch();
+    const { rerender } = renderPanel();
 
-  it('scenario 2a — close via X/Esc/backdrop: dismiss WITHOUT deciding, NO refusal audit, buffers untouched', async () => {
-    const calls = installFetch({
-      proposalRow: () =>
-        draftedProposal({
-          diff_files: [
-            { path: 'main.tf', before: OLD_CONTENT, after: NEW_CONTENT, added: 1, removed: 1 },
-          ],
-        }),
-    });
-    renderPanel();
+    await runChainToFailingSecurity(rerender);
+    fireFixWithAi();
 
-    await waitFor(() => expect(chipIsBlocked('Format')).toBe(false), { timeout: 4000 });
-    await runChainUpToSecurity();
+    // The surviving loop: StageFixProposalCard for the failed security stage.
+    await screen.findByTestId('stagefix-card');
+    const fixCalls = callsTo(calls, '/stage-fixes', 'POST');
+    expect(fixCalls.length).toBeGreaterThanOrEqual(1);
+    expect(fixCalls[0]!.body.stage).toBe('security');
+    expect(fixCalls[0]!.body.file_path).toBe('main.tf');
 
-    // (i) Header X closes without deciding.
-    let dialog = await openDecisionModal();
-    fireEvent.click(within(dialog).getByRole('button', { name: /Close repair diff/i }));
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-
-    // (ii) Esc closes without deciding (re-commission to reopen).
-    dialog = await openDecisionModal();
-    fireEvent.keyDown(window, { key: 'Escape' });
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-
-    // (iii) Backdrop click closes without deciding (re-commission to reopen).
-    dialog = await openDecisionModal();
-    fireEvent.click(dialog.parentElement!);
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-
-    // Dismiss audits NOTHING: no refusal word anywhere in the log.
-    expect(logMessages().some((message) => message.includes('rejected'))).toBe(false);
-    // Nothing mutated: zero saves, buffer untouched.
+    // Explicit Reject: audited refusal, ZERO saves, buffer untouched.
+    fireEvent.click(screen.getByTestId('stagefix-reject'));
+    await waitFor(() => expect(screen.queryByTestId('stagefix-card')).toBeNull());
     expect(callsTo(calls, '/api/code/save', 'POST')).toHaveLength(0);
     expect(MAIN_TF.content).toBe(OLD_CONTENT);
-  });
-
-  it('scenario 2b — explicit Reject button: buffers untouched, refusal audited', async () => {
-    installFetch({
-      proposalRow: () =>
-        draftedProposal({
-          diff_files: [
-            { path: 'main.tf', before: OLD_CONTENT, after: NEW_CONTENT, added: 1, removed: 1 },
-          ],
-        }),
-    });
-    renderPanel();
-
-    await waitFor(() => expect(chipIsBlocked('Format')).toBe(false), { timeout: 4000 });
-    await runChainUpToSecurity();
-
-    await openDecisionModal();
-    // The audited refusal lives ONLY on the explicit footer Reject button.
-    fireEvent.click(screen.getByTestId('proposal-reject'));
-
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-    expect(MAIN_TF.content).toBe(OLD_CONTENT);
-    await waitFor(() =>
-      expect(
-        logMessages().some((message) => message.includes(PROPOSAL_ID) && message.includes('rejected'))
-      ).toBe(true)
-    );
-  });
-
-  it('scenario 3 — suppression_violation refusal: alert surfaces, no diff modal', async () => {
-    const calls = installFetch({
-      proposalRow: () =>
-        draftedProposal({
-          draft_error: 'suppression_violation: model proposed ignoring CKV_AWS_20',
-        }),
-    });
-    renderPanel();
-
-    await waitFor(() => expect(chipIsBlocked('Format')).toBe(false), { timeout: 4000 });
-    await runChainUpToSecurity();
-
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Fix security problem with AI: S3 bucket is publicly read' })
-    );
-
-    // The FIRST poll already returns the refusal — no timer games needed.
-    const refusal = await screen.findByText(/AI refused to draft/);
-    expect(refusal.closest('[role="alert"]')).not.toBeNull();
-    expect(refusal.textContent).toContain('suppress');
-    expect(screen.queryByRole('dialog')).toBeNull();
-    await waitFor(() =>
-      expect(
-        logMessages().some((message) => message.includes('AI refused to draft'))
-      ).toBe(true)
-    );
-  });
+    expect(
+      logMessages().some((m) => m.includes('rejected') && m.includes('buffer unchanged'))
+    ).toBe(true);
+  }, 30000);
 });

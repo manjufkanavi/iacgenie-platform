@@ -1,35 +1,31 @@
 // SPDX-License-Identifier: MPL-2.0
 /**
- * GT-3 PART 2/3 — mocked-API integration for the Generator workspace panel.
+ * GT-3 PART 2/3 -> T10 REALIGNED - mocked-API integration for the workspace panel.
  *
- * What this file proves (and only this file): the REAL `MonacoWorkspacePanel`, the
- * REAL `useTofuStages` hook and the REAL `services/tofuPlanService` cooperate against
- * a mocked `global.fetch`, so the cues demanded by docs/GENERATOR_TOFU_FLOW_SPEC.md §4
- * are exercised end to end:
+ * T10 note: the stage chips / plan drawer / approve controls these scenarios
+ * drove were INTERNAL chrome (PipelineRibbon + StageRunner) - deleted. Stages
+ * are now driven through the surviving runStageRequest nonce seam and verdicts
+ * are observed via onRunbarStateChange; the panel-level cues that survived the
+ * chrome removal (session-notice banner, toasts, plan re-read, Floci confirm
+ * modal) are what this file proves:
+ *   1. happy path - fmt -> init -> validate -> security -> plan against the
+ *      live session id; a successful Plan stage re-reads GET /plan (server
+ *      truth); no alert banner on a healthy run.
+ *   2. 403 - a forbidden stage produces a role="alert" banner phrased from the
+ *      server detail, never a silent swallow; dismiss never retries.
+ *   3. 404 on GET /plan stays BENIGN - no alarm.
+ *   4. 409 on apply - the human gate's server reason surfaces (banner + toast)
+ *      and the plan re-reads.
+ *   5. unit - classifyTofuHttpFailure envelope parsing.
  *
- *   1. happy path  — fmt → init → validate → plan against the live session id, the
- *                    drawer auto-opens with the server's summary chips, approve flips
- *                    the pill and toasts the spec's exact sentence.
- *   2. 403         — a forbidden stage produces a role="alert" banner phrased from the
- *                    server detail (+ the failed chip), never a silent swallow.
- *   3. 404 on GET /plan stays BENIGN — "No plan recorded yet.", no alarm.
- *   4. 409 on apply — the human gate's server reason surfaces (banner + toast) and the
- *                    drawer reloads.
- *   5. unit        — classifyTofuHttpFailure envelope parsing.
- *
- * VFY-3.4 note: the panel now mounts the simulated-apply section (which probes a few
- * /sim-* endpoints) and gates DISCRETE Apply-chip clicks behind `SimApplyConfirmModal`.
- * Consequently the apply scenarios click `[data-testid="sim-apply-confirm"]` before
- * asserting the POST, and the fake transport answers unknown /sim-* paths with a benign
- * 404. "Run Pipeline"/runAll stays ungated — no scenario exercises it here.
- *
- * Mocked: monaco (jsdom-hostile), the Monaco React wrappers, FileTree, workflowService
- * and react-hot-toast (spied). Deliberately NOT mocked: tofuPlanService, useTofuStages,
- * TofuWorkflowStatusBar, TofuPlanOutput — they are the subjects under test.
+ * Mocked: monaco (jsdom-hostile), the Monaco React wrappers, FileTree,
+ * workflowService and react-hot-toast (spied). Deliberately NOT mocked:
+ * tofuPlanService, useTofuStages - they are the subjects under test.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import MonacoWorkspacePanel from '../ui/MonacoWorkspacePanel';
+import type { RunbarState } from '../ui/MonacoWorkspacePanel';
 import { classifyTofuHttpFailure } from '../hooks/useTofuStages';
 import type { GeneratedFile } from '../types';
 
@@ -355,65 +351,48 @@ const tofuCalls = (calls: CallRecord[], suffix: string, method?: string) =>
 // Rendering + stage-rail helpers
 // ---------------------------------------------------------------------------
 
-const renderPanel = () =>
-  render(
-    <MonacoWorkspacePanel
-      workspaceId={SID}
-      files={[MAIN_TF]}
-      selectedFile={MAIN_TF}
-      onFileSelect={vi.fn()}
-      onAddLog={vi.fn()}
-    />
-  );
+const onRunbar = vi.fn();
+let stageNonce = 0;
 
-/** The clickable chip node of one stage rail entry (label span's clickable parent). */
-const chipNode = (label: string): HTMLElement | null => {
-  for (const element of screen.queryAllByText(label)) {
-    const parent = element.parentElement;
-    if (parent && parent.classList.contains('cursor-pointer')) return parent;
+const panelJsx = (runStageRequest?: { stageId: string; nonce: number }) => (
+  <MonacoWorkspacePanel
+    workspaceId={SID}
+    files={[MAIN_TF]}
+    selectedFile={MAIN_TF}
+    onFileSelect={vi.fn()}
+    onAddLog={vi.fn()}
+    onRunbarStateChange={onRunbar}
+    {...(runStageRequest ? { runStageRequest } : {})}
+  />
+);
+
+/** Fire one stage through the T8 runStageRequest seam and await its verdict. */
+const runStageViaSeam = async (
+  rerender: (ui: React.ReactElement) => void,
+  stageId: string,
+  expectedStatus = 'success'
+) => {
+  stageNonce += 1;
+  rerender(panelJsx({ stageId, nonce: stageNonce }));
+  await waitFor(() => {
+    const last = onRunbar.mock.calls.at(-1)?.[0] as RunbarState | undefined;
+    expect(last?.stageStates[stageId]?.status).toBe(expectedStatus);
+  }, { timeout: 4000 });
+};
+
+/** Walk the prerequisite chain the gates insist on, up to `stop`. */
+const runChainUpTo = async (rerender: (ui: React.ReactElement) => void, stop: string) => {
+  const order = ['format', 'init', 'validate', 'security', 'plan', 'apply'];
+  for (const stage of order.slice(0, order.indexOf(stop) + 1)) {
+    await runStageViaSeam(rerender, stage);
   }
-  return null;
-};
-
-const chipShowsColour = (label: string, fragment: string): boolean => {
-  const node = chipNode(label);
-  return node ? node.querySelector(`[class*="${fragment}"]`) !== null : false;
-};
-
-const chipIsBlocked = (label: string): boolean => chipNode(label)?.classList.contains('cursor-not-allowed') ?? true;
-
-const clickChip = (label: string) => {
-  const node = chipNode(label);
-  if (!node) throw new Error(`stage chip "${label}" is not rendered`);
-  fireEvent.click(node);
-};
-
-/** Click a chip and wait until the server verdict painted the bubble emerald. */
-const runStageChip = async (label: string) => {
-  clickChip(label);
-  await waitFor(() => expect(chipShowsColour(label, 'emerald')).toBe(true), { timeout: 4000 });
-};
-
-/** Walk the prerequisite chain the eligibility gate insists on, up to `label`. */
-const runChainUpTo = async (label: string) => {
-  const order = ['Format', 'Init', 'Validate', 'Security', 'Plan', 'Apply'];
-  for (const stop of order.slice(0, order.indexOf(label) + 1)) {
-    await runStageChip(stop);
-  }
-};
-
-const drawerHeader = (): HTMLElement => {
-  const toggle = screen.getByRole('button', { name: /Plan preview/i });
-  const header = toggle.parentElement;
-  if (!header) throw new Error('plan drawer header is not rendered');
-  return header;
 };
 
 // ---------------------------------------------------------------------------
 // Suite
 // ---------------------------------------------------------------------------
 
-describe('MonacoWorkspacePanel — OpenTofu flow against a mocked API', () => {
+describe('MonacoWorkspacePanel - OpenTofu flow against a mocked API', () => {
   let originalScrollTo: typeof window.scrollTo;
 
   beforeEach(() => {
@@ -423,6 +402,8 @@ describe('MonacoWorkspacePanel — OpenTofu flow against a mocked API', () => {
     window.scrollTo = (() => undefined) as typeof window.scrollTo;
     toastMock.success.mockClear();
     toastMock.error.mockClear();
+    onRunbar.mockClear();
+    stageNonce = 0;
     // The supplementary WS mirror must never dial out from jsdom; REST is the truth.
     vi.stubGlobal('WebSocket', undefined);
   });
@@ -433,56 +414,37 @@ describe('MonacoWorkspacePanel — OpenTofu flow against a mocked API', () => {
     localStorage.clear();
   });
 
-  it('scenario 1 — happy path: stages run on the real session, drawer opens, approve unlocks apply', async () => {
+  it('scenario 1 - happy path: stages run on the real session, the plan re-read lands, no alarm', async () => {
     const calls = installFetch();
-    renderPanel();
-    expect(screen.getByTestId('stage-runner')).toBeInTheDocument();
+    const { rerender } = render(panelJsx());
+    expect(screen.getByTestId('monaco-stub')).toBeInTheDocument();
 
-    // Rail is interactive once the session + bearer token are visible to the hook.
-    await waitFor(() => expect(chipIsBlocked('Format')).toBe(false), { timeout: 4000 });
+    await runChainUpTo(rerender, 'plan');
 
-    await runChainUpTo('Plan');
-
-    // Every tofu call is addressed to OUR workspace session — no stray hardcoded ids.
+    // Every tofu call is addressed to OUR workspace session - no stray hardcoded ids.
     const tofuUrls = calls.filter((call) => call.url.includes('/api/tofu/')).map((call) => call.url);
     expect(tofuUrls.length).toBeGreaterThan(0);
     for (const url of tofuUrls) expect(url).toContain(`/api/tofu/${SID}/`);
     expect(tofuCalls(calls, `/${SID}/plan`, 'POST')).toHaveLength(1);
 
-    // The plan stage succeeding re-reads GET /plan; the drawer auto-opens with server truth.
+    // The plan stage succeeding re-reads GET /plan (server truth stays authoritative;
+    // the document itself is rendered by the SHELL now, not the panel).
     await waitFor(() => expect(tofuCalls(calls, `/${SID}/plan`, 'GET').length).toBeGreaterThanOrEqual(1));
-    // T5: the plan lives in the pipeline ribbon's Plan section — expand the
-    // ribbon and activate that section before driving its header toggle.
-    fireEvent.click(screen.getByTestId('ribbon-toggle'));
-    fireEvent.click(screen.getByTestId('ribbon-section-plan'));
-    // Summary chips live in the drawer header; the resource rows prove the BODY
-    // auto-opened rather than staying collapsed.
-    const header = drawerHeader();
-    await waitFor(() => expect(within(header).getByText('+3')).toBeInTheDocument());
-    expect(within(header).getByText('~0')).toBeInTheDocument();
-    expect(within(header).getByText('\u22120')).toBeInTheDocument(); // −destroy (U+2212)
-    expect(within(header).getByText('Awaiting approval')).toBeInTheDocument();
-    expect(await screen.findByText('aws_s3_bucket.assets')).toBeInTheDocument();
     // A healthy run must not raise the session-notice banner.
     expect(screen.queryAllByRole('alert')).toHaveLength(0);
 
-    // Approve: TofuPlanOutput's button opens the inline confirm bar, the bar commits.
-    fireEvent.click(screen.getByRole('button', { name: /Approve plan/i }));
-    fireEvent.click(screen.getByRole('button', { name: /^Confirm & approve$/i }));
-
-    await waitFor(() => expect(tofuCalls(calls, `/${SID}/plan/approve`, 'POST')).toHaveLength(1));
-    await waitFor(() =>
-      expect(toastMock.success).toHaveBeenCalledWith('Plan approved \u2014 Apply unlocked.')
-    );
-    await waitFor(() => expect(within(drawerHeader()).getByText('Approved')).toBeInTheDocument());
+    // The Runbar seam tracked every verdict of the chain.
+    const last = onRunbar.mock.calls.at(-1)?.[0] as RunbarState;
+    for (const id of ['format', 'init', 'validate', 'security', 'plan']) {
+      expect(last.stageStates[id]?.status).toBe('success');
+    }
   });
 
-  it('scenario 2 — 403 on a stage raises a role="alert" banner phrased from the server detail', async () => {
+  it('scenario 2 - 403 on a stage raises a role="alert" banner phrased from the server detail', async () => {
     const calls = installFetch({ stageStatus: 403 });
-    renderPanel();
+    const { rerender } = render(panelJsx());
 
-    await waitFor(() => expect(chipIsBlocked('Format')).toBe(false), { timeout: 4000 });
-    clickChip('Format');
+    await runStageViaSeam(rerender, 'format', 'failed');
 
     const banner = await screen.findByRole('alert');
     expect(banner.textContent).toContain(FORBIDDEN_DETAIL);
@@ -492,48 +454,38 @@ describe('MonacoWorkspacePanel — OpenTofu flow against a mocked API', () => {
     ).toBeInTheDocument();
     expect(banner.textContent).toContain('(HTTP 403)');
 
-    // The chip itself went red and the failure panel picked the log up.
-    expect(chipShowsColour('Format', 'bg-red-500')).toBe(true);
-    expect(await screen.findByText(/Pipeline stopped at Format/)).toBeInTheDocument();
     expect(tofuCalls(calls, `/${SID}/fmt`, 'POST')).toHaveLength(1);
 
-    // Dismissable by hand — and dismissing never retries the stage.
+    // Dismissable by hand - and dismissing never retries the stage.
     fireEvent.click(within(banner).getByRole('button', { name: /dismiss notification/i }));
     await waitFor(() => expect(screen.queryAllByRole('alert')).toHaveLength(0));
     expect(tofuCalls(calls, `/${SID}/fmt`, 'POST')).toHaveLength(1);
   });
 
-  it('scenario 3 — a 404 on GET /plan stays benign: empty drawer, no alert banner', async () => {
-    installFetch({ planReadStatus: 404 });
-    renderPanel();
+  it('scenario 3 - a 404 on GET /plan stays benign: no alert banner', async () => {
+    const calls = installFetch({ planReadStatus: 404 });
+    render(panelJsx());
 
-    await waitFor(() => expect(chipIsBlocked('Format')).toBe(false), { timeout: 4000 });
-    // T5: the plan drawer lives in the pipeline ribbon's Plan section — expand
-    // the ribbon and activate that section before driving its header toggle.
-    fireEvent.click(screen.getByTestId('ribbon-toggle'));
-    fireEvent.click(screen.getByTestId('ribbon-section-plan'));
-    fireEvent.click(screen.getByRole('button', { name: /Plan preview/i }));
-
-    expect(await screen.findByText('No plan recorded yet.')).toBeInTheDocument();
+    // The mount-time plan read happened and its 404 is treated as "no plan yet".
+    await waitFor(() => expect(tofuCalls(calls, `/${SID}/plan`, 'GET').length).toBeGreaterThanOrEqual(1));
+    expect(screen.getByTestId('monaco-stub')).toBeInTheDocument();
     expect(screen.queryAllByRole('alert')).toHaveLength(0);
   });
 
-  it('scenario 4 — a 409 apply gate quotes the server reason and reloads the drawer', async () => {
+  it('scenario 4 - a 409 apply gate quotes the server reason and reloads the plan', async () => {
     // The client gate mirrors the server; the honest trigger for the server refusal is
     // the stale-approval race: the read says approved, `check_apply_gate` disagrees.
     const calls = installFetch({ planRecorded: true, approved: true, applyStatus: 409 });
-    renderPanel();
+    const { rerender } = render(panelJsx());
 
-    await waitFor(() => expect(chipIsBlocked('Format')).toBe(false), { timeout: 4000 });
-    await runChainUpTo('Plan');
+    await runChainUpTo(rerender, 'plan');
 
-    // Once the fresh plan read lands, Apply becomes runnable client-side.
-    await waitFor(() => expect(chipIsBlocked('Apply')).toBe(false), { timeout: 4000 });
     const plansBeforeApply = tofuCalls(calls, `/${SID}/plan`, 'GET').length;
-    clickChip('Apply');
 
-    // VFY-3.4: the chip click only opens the Floci confirmation dialog — the apply
-    // POST flies once the operator confirms the enumerated (simulated) actions.
+    // VFY-3.4: the runStageRequest seam routes requiresApproval stages through the
+    // Floci confirmation dialog - no execution until the operator confirms.
+    stageNonce += 1;
+    rerender(panelJsx({ stageId: 'apply', nonce: stageNonce }));
     fireEvent.click(await screen.findByTestId('sim-apply-confirm'));
 
     await waitFor(() => expect(tofuCalls(calls, `/${SID}/apply`, 'POST')).toHaveLength(1));
@@ -541,7 +493,7 @@ describe('MonacoWorkspacePanel — OpenTofu flow against a mocked API', () => {
     expect((await screen.findByRole('alert')).textContent).toContain(APPLY_GATE_DENIAL);
     await waitFor(() => expect(toastMock.error).toHaveBeenCalledWith(APPLY_GATE_DENIAL));
 
-    // The gate refusal forced a drawer reload — a second GET /plan behind the POST.
+    // The gate refusal forced a plan re-read - a second GET /plan behind the POST.
     await waitFor(
       () => expect(tofuCalls(calls, `/${SID}/plan`, 'GET').length).toBeGreaterThan(plansBeforeApply),
       { timeout: 4000 }

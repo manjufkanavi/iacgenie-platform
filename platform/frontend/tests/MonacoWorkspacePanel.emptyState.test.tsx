@@ -7,9 +7,11 @@
  *       optional onEmptyStateCta handler exactly once per click;
  *   (b) the lazy-file loading curtain is a light Skeleton panel
  *       (data-testid="file-loading-skeleton") with NO CSS backdrop blur;
- *   (c) the collapsed sidebar becomes a 48px icon rail — one FileCode button
- *       per file, title=file name, click → onFileSelect(file), active file
- *       highlighted via the theme-tab-active token.
+ *   T10 note: the former (c) case (collapsed-sidebar icon rail) pinned the
+ *       panel's INTERNAL sidebar chrome, which T10 deleted — the host shell's
+ *       lane file tree owns file selection now. The case is retired here; the
+ *       cross-file switching seam it exercised survives as revealTarget and is
+ *       proven in tests/MonacoWorkspacePanel.externalChrome.test.tsx (b).
  *
  * Harness cribbed from tests/MonacoWorkspacePanel.dockConsolidation.test.tsx:
  * REAL MonacoWorkspacePanel against stubbed Monaco/toast/fetch.
@@ -85,18 +87,6 @@ vi.stubGlobal('WebSocket', undefined);
 
 const SID = 't11-empty-state-job';
 
-const MAIN_TF: GeneratedFile = {
-  name: 'main.tf',
-  language: 'hcl',
-  content: 'resource "null_resource" "one" {}\n',
-};
-
-const VARS_TF: GeneratedFile = {
-  name: 'vars.tf',
-  language: 'hcl',
-  content: 'variable "region" { default = "us-east-1" }\n',
-};
-
 // A file WITHOUT inline content forces the lazy-load path (loadingFiles gate).
 const LAZY_FILE: GeneratedFile = {
   name: 'lazy.tf',
@@ -138,7 +128,7 @@ const installFetch = () => {
 
 // --- Suite ------------------------------------------------------------------
 
-describe('MonacoWorkspacePanel — T11 empty state + skeleton curtain + icon rail', () => {
+describe('MonacoWorkspacePanel — T11 empty state + skeleton curtain', () => {
   beforeEach(() => {
     localStorage.setItem('iacgenie_token', 'test.jwt.token');
     installFetch();
@@ -201,37 +191,5 @@ describe('MonacoWorkspacePanel — T11 empty state + skeleton curtain + icon rai
     // No CSS backdrop blur class remains in the whole document.
     expect(document.querySelector('.backdrop-blur')).toBeNull();
     expect(document.querySelector('[class*="backdrop-blur"]')).toBeNull();
-  });
-
-  it('(c) collapsed sidebar renders a per-file icon rail wired to onFileSelect', () => {
-    const onFileSelect = vi.fn();
-    const { container } = render(
-      <MonacoWorkspacePanel
-        workspaceId={SID}
-        files={[MAIN_TF, VARS_TF]}
-        selectedFile={MAIN_TF}
-        onFileSelect={onFileSelect}
-        sidebarOpen={false}
-      />
-    );
-
-    const rail = screen.getByTestId('sidebar-icon-rail');
-    expect(rail).toBeInTheDocument();
-    // One icon button per file, titled by file name.
-    const buttons = rail.querySelectorAll('button');
-    expect(buttons).toHaveLength(2);
-    expect(rail.querySelector('button[title="main.tf"]')).not.toBeNull();
-    expect(rail.querySelector('button[title="vars.tf"]')).not.toBeNull();
-
-    // Clicking the inactive file selects it.
-    fireEvent.click(rail.querySelector('button[title="vars.tf"]')!);
-    expect(onFileSelect).toHaveBeenCalledWith(VARS_TF);
-
-    // The active file (main.tf) is highlighted with the tab-active token.
-    const activeBtn = rail.querySelector('button[title="main.tf"]') as HTMLElement;
-    expect(activeBtn.getAttribute('style')).toContain('--theme-tab-active-bg');
-
-    // Expanded state keeps the FileTree untouched instead.
-    expect(container.textContent).not.toContain('file-tree-stub');
   });
 });

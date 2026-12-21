@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertCircle, Check, FileCode, GitPullRequestArrow, Lock, PanelLeftClose, PanelLeftOpen, RefreshCw, ChevronDown, ChevronUp, Loader2, ShieldCheck, Inbox, X, Clipboard, MoreHorizontal } from 'lucide-react';
+import { AlertCircle, Lock, ShieldCheck, X } from 'lucide-react';
 import toast from 'react-hot-toast';
 import * as monaco from 'monaco-editor';
 import Editor, { DiffEditor, loader } from '@monaco-editor/react';
@@ -36,21 +36,13 @@ monaco.editor.defineTheme('iacgenieLight', iacgenieLight);
 import { GeneratedFile, ValidationIssue } from '@/types';
 import { resolveLanguage, registerHCLLanguage, registerRubyLanguage, registerPuppetLanguage, registerChefLanguage, registerAnsibleLanguage, iacgenieHclDark, iacgenieHclLight, iacgenieLight } from './monaco-themes';
 import { useThemeStore } from '../store/useThemeStore';
-import FileTree from '@/FileTree';
 import { workflowService } from '@/workflowService';
-import StageRunner from './StageRunner';
-import BottomDock from './BottomDock';
 import { Skeleton } from './Skeleton';
-import PipelineRibbon from './PipelineRibbon';
-import type { RibbonCta } from './PipelineRibbon';
 import CmApplyConfirmModal from './CmApplyConfirmModal';
 import type { CmTool } from './CmApplyConfirmModal';
-import StageLogPane from './StageLogPane';
-import { getPipeline, resolvePipeline, TRACK_TITLES } from '../constants/stagePipelines';
+import { resolvePipeline, TRACK_TITLES } from '../constants/stagePipelines';
 import type { ToolId } from '../constants/stagePipelines';
 import { useStageRuns } from '../hooks/useStageRuns';
-import GithubPushDropdown from './GithubPushDropdown';
-import ProblemsPane from './ProblemsPane';
 import {
   MARKER_OWNER,
   cmAdvisoriesToProblems,
@@ -74,23 +66,11 @@ import type { RepairFileDiff } from '../pipeline/repairDiffUtils';
 import { getTofuStatus, getSnapshotFiles, readTofuFile, revertSnapshot } from '../services/tofuSessionService';
 import { classifyTofuHttpFailure } from '../hooks/useTofuStages';
 import type { TofuUiStageId, PlanApprovalState } from '../hooks/useTofuStages';
-import TofuPlanOutput from '../pipeline/TofuPlanOutput';
-import ConfigPreviewPanel from '../pipeline/ConfigPreviewPanel';
-import {
-  getTofuPlan,
-  approveTofuPlan,
-  revokeTofuPlan,
-  TofuPlanError,
-} from '../services/tofuPlanService';
+import { getTofuPlan, TofuPlanError } from '../services/tofuPlanService';
 import type { TofuPlanResponse } from '../services/tofuPlanService';
 // VFY-3.4: the simulated-apply experience (Floci local AWS emulator) plus the single
 // shared SIMULATED watermark token consumed by BOTH reserved badge slots.
-import SimulatedApplySection from './SimulatedApplySection';
 import { SimApplyConfirmModal } from './SimulatedApplySection';
-import SimulatedWatermarkBadge from './SimulatedWatermarkBadge';
-// F7.9: one-click rollback to a pre-apply snapshot (state + code), mounted with the
-// apply controls rather than inside the plan banner.
-import RollbackControl from './RollbackControl';
 // P2c — "Fix with AI" for security findings (guarded remediation loop).
 import { createSecurityFixProposal, getProposal } from '../services/remediationService';
 import type { RemediationProposal } from '../services/remediationService';
@@ -145,8 +125,6 @@ interface MonacoWorkspacePanelProps {
   onCodeChange?: (content: string) => void;
   isValidationRunning?: boolean;
   validationIssues?: ValidationIssue[];
-  sidebarOpen?: boolean;
-  onToggleSidebar?: () => void;
   /** T11: empty-state CTA handler. Optional — the button renders even when undefined. */
   onEmptyStateCta?: () => void;
   themeMode?: 'dark' | 'light';
@@ -200,14 +178,6 @@ interface MonacoWorkspacePanelProps {
    */
   onRunbarStateChange?: (s: RunbarState) => void;
   /**
-   * T8 (campaign): chrome escape hatch. 'internal' (default) renders the panel's
-   * own header, PipelineRibbon, sidebar FileTree and inner BottomDock exactly as
-   * today. 'external' suppresses ALL of them — the host shell owns chrome —
-   * while the editor and marker/tinting logic keep running untouched.
-   * Default-off: existing consumers never pass it.
-   */
-  chrome?: 'internal' | 'external';
-  /**
    * T8: imperative reveal seam for external hosts (Security/Problems go-to-line).
    * Any change of `nonce` reveals + focuses the named file at the given line; a
    * file other than the selection is switched to first (pending-jump path).
@@ -229,37 +199,25 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
   onFileSelect,
   onCodeChange,
   validationIssues,
-  sidebarOpen: controlledSidebarOpen,
-  onToggleSidebar,
   onEmptyStateCta,
   themeMode: themeModeProp,
   className = '',
   onAddLog,
   onFixWithAi,
-  gitRepos = [],
   projectId = null,
   cmTool = null,
   languageOverride = null,
   onResolvedLanguage,
   cmAdvisories = null,
   onStageFixProposalsChange,
-  onRequestDeploy,
   onPlanSummaryChange,
   onRunbarStateChange,
-  chrome = 'internal',
   revealTarget,
   runStageRequest,
 }) => {
   // P3b (t_09bd9ab0): follow the app theme unless the caller pins themeMode.
   const appTheme = useThemeStore((s) => s.theme);
   const resolvedTheme = themeModeProp ?? appTheme;
-  // T8: external-chrome mode — the host shell renders header/ribbon/tree/dock;
-  // the panel keeps only the editor column (+ modals/overlays). Default 'internal'.
-  const chromeExternal = chrome === 'external';
-
-  const [internalSidebarOpen, setInternalSidebarOpen] = useState(true);
-  const sidebarOpen = controlledSidebarOpen ?? internalSidebarOpen;
-
   // Editor reference
   const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -288,7 +246,6 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
   const [isOffline, setIsOffline] = useState(false);
   const [showConflictModal, setShowConflictModal] = useState(false);
   const [originalContentForDiff, setOriginalContentForDiff] = useState('');
-  const [isGitDropdownOpen, setIsGitDropdownOpen] = useState(false);
 
   // File loading state
   const contentCacheRef = useRef<Map<string, string>>(new Map());
@@ -494,18 +451,6 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
     [flushSave, selectedFile]
   );
 
-  // Code action: Copy
-  const handleCopy = useCallback(() => {
-    if (!editorRef.current) return;
-    const content = editorRef.current.getValue();
-    navigator.clipboard
-      .writeText(content)
-      .then(() => {
-        // success log or tooltip
-      })
-      .catch(() => {});
-  }, []);
-
   // Debounce cleanup
   useEffect(() => {
     return () => {
@@ -514,15 +459,6 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
       }
     };
   }, []);
-
-  // Sidebar toggle
-  const handleToggleSidebar = useCallback(() => {
-    if (onToggleSidebar) {
-      onToggleSidebar();
-    } else {
-      setInternalSidebarOpen((prev) => !prev);
-    }
-  }, [onToggleSidebar]);
 
   // Snapshot of the buffers we actually KNOW: cached/lazy-loaded content plus the
   // live editor value. Never hand the backend a blank body for a file we never loaded.
@@ -548,13 +484,9 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
   // approval state derived here (GET /api/tofu/<sid>/plan).
   const [planResp, setPlanResp] = useState<TofuPlanResponse | null>(null);
   const [planStatus, setPlanStatus] = useState<'idle' | 'loading' | 'loaded' | 'none' | 'error'>('idle');
-  const [planError, setPlanError] = useState<string | null>(null);
-  const [approvalPending, setApprovalPending] = useState(false);
-  const [confirmingApprove, setConfirmingApprove] = useState(false);
-  const [planPanelOpen, setPlanPanelOpen] = useState(false);
+  const [, setPlanError] = useState<string | null>(null);
   /** VFY-3.4: gates DISCRETE apply-chip clicks behind the Floci confirmation dialog. */
   const [confirmApplyOpen, setConfirmApplyOpen] = useState(false);
-  const planAutoOpenedRef = useRef<string | null>(null);
   const planStageSeenRef = useRef(false);
 
   // GT-3 §4 — one visible, server-phrased cue for the statuses a user can act on
@@ -615,11 +547,9 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
   const [cmConfirmTarget, setCmConfirmTarget] = useState<{ tool: ToolId; stageId: string } | null>(null);
 
   // T8(c) — Runbar seam: prop-driven stage execution. R4 verification: stage
-  // execution is hook-internal — PipelineRibbon chips render StageRunner whose
-  // onRunStage calls stageRuns.runStage(tool, id), with requiresApproval nodes
-  // routed through the confirm modals. This minimal prop-driven bridge replays
-  // THAT SAME path when runStageRequest.nonce changes (panel-only writes; no
-  // PipelineRibbon/StageRunner edits).
+  // execution is hook-internal — stage chips call stageRuns.runStage(tool, id),
+  // with requiresApproval nodes routed through the confirm modals. This minimal
+  // prop-driven bridge replays THAT SAME path when runStageRequest.nonce changes.
   const lastRunStageNonceRef = useRef<number | null>(null);
   useEffect(() => {
     if (!runStageRequest) return;
@@ -668,10 +598,6 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
       const resp = await getTofuPlan(sid, force ? { force: true } : undefined);
       setPlanResp(resp);
       setPlanStatus(resp.plan ? 'loaded' : 'none');
-      if (resp.plan && planAutoOpenedRef.current !== sid) {
-        planAutoOpenedRef.current = sid;
-        setPlanPanelOpen(true);
-      }
     } catch (err) {
       if (err instanceof TofuPlanError && err.status === 404) {
         // Honest "no plan yet" — not an error worth alarming on.
@@ -693,12 +619,9 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
 
   // Fresh session -> reset the drawer + fetch its plan.
   useEffect(() => {
-    planAutoOpenedRef.current = null;
     planStageSeenRef.current = false;
     noticedStageFailuresRef.current = new Map();
     setSessionNotice(null);
-    setPlanPanelOpen(false);
-    setConfirmingApprove(false);
     void loadPlan();
   }, [loadPlan]);
 
@@ -740,68 +663,6 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
       }
     }
   }, [tofu.stages, loadPlan]);
-
-  const handleApproveClick = useCallback(() => {
-    setConfirmingApprove(true);
-  }, []);
-
-  const handleCancelApprove = useCallback(() => {
-    setConfirmingApprove(false);
-  }, []);
-
-  const doApprove = useCallback(
-    async (comment?: string): Promise<void> => {
-      const sid = workspaceId;
-      if (!sid) return;
-      setApprovalPending(true);
-      setConfirmingApprove(false);
-      try {
-        await approveTofuPlan(sid, comment);
-        toast.success('Plan approved — Apply unlocked.');
-        await loadPlan();
-      } catch (err) {
-        // P2.2: composite 409s carry an OBJECT detail ({error_code, message,
-        // reason}) — surface the server's own reason verbatim instead of raw JSON.
-        const previewRequired =
-          err instanceof TofuPlanError && err.errorCode === 'CONFIG_PREVIEW_REQUIRED';
-        const baseMessage = err instanceof Error ? err.message : String(err);
-        const message =
-          previewRequired && err instanceof TofuPlanError && err.reason
-            ? `${baseMessage} — ${err.reason}`
-            : baseMessage;
-        toast.error(message);
-        if (err instanceof TofuPlanError && (err.status === 403 || err.status === 409)) {
-          // 409 here means "no plan to approve" (or, composite: "preview
-          // required") — the server reason is verbatim.
-          setSessionNotice({ status: err.status, message });
-        }
-        // Reload also gives composite sessions a fresh preview attempt.
-        await loadPlan().catch(() => undefined);
-      } finally {
-        setApprovalPending(false);
-      }
-    },
-    [workspaceId, loadPlan]
-  );
-
-  const doRevoke = useCallback(async (): Promise<void> => {
-    const sid = workspaceId;
-    if (!sid) return;
-    setApprovalPending(true);
-    try {
-      await revokeTofuPlan(sid);
-      toast.success('Plan approval revoked — Apply re-locked.');
-      await loadPlan();
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      toast.error(message);
-      if (err instanceof TofuPlanError && (err.status === 403 || err.status === 409)) {
-        setSessionNotice({ status: err.status, message });
-      }
-    } finally {
-      setApprovalPending(false);
-    }
-  }, [workspaceId, loadPlan]);
 
   // =========================================================================
   // VFY-1.4 — diagnostics → Monaco markers, Problems pane, repair orchestration
@@ -851,15 +712,6 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
   }, [tofu.diagnostics, tofu.securityOutcome, validationIssues, selectedFile, cmAdvisories]);
 
   problemsRef.current = problems;
-
-  // T9: segmented badges (errors/warnings) for both badge sites below.
-  const problemCounts = useMemo(
-    () => ({
-      errors: problems.filter((problem) => problem.severity === 'error').length,
-      warnings: problems.filter((problem) => problem.severity === 'warning').length,
-    }),
-    [problems]
-  );
 
   // P2c: raw security findings mirror + a lookup keyed EXACTLY like the problems
   // dedupe (`file|line|message`) so a clicked NormalizedProblem resolves back to
@@ -983,33 +835,16 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
     []
   );
 
-  // --- (c) Problems pane + jump -------------------------------------------
-  const [problemsOpen, setProblemsOpen] = useState(false);
-  const problemsAutoOpenedRef = useRef(false);
+  // --- (c) Problems jump plumbing ------------------------------------------
+  // T10: the Problems PANE moved to the host shell; the panel keeps only the
+  // jump-to-line stash shared with revealTarget.
   const pendingJumpRef = useRef<{ file: string; line: number | null; column: number | null } | null>(null);
 
-  useEffect(() => {
-    if (problemsAutoOpenedRef.current) return;
-    if (problems.length === 0) return;
-    problemsAutoOpenedRef.current = true; // announce the first findings exactly once
-    setProblemsOpen(true);
-  }, [problems.length]);
-
-  // --- T5: bottom dock pane state + ribbon pulse ------------------------------
-  // Manual tab clicks win BETWEEN transitions: noteworthy EDGES (idle→running,
-  // running→failed) never yank the operator out of the pane they chose — they
-  // only pulse the pipeline ribbon and toast once. Tracked via a ref of the
-  // previous snapshot so each edge fires exactly once.
-  const [dockPane, setDockPane] = useState<string>('logs');
-  const [ribbonPulse, setRibbonPulse] = useState(0);
+  // --- Pipeline run-edge toasts ---------------------------------------------
+  // T10: the dock/ribbon these edges used to pulse now live in the host shell;
+  // the panel keeps the honest one-shot toasts on noteworthy edges (idle→running,
+  // running→failed) tracked via a ref of the previous snapshot.
   const dockPrevRef = useRef({ isExecuting: false, hasFailed: false, planReady: false });
-
-  const handleDockPaneChange = useCallback((id: string) => {
-    setDockPane(id);
-    // Opening the Problems tab also expands the pane body (its internal
-    // toggle stays live for standalone reuse).
-    if (id === 'problems') setProblemsOpen(true);
-  }, []);
 
   useEffect(() => {
     const prev = dockPrevRef.current;
@@ -1019,10 +854,8 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
     );
     const planReady = planStatus === 'loaded';
     if (isExecuting && !prev.isExecuting) {
-      setRibbonPulse((n) => n + 1);
       toast('Pipeline running \u2026', { icon: '\u2699\ufe0f' });
     } else if (hasFailed && !prev.hasFailed) {
-      setRibbonPulse((n) => n + 1);
       toast('Pipeline stage failed \u2014 see Logs.', { icon: '\u274c' });
     }
     dockPrevRef.current = { isExecuting, hasFailed, planReady };
@@ -1039,92 +872,6 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
     }
     execEdgePrevRef.current = isExecuting;
   }, [stageRuns.isExecuting, applyMarkers, selectedFile]);
-
-  // Which tool's stages own the Logs pane: the running stage's tool, else the
-  // failed stage's tool, else the first track.
-  const logActiveTool = useMemo<ToolId | undefined>(() => {
-    for (const track of stageTracks) {
-      const state = stageRuns.tracks[track.tool];
-      if (state?.stages.some((s) => s.status === 'running')) return track.tool;
-    }
-    for (const track of stageTracks) {
-      const state = stageRuns.tracks[track.tool];
-      if (state?.stages.some((s) => s.status === 'failed')) return track.tool;
-    }
-    return stageTracks[0]?.tool;
-  }, [stageTracks, stageRuns.tracks]);
-
-  // T5 — compact ribbon status: passed/total across every active track, with
-  // an executing/failed suffix on the live edge.
-  const ribbonStatusLine = useMemo(() => {
-    let passed = 0;
-    let total = 0;
-    let executing = false;
-    let failed = false;
-    for (const track of stageTracks) {
-      const stages = stageRuns.tracks[track.tool]?.stages ?? [];
-      total += stages.length;
-      passed += stages.filter((s) => s.status === 'success').length;
-      if (stages.some((s) => s.status === 'running')) executing = true;
-      if (stages.some((s) => s.status === 'failed')) failed = true;
-    }
-    const suffix = executing ? ' \u2014 running' : failed ? ' \u2014 failed' : '';
-    return `${passed}/${total} stages passed${suffix}`;
-  }, [stageTracks, stageRuns.tracks]);
-
-  // --- T6: adaptive deployment ribbon CTAs (per tool, hybrid stacked) --------
-  // The infra CTA is always "Approve & Apply" (gated on the plan approval).
-  // Hybrid pipelines (infra + CM track) get a SECOND stacked row per the elected
-  // CM tool, disabled with an INLINE reason until the infra apply succeeded.
-  const infraApplied = useMemo(
-    () =>
-      (stageRuns.tracks.opentofu?.stages ?? []).some(
-        (s) => s.id === 'apply' && s.status === 'success'
-      ),
-    [stageRuns.tracks]
-  );
-
-  const infraRibbonCta = useMemo<RibbonCta>(() => {
-    const summary = planResp?.plan?.resource_summary ? (
-      <span className="text-xs text-[var(--theme-statusbar-text)] font-mono">
-        +{planResp.plan.resource_summary.add} ~{planResp.plan.resource_summary.change} −
-        {planResp.plan.resource_summary.destroy} <span>Floci sandbox</span>
-      </span>
-    ) : undefined;
-    return {
-      label: 'Approve & Apply',
-      summary,
-      disabled: !planApproval?.approved,
-      disabledReason: 'Approve the plan first (Plan section → Confirm & approve).',
-      onClick: () => {
-        pendingApprovalNodeRef.current = { tool: 'opentofu', stageId: 'apply' };
-        setConfirmApplyOpen(true);
-      },
-    };
-  }, [planResp, planApproval]);
-
-  const cmRibbonCta = useMemo<RibbonCta | null>(() => {
-    if (stageTracks.length <= 1) return null;
-    const cmTrack = stageTracks[1];
-    if (!cmTrack || cmTrack.tool === 'opentofu') return null;
-    const tool = cmTrack.tool as CmTool;
-    const meta: Record<CmTool, { label: string; summary: string }> = {
-      ansible: { label: 'Run playbook', summary: '--check dry-run (safe)' },
-      chef: { label: 'Converge', summary: 'simulated convergence' },
-      puppet: { label: 'Apply catalog', summary: 'catalog apply (sandbox)' },
-    };
-    const approvalStage = getPipeline(tool).find((stage) => stage.requiresApproval);
-    return {
-      label: meta[tool].label,
-      summary: <span className="text-xs text-[var(--theme-statusbar-text)]">{meta[tool].summary}</span>,
-      disabled: !infraApplied,
-      disabledReason: 'Infrastructure apply must succeed before configuration runs.',
-      onClick: () => {
-        setCmConfirmTarget({ tool, stageId: approvalStage?.id ?? 'deploy' });
-        setCmConfirmOpen(true);
-      },
-    };
-  }, [stageTracks, infraApplied]);
 
   /** Clamp to the model's real geometry, then park the caret and scroll. */
   const revealPosition = useCallback((lineValue: number | null, columnValue: number | null) => {
@@ -1982,7 +1729,9 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
         );
       });
     },
-    showLogs: () => handleDockPaneChange('logs'),
+    // T10: the dock belongs to the host shell now — the panel no longer owns
+    // panes to switch; keep the bridge shape honest with a no-op.
+    showLogs: () => undefined,
     jumpToNext: () => {
       const next = problemsRef.current[0];
       if (next) jumpToProblem(next);
@@ -2112,8 +1861,6 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
     ]
   );
   const resolvedContent = activeFile?.content || contentCacheRef.current.get(activeFile?.name || '') || '';
-  const currentSaveState = activeFile ? saveStates[activeFile.name] : undefined;
-  const isDirty = currentSaveState === 'unsaved' || currentSaveState === 'error';
 
   if (!activeFile && files.length === 0) {
     return (
@@ -2167,437 +1914,7 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
 .iacgenie-line-tint-error { background-color: var(--theme-err-bg, rgba(248, 113, 113, 0.12)); }
 .iacgenie-line-tint-warning { background-color: var(--theme-warn-bg, rgba(251, 191, 36, 0.12)); }
 `}</style>
-      {/* Header bar: Explorer/File title + actions */}
-      {!chromeExternal && (
-      <div className="flex items-center justify-between px-4 h-11 shrink-0 border-b border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#161b22]/30 select-none">
-        <div className="flex items-center gap-2">
-          <button
-            onClick={handleToggleSidebar}
-            className="flex items-center justify-center p-1.5 rounded-md hover:bg-slate-200 dark:hover:bg-slate-800 transition-colors text-slate-500 dark:text-slate-400"
-            aria-label={sidebarOpen ? 'Close sidebar' : 'Open sidebar'}
-          >
-            {sidebarOpen ? <PanelLeftClose size={16} /> : <PanelLeftOpen size={16} />}
-          </button>
-          <span className="text-xs font-semibold text-slate-700 dark:text-slate-400">Explorer</span>
-          <span className="text-slate-300 dark:text-slate-600">|</span>
-          <span className="text-xs font-mono font-bold text-[var(--theme-toolbar-fg-strong)] truncate max-w-[180px]">
-            {activeFile?.name || 'main.tf'}
-          </span>
-          {activeFile && saveStates[activeFile.name] && (
-            <span
-              data-testid="save-indicator"
-              data-save-state={saveStates[activeFile.name]}
-              title={isDirty ? 'Modified' : 'Saved'}
-              className="inline-flex items-center ml-2"
-            >
-              {saveStates[activeFile.name] === 'unsaved' && (
-                <span className="w-2 h-2 rounded-full" style={{ background: 'var(--theme-tab-dirty)' }} />
-              )}
-              {saveStates[activeFile.name] === 'saving' && (
-                <Loader2 size={12} className="animate-spin text-[var(--theme-toolbar-fg)]" />
-              )}
-              {saveStates[activeFile.name] === 'saved' && (
-                <Check size={12} className="text-emerald-500" />
-              )}
-              {saveStates[activeFile.name] === 'error' && (
-                <AlertCircle size={12} className="text-red-500" />
-              )}
-            </span>
-          )}
-        </div>
-        
-        <div className="flex items-center gap-2">
-          {/* Problems badge (T5) — opens the dock's Problems tab instead of
-              toggling a panel-level drawer. */}
-          <button
-            data-testid="header-problems-badge"
-            onClick={() => {
-              handleDockPaneChange('problems');
-              setProblemsOpen(true);
-            }}
-            aria-label="Problems"
-            className={`h-8 px-2.5 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 transition-colors ${
-              problemsOpen
-                ? 'bg-orange-500/10 border border-[var(--theme-brand)] text-[var(--theme-brand)]'
-                : 'text-[var(--theme-toolbar-fg)] hover:bg-[var(--theme-toolbar-hover-bg)]'
-            }`}
-          >
-            <AlertCircle size={13} />
-            Problems
-            {problems.length > 0 && (
-              <span data-testid="problems-segmented-badge" className="px-1.5 rounded-full text-xs font-bold bg-red-500/15 text-red-600 dark:text-red-400 border border-red-500/30">
-                <span className="text-red-500">{problemCounts.errors}</span>
-                {problemCounts.warnings > 0 && <span className="text-amber-500">/{problemCounts.warnings}</span>}
-              </span>
-            )}
-          </button>
 
-          {/* Manual repair review (VFY-1.4) */}
-          <button
-            onClick={() => { void probeRepairDiff(); }}
-            className="h-8 px-2.5 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 text-[var(--theme-toolbar-fg)] hover:bg-[var(--theme-toolbar-hover-bg)] transition-colors active:scale-95"
-          >
-            <GitPullRequestArrow size={13} />
-            Repairs
-            {repairHistory.length > 0 && (
-              <span className="px-1.5 rounded-full text-xs font-bold bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
-                {repairHistory.length}
-              </span>
-            )}
-          </button>
-
-          {/* Diff Mode Toggle */}
-          <button
-            onClick={() => setIsDiffMode(!isDiffMode)}
-            className={`h-8 px-2.5 rounded-md text-xs font-semibold transition-colors ${
-              isDiffMode
-                ? 'bg-orange-500/10 border border-[var(--theme-brand)] text-[var(--theme-brand)]'
-                : 'text-[var(--theme-toolbar-fg)] hover:bg-[var(--theme-toolbar-hover-bg)]'
-            }`}
-          >
-            {isDiffMode ? 'Show Code' : 'Show Diff'}
-          </button>
-
-          <span aria-hidden="true" className="w-px h-5 bg-[var(--theme-toolbar-border)] mx-1" />
-
-          <button
-            onClick={handleCopy}
-            aria-label="Copy file contents"
-            className="h-8 px-2.5 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 text-[var(--theme-toolbar-fg)] hover:bg-[var(--theme-toolbar-hover-bg)] transition-colors active:scale-95"
-          >
-            <Clipboard size={13} />
-            <span className="hidden sm:inline">Copy</span>
-          </button>
-        </div>
-      </div>
-      )}
-
-      {/* T5 — pipeline ribbon: the stage runner plus (with a connected session)
-          the plan preview and simulated apply. Replaces the old dock Pipeline /
-          Plan / Apply tabs; sections are keep-alive inside the ribbon body. */}
-      {!chromeExternal && (
-      <PipelineRibbon
-        pulse={ribbonPulse}
-        defaultExpanded={false}
-        statusLine={ribbonStatusLine}
-        simBadge={<SimulatedWatermarkBadge compact />}
-        {...(cmRibbonCta
-          ? // T6 hybrid: infra row above, CM row below (both with inline reasons).
-            { ctaStack: [infraRibbonCta, cmRibbonCta] }
-          : // Single track: the classic one-shot CTA.
-            { cta: infraRibbonCta })}
-        overflow={
-          // T6: Push moved out of the header into the ribbon overflow menu.
-          <div className="relative flex items-center gap-1">
-            <button
-              type="button"
-              data-testid="ribbon-overflow-trigger"
-              aria-label="Push to GitHub"
-              aria-expanded={isGitDropdownOpen}
-              onClick={() => setIsGitDropdownOpen(!isGitDropdownOpen)}
-              className="h-8 px-2 rounded-md text-xs font-semibold inline-flex items-center text-[var(--theme-toolbar-fg)] hover:bg-[var(--theme-toolbar-hover-bg)] transition-colors active:scale-95"
-            >
-              <MoreHorizontal size={14} />
-            </button>
-            <GithubPushDropdown
-              workspaceId={workspaceId || 'default-workspace'}
-              modifiedFiles={files.map(f => f.name)}
-              isOpen={isGitDropdownOpen}
-              onClose={() => setIsGitDropdownOpen(false)}
-              gitRepos={gitRepos}
-            />
-            <button
-              type="button"
-              data-testid="ribbon-deploy-item"
-              onClick={() => onRequestDeploy?.()}
-              className="h-8 px-2 rounded-md text-xs font-semibold inline-flex items-center text-[var(--theme-toolbar-fg)] hover:bg-[var(--theme-toolbar-hover-bg)] transition-colors active:scale-95"
-            >
-              Deploy…
-            </button>
-          </div>
-        }
-        sections={[
-          {
-            id: 'pipeline',
-            label: 'Pipeline',
-            // T2/T5 — tool-aware stage runner: one horizontal track per active
-            // tool (infra OpenTofu always + elected CM tool). Props-driven via
-            // useStageRuns; CM tracks execute live via /api/tofu/{sid}/cm/{stage}
-            // (honest locked/unavailable states for unavailable stages only).
-            content: (
-              <StageRunner
-                tracks={stageTracks}
-                runs={stageRuns.tracks}
-                isExecuting={stageRuns.isExecuting}
-                onRunPipeline={(tool) => { void stageRuns.runAll(tool); }}
-                onCancel={stageRuns.cancel}
-                // VFY-3.4/T2: discrete Apply/Deploy/Converge clicks must pass the panel
-                // confirmation modal. "Run full pipeline" (runAll) is deliberately LEFT
-                // ALONE — it is the advanced path and the modal only guards chips.
-                onRunStage={(tool, id) => {
-                  const def = getPipeline(tool).find((stage) => stage.id === id);
-                  if (def?.requiresApproval) {
-                    if (tool !== 'opentofu') {
-                      // T6: CM approval gates get their OWN confirm modal
-                      // (dry-run-first for ansible, single confirm elsewhere).
-                      setCmConfirmTarget({ tool, stageId: id });
-                      setCmConfirmOpen(true);
-                      return;
-                    }
-                    pendingApprovalNodeRef.current = { tool, stageId: id };
-                    setConfirmApplyOpen(true);
-                    return;
-                  }
-                  void stageRuns.runStage(tool, id);
-                }}
-                // T8: primary "Fix with AI" opens the bounded review loop; the
-                // chat pre-fill survives ONLY as the ghost "Open in chat" hatch.
-                onFixWithAi={(tool, stageId, errorLog) => {
-                  handleStageFixRequest(tool, stageId, errorLog);
-                }}
-                onFixWithAiChat={
-                  onFixWithAi
-                    ? (_tool, stageId, errorLog) => onFixWithAi(stageId, errorLog)
-                    : undefined
-                }
-                runDisabled={!tofu.ready}
-                runTooltip={tofu.ready ? undefined : 'Connect a workspace session to run OpenTofu stages'}
-                repairChip={
-                  tofu.repair
-                    ? {
-                        tool: 'opentofu' as ToolId,
-                        stageId: tofu.repair.stage,
-                        attempt: tofu.repair.attempt,
-                        maxAttempts: tofu.repair.maxAttempts,
-                      }
-                    : null
-                }
-                applySimulatedBadge={<SimulatedWatermarkBadge compact />}
-                securityOutcome={tofu.securityOutcome}
-              />
-            ),
-          },
-          // VFY-2.3 — real plan preview + approval gate, plus VFY-3.4 simulated
-          // apply: both ride the connected session, so they only exist WITH one.
-          ...(workspaceId
-            ? [
-                {
-                  id: 'plan',
-                  label: 'Plan',
-                  badge: planStatus === 'loaded' && planResp?.plan
-                    ? `+${planResp.plan.resource_summary.add}`
-                    : undefined,
-                  content: (
-                    <div className="flex flex-col h-full min-h-0">
-                      {/* Pane sub-header (was the drawer header) */}
-                      <div className="flex items-center gap-2 px-1 h-8 select-none shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => setPlanPanelOpen((open) => !open)}
-                          aria-expanded={planPanelOpen}
-                          className="flex items-center gap-1.5 text-xs font-bold text-slate-700 dark:text-slate-300 hover:text-[var(--color-brand-primary)] transition-colors"
-                        >
-                          {planPanelOpen ? <ChevronDown size={15} /> : <ChevronUp size={15} />}
-                          Plan preview
-                        </button>
-
-                        {/* Compact summary chips (only once a plan is loaded) */}
-                        {planStatus === 'loaded' && planResp?.plan && (
-                          <div className="flex items-center gap-1.5 ml-2">
-                            <span className="px-1.5 py-0.5 rounded text-xs font-bold bg-[var(--color-impact-create-bg)] text-[var(--color-plan-create)]">
-                              +{planResp.plan.resource_summary.add}
-                            </span>
-                            <span className="px-1.5 py-0.5 rounded text-xs font-bold bg-[var(--color-impact-update-bg)] text-[var(--color-plan-update)]">
-                              ~{planResp.plan.resource_summary.change}
-                            </span>
-                            <span className="px-1.5 py-0.5 rounded text-xs font-bold bg-[var(--color-impact-destroy-bg)] text-[var(--color-plan-destroy)]">
-                              −{planResp.plan.resource_summary.destroy}
-                            </span>
-                          </div>
-                        )}
-
-                        {/* Approval state pill */}
-                        {planStatus === 'loaded' && (
-                          <span
-                            className={`ml-1 px-2 py-0.5 rounded-full text-xs font-bold ${
-                              planResp?.approved
-                                ? 'bg-[var(--color-impact-create-bg)] text-[var(--color-plan-create)]'
-                                : 'bg-[var(--color-permission-banner-bg)] text-[var(--color-permission-banner-text)]'
-                            }`}
-                          >
-                            {planResp?.approved ? 'Approved' : 'Awaiting approval'}
-                          </span>
-                        )}
-
-                        <div className="flex-1" />
-
-                        {/* Reserved badge slot #1 (docs/GENERATOR_TOFU_FLOW_SPEC.md §3) — VFY-3.4
-                            lights it with the shared SIMULATED watermark token. */}
-                        <SimulatedWatermarkBadge compact className="hidden sm:inline-flex" />
-
-                        {/* F7.9 — rollback rides with the plan it reverts (apply-adjacent
-                            decision lives beside the plan, not on a dedicated row). */}
-                        <RollbackControl
-                          sessionId={workspaceId}
-                          disabled={tofu.isExecuting}
-                          onRolledBack={() => { void loadPlan(); }}
-                        />
-
-                        <button
-                          type="button"
-                          onClick={() => {
-                            void loadPlan();
-                          }}
-                          disabled={planStatus === 'loading' || approvalPending}
-                          className="flex items-center gap-1 px-2 py-1 text-xs font-semibold rounded-md border border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50 transition-all active:scale-95"
-                          title="Reload plan"
-                        >
-                          <RefreshCw size={12} className={planStatus === 'loading' ? 'animate-spin' : ''} />
-                        </button>
-                      </div>
-
-                      {/* Pane body */}
-                      {planPanelOpen && (
-                        <div className="border-t border-slate-200 dark:border-slate-800 overflow-y-auto px-1 py-2 flex-1 min-h-0">
-                          {planStatus === 'loading' && (
-                            <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400 py-6 justify-center">
-                              <Loader2 size={14} className="animate-spin" /> Loading plan…
-                            </div>
-                          )}
-
-                          {planStatus === 'error' && (
-                            <div className="flex items-start gap-2 px-3 py-2.5 rounded-lg border border-red-300 dark:border-red-900/60 bg-red-50 dark:bg-red-950/20 text-xs text-red-600 dark:text-red-400">
-                              <AlertCircle size={14} className="mt-0.5 shrink-0" />
-                              <span className="font-mono break-words flex-1">
-                                {planError || 'Could not load the plan.'}
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  void loadPlan();
-                                }}
-                                className="shrink-0 font-bold underline"
-                              >
-                                Retry
-                              </button>
-                            </div>
-                          )}
-
-                          {planStatus === 'none' && (
-                            <div className="flex flex-col items-center gap-1.5 text-center py-8 text-slate-500 dark:text-slate-400">
-                              <Inbox size={20} />
-                              <p className="text-xs font-semibold">No plan recorded yet.</p>
-                              <p className="text-xs">
-                                Run Format → Init → Validate → Plan to generate a reviewable plan.
-                              </p>
-                            </div>
-                          )}
-
-                          {planStatus === 'loaded' && planResp?.plan && (
-                            <>
-                              {confirmingApprove && !planResp.approved && (
-                                <div className="flex flex-wrap items-center gap-2 mb-3 px-3 py-2 rounded-lg border border-amber-300 dark:border-amber-700/50 bg-amber-50 dark:bg-amber-950/20">
-                                  <ShieldCheck size={14} className="text-amber-600 dark:text-amber-400 shrink-0" />
-                                  <span className="text-xs font-semibold text-amber-700 dark:text-amber-300 flex-1">
-                                    {planResp.review_mode === 'composite' ? (
-                                      <>
-                                        Approve the infrastructure plan AND the configuration dry-run? One
-                                        approval stamps both.
-                                      </>
-                                    ) : (
-                                      <>
-                                        Approve this plan and unlock Apply? The approval binds to the plan&apos;s
-                                        current sha256.
-                                      </>
-                                    )}
-                                  </span>
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      void doApprove();
-                                    }}
-                                    disabled={approvalPending}
-                                    className="px-3 py-1.5 text-xs font-bold rounded-md bg-[var(--color-brand-primary)] text-white hover:bg-[var(--color-brand-primary-hover)] disabled:opacity-50 active:scale-95 transition-all"
-                                  >
-                                    {approvalPending ? 'Approving…' : 'Confirm & approve'}
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={handleCancelApprove}
-                                    disabled={approvalPending}
-                                    className="px-3 py-1.5 text-xs font-bold rounded-md border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50 transition-all"
-                                  >
-                                    Cancel
-                                  </button>
-                                </div>
-                              )}
-                              {planResp.review_mode === 'composite' && (
-                                <div
-                                  data-testid="combined-review-strip"
-                                  className="mb-3 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/40 text-xs font-bold text-slate-700 dark:text-slate-300"
-                                >
-                                  Combined review — infrastructure plan + configuration dry-run
-                                </div>
-                              )}
-                              <TofuPlanOutput
-                                output=""
-                                planData={planResp.plan}
-                                planMeta={{
-                                  planSha256: planResp.plan_sha256,
-                                  approved: planResp.approved,
-                                  approvedAt: planResp.approval?.approved_at ?? null,
-                                  approvedBy: planResp.approval?.approved_by ?? null,
-                                  comment: planResp.approval?.comment ?? null,
-                                }}
-                                onApprove={handleApproveClick}
-                                onRevoke={() => {
-                                  void doRevoke();
-                                }}
-                                approvalPending={approvalPending}
-                                onResourceClick={(address) => toast.success(`Resource: ${address}`)}
-                              />
-                              {/* P2.2: the CM half of the combined review. Legacy sessions
-                                  never carry `review_mode === 'composite'` — nothing here
-                                  renders for them. TofuPlanOutput's banner Approve button
-                                  stays the SINGLE approve control (one POST stamps both). */}
-                              {planResp.review_mode === 'composite' && (
-                                <ConfigPreviewPanel
-                                  preview={planResp.config_preview ?? null}
-                                  onRegenerate={() => {
-                                    // force=1 regenerates the preview server-side; the whole
-                                    // pane body unmounts while planStatus flips to loading.
-                                    void loadPlan(true);
-                                  }}
-                                />
-                              )}
-                            </>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  ),
-                },
-                {
-                  id: 'apply',
-                  label: 'Apply',
-                  // VFY-3.4 — simulated apply (Floci local AWS emulator, :4566).
-                  // Same session, same plan document, same apply result. Interactive
-                  // here (NOT readOnly — PipelineDetailView keeps the readOnly form).
-                  content: (
-                    <SimulatedApplySection
-                      sessionId={workspaceId}
-                      planDoc={planResp?.plan ?? null}
-                      applyResult={tofu.lastResults.apply ?? null}
-                      applyStageStatus={tofu.stages.find((s) => s.id === 'apply')?.status}
-                      onAddLog={onAddLog}
-                    />
-                  ),
-                },
-              ]
-            : []),
-        ]}
-      />
-      )}
 
       {/* GT-3 §4 — session-notice banner (403 / 404 / 409), same family as the
           offline/connection band: one alert strip, dismissed by hand. */}
@@ -2639,71 +1956,6 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
           the "broken/old editor" symptom. A min-height floor keeps the editor
           usable; the shrinkable sections below absorb the deficit instead. */}
       <div className="flex flex-1 min-h-[240px] overflow-hidden">
-        {/* Sidebar Explorer */}
-        {!chromeExternal && (
-        <div
-          className="shrink-0 flex flex-col overflow-hidden transition-all"
-          style={{
-            width: sidebarOpen ? 'var(--size-m7-sidebar-width)' : '48px',
-            minWidth: sidebarOpen ? 'var(--size-m7-sidebar-width)' : '48px',
-            maxWidth: sidebarOpen ? 'var(--size-m7-sidebar-width)' : '48px',
-            transition:
-              'width var(--duration-m7-sidebar-transition) ease, min-width var(--duration-m7-sidebar-transition) ease, max-width var(--duration-m7-sidebar-transition) ease',
-          }}
-        >
-          {sidebarOpen ? (
-            <div
-              className="flex flex-col h-full overflow-auto border-r"
-              style={{
-                background: 'var(--color-m7-sidebar-bg)',
-                borderColor: 'var(--color-m7-sidebar-border)',
-              }}
-            >
-              <div className="flex-1 overflow-auto py-2">
-                <FileTree
-                  files={files}
-                  onFileSelect={onFileSelect}
-                  selectedFile={selectedFile}
-                />
-              </div>
-            </div>
-          ) : (
-            /* T11: collapsed → 48px icon rail — one FileCode button per file. */
-            <div
-              className="flex flex-col items-center gap-1 h-full overflow-y-auto py-2 border-r"
-              style={{
-                background: 'var(--theme-sidebar-bg)',
-                borderColor: 'var(--color-m7-sidebar-border)',
-              }}
-              data-testid="sidebar-icon-rail"
-            >
-              {files.map((file) => {
-                const isActive = selectedFile?.name === file.name;
-                return (
-                  <button
-                    key={file.name}
-                    title={file.name}
-                    aria-label={file.name}
-                    onClick={() => onFileSelect(file)}
-                    className="flex items-center justify-center w-8 h-8 rounded-md transition-colors text-slate-500 dark:text-slate-400 hover:opacity-80"
-                    style={
-                      isActive
-                        ? {
-                            background: 'var(--theme-tab-active-bg)',
-                            border: '1px solid var(--theme-brand)',
-                            color: 'var(--theme-brand)',
-                          }
-                        : undefined
-                    }
-                  >
-                    <FileCode size={14} />
-                  </button>
-                );
-              })}
-            </div>
-          )}
-        </div>
-        )}
 
         {/* Monaco Editor / Diff Editor */}
         <div className="flex-1 min-w-0 h-full relative">
@@ -2943,54 +2195,6 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
         </div>
       )}
 
-      {/* T5 — bottom dock consolidated to Logs + Problems. Pipeline / Plan /
-          Apply moved up into the PipelineRibbon; every modal (SimApplyConfirmModal,
-          RepairDiffModal x2, save-conflict) still renders OUTSIDE the dock. Panes
-          are keep-alive: inactive bodies stay mounted (display:none) so stage
-          timers, mount probes and handlers keep parity across tab switches. */}
-      {!chromeExternal && (
-      <BottomDock
-        activePaneId={dockPane}
-        onPaneChange={handleDockPaneChange}
-        panes={[
-          {
-            id: 'logs',
-            label: 'Logs',
-            // T3 — per-stage log tabs with streaming tails + failure auto-focus.
-            content: (
-              <StageLogPane
-                tracks={stageTracks}
-                runs={stageRuns.tracks}
-                activeTool={logActiveTool}
-              />
-            ),
-          },
-          {
-            id: 'problems',
-            label: 'Problems',
-            badge: problems.length > 0 ? (
-              <span data-testid="problems-segmented-badge">
-                <span className="text-red-500">{problemCounts.errors}</span>
-                {problemCounts.warnings > 0 && <span className="text-amber-500">/{problemCounts.warnings}</span>}
-              </span>
-            ) : undefined,
-            // VFY-1.4 — problems strip. API unchanged; the dock tab merely owns
-            // WHO renders it (opening the tab expands the body).
-            content: (
-              <ProblemsPane
-                problems={problems}
-                open={problemsOpen}
-                onToggle={() => setProblemsOpen(!problemsOpen)}
-                onJump={jumpToProblem}
-                // P2c: security rows/groups can commission an AI fix proposal.
-                onFixProblem={(problem) => { void handleFixSecurityProblems([problem], 'single'); }}
-                onFixGroup={(_group, groupProblems) => { void handleFixSecurityProblems(groupProblems, 'group'); }}
-              />
-            ),
-          },
-        ]}
-      />
-      )}
 
       {/* T8 — stage-fix proposal review card (panel-level overlay, sibling of
           the dock: backdrop + centered card). Esc/backdrop/X close = DISMISS

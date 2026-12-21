@@ -3,7 +3,7 @@
  * T8 — loop integration for the bounded stage-fix review cycle.
  *
  * REAL MonacoWorkspacePanel + REAL useStageRuns/useTofuStages against a fake
- * fetch router: a failing validate stage → "Fix with AI" POSTs
+ * fetch router: a failing validate stage → the editor lightbulb "Fix with AI" command POSTs
  * /api/tofu/{sid}/stage-fixes (body carries the buffer sha256) → the proposal
  * card renders → "Accept all hunks & re-run" applies the hunks ONCE
  * (/api/code/save called exactly once with the applied content) and AUTO re-runs
@@ -17,8 +17,10 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createHash, webcrypto } from 'node:crypto';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import MonacoWorkspacePanel from '../ui/MonacoWorkspacePanel';
+import type { RunbarState } from '../ui/MonacoWorkspacePanel';
+import { COMMAND_FIX_WITH_AI } from '../ui/codeActions';
 import type { GeneratedFile } from '../types';
 
 // jsdom sometimes lacks crypto.subtle — bridge to Node's webcrypto when so.
@@ -50,6 +52,12 @@ const toastMock = vi.hoisted(() => {
 
 vi.mock('react-hot-toast', () => ({ __esModule: true, default: toastMock.api }));
 
+// Command-bus capture: the panel registers iacgenie.* commands at module load;
+// the tests fire them exactly like the Monaco lightbulb would.
+const commandMock = vi.hoisted(() => ({
+  commands: new Map<string, (...args: unknown[]) => void>(),
+}));
+
 vi.mock('monaco-editor', () => ({
   __esModule: true,
   languages: {
@@ -57,8 +65,12 @@ vi.mock('monaco-editor', () => ({
     register: () => undefined,
     setMonarchTokensProvider: () => undefined,
     setLanguageConfiguration: () => undefined,
+    registerCodeActionProvider: () => ({ dispose: () => undefined }),
   },
   editor: {
+    registerCommand: (id: string, fn: (...args: unknown[]) => void) => {
+      commandMock.commands.set(id, fn);
+    },
     defineTheme: () => undefined,
     setModelMarkers: () => undefined,
     setTheme: () => undefined,
@@ -288,49 +300,61 @@ const callsTo = (calls: CallRecord[], needle: string, method?: string) =>
 // ---------------------------------------------------------------------------
 
 const onAddLog = vi.fn();
+const onRunbar = vi.fn();
+let stageNonce = 0;
 
-const renderPanel = () =>
-  render(
-    <MonacoWorkspacePanel
-      workspaceId={SID}
-      files={[MAIN_TF]}
-      selectedFile={MAIN_TF}
-      onFileSelect={vi.fn()}
-      onAddLog={onAddLog}
-    />
-  );
+const panelJsx = (runStageRequest?: { stageId: string; nonce: number }) => (
+  <MonacoWorkspacePanel
+    workspaceId={SID}
+    files={[MAIN_TF]}
+    selectedFile={MAIN_TF}
+    onFileSelect={vi.fn()}
+    onAddLog={onAddLog}
+    onRunbarStateChange={onRunbar}
+    {...(runStageRequest ? { runStageRequest } : {})}
+  />
+);
 
-const chipNode = (label: string): HTMLElement | null => {
-  for (const element of screen.queryAllByText(label)) {
-    const parent = element.parentElement;
-    if (parent && parent.classList.contains('cursor-pointer')) return parent;
-  }
-  return null;
+const renderPanel = () => {
+  stageNonce = 0;
+  return render(panelJsx());
 };
 
-const chipShowsColour = (label: string, fragment: string): boolean => {
-  const node = chipNode(label);
-  return node ? node.querySelector(`[class*="${fragment}"]`) !== null : false;
+/** Drive one stage through the T8 runStageRequest seam; await its verdict. */
+const runStageViaSeam = async (
+  rerender: (ui: React.ReactElement) => void,
+  stageId: string,
+  expectedStatus = 'success'
+) => {
+  stageNonce += 1;
+  rerender(panelJsx({ stageId, nonce: stageNonce }));
+  await waitFor(() => {
+    const last = onRunbar.mock.calls.at(-1)?.[0] as RunbarState | undefined;
+    expect(last?.stageStates[stageId]?.status).toBe(expectedStatus);
+  }, { timeout: 4000 });
 };
 
-const runStageChip = async (label: string) => {
-  const node = chipNode(label);
-  if (!node) throw new Error(`stage chip "${label}" is not rendered`);
-  fireEvent.click(node);
-  await waitFor(() => expect(chipShowsColour(label, 'emerald')).toBe(true), { timeout: 4000 });
+const failValidateAndWait = async (rerender: (ui: React.ReactElement) => void) => {
+  await runStageViaSeam(rerender, 'validate', 'failed');
 };
 
-const failValidateAndWait = async () => {
-  const node = chipNode('Validate');
-  if (!node) throw new Error('stage chip "Validate" is not rendered');
-  fireEvent.click(node);
-  await waitFor(() => expect(chipShowsColour('Validate', 'red')).toBe(true), { timeout: 4000 });
-  await screen.findByTestId('stagerunner-failure-fix-ai');
+const runFormatAndInit = async (rerender: (ui: React.ReactElement) => void) => {
+  await runStageViaSeam(rerender, 'format');
+  await runStageViaSeam(rerender, 'init');
 };
 
-const runFormatAndInit = async () => {
-  await runStageChip('Format');
-  await runStageChip('Init');
+/** T10: commission "Fix with AI" through the editor lightbulb command bus. */
+const fireFixWithAi = () => {
+  const cmd = commandMock.commands.get(COMMAND_FIX_WITH_AI);
+  if (!cmd) throw new Error('iacgenie.fixWithAI command was never registered');
+  act(() => {
+    cmd(ERROR_LOG, {
+      severity: 8,
+      message: ERROR_LOG,
+      startLineNumber: 2,
+      startColumn: 1,
+    });
+  });
 };
 
 const logMessages = (): string[] =>
@@ -350,16 +374,16 @@ describe('MonacoWorkspacePanel — T8 stage-fix loop (save-once + runStage-once)
   it('happy path: Fix with AI → proposal → Accept all → save ONCE + re-run ONCE → card closes', async () => {
     const scenario: Scenario = { validateOk: false };
     const calls = installFetch(scenario);
-    renderPanel();
+    const { rerender } = renderPanel();
 
-    await runFormatAndInit();
-    await failValidateAndWait();
+    await runFormatAndInit(rerender);
+    await failValidateAndWait(rerender);
 
     const beforeFixAi = callsTo(calls, '/api/tofu/', 'POST').filter(
       (c) => c.url.includes('/validate')
     ).length;
 
-    fireEvent.click(screen.getByTestId('stagerunner-failure-fix-ai'));
+    fireFixWithAi();
 
     // Proposal card renders with the attempt chip and the correct POST body.
     await screen.findByTestId('stagefix-card');
@@ -409,11 +433,11 @@ describe('MonacoWorkspacePanel — T8 stage-fix loop (save-once + runStage-once)
   it('repeated failures walk the attempt ladder to the capped hand-back (no further AI POSTs from the card)', async () => {
     const scenario: Scenario = { validateOk: false };
     const calls = installFetch(scenario);
-    renderPanel();
+    const { rerender } = renderPanel();
 
-    await runFormatAndInit();
-    await failValidateAndWait();
-    fireEvent.click(screen.getByTestId('stagerunner-failure-fix-ai'));
+    await runFormatAndInit(rerender);
+    await failValidateAndWait(rerender);
+    fireFixWithAi();
     await screen.findByTestId('stagefix-card');
 
     // Attempt 1 → accept → re-run FAILS → reopened offers attempt 2.
@@ -460,7 +484,7 @@ describe('MonacoWorkspacePanel — T8 stage-fix loop (save-once + runStage-once)
 
     // Server-authoritative enforcement: even a manual re-click gets the 409 cap
     // and renders the SAME hand-back (no client drift possible).
-    fireEvent.click(screen.getByTestId('stagerunner-failure-fix-ai'));
+    fireFixWithAi();
     await waitFor(() => expect(screen.getByTestId('stagefix-capped')).toBeTruthy(), { timeout: 4000 });
     expect(callsTo(calls, '/stage-fixes', 'POST')).toHaveLength(4);
   }, 60000);
@@ -468,11 +492,11 @@ describe('MonacoWorkspacePanel — T8 stage-fix loop (save-once + runStage-once)
   it('reject path: save and re-run are NEVER called, buffers stay untouched', async () => {
     const scenario: Scenario = { validateOk: false };
     const calls = installFetch(scenario);
-    renderPanel();
+    const { rerender } = renderPanel();
 
-    await runFormatAndInit();
-    await failValidateAndWait();
-    fireEvent.click(screen.getByTestId('stagerunner-failure-fix-ai'));
+    await runFormatAndInit(rerender);
+    await failValidateAndWait(rerender);
+    fireFixWithAi();
     await screen.findByTestId('stagefix-card');
 
     const validatePostsBefore = callsTo(calls, '/api/tofu/', 'POST').filter((c) =>
@@ -495,11 +519,11 @@ describe('MonacoWorkspacePanel — T8 stage-fix loop (save-once + runStage-once)
   it('Esc-close path: card dismisses WITHOUT deciding — no audit log, buffers untouched, still recoverable', async () => {
     const scenario: Scenario = { validateOk: false };
     const calls = installFetch(scenario);
-    renderPanel();
+    const { rerender } = renderPanel();
 
-    await runFormatAndInit();
-    await failValidateAndWait();
-    fireEvent.click(screen.getByTestId('stagerunner-failure-fix-ai'));
+    await runFormatAndInit(rerender);
+    await failValidateAndWait(rerender);
+    fireFixWithAi();
     await screen.findByTestId('stagefix-card');
 
     const validatePostsBefore = callsTo(calls, '/api/tofu/', 'POST').filter((c) =>
@@ -521,7 +545,7 @@ describe('MonacoWorkspacePanel — T8 stage-fix loop (save-once + runStage-once)
     expect(MAIN_TF.content).toBe(OLD_CONTENT);
 
     // Recoverability: re-clicking Fix with AI commissions the loop again.
-    fireEvent.click(screen.getByTestId('stagerunner-failure-fix-ai'));
+    fireFixWithAi();
     await screen.findByTestId('stagefix-card');
     expect(callsTo(calls, '/stage-fixes', 'POST').length).toBeGreaterThanOrEqual(2);
   }, 30000);
