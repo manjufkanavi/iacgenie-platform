@@ -260,6 +260,12 @@
   word-break: break-word;
 }
 
+.stage-runner .sr-chip-reason {
+  font-size: 10px;
+  opacity: 0.75;
+  padding: 2px 6px;
+}
+
 .stage-runner .sr-chip-status {
   display: inline-flex;
   align-items: center;

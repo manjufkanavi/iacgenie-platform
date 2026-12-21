@@ -154,7 +154,7 @@ describe('StageRunner', () => {
     expect(screen.getByTestId('stagerunner-run-opentofu').textContent).toContain('Re-run Checks');
   });
 
-  it('click contract: failed toggles detail, eligible idle runs discrete, locked is no-op', () => {
+  it('click contract: failed toggles detail, eligible idle runs discrete, locked runs prereq', () => {
     const onRunStage = vi.fn();
     const onFixWithAi = vi.fn();
     const runs = {
@@ -186,9 +186,10 @@ describe('StageRunner', () => {
     fireEvent.click(screen.getByTestId('stagerunner-chip-opentofu-format'));
     expect(onRunStage).toHaveBeenCalledWith('opentofu', 'format');
 
-    // locked chip → deliberate no-op
+    // locked chip → runs its first actionable unmet prerequisite
     fireEvent.click(screen.getByTestId('stagerunner-chip-opentofu-init'));
-    expect(onRunStage).toHaveBeenCalledTimes(1);
+    expect(onRunStage).toHaveBeenCalledWith('opentofu', 'format');
+    expect(onRunStage).toHaveBeenCalledTimes(2);
   });
 
   it('failure banner names the stopped stage and offers Fix-with-AI', () => {
@@ -234,5 +235,121 @@ describe('StageRunner', () => {
 
     fireEvent.click(chip);
     expect(onRunStage).not.toHaveBeenCalled();
+  });
+
+  it('locked chip renders an inline reason carrying the gate reason verbatim', () => {
+    const runs = {
+      opentofu: mkState('opentofu', {
+        stages: STAGE_PIPELINES.opentofu.map((def) => ({
+          id: def.id,
+          status: def.id === 'format' ? ('success' as const) : ('idle' as const),
+        })),
+        eligibility: {
+          format: { enabled: true },
+          init: { enabled: false, reason: 'Requires Format to succeed first' },
+          validate: { enabled: false, reason: 'Requires Init to succeed first' },
+          security: { enabled: false, reason: 'Requires Validate to succeed first' },
+          plan: { enabled: false, reason: 'Requires Security to succeed first' },
+          apply: { enabled: false, reason: 'Requires Plan to succeed first' },
+        },
+      }),
+    };
+    render(<StageRunner {...baseProps({ runs })} />);
+
+    const reason = screen.getByTestId('stagerunner-reason-opentofu-init');
+    expect(reason.textContent).toContain('Requires Format to succeed first');
+  });
+
+  it('renders no emoji corner marks (Lock/Ban icons replace 🔒/⊘)', () => {
+    const runs = {
+      opentofu: mkState('opentofu', {
+        stages: STAGE_PIPELINES.opentofu.map((def) => ({
+          id: def.id,
+          status: def.id === 'format' ? ('success' as const) : ('idle' as const),
+        })),
+        eligibility: {
+          format: { enabled: true },
+          init: { enabled: false, reason: 'Requires Format to succeed first' },
+        },
+      }),
+      chef: mkState('chef'),
+    };
+    const { container } = render(
+      <StageRunner {...baseProps({ tracks: [infraTrack, chefTrack], runs })} />
+    );
+
+    expect(container.textContent).not.toContain('🔒');
+    expect(container.textContent).not.toContain('⊘');
+  });
+
+  it('locked chip whose prerequisite already succeeded does NOT call onRunStage', () => {
+    const onRunStage = vi.fn();
+    const runs = {
+      opentofu: mkState('opentofu', {
+        stages: STAGE_PIPELINES.opentofu.map((def) => ({
+          id: def.id,
+          status: def.id === 'format' ? ('success' as const) : ('idle' as const),
+        })),
+        eligibility: {
+          format: { enabled: true },
+          init: { enabled: false, reason: 'Requires Format to succeed first' },
+        },
+      }),
+    };
+    render(<StageRunner {...baseProps({ runs, onRunStage })} />);
+
+    fireEvent.click(screen.getByTestId('stagerunner-chip-opentofu-init'));
+    expect(onRunStage).not.toHaveBeenCalled();
+  });
+
+  it('locked chip with only-unavailable prereq stays silent and shows the special reason', () => {
+    const onRunStage = vi.fn();
+    const synthTrack: StageTrack = {
+      tool: 'chef',
+      title: 'SYNTH',
+      stages: [
+        { id: 'a', label: 'A', cmd: 'a', glyph: '▸', detail: '', tool: 'chef', runner: 'cm', prerequisites: [] },
+        {
+          id: 'b',
+          label: 'B',
+          cmd: 'b',
+          glyph: '▸',
+          detail: '',
+          tool: 'chef',
+          runner: 'cm',
+          prerequisites: ['a'],
+          availability: 'unavailable',
+          availabilityNote: 'blocked image',
+        },
+        { id: 'c', label: 'C', cmd: 'c', glyph: '▸', detail: '', tool: 'chef', runner: 'cm', prerequisites: ['b'] },
+      ],
+    };
+    const synthState: ToolRunState = {
+      stages: [
+        { id: 'a', status: 'idle' },
+        { id: 'b', status: 'idle' },
+        { id: 'c', status: 'idle' },
+      ],
+      eligibility: {
+        a: { enabled: true },
+        b: { enabled: false, reason: 'x' },
+        c: { enabled: false, reason: 'Requires B to succeed first' },
+      },
+      running: new Set<string>(),
+      isExecuting: false,
+      lastResults: {},
+      diagnostics: {},
+    };
+    render(
+      <StageRunner
+        {...baseProps({ tracks: [synthTrack], runs: { chef: synthState }, onRunStage })}
+      />
+    );
+
+    fireEvent.click(screen.getByTestId('stagerunner-chip-chef-c'));
+    expect(onRunStage).not.toHaveBeenCalled();
+    expect(screen.getByTestId('stagerunner-reason-chef-c').textContent).toBe(
+      'Prerequisite unavailable — cannot run yet'
+    );
   });
 });

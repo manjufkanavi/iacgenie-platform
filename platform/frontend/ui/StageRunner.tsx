@@ -9,12 +9,14 @@
  * Click contract mirrors PipelineGraph EXACTLY (P3a semantics):
  *   failed chip        → toggles inline detail (error log + Fix-with-AI)
  *   eligible idle chip → discrete run via onRunStage
- *   locked/running/unavailable chip → deliberate no-op with reason tooltip
+ *   locked chip → runs its first actionable unmet prerequisite via onRunStage;
+ *   running/unavailable chip → deliberate no-op. Reason shown inline (.sr-chip-reason)
+ *   plus tooltip (belt-and-braces).
  * `requiresApproval` nodes route through the panel's confirm modals —
  * StageRunner never bypasses them.
  */
 import React, { useEffect, useState } from 'react';
-import { AlertTriangle, Check, Play, Sparkles, X } from 'lucide-react';
+import { AlertTriangle, Ban, Check, Lock, Play, Sparkles, X } from 'lucide-react';
 import type { ToolId, StageDef } from '../constants/stagePipelines';
 import type { ToolRunState } from '../hooks/useStageRuns';
 import './StageRunner.css';
@@ -165,7 +167,8 @@ const StageRunner: React.FC<StageRunnerProps> = ({
     );
   };
 
-  const renderChip = (tool: ToolId, def: StageDef) => {
+  const renderChip = (track: StageTrack, def: StageDef) => {
+    const tool = track.tool;
     const state = runs[tool];
     const stage = state?.stages.find((s) => s.id === def.id);
     const status = stage?.status ?? 'idle';
@@ -175,6 +178,16 @@ const StageRunner: React.FC<StageRunnerProps> = ({
     const locked = Boolean(
       gate && !gate.enabled && status !== 'failed' && status !== 'running' && !unavailable
     );
+    // T4: computed ONCE, shared by the click handler and the inline reason block.
+    const unmetPrereqs = def.prerequisites.filter((pid) => {
+      const p = state?.stages.find((s) => s.id === pid);
+      return !p || p.status !== 'success';
+    });
+    // A prereq missing from track.stages counts as actionable.
+    const actionableUnmet = unmetPrereqs.find(
+      (pid) => track.stages.find((d) => d.id === pid)?.availability !== 'unavailable'
+    );
+    const blockedByUnavailableOnly = locked && unmetPrereqs.length > 0 && !actionableUnmet;
     const open = Boolean(openKeys[`${tool}:${def.id}`]);
     const clickable = !blocked && !unavailable && status !== 'running';
 
@@ -201,7 +214,10 @@ const StageRunner: React.FC<StageRunnerProps> = ({
       if (!isExecuting && onRunStage && gate?.enabled) {
         onRunStage(tool, def.id);
       }
-      // locked chips: deliberate no-op (tooltip carries the verbatim reason).
+      if (locked) {
+        if (actionableUnmet && onRunStage && !isExecuting) onRunStage(tool, actionableUnmet);
+        return;
+      }
     };
 
     return (
@@ -228,11 +244,11 @@ const StageRunner: React.FC<StageRunnerProps> = ({
             </span>
           ) : unavailable ? (
             <span className="sr-corner sr-unavailable-mark" data-testid={`stagerunner-unavailable-${tool}-${def.id}`} aria-hidden="true">
-              ⊘
+              <Ban size={10} />
             </span>
           ) : locked ? (
             <span className="sr-corner sr-lock" data-testid={`stagerunner-lock-${tool}-${def.id}`} aria-hidden="true">
-              🔒
+              <Lock size={10} />
             </span>
           ) : null}
 
@@ -264,6 +280,15 @@ const StageRunner: React.FC<StageRunnerProps> = ({
               {unavailable ? 'Unavailable' : locked ? 'Locked' : STATUS_WORD[status]}
             </span>
           </div>
+          {(locked || unavailable) && (
+            <div className="sr-chip-reason" data-testid={`stagerunner-reason-${tool}-${def.id}`}>
+              {unavailable
+                ? (def.availabilityNote ?? 'Unavailable')
+                : blockedByUnavailableOnly
+                ? 'Prerequisite unavailable — cannot run yet'
+                : (gate?.reason ?? 'Prerequisite not met')}
+            </div>
+          )}
           {renderTimer(tool, def, state)}
           {renderDelta(tool, def, state)}
           {repairChip && repairChip.tool === tool && repairChip.stageId === def.id && (
@@ -338,7 +363,7 @@ const StageRunner: React.FC<StageRunnerProps> = ({
                   →
                 </span>
               )}
-              {renderChip(track.tool, def)}
+              {renderChip(track, def)}
             </React.Fragment>
           ))}</div>
         </div>
