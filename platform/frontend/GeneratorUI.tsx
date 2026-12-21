@@ -14,6 +14,18 @@ import PromptCanvas from './pipeline/PromptCanvas';
 const MonacoWorkspacePanel = React.lazy(() => import('./ui/MonacoWorkspacePanel'));
 import { LABELS } from './hooks/useTofuStages';
 import AiChatPromptBar from './ui/AiChatPromptBar';
+import IdeWorkspaceShell from './ui/IdeWorkspaceShell';
+
+// AI Infra IDE v2 promptBar slash commands (approved mock: promptBar row).
+// Defined HERE rather than exported from AiChatPromptBar because several
+// GeneratorUI tests vi.mock('../ui/AiChatPromptBar') with a default-only
+// factory — a new named export there would break those mocks.
+const IDE_SLASH_COMMANDS = [
+  { label: '/fix', insert: 'Fix the error in the active file: ' },
+  { label: '/scan', insert: 'Run a security scan and report findings: ' },
+  { label: '/plan', insert: 'Show the OpenTofu plan preview: ' },
+  { label: '/explain', insert: 'Explain what this stack provisions: ' },
+];
 import { RailPhaseState } from './pipeline/PipelineRail';
 import ConversationalClarifyAgent from './pipeline/ConversationalClarifyAgent';
 import InlineReviewPanel from './pipeline/InlineReviewPanel';
@@ -1436,6 +1448,45 @@ const GeneratorUI: React.FC = () => {
   // Mirrors handleGenerate's lookup so PromptCanvas can persist modelConfigId.
   const selectedCfg = modelConfigs.find(cfg => (cfg.model_name || (cfg as any).model) === model);
 
+  // ---------------------------------------------------------------------
+  // AI Infra IDE v2 shell wiring (approved mock:
+  // ~/.hermes/cache/scratch/iacgenie-monaco-ai-ide-v2.html). The mock's
+  // header#topbar + aside#aiPanel were never assembled into the live
+  // generator — this is the missing "modern Monaco editor" chrome. Every
+  // control is live: CLOUD segment flips the generator provider (next run),
+  // CONFIG segment opens Settings → CM, model chip is informational, theme
+  // toggle is the shared P3b ThemeToggle. The AI rail's Ask box routes into
+  // the SAME iterate flow as the prompt bar (handleIterate), and its ACTION
+  // TRAIL replays real validationLogs — nothing fabricated.
+  // ---------------------------------------------------------------------
+  const ideTopBarProps = {
+    projectName: currentProject?.name,
+    jobId: jobId || lastCompletedJobId || undefined,
+    connected: Boolean(wsConnected),
+    provider: String(provider || '').toUpperCase(),
+    onProviderChange: (p: string) =>
+      setGeneratorConfig({ provider: p.toLowerCase() as CloudProvider }),
+    cmTool: projectCmTool,
+    onOpenCmSettings: () => useAppStore.getState().navigate('settings'),
+    modelName: model,
+  };
+  const ideSidePanelProps = {
+    ctxChips: [
+      selectedFile?.name,
+      String(provider || '').toUpperCase(),
+      projectCmTool && projectCmTool !== 'none' ? projectCmTool : undefined,
+      stage,
+    ].filter(Boolean) as string[],
+    auditLines: validationLogs.slice(-12).map((l) => ({
+      ts: l.timestamp,
+      stage: l.stage,
+      status: l.status,
+      message: l.message,
+    })),
+    onAsk: (p: string) => { handleIterate(p); },
+    askDisabled: generationStatus === 'running' || isLoading,
+  };
+
   return (
     <div className="space-y-6 pb-32">
       {stage === 'results' ? (
@@ -1449,8 +1500,13 @@ const GeneratorUI: React.FC = () => {
               key="workspace"
               initial={{ opacity: 0, y: 20 }}
               animate={{ opacity: 1, y: 0 }}
-              className="h-[calc(100vh-240px)] min-h-[520px] max-h-[860px] w-full overflow-hidden rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm bg-slate-50 dark:bg-gray-900 flex flex-col"
+              className="h-[calc(100vh-240px)] min-h-[520px] max-h-[860px] w-full"
             >
+              <IdeWorkspaceShell
+                className="h-full w-full rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm"
+                topBar={ideTopBarProps}
+                sidePanel={ideSidePanelProps}
+              >
               <React.Suspense fallback={<div className="flex-1 flex items-center justify-center p-8"><span className="text-sm text-slate-500">Loading editor…</span></div>}>
                 <MonacoWorkspacePanel
                   files={generatedCode}
@@ -1475,6 +1531,7 @@ ${errorLog}`);
                   gitRepos={gitRepos}
                 />
               </React.Suspense>
+              </IdeWorkspaceShell>
             </motion.div>
           )}
           {/* AI Chat Prompt Bar */}
@@ -1496,6 +1553,7 @@ ${errorLog}`);
                 }}
                 isDisabled={generationStatus === 'running' || isLoading}
                 isLoading={isLoading}
+                slashCommands={IDE_SLASH_COMMANDS}
               />
             </motion.div>
           )}
@@ -1635,7 +1693,10 @@ ${errorLog}`);
                 {/* Draft code stays visible through review when the REST fallback
                     already delivered files (F1 pin). */}
                 {generatedCode && generatedCode.length > 0 && (
-                  <div className="h-[60vh] min-h-[320px] w-full overflow-hidden rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm bg-slate-50 dark:bg-gray-900 flex flex-col">
+                  <IdeWorkspaceShell
+                    className="h-[60vh] min-h-[320px] w-full rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm"
+                    topBar={{ ...ideTopBarProps, compact: true }}
+                  >
                     <React.Suspense fallback={<div className="flex-1 flex items-center justify-center p-8"><span className="text-sm text-slate-500">Loading editor…</span></div>}>
                       <MonacoWorkspacePanel
                         files={generatedCode}
@@ -1654,7 +1715,7 @@ ${errorLog}`);
                         gitRepos={gitRepos}
                       />
                     </React.Suspense>
-                  </div>
+                  </IdeWorkspaceShell>
                 )}
                 {/* Human Review UI */}
                 {/* F2: gated purely on the OBSERVED status — never on an effect-derived
@@ -1721,7 +1782,10 @@ ${errorLog}`);
                 {/* sessionBinding pin: Monaco mounts ONLY once files exist — never a
                     NULL stub mid-run before the first delivery. */}
                 {generatedCode && generatedCode.length > 0 && (
-                  <div className="h-[60vh] min-h-[320px] w-full overflow-hidden rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm bg-slate-50 dark:bg-gray-900 flex flex-col">
+                  <IdeWorkspaceShell
+                    className="h-[60vh] min-h-[320px] w-full rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm"
+                    topBar={{ ...ideTopBarProps, compact: true }}
+                  >
                     <React.Suspense fallback={<div className="flex-1 flex items-center justify-center p-8"><span className="text-sm text-slate-500">Loading editor…</span></div>}>
                       <MonacoWorkspacePanel
                         files={generatedCode}
@@ -1740,7 +1804,7 @@ ${errorLog}`);
                         gitRepos={gitRepos}
                       />
                     </React.Suspense>
-                  </div>
+                  </IdeWorkspaceShell>
                 )}
               </>
             )}

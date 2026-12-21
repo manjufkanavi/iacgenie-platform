@@ -9,6 +9,13 @@ const EXAMPLE_PROMPTS = [
   'Add an S3 backend for state',
 ];
 
+// AI Infra IDE v2 (approved mock) — promptBar slash commands. Optional: the
+// bar renders identically to before when `slashCommands` is not supplied.
+export interface SlashCommand {
+  label: string;
+  insert: string;
+}
+
 interface AiChatPromptBarProps {
   value: string;
   onChange: (val: string) => void;
@@ -16,6 +23,8 @@ interface AiChatPromptBarProps {
   placeholder?: string;
   isDisabled?: boolean;
   isLoading?: boolean;
+  /** IDE v2 promptBar slash chips (/fix /scan /plan /explain). */
+  slashCommands?: SlashCommand[];
 }
 
 const AiChatPromptBar: React.FC<AiChatPromptBarProps> = ({
@@ -25,6 +34,7 @@ const AiChatPromptBar: React.FC<AiChatPromptBarProps> = ({
   placeholder = 'Ask AI to modify code... (e.g. "Add security group rule for port 443")',
   isDisabled = false,
   isLoading = false,
+  slashCommands,
 }) => {
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -60,6 +70,21 @@ const AiChatPromptBar: React.FC<AiChatPromptBarProps> = ({
         </div>
       )}
       <form onSubmit={handleSubmit} className="relative group">
+        {/* IDE v2 slash-command chips — inserted into the input on click. */}
+        {slashCommands && slashCommands.length > 0 && (
+          <div className="flex flex-wrap gap-1.5 mb-2" data-testid="prompt-bar-slash-chips">
+            {slashCommands.map((cmd) => (
+              <button
+                key={cmd.label}
+                type="button"
+                onClick={() => onChange(cmd.insert)}
+                className="px-2 py-0.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono text-[11px] text-slate-500 dark:text-slate-400 hover:border-orange-400 hover:text-orange-600 dark:hover:text-orange-400 transition-colors"
+              >
+                {cmd.label}
+              </button>
+            ))}
+          </div>
+        )}
         <div
           className={`flex items-center w-full bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 rounded-xl px-4 py-2.5 transition-all duration-200 relative z-10 ${
             isDisabled ? 'opacity-60 cursor-not-allowed' : 'hover:border-slate-300 dark:hover:border-slate-700'
