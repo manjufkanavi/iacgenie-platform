@@ -3,7 +3,7 @@
 import React, { useState } from 'react';
 import { GeneratedFile } from './types';
 import { ICONS } from './icons';
-import type { ToolId } from './constants/stagePipelines';
+import { LANE_ORDER, bucketFilesByLane, type LaneId } from './ui/workspace/laneClassification';
 
 interface FileTreeProps {
   files: GeneratedFile[];
@@ -51,42 +51,12 @@ const buildFileTree = (files: GeneratedFile[]): TreeNode => {
 // `grouped` is falsy the legacy render below is untouched.
 // ============================================================
 
-/** Lane ids mirror ToolId from constants/stagePipelines.ts (read-only truth), plus a neutral fallback. */
-type LaneId = ToolId | 'other';
-
-const LANE_ORDER: LaneId[] = ['opentofu', 'ansible', 'chef', 'puppet'];
-
 const LANE_TITLES: Record<LaneId, string> = {
   opentofu: 'OpenTofu',
   ansible: 'Ansible',
   chef: 'Chef',
   puppet: 'Puppet',
   other: 'Other',
-};
-
-const extensionOf = (name: string): string => name.split('.').pop()?.toLowerCase() ?? '';
-
-/**
- * Bucket a generated file into its lane. Heuristics deliberately mirror the
- * app's existing CM classification (ui/monaco-themes.ts getLanguageFromExtension
- * / resolveLanguage): .tf/.tfvars → hcl/opentofu, .rb → Chef, .pp → Puppet,
- * yml/yaml playbooks are sniffed by content (hosts:/tasks:/- name:/- hosts:)
- * OR by the elected cmTool ('ansible'); inventory-style .ini files join the
- * Ansible lane. Unmatched files fall to the neutral 'other' lane.
- */
-const classifyFileToLane = (file: GeneratedFile, cmTool: string | null): LaneId => {
-  const ext = extensionOf(file.name);
-  if (ext === 'tf' || ext === 'tfvars') return 'opentofu';
-  if (ext === 'rb') return 'chef';
-  if (ext === 'pp') return 'puppet';
-  const baseName = file.name.split('/').pop()?.toLowerCase() ?? '';
-  if (ext === 'yml' || ext === 'yaml') {
-    // Same playbook content sniff used by resolveLanguage (ui/monaco-themes.ts).
-    const looksLikePlaybook = /(^|\n)\s*(hosts:|tasks:|- name:|- hosts:)/.test(file.content ?? '');
-    if (looksLikePlaybook || cmTool === 'ansible') return 'ansible';
-  }
-  if (ext === 'ini' && (baseName.startsWith('inventory') || baseName === 'hosts')) return 'ansible';
-  return 'other';
 };
 
 const FileLane: React.FC<{
@@ -217,16 +187,7 @@ const FileTreeItem: React.FC<{
 const FileTree: React.FC<FileTreeProps> = ({ files, onFileSelect, selectedFile, grouped = false, cmTool = null }) => {
   if (grouped) {
     const normalizedCmTool = cmTool && cmTool !== 'none' ? cmTool.toLowerCase() : null;
-    const buckets: Record<LaneId, GeneratedFile[]> = {
-      opentofu: [],
-      ansible: [],
-      chef: [],
-      puppet: [],
-      other: [],
-    };
-    files.forEach((file) => {
-      buckets[classifyFileToLane(file, normalizedCmTool)].push(file);
-    });
+    const buckets = bucketFilesByLane(files, normalizedCmTool);
     return (
       <div className="space-y-2">
         <h3 className="text-sm font-semibold text-[#64748b] dark:text-[#94a3b8] uppercase tracking-wider px-2">Project Files</h3>
