@@ -115,6 +115,12 @@ export interface RunbarState {
   scanStatus: 'idle' | 'running' | 'pass' | 'fail' | 'off';
   /** First requiresApproval stage whose prerequisites passed but which has not yet succeeded/started. */
   pendingApprovalStageId?: string | null;
+  /**
+   * T2 (egress): per-tool truth — keyed by ToolId, then stage id. Gives the
+   * host disambiguation for shared stage ids across tracks without changing
+   * the legacy `stageStates` shape above.
+   */
+  tracks?: Record<string, Record<string, { status: string; running?: boolean }>>;
 }
 
 interface MonacoWorkspacePanelProps {
@@ -189,7 +195,9 @@ interface MonacoWorkspacePanelProps {
    * path (chip semantics: approval gates confirm first; everything else executes
    * via useStageRuns). The panel remains the sole owner of execution (R4).
    */
-  runStageRequest?: { stageId: string; nonce: number };
+  /** `tool` (optional) qualifies the target track — that tool's stages are
+   * searched FIRST; absent/unknown falls back to the legacy first-match order. */
+  runStageRequest?: { stageId: string; nonce: number; tool?: string };
 }
 
 const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
@@ -555,8 +563,16 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
     if (!runStageRequest) return;
     if (lastRunStageNonceRef.current === runStageRequest.nonce) return;
     lastRunStageNonceRef.current = runStageRequest.nonce;
-    const { stageId } = runStageRequest;
-    for (const { tool, stages } of stageTracks) {
+    const { stageId, tool: qualifiedTool } = runStageRequest;
+    // Tool-qualified requests search the named tool's track FIRST; the legacy
+    // first-match order is preserved for unqualified/unknown-tool requests.
+    const orderedTracks = qualifiedTool
+      ? [
+          ...stageTracks.filter((track) => track.tool === qualifiedTool),
+          ...stageTracks.filter((track) => track.tool !== qualifiedTool),
+        ]
+      : stageTracks;
+    for (const { tool, stages } of orderedTracks) {
       const def = stages.find((stage) => stage.id === stageId);
       if (!def) continue;
       if (def.requiresApproval) {
@@ -1356,11 +1372,22 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
   useEffect(() => {
     if (!onRunbarStateChange) return;
     const stageStates: RunbarState['stageStates'] = {};
+    // T2 egress: per-tool disambiguated projection — computed INSIDE the same
+    // loop (no new effect, no dependency-array change).
+    const tracksByTool: RunbarState['tracks'] = {};
     let pendingApprovalStageId: string | null = null;
     for (const { tool, stages } of resolvePipeline(cmTool)) {
       const track = stageRuns.tracks[tool];
       const statusById: Record<string, string> = {};
       for (const stage of track.stages) statusById[stage.id] = stage.status;
+      const perToolStages: Record<string, { status: string; running?: boolean }> = {};
+      for (const stage of track.stages) {
+        perToolStages[stage.id] = {
+          status: stage.status,
+          running: track.running.has(stage.id),
+        };
+      }
+      tracksByTool[tool] = perToolStages;
       for (const stage of track.stages) {
         // First track wins on shared ids — the infra track precedes CM tracks,
         // so the always-active opentofu state is authoritative for duplicates.
@@ -1396,6 +1423,7 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
       stageStates,
       scanStatus,
       pendingApprovalStageId,
+      tracks: tracksByTool,
     });
   }, [onRunbarStateChange, stageRuns.tracks, tofu.stages, cmTool]);
 
