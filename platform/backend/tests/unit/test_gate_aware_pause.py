@@ -94,7 +94,12 @@ class TestApplyingNodePlanGateLabel:
         assert update["pending_human_gate"] == "plan_approval"
 
     async def test_unlabelled_escalation_keeps_legacy_shape(self, monkeypatch):
-        """Escalations without an explicit gate carry NO pending_human_gate."""
+        """Escalations without an explicit gate carry NO gate label.
+
+        The key is always WRITTEN (stale-checkpoint clearance): an empty
+        string means "no explicit label" so the finalizer derives "other"
+        from the escalation reason instead of reusing a stale label.
+        """
         import services.sim_profiles as sim_mod
 
         async def _refuse(policy, profile):
@@ -118,9 +123,41 @@ class TestApplyingNodePlanGateLabel:
         orch = build_orch()
         node = orch._make_stage_node("applying", ("apply",), True)
         update = await node(dict(BASE_STATE))
-        # sim guard refuses \u21d2 HUMAN_REVIEW, but NO gate label (legacy shape).
+        # sim guard refuses ⇒ HUMAN_REVIEW, label cleared to "".
         assert update["status"] == SessionState.HUMAN_REVIEW.value
-        assert "pending_human_gate" not in update
+        assert update["pending_human_gate"] == ""
+
+    async def test_unlabelled_escalation_clears_stale_checkpoint_label(self, monkeypatch):
+        """RESUME regression: a stale plan_approval in the incoming state must
+        NOT survive an unlabelled escalation (live bug: after a post-approval
+        sim-guard refusal the UI re-showed the plan-approval panel)."""
+        import services.sim_profiles as sim_mod
+
+        async def _refuse(policy, profile):
+            return "sim_target must be floci to apply"
+
+        monkeypatch.setattr(sim_mod, "apply_guard", _refuse)
+        monkeypatch.setattr(
+            ApprovalService, "check_apply_gate",
+            lambda self, sid, sha: _ok_gate(),
+        )
+        monkeypatch.setattr(plan_pipeline_mod, "get_cached_plan", lambda sid: {"sha256": "s"})
+
+        async def _ok_gate():
+            return (True, "")
+
+        async def _enabled():
+            return False
+
+        monkeypatch.setattr(sim_mod, "sim_enabled", _enabled)
+
+        orch = build_orch()
+        node = orch._make_stage_node("applying", ("apply",), True)
+        stale_state = dict(BASE_STATE)
+        stale_state["pending_human_gate"] = "plan_approval"  # checkpoint carry-over
+        update = await node(stale_state)
+        assert update["status"] == SessionState.HUMAN_REVIEW.value
+        assert update["pending_human_gate"] == ""
 
 
 @contextlib.contextmanager
@@ -203,6 +240,23 @@ class TestFinalizerGateStamping:
         with stubbed_finalize_deps() as deps:
             await orch._finalize(SESSION_ID, final_state)
         assert _merged_meta(deps)["pending_human_gate"] == "other"
+
+    async def test_cleared_empty_label_with_reason_is_other(self):
+        """_escalate now ALWAYS writes the key; "" + reason must derive
+        "other" (stale-label clearance path), never re-stamp plan_approval."""
+        orch = build_orch()
+        final_state: Dict[str, Any] = {
+            "status": SessionState.HUMAN_REVIEW.value,
+            "pending_human_gate": "",
+            "escalation_reason": "simulated apply blocked: apply refused: sim_target='none'",
+            "metadata": {},
+            "generated_code": "",
+        }
+        with stubbed_finalize_deps() as deps:
+            await orch._finalize(SESSION_ID, final_state)
+        meta = _merged_meta(deps)
+        assert meta["pending_human_gate"] == "other"
+        assert "simulated apply blocked" in meta["escalation_reason"]
 
     async def test_sha_lookup_failure_is_non_fatal(self, monkeypatch):
         async def _boom(sid):

@@ -1116,11 +1116,16 @@ class WorkflowOrchestrator:
                     "diagnostic_hashes": hashes,
                     "metadata": meta,
                 }
-                if gate:
-                    # Gate-aware pause stamping: lets the finalizer record WHICH
-                    # gate we paused at so the frontend renders the matching
-                    # review screen (approve→spec-loop fix).
-                    update["pending_human_gate"] = gate
+                # Gate-aware pause stamping: lets the finalizer record WHICH
+                # gate we paused at so the frontend renders the matching
+                # review screen (approve→spec-loop fix). ALWAYS write the key:
+                # a resumed run's checkpoint may still carry a STALE label from
+                # an earlier pause (e.g. plan_approval); omitting the key would
+                # let the finalizer treat that stale value as this pause's
+                # explicit label and render the wrong review screen. Empty
+                # string = "no explicit label" -> the finalizer derives "other"
+                # from the escalation reason.
+                update["pending_human_gate"] = gate or ""
                 return update
 
             if node_name in ("planning", "validating"):
