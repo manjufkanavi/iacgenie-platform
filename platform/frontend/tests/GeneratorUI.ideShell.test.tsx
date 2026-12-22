@@ -3,9 +3,11 @@
  * T9 (IDE Pro campaign) — GeneratorUI integration-wiring pins.
  *
  * R7 — three mount points: ONLY the main (results-stage) mount receives
- *      activityBar + sidebarPanel + Runbar + chrome="external". The compact
- *      mounts (REST-review fallback / sessionBinding, h-[60vh]) keep legacy
- *      internal chrome and NO activity bar — pinned here as a regression.
+ *      activityBar + sidebarPanel(DirectoryTree) + ScopedPipelinePanel; the
+ *      Runbar is DELETED from the host (T5 cutover). The compact mounts
+ *      (REST-review fallback / sessionBinding, h-[60vh]) keep legacy internal
+ *      chrome and NO activity bar / pipeline panel — pinned here as a
+ *      regression.
  * R6 — the legacy AiSidePanel rail is NOT retired (main mount keeps it).
  * Command bridge — window 'iacgenie:ide-command' events route panel switches,
  *      dock toggle, security scans (plan decision R3: dispatch-only wiring;
@@ -27,6 +29,10 @@ const SESSION_ID = 'wf-ideshell-session-1';
 const FILES: GeneratedFile[] = [
   { name: 'main.tf', language: 'hcl', content: 'resource "null_resource" "a" {}\n# sentinel content' },
   { name: 'outputs.tf', language: 'hcl', content: 'output "id" { value = 1 }' },
+  // T5 — ansible fixture exercises TWO-dir scoping: site.yml sniffs as a
+  // playbook ('- hosts:'/'tasks:') and inventory.ini joins the ansible lane.
+  { name: 'site.yml', language: 'yaml', content: '- hosts: all\n  tasks:\n    - name: demo\n      debug:\n        msg: hi\n' },
+  { name: 'inventory.ini', language: 'ini', content: '[webservers]\nweb1 ansible_host=10.0.0.1\n' },
 ];
 
 /** Mutable websocket snapshot, re-read on every hook invocation. */
@@ -267,18 +273,28 @@ describe('GeneratorUI — T9 IDE shell composition', () => {
     vi.unstubAllGlobals();
   });
 
-  it('renders the activity bar + runbar on the main (results) mount', async () => {
+  it('renders the activity bar + directory tree + scoped pipeline panel on the main (results) mount — and NO Runbar', async () => {
     const rerender = await mountAndStart();
     await completeGeneration(rerender);
 
     expect(screen.getByTestId('activity-bar')).toBeTruthy();
-    expect(screen.getByTestId('runbar')).toBeTruthy();
     // Every planned activity item is present.
     for (const id of ['explorer', 'search', 'scm', 'problems', 'security', 'ai']) {
       expect(screen.getByTestId(`activity-item-${id}`)).toBeTruthy();
     }
     // Rich dock tabs [Terminal|Problems|Security|Output].
     expect(screen.getByTestId('ide-dock-body')).toBeTruthy();
+
+    // T5 cutover — DirectoryTree sidebar with one row per derived directory
+    // (flat names synthesize into canonical track dirs: tofu/ + ansible/).
+    expect(screen.getByTestId('directory-tree')).toBeTruthy();
+    expect(screen.getByTestId('dir-row-tofu/')).toBeTruthy();
+    expect(screen.getByTestId('dir-row-ansible/')).toBeTruthy();
+    // Scoped tab bar for the default-selected (first) directory.
+    expect(screen.getByTestId('scoped-tabbar')).toBeTruthy();
+    // Scoped pipeline panel replaces the deleted Runbar.
+    expect(screen.getByTestId('scoped-pipeline-panel')).toBeTruthy();
+    expect(screen.queryByTestId('runbar')).toBeNull();
   });
 
   it('main mount renders the panel without internal chrome (always external post-T10)', async () => {
@@ -294,8 +310,8 @@ describe('GeneratorUI — T9 IDE shell composition', () => {
     const rerender = await mountAndStart();
     await completeGeneration(rerender);
 
-    // Default: explorer → lane-grouped FileTree.
-    expect(screen.getAllByTestId('file-lane').length).toBeGreaterThan(0);
+    // Default: explorer → directory-scoped DirectoryTree.
+    expect(screen.getByTestId('directory-tree')).toBeTruthy();
 
     fireEvent.click(screen.getByTestId('activity-item-search'));
     expect(screen.getByTestId('search-panel')).toBeTruthy();
@@ -350,6 +366,9 @@ describe('GeneratorUI — T9 IDE shell composition', () => {
     });
     expect(screen.queryByTestId('activity-bar')).toBeNull();
     expect(screen.queryByTestId('runbar')).toBeNull();
+    // T5 — compact mounts also carry NO scoped chrome/pipeline panel.
+    expect(screen.queryByTestId('scoped-pipeline-panel')).toBeNull();
+    expect(screen.queryByTestId('directory-tree')).toBeNull();
     expect(captures.panel?.chrome).toBeUndefined();
   });
 });

@@ -62,13 +62,26 @@ import { navigateInternal } from './lib/routerBridge';
 // picks what to render into which shell slot (plan "Global architecture
 // decisions" #1/#3: state egress by callback props, no context refactor).
 // ---------------------------------------------------------------------------
-import FileTree from './FileTree';
 import ProblemsPane from './ui/ProblemsPane';
 import { securityFindingsToProblems } from './ui/diagnosticsMarkers';
 import type { SecurityFinding } from './ui/diagnosticsMarkers';
-import Runbar from './ui/ide/Runbar';
-import type { RunbarScanStatus } from './ui/ide/Runbar';
-import type { RunbarState } from './ui/MonacoWorkspacePanel';
+// T5 (main-mount cutover) — directory-scoped workspace components + pure
+// derivation core replace the Runbar/file-tree chrome on the results mount.
+import DirectoryTree from './ui/workspace/DirectoryTree';
+import ScopedTabBar from './ui/workspace/ScopedTabBar';
+import ScopedPipelinePanel from './ui/workspace/ScopedPipelinePanel';
+import type { ConsoleLine } from './ui/workspace/TrackConsole';
+import {
+  deriveDirectoryModel,
+  deriveTrackState,
+  deriveDirBadge,
+  attributeStageToTrack,
+} from './ui/workspace/trackModel';
+import type { ScanStatus, TrackState, DirBadge, DirectoryModel } from './ui/workspace/trackModel';
+import { getPipeline } from './constants/stagePipelines';
+// Aliased: the panel's run-state egress shape stays; T5 removed every Runbar
+// element usage from this host (the acceptance grep for the JSX tag pins 0).
+import type { RunbarState as PanelRunState } from './ui/MonacoWorkspacePanel';
 import SecurityPanel, { securityFindingKey } from './ui/ide/SecurityPanel';
 import ScmPanel from './ui/ide/ScmPanel';
 import AiAssistantPanel from './ui/ide/AiAssistantPanel';
@@ -426,14 +439,21 @@ const GeneratorUI: React.FC = () => {
     'explorer' | 'search' | 'scm' | 'problems' | 'security' | 'ai'
   >('explorer');
   // Read-only projection of the panel's ribbon/stage run state (T8 egress).
-  const [runbarState, setRunbarState] = useState<RunbarState | null>(null);
+  const [runbarState, setRunbarState] = useState<PanelRunState | null>(null);
   // Imperative seams INTO MonacoWorkspacePanel (nonce props, T8).
-  const [runStageRequest, setRunStageRequest] = useState<{ stageId: string; nonce: number } | null>(null);
+  // T5: `tool` qualifies the target track — the scoped panel's NextAction
+  // passes it so shared stage ids resolve against the right tool first.
+  const [runStageRequest, setRunStageRequest] = useState<{ stageId: string; nonce: number; tool?: string } | null>(null);
+  // T5 — directory-scoped workspace: selected dir + per-dir remembered file
+  // (sketch `activeFile[dir]`). Declared HERE, with the other T9 integration
+  // state, ABOVE the F2 early return — hook-order pin: GeneratorUI.hookOrder.
+  const [selectedDir, setSelectedDir] = useState<string | null>(null);
+  const [activeFileByDir, setActiveFileByDir] = useState<Record<string, string>>({});
   const [revealTarget, setRevealTarget] = useState<{ file: string; line: number; nonce: number } | null>(null);
   // Security scan consumer (POST /api/tofu/<sid>/security) — GeneratorUI-side,
   // because the panel keeps its own copy behind an internal hook (DO-NOT-EDIT).
   const [securityFindings, setSecurityFindings] = useState<SecurityFinding[]>([]);
-  const [localScanStatus, setLocalScanStatus] = useState<RunbarScanStatus>('idle');
+  const [localScanStatus, setLocalScanStatus] = useState<ScanStatus>('idle');
   const [securityDisabled, setSecurityDisabled] = useState(false);
   // R5 — ignore semantics are session-local ONLY, honestly labelled
   // "hidden this session" by SecurityPanel. Persistent ignores need backend
@@ -1558,20 +1578,130 @@ const GeneratorUI: React.FC = () => {
 
   /** Stable callback identity — MonacoWorkspacePanel re-projects run state on
    *  every change, so an inline lambda would loop its egress effect. */
-  const handleRunbarStateChange = useCallback((state: RunbarState) => {
+  const handleRunbarStateChange = useCallback((state: PanelRunState) => {
     setRunbarState(state);
   }, []);
 
-  /** Runbar Run-menu/chip selection → the panel's imperative run-stage seam. */
-  const handleRunStage = useCallback((stageId: string) => {
-    setRunStageRequest((prev) => ({ stageId, nonce: (prev?.nonce ?? 0) + 1 }));
+  /** Scoped-panel/⌘K stage action → the panel's imperative run-stage seam.
+   *  T5: optional `tool` qualifies the track; gate stages need NO special host
+   *  handling — the panel's nonce effect opens the Sim/CmApplyConfirmModal. */
+  const handleRunStage = useCallback((stageId: string, tool?: string) => {
+    setRunStageRequest((prev) => ({ stageId, tool, nonce: (prev?.nonce ?? 0) + 1 }));
   }, []);
 
-  /** Security/Problems go-to-line → the panel's imperative reveal seam. */
+  // ---- T5 derived directory model (pure over generatedCode + CM election) --
+  const dirModel = useMemo(
+    () => deriveDirectoryModel(generatedCode ?? [], projectCmTool),
+    [generatedCode, projectCmTool],
+  );
+
+  /** Per-dir derived track state — catalog stages × the panel's tracks egress. */
+  const trackStateByDir = useMemo(() => {
+    const out: Record<string, TrackState | null> = {};
+    for (const entry of dirModel) {
+      out[entry.dir] = entry.track
+        ? deriveTrackState(entry.track, getPipeline(entry.track), runbarState?.tracks ?? {})
+        : null;
+    }
+    return out;
+  }, [dirModel, runbarState]);
+
+  /** Condensed badge per dir (ready/gate/done/wait) for the DirectoryTree. */
+  const dirBadges = useMemo(() => {
+    const out: Record<string, DirBadge> = {};
+    for (const entry of dirModel) {
+      const st = trackStateByDir[entry.dir];
+      if (st) out[entry.dir] = deriveDirBadge(st);
+    }
+    return out;
+  }, [dirModel, trackStateByDir]);
+
+  /** T5 tagged console feed for the scoped pipeline panel — validationLogs
+   *  (addLog/onAddLog entries) + raw wsLogs, deduped, capped at 500 lines so
+   *  a long session cannot grow renders unboundedly. Unattributed stages
+   *  fall to 'sys'; '$ '-prefixed echoes render as kind 'cmd'. */
+  const consoleLines = useMemo<ConsoleLine[]>(() => {
+    const CAP = 500;
+    const toLine = (entry: { stage?: unknown; status?: unknown; message?: unknown }): ConsoleLine | null => {
+      const message = typeof entry.message === 'string' ? entry.message : String(entry.message ?? '');
+      const stage = typeof entry.stage === 'string' ? entry.stage : '';
+      if (!message && !stage) return null;
+      const status = typeof entry.status === 'string' ? entry.status : '';
+      const kind: ConsoleLine['kind'] =
+        message.startsWith('$ ') ? 'cmd'
+        : status === 'success' ? 'ok'
+        : status === 'error' ? 'err'
+        : status === 'retrying' ? 'warn'
+        : undefined;
+      // ToolId → ConsoleTag: 'opentofu' renders as the 'tofu' tag pill.
+      const track = attributeStageToTrack(stage, projectCmTool);
+      const tag: ConsoleLine['tag'] =
+        track === null ? 'sys' : track === 'opentofu' ? 'tofu' : track;
+      return { tag, text: stage ? `${stage}: ${message}` : message, kind };
+    };
+    const lines: ConsoleLine[] = [];
+    const seen = new Set<string>();
+    for (const entry of [...validationLogs, ...wsLogs]) {
+      const line = toLine(entry);
+      if (!line) continue;
+      const key = `${(entry as { timestamp?: unknown }).timestamp ?? ''}|${line.tag}|${line.text}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      lines.push(line);
+    }
+    return lines.slice(-CAP);
+  }, [validationLogs, wsLogs, projectCmTool]);
+
+  /** T5 default selection — first dir when files land; a no-op once the user
+   *  has already selected a directory (keyed on the derived dir model, which
+   *  tracks generatedCode deliveries). */
+  useEffect(() => {
+    if (selectedDir !== null || dirModel.length === 0) return;
+    const first = dirModel[0];
+    setSelectedDir(first.dir);
+    const remembered = activeFileByDir[first.dir];
+    const file = first.files.find((f) => f.name === remembered) ?? first.files[0] ?? null;
+    if (file) {
+      setActiveFileByDir((prev) => ({ ...prev, [first.dir]: file.name }));
+      setSelectedFile((prev) => prev ?? file);
+    }
+  }, [dirModel, selectedDir, activeFileByDir]);
+
+  /** T5 dir selection — sets scope + ensures an active file (remembered or first). */
+  const handleSelectDir = useCallback((entry: DirectoryModel) => {
+    setSelectedDir(entry.dir);
+    const remembered = activeFileByDir[entry.dir];
+    const file = entry.files.find((f) => f.name === remembered) ?? entry.files[0] ?? null;
+    if (file) {
+      setSelectedFile(file);
+      setActiveFileByDir((prev) => ({ ...prev, [entry.dir]: file.name }));
+    } else {
+      setSelectedFile(null);
+    }
+  }, [activeFileByDir]);
+
+  /** T5 file selection inside the scoped view (tabs / tree rows). */
+  const handleSelectFile = useCallback((file: GeneratedFile) => {
+    setSelectedFile(file);
+    const dir = dirModel.find((d) => d.files.some((f) => f.name === file.name))?.dir ?? selectedDir;
+    if (dir) setActiveFileByDir((prev) => ({ ...prev, [dir]: file.name }));
+  }, [dirModel, selectedDir]);
+
+  /** Security/Problems go-to-line → the panel's imperative reveal seam.
+   *  T5 reveal sync: also move the scoped view to the dir containing the file. */
   const handleRevealLine = useCallback((file: string, line: number) => {
     if (!file) return;
     setRevealTarget((prev) => ({ file, line, nonce: (prev?.nonce ?? 0) + 1 }));
-  }, []);
+    const entry = dirModel.find((d) => d.files.some((f) => f.name === file));
+    if (entry) {
+      setSelectedDir(entry.dir);
+      const match = entry.files.find((f) => f.name === file) ?? null;
+      if (match) {
+        setSelectedFile(match);
+        setActiveFileByDir((prev) => ({ ...prev, [entry.dir]: file }));
+      }
+    }
+  }, [dirModel]);
 
   /**
    * Security scan consumer for POST /api/tofu/<sid>/security. The backend is
@@ -1646,7 +1776,7 @@ const GeneratorUI: React.FC = () => {
 
   /** Effective scan pill: local trigger wins while it speaks; otherwise the
    *  panel's projected tofu `security` stage status. */
-  const effectiveScanStatus: RunbarScanStatus =
+  const effectiveScanStatus: ScanStatus =
     localScanStatus !== 'idle' ? localScanStatus : (runbarState?.scanStatus ?? 'idle');
 
   /** R5 — toggle one finding's session-local ignore. */
@@ -1746,8 +1876,11 @@ const GeneratorUI: React.FC = () => {
       }
       if (commandId.startsWith('stage:')) {
         // Canonical id shape: stage:<tool>:<stageId> (see CommandPalette RUN_STAGE_COMMANDS).
-        const stageId = commandId.split(':').pop() ?? '';
-        if (stageId) handleRunStage(stageId);
+        // T5: the middle segment qualifies the target track for the run seam.
+        const parts = commandId.split(':');
+        const stageId = parts.pop() ?? '';
+        const tool = parts.length >= 2 ? parts[parts.length - 1] : undefined;
+        if (stageId) handleRunStage(stageId, tool);
         return;
       }
       if (commandId === 'scan:security') {
@@ -1876,13 +2009,15 @@ const GeneratorUI: React.FC = () => {
         );
       case 'explorer':
       default:
+        // T5 — directory-scoped tree replaces the flat lane-grouped FileTree.
         return (
-          <FileTree
-            files={generatedCode ?? []}
-            onFileSelect={setSelectedFile}
-            selectedFile={selectedFile}
-            grouped
-            cmTool={projectCmTool}
+          <DirectoryTree
+            dirs={dirModel}
+            badges={dirBadges}
+            selectedDir={selectedDir}
+            selectedFile={selectedDir != null ? activeFileByDir[selectedDir] ?? null : null}
+            onSelectDir={handleSelectDir}
+            onSelectFile={handleSelectFile}
           />
         );
     }
@@ -1976,6 +2111,20 @@ const GeneratorUI: React.FC = () => {
   // list shows the user ask plus an honest system notice (progress lives in
   // the Logs dock) — nothing fabricated.
   // ---------------------------------------------------------------------
+  // T5 — scoped-view derivations for the main mount. Plain consts (NOT hooks)
+  // — safe below the F2 early return.
+  const selectedDirEntry = selectedDir != null ? dirModel.find((d) => d.dir === selectedDir) ?? null : null;
+  const selectedActiveFileName = selectedDir != null ? activeFileByDir[selectedDir] ?? null : null;
+  const selectedTrackState: TrackState =
+    (selectedDir != null ? trackStateByDir[selectedDir] : undefined) ?? { kind: 'done' };
+  const selectedTrackStages = selectedDirEntry?.track ? getPipeline(selectedDirEntry.track) : [];
+  const selectedToolStates =
+    (selectedDirEntry?.track ? runbarState?.tracks?.[selectedDirEntry.track] : undefined) ?? {};
+  const scopedProgress = {
+    done: selectedTrackStages.filter((s) => selectedToolStates[s.id]?.status === 'success').length,
+    total: selectedTrackStages.length,
+  };
+
   const ideTopBarProps = {
     projectName: currentProject?.name,
     jobId: jobId || lastCompletedJobId || undefined,
@@ -2139,24 +2288,22 @@ const GeneratorUI: React.FC = () => {
                   status: generationStatus === 'running' ? 'running' : generationStatus === 'completed' ? 'success' : generationStatus === 'failed' ? 'error' : 'idle',
                 }}
               >
-              {/* T9 (IDE Pro): Runbar above the editor — stage state egresses
-                  from the panel (onRunbarStateChange); menu/chip selection rides
-                  the panel's run-stage seam; Approve & apply reuses the existing
-                  deploy-confirm path; the scan pill mirrors scan status. */}
-              <Runbar
-                cmTool={runbarState?.cmTool ?? projectCmTool}
-                stageStates={runbarState?.stageStates ?? {}}
-                scanStatus={effectiveScanStatus}
-                pendingApprovalStageId={runbarState?.pendingApprovalStageId ?? null}
-                onRunStage={handleRunStage}
-                onRequestDeploy={() => setDeployConfirmOpen(true)}
-                onOpenScan={() => setActivePanel('security')}
-              />
+              {/* T5 — scoped tab bar: one tab per generated file INSIDE the
+                  selected directory (labels prefixed, e.g. 'tofu/main.tf'). */}
+              {selectedDirEntry && (
+                <ScopedTabBar
+                  dir={selectedDirEntry.dir}
+                  files={selectedDirEntry.files}
+                  activeFile={selectedActiveFileName}
+                  onSelect={handleSelectFile}
+                />
+              )}
               <React.Suspense fallback={<div className="flex-1 flex items-center justify-center p-8"><span className="text-sm text-slate-500">Loading editor…</span></div>}>
                 <MonacoWorkspacePanel
+                  className="flex-1 min-h-0"
                   files={generatedCode}
                   selectedFile={selectedFile}
-                  onFileSelect={setSelectedFile}
+                  onFileSelect={handleSelectFile}
                   // GT-3 session-binding note: `jobId` IS the tofu workspace/session id;
                   // after completion it is carried forward via `lastCompletedJobId` so
                   // the panel keeps talking to /api/tofu/<sid>/* for the same session.
@@ -2192,6 +2339,28 @@ ${errorLog}`);
                   onRunbarStateChange={handleRunbarStateChange}
                 />
               </React.Suspense>
+              {/* T5 — scoped pipeline panel: the ONE-button NextAction + tagged
+                  console for the selected directory. Fixed-height shrink-0
+                  band; the editor (flex-1 min-h-0) absorbs the difference and
+                  the shell keeps short containers usable per its squeeze note.
+                  Gate stages ride the panel's existing confirm modals — no
+                  special host handling here. */}
+              {selectedDirEntry && (
+                <div
+                  data-testid="scoped-pipeline-panel-slot"
+                  className="shrink-0 h-[226px] min-h-[160px] flex flex-col overflow-hidden [&>*]:flex-1 [&>*]:min-h-0"
+                >
+                  <ScopedPipelinePanel
+                    dirLabel={selectedDirEntry.dir}
+                    progress={scopedProgress}
+                    state={selectedTrackState}
+                    onAct={(stage) => handleRunStage(stage.id, stage.tool)}
+                    consoleLines={consoleLines}
+                    trackNull={selectedDirEntry.track === null}
+                    stages={selectedDirEntry.track ? getPipeline(selectedDirEntry.track) : undefined}
+                  />
+                </div>
+              )}
               </IdeWorkspaceShell>
             </motion.div>
           )}
