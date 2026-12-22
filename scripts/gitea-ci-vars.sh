@@ -24,6 +24,34 @@ eval "$(grep -E '^export (OPENBAO_ROOT_TOKEN|OPENBAO_UNSEAL_KEY_[123])=' /home/m
 : "${OPENBAO_UNSEAL_KEY_2:?OPENBAO_UNSEAL_KEY_2 not found in /home/mkanavi/.bash_profile}"
 : "${OPENBAO_UNSEAL_KEY_3:?OPENBAO_UNSEAL_KEY_3 not found in /home/mkanavi/.bash_profile}"
 
+# F5 (2026-12-22, prod-deploy task 47): after any OpenBao recreation/reboot the
+# vault comes up SEALED and every kv read below returns empty -> pick() aborts
+# with MISSING *before* the playbook's own unseal stage (Stage 5) can run.
+# Self-heal: check seal-status and unseal with 2 of 3 keys (already sourced
+# above) when needed. Same docker-exec transport as kv() (network-agnostic);
+# key material is never printed. Status messages go to stderr (stdout stays
+# pure YAML for the caller's redirect).
+OPENBAO_BAO_ADDR="${BAO_ADDR:-http://127.0.0.1:8200}"
+seal_state() {
+  docker exec -i -e BAO_ADDR="$OPENBAO_BAO_ADDR" iacgenie_openbao \
+    bao read -field=sealed sys/seal-status 2>/dev/null || echo unknown
+}
+SEALED="$(seal_state)"
+if [ "$SEALED" = "true" ]; then
+  echo "OpenBao is sealed -- unsealing before KV reads" >&2
+  # NOTE: `bao operator unseal` does NOT read keys from piped stdin (tested
+  # 2026-12-22 -- left the vault sealed). `bao write sys/unseal key=...` is a
+  # plain API call through the CLI and works non-interactively; keys travel
+  # via -e env (same pattern as kv()'s BAO_TOKEN), never on argv.
+  for i in 1 2; do
+    eval "K=\$OPENBAO_UNSEAL_KEY_$i"
+    docker exec -i -e BAO_ADDR="$OPENBAO_BAO_ADDR" -e UNSEAL_K="$K" iacgenie_openbao \
+      sh -c 'bao write sys/unseal key="$UNSEAL_K"' >/dev/null 2>&1 || true
+  done
+  SEALED="$(seal_state)"
+  [ "$SEALED" = "false" ] || { echo "FATAL: OpenBao still sealed after unseal attempt" >&2; exit 1; }
+fi
+
 # KV read via the openbao container (has bao binary + BAO_ADDR internally;
 # network-agnostic from the job container thanks to docker.sock access).
 # F3-CORRECTION (verified 2026-12-16 on the VM): the mount is kv-v2 but was
