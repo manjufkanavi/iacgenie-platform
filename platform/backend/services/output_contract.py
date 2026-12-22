@@ -31,7 +31,9 @@ Verdict vocabulary (component_validator parity):
 
 * ``pass``  — every declared selector resolves against ≥1 output block.
 * ``fail``  — ≥1 violation: a code defect (coder must add output blocks).
-* ``skip``  — nothing to check (no component declares a selector).
+* ``skip``  — nothing to check (no component declares a selector), OR every
+  unresolved selector targets a resource the sim transform pruned
+  (environment constraint — never routed to repair, component_validator parity).
 * ``error`` — I/O fault reading the workspace: INCONCLUSIVE, escalate.
 
 Layout tolerance: scans root top-level ``*.tf`` AND ``tofu/**/*.tf`` (composite
@@ -69,6 +71,16 @@ _BRACKET_SUFFIX_RE = re.compile(r"\[[^\]]*\]\s*$")
 
 #: HCL heredoc opener marker (``<<EOT`` / ``<<-EOT``); tag parsed separately.
 _HEREDOC_TAG_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+#: Markers written by services/sim_profiles.py::transform_stack when the floci
+#: transform comments out resources it cannot emulate ("[iacgenie-sim] SKIPPED")
+#: and blocks cascade-pruned for referencing them ("SIM PRUNED").
+_SIM_SKIPPED_RE = re.compile(
+    r"#\s*\[iacgenie-sim\]\s+SKIPPED \(not emulated by Floci\):\s*([A-Za-z0-9_.\-]+)"
+)
+_SIM_PRUNED_RE = re.compile(
+    r"#\s*SIM PRUNED: referenced unavailable resource \(([^)\s]+)\)"
+)
 
 
 # ---------------------------------------------------------------------------
@@ -381,6 +393,63 @@ def find_resource_file(
     return None
 
 
+def collect_sim_pruned_addrs(scanned: Sequence[Tuple[str, str]]) -> set:
+    """Resource addresses pruned by the floci sim transform, as a ``set[str]``.
+
+    ``scanned`` is the ``(rel_path, text)`` list already built by
+    :func:`check_output_contract`. Cheap substring prefilter first: files with
+    neither marker never see the regexes (legacy workspaces pay zero regex
+    cost). Collects both marker captures verbatim (``aws_instance.caddy`` or
+    ``data.aws_ami.ubuntu`` forms — normalization happens in
+    :func:`_pruned_match`).
+    """
+    addrs: set = set()
+    for _rel, text in scanned:
+        if "[iacgenie-sim]" not in text and "SIM PRUNED" not in text:
+            continue
+        for m in _SIM_SKIPPED_RE.finditer(text):
+            addrs.add(m.group(1))
+        for m in _SIM_PRUNED_RE.finditer(text):
+            addrs.add(m.group(1))
+    return addrs
+
+
+def _pruned_match(rtype: Optional[str], rname: Optional[str],
+                  pruned_addrs: Sequence[str]) -> bool:
+    """Would selector ``(rtype, rname)`` match any sim-pruned address?
+
+    Mirrors ``resolve_selector`` leniency: exact pair when both halves are
+    given; type-only selectors match any pruned addr of that type; name-only
+    selectors match any pruned addr with that name. Addresses are parsed like
+    ``_normalize_selector`` does (leading ``data.`` stripped — data sources
+    are reads of the same resource shape; ≥2 segments → last two win).
+    """
+    if not pruned_addrs:
+        return False
+    for addr in pruned_addrs:
+        s = str(addr or "").strip()
+        if s.startswith("data."):
+            s = s[len("data."):]
+        segs = [x for x in s.split(".") if x]
+        if len(segs) >= 2:
+            prt, pnm = segs[-2], segs[-1]
+        elif len(segs) == 1:
+            if "_" in segs[0]:
+                prt, pnm = segs[0], None
+            else:
+                prt, pnm = None, segs[0]
+        else:
+            continue
+        if rtype and rname:
+            if prt == rtype and pnm == rname:
+                return True
+        elif rtype and prt == rtype:
+            return True
+        elif rname and pnm == rname:
+            return True
+    return False
+
+
 # ---------------------------------------------------------------------------
 # Result types + entry point
 # ---------------------------------------------------------------------------
@@ -446,6 +515,9 @@ class ContractCheckResult:
     files_scanned: int = 0
     duration_ms: int = 0
     warning: Optional[str] = None
+    #: Violations caused by sim-pruned resources (environment constraint) —
+    #: recorded for transparency but NEVER fed to the repair loop.
+    sim_suppressed: List[ContractViolation] = field(default_factory=list)
 
     def summary_message(self) -> str:
         """Single-line-ish digest for stderr_tail / escalation reasons."""
@@ -454,7 +526,14 @@ class ContractCheckResult:
         return self.warning or ""
 
     def diagnostics(self) -> List[Dict[str, Any]]:
-        """Repair-fuel diagnostics: one per violation, severity=error."""
+        """Repair-fuel diagnostics: one per violation, severity=error.
+
+        A ``skip`` verdict NEVER broadcasts diagnostics: the orchestrator
+        broadcasts unconditionally when non-empty, and a sim-pruned skip must
+        not emit error-severity "violation" frames into a repair loop.
+        """
+        if self.verdict == "skip":
+            return []
         out: List[Dict[str, Any]] = []
         for v in self.violations[:MAX_DIAGNOSTICS]:
             out.append({
@@ -473,6 +552,7 @@ class ContractCheckResult:
             "verdict": self.verdict,
             "ok": self.verdict in ("pass", "skip"),
             "violations": [v.to_dict() for v in self.violations],
+            "sim_suppressed": [v.to_dict() for v in self.sim_suppressed],
             "outputs_found": list(self.outputs_found),
             "outputs_matched": {k: list(v) for k, v in self.outputs_matched.items()},
             "files_scanned": self.files_scanned,
@@ -540,7 +620,9 @@ def check_output_contract(
                 outputs[name] = (body, rel)
 
         bodies = {name: body for name, (body, _rel) in outputs.items()}
+        pruned_addrs = collect_sim_pruned_addrs(scanned)
         violations: List[ContractViolation] = []
+        sim_violations: List[ContractViolation] = []
         matched_map: Dict[str, List[str]] = {}
         for comp in targets:
             cid = str(comp.get("id") or "component")
@@ -557,14 +639,63 @@ def check_output_contract(
                 diag_file = outputs[available[0]][1]
             if diag_file is None and scanned:
                 diag_file = scanned[0][0]
-            violations.append(ContractViolation(
+            violation = ContractViolation(
                 component_id=cid,
                 tool=tool,
                 selector=sel,
                 outputs_available=available,
                 file=diag_file,
                 message=_violation_message(cid, tool, sel, available),
-            ))
+            )
+            # Sim-pruned selectors are an ENVIRONMENT constraint (the floci
+            # transform commented out the targeted resource; no matching
+            # output block can exist) — never routed to the repair loop
+            # (component_validator doctrine parity).
+            if _pruned_match(rtype, rname, pruned_addrs):
+                sim_violations.append(violation)
+            else:
+                violations.append(violation)
+
+        if violations and sim_violations:
+            # Real defects stay fail; sim-caused ones are DROPPED from
+            # ``violations`` (keeping them guarantees the unwinnable repair
+            # loop — the next transform pass re-prunes whatever repair adds).
+            suppressed_sels = ", ".join(v.selector for v in sim_violations)
+            note = (
+                f"{len(sim_violations)} sim-pruned violation(s) suppressed "
+                f"(environment constraint, not repairable): {suppressed_sels}"
+            )
+            warning = f"{warning} | {note}" if warning else note
+            return ContractCheckResult(
+                verdict="fail",
+                violations=violations[:MAX_DIAGNOSTICS],
+                outputs_found=list(bodies.keys()),
+                outputs_matched=matched_map,
+                files_scanned=len(scanned),
+                duration_ms=_elapsed_ms(),
+                warning=warning,
+                sim_suppressed=sim_violations[:MAX_DIAGNOSTICS],
+            )
+        if sim_violations:
+            sels = ", ".join(v.selector for v in sim_violations)
+            skip_warning = (
+                "output contract not enforced: simulation target (Floci) pruned "
+                f"the targeted resource(s) '{sels}' — they are not emulated, "
+                "so no matching output block can exist. Environment constraint, "
+                "not a code defect; switch the project Deployment Target or "
+                "adjust the request to provision/validate these resources."
+            )
+            warning = f"{warning} | {skip_warning}" if warning else skip_warning
+            return ContractCheckResult(
+                verdict="skip",
+                violations=[],
+                outputs_found=list(bodies.keys()),
+                outputs_matched=matched_map,
+                files_scanned=len(scanned),
+                duration_ms=_elapsed_ms(),
+                warning=warning,
+                sim_suppressed=sim_violations[:MAX_DIAGNOSTICS],
+            )
         return ContractCheckResult(
             verdict="fail" if violations else "pass",
             violations=violations[:MAX_DIAGNOSTICS],

@@ -85,6 +85,11 @@ VERIFY_SEQUENCE = ("fmt", "init", "validate")
 # declares a non-empty targets.selector; flat/opentofu-only specs keep seq
 # byte-identical (legacy zero-diff).
 CONTRACT_OUTPUTS_STAGE = "contract:outputs"
+#: Deterministic artifacts owned by services/sim_profiles.transform_stack —
+#: the repair LLM must not "fix" validation failures by writing these (the
+#: next transform pass overwrites them; observed: session c7483945 repair #1
+#: wrote provider_overrides.tf for a contract violation).
+_SIM_OWNED_ARTIFACTS = frozenset({"provider_overrides.tf", "sim_report.json"})
 STDERR_FALLBACK_BYTES = 4096
 IMPLICATED_FILE_BYTES = 4096  # per-file trim for repair prompt
 IMPLICATED_TOTAL_BYTES = 12288  # total injected file content cap
@@ -1115,6 +1120,12 @@ class WorkflowOrchestrator:
                     "stage_attempts": attempts,
                     "diagnostic_hashes": hashes,
                     "metadata": meta,
+                    # Escalation TERMINATES the run: a stage_cursor stamped by
+                    # the failing stage must not leak into a later resumed run
+                    # (post-plan-gate resumes route START→planning WITHOUT
+                    # passing CODING, where _node_coding's cursor reset never
+                    # runs).
+                    "stage_cursor": {},
                 }
                 # Gate-aware pause stamping: lets the finalizer record WHICH
                 # gate we paused at so the frontend renders the matching
@@ -1806,12 +1817,20 @@ class WorkflowOrchestrator:
             # Write returned files into the workspace (traversal-safe)
             root = Path(ws_dir).resolve()
             written: List[Dict[str, Any]] = []
+            sim_skipped: List[str] = []
             for f in files:
                 name = str(f.get("name") or "").strip()
                 content = f.get("content")
                 if not name or content is None:
                     continue
                 rel = Path(name)
+                if rel.name in _SIM_OWNED_ARTIFACTS:
+                    logger.warning(
+                        "Repair agent returned sim-owned artifact %r for session %s "
+                        "— skipping (services/sim_profiles owns it)", name, session_id
+                    )
+                    sim_skipped.append(name)
+                    continue
                 if rel.is_absolute() or ".." in rel.parts:
                     logger.warning("Skipping unsafe repair file name: %r", name)
                     continue
@@ -1825,6 +1844,11 @@ class WorkflowOrchestrator:
                     {"name": name, "content": str(content), "language": f.get("language", "hcl")}
                 )
             if not written:
+                if sim_skipped:
+                    return _bail(
+                        "repair produced no writable files (only simulation-owned "
+                        "artifacts: %s)" % ", ".join(sorted(set(sim_skipped)))
+                    )
                 return _bail("repair produced no writable files")
 
             # Merge written files into generated_code (overwrite by name)
