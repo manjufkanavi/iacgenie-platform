@@ -206,6 +206,48 @@ async def cached_preview(session_id: str, job: Optional[Dict[str, Any]] = None) 
         return None
 
 
+def composite_stamp_validity(
+    stamp: Optional[Dict[str, Any]],
+    preview: Optional[Dict[str, Any]],
+    plan_sha: Optional[str],
+    current_digest: Optional[str],
+) -> Tuple[bool, str]:
+    """THE single validity predicate for metadata.composite_approval stamps.
+
+    Returns (ok, reason_code); reason_code is "" when valid, else one of:
+      no_stamp | plan_sha_mismatch | preview_missing | preview_sha_mismatch
+      | inputs_changed | preview_stale
+    Check order mirrors the apply-gate probe's citable-reason precedence.
+    Never raises. An honest-status doc IS valid review content: it carries no
+    inputs_digest, so the state-binding clause applies to success docs only.
+    """
+    try:
+        if not isinstance(stamp, dict) or not stamp:
+            return (False, "no_stamp")
+        if not plan_sha or str(stamp.get("plan_sha256") or "") != str(plan_sha):
+            return (False, "plan_sha_mismatch")
+        if not isinstance(preview, dict) or not preview:
+            return (False, "preview_missing")
+        if str(preview.get("sha256") or "") != str(
+            stamp.get("config_preview_sha256") or ""
+        ):
+            return (False, "preview_sha_mismatch")
+        if not current_digest or str(stamp.get("config_preview_inputs_digest") or "") != str(
+            current_digest
+        ):
+            # Empty current digest fails closed (matches the probe's precedent).
+            return (False, "inputs_changed")
+        if not preview.get("status") and str(preview.get("inputs_digest") or "") != str(
+            current_digest
+        ):
+            # Success-doc state binding only; honest docs carry no inputs_digest.
+            return (False, "preview_stale")
+        return (True, "")
+    except Exception as exc:  # noqa: BLE001 - the predicate must never raise
+        logger.warning("config_preview: validity check failed: %s", exc)
+        return (False, "no_stamp")
+
+
 async def _persist_stamp(session_id: str, doc: Dict[str, Any]) -> None:
     """Best-effort metadata stamp; failures are logged, never raised."""
     sid = str(session_id or "").strip()
@@ -217,6 +259,18 @@ async def _persist_stamp(session_id: str, doc: Dict[str, Any]) -> None:
         await db_provider.merge_generation_job_metadata(sid, {"config_preview": doc})
     except Exception as exc:  # noqa: BLE001 - the in-process cache still serves
         logger.warning("config_preview: stamp persistence failed for %s: %s", sid, exc)
+
+
+async def _finalize(sid: str, doc: Dict[str, Any]) -> Dict[str, Any]:
+    """Cache + persist ANY terminal doc (success OR honest status).
+
+    Honest docs are deterministic for a given state (stable sha256 -> idempotent
+    re-stamps); persisting them lets the apply gate find what the human signed.
+    """
+    if sid:
+        _preview_cache[sid] = dict(doc)
+        await _persist_stamp(sid, doc)
+    return doc
 
 
 def _stage_ok(tool: str, result: Dict[str, Any]) -> bool:
@@ -287,25 +341,31 @@ async def generate_preview(
         from services.spec_components import _parse_spec, has_cm_component, resolve_cm_tool
 
         if not sid:
-            return _honest_status("error", "session_id is required")
+            return await _finalize(sid, _honest_status("error", "session_id is required"))
         tool = resolve_cm_tool(spec)
         # has_cm_component is dict-only; persisted refined_spec may be a JSON
         # string, so normalise through the tolerant parser first.
         cm_components = has_cm_component(_parse_spec(spec))
         if tool == "none" or not cm_components:
-            return _honest_status(
-                "no_playbook",
-                "spec carries no configuration-management component",
-                tool=tool,
+            return await _finalize(
+                sid,
+                _honest_status(
+                    "no_playbook",
+                    "spec carries no configuration-management component",
+                    tool=tool,
+                ),
             )
         _comp, namespace = _primary_cm_component(spec)
         files = _discovered_files(ws_dir, tool, namespace)
         if not files:
-            return _honest_status(
-                "no_playbook",
-                f"no generated {tool} playbook found under '{namespace}'",
-                tool=tool,
-                namespace=namespace,
+            return await _finalize(
+                sid,
+                _honest_status(
+                    "no_playbook",
+                    f"no generated {tool} playbook found under '{namespace}'",
+                    tool=tool,
+                    namespace=namespace,
+                ),
             )
 
         from services import cm_runner
@@ -317,24 +377,32 @@ async def generate_preview(
         policy.cm_tool = tool
         policy.image = cm_runner.resolve_sandbox_node_image(tool)
         if not policy.enabled:
-            return _honest_status(
-                "sim_disabled",
-                f"cm sandbox disabled for project '{policy.project_id}' "
-                "(set projects.cm_sim_enabled=true)",
-                tool=tool,
+            return await _finalize(
+                sid,
+                _honest_status(
+                    "sim_disabled",
+                    f"cm sandbox disabled for project '{policy.project_id}' "
+                    "(set projects.cm_sim_enabled=true)",
+                    tool=tool,
+                ),
             )
         try:
             cm_sim_profiles.apply_guard(sid, policy, "preview")
         except cm_sim_profiles.SimPolicyRefused as exc:
-            return _honest_status("sim_disabled", str(exc), tool=tool)
+            return await _finalize(
+                sid, _honest_status("sim_disabled", str(exc), tool=tool)
+            )
 
         playbooks: Dict[str, Dict[str, str]] = {tool: {}}
         for rel, abs_p in files:
             try:
                 playbooks[tool][Path(rel).name] = abs_p.read_text(encoding="utf-8")
             except (OSError, UnicodeDecodeError) as exc:
-                return _honest_status(
-                    "error", f"cannot read generated playbook {rel}: {exc}", tool=tool
+                return await _finalize(
+                    sid,
+                    _honest_status(
+                        "error", f"cannot read generated playbook {rel}: {exc}", tool=tool
+                    ),
                 )
 
         digest = inputs_digest(ws_dir, spec)
@@ -377,18 +445,17 @@ async def generate_preview(
         if note is not None:
             doc["note"] = note
         doc["sha256"] = _doc_sha256(doc)
-        _preview_cache[sid] = dict(doc)
-        await _persist_stamp(sid, doc)
-        return doc
+        return await _finalize(sid, doc)
     except Exception as exc:  # noqa: BLE001 - the review card must always render
         logger.warning("config_preview: generation failed for %s: %s", sid, exc)
-        return _honest_status("error", f"{type(exc).__name__}: {exc}")
+        return await _finalize(sid, _honest_status("error", f"{type(exc).__name__}: {exc}"))
 
 
 __all__ = [
     "OUTPUT_TAIL_CAP",
     "clear_preview_cache",
     "cached_preview",
+    "composite_stamp_validity",
     "generate_preview",
     "inputs_digest",
     "session_workspace_dir",

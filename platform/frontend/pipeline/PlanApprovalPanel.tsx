@@ -18,6 +18,7 @@ import {
   getTofuPlan,
   type TofuPlanResponse,
 } from '../services/tofuPlanService';
+import ConfigPreviewPanel from './ConfigPreviewPanel';
 
 export interface PlanApprovalPanelProps {
   sessionId: string;
@@ -49,6 +50,7 @@ const PlanApprovalPanel: React.FC<PlanApprovalPanelProps> = ({
 }) => {
   const [plan, setPlan] = useState<TofuPlanResponse | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [regenerating, setRegenerating] = useState(false);
 
   const fetchPlan = useCallback(async () => {
     try {
@@ -61,11 +63,29 @@ const PlanApprovalPanel: React.FC<PlanApprovalPanelProps> = ({
     }
   }, [sessionId]);
 
+  /** Re-run the CM dry-run preview (GET ?force=1); mirrors fetchPlan errors. */
+  const handleRegenerate = useCallback(async () => {
+    setRegenerating(true);
+    try {
+      const resp = await getTofuPlan(sessionId, { force: true });
+      setPlan(resp);
+      setLoadError(null);
+    } catch (err) {
+      console.debug('[plan-gate] preview regeneration failed:', err);
+      setLoadError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setRegenerating(false);
+    }
+  }, [sessionId]);
+
   useEffect(() => {
     void fetchPlan();
   }, [fetchPlan]);
 
   const summary = plan?.resource_summary ?? plan?.plan?.resource_summary ?? null;
+  // Composite envelopes carry review_mode + config_preview; legacy bodies never do.
+  const isComposite =
+    plan?.review_mode === 'composite' || plan?.config_preview !== undefined;
 
   return (
     <Card
@@ -116,12 +136,20 @@ const PlanApprovalPanel: React.FC<PlanApprovalPanelProps> = ({
           </p>
         )}
 
+        {isComposite && plan && (
+          <ConfigPreviewPanel
+            preview={plan.config_preview ?? null}
+            onRegenerate={handleRegenerate}
+            regenerating={regenerating}
+          />
+        )}
+
         <div className="flex items-center gap-3 pt-1">
           <Button
             variant="primary"
             size="sm"
             onClick={onApprove}
-            disabled={isLoading}
+            disabled={isLoading || (!plan && !loadError)}
           >
             {isLoading ? 'Approving…' : 'Approve Plan & Continue'}
           </Button>

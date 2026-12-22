@@ -130,47 +130,55 @@ class ApprovalService:
 
         # --- composite: BOTH halves must carry matching stamps ------------
         stamp = metadata.get("composite_approval")
-        if not isinstance(stamp, dict) or not stamp:
-            return (
-                False,
-                f"Composite review required for session {session_id}: this "
-                "session spans infrastructure AND configuration management. "
-                f"Review GET /api/tofu/{session_id}/plan then approve "
-                "POST /api/tofu/{session_id}/plan/approve to sign BOTH halves.",
-            )
-        if str(stamp.get("plan_sha256") or "") != str(latest_sha or ""):
-            return (
-                False,
-                "Composite approval is stale: the approved plan sha differs "
-                "from the current plan; re-review and re-approve.",
-            )
 
         from services import config_preview
 
         doc = await config_preview.cached_preview(session_id, job)
-        if not isinstance(doc, dict) or not doc or doc.get("status"):
-            return (
-                False,
-                f"Composite approval requires a valid CM dry-run preview for "
-                f"session {session_id}; none is cached (see "
-                f"GET /api/tofu/{session_id}/plan).",
-            )
-        if str(doc.get("sha256") or "") != str(stamp.get("config_preview_sha256") or ""):
-            return (
-                False,
-                "Config preview changed since the composite approval; "
-                "re-review and re-approve.",
-            )
         ws_dir = config_preview.session_workspace_dir(session_id)
         current_digest = config_preview.inputs_digest(ws_dir, spec)
-        stamp_digest = str(stamp.get("config_preview_inputs_digest") or "")
-        if not stamp_digest or stamp_digest != current_digest:
-            return (
-                False,
+        ok, reason_code = config_preview.composite_stamp_validity(
+            stamp, doc, latest_sha, current_digest
+        )
+        if ok:
+            return (True, "")
+        # Reason -> citable message map (wording preserved byte-for-byte;
+        # tests assert substrings of these exact sentences).
+        messages = {
+            "no_stamp": (
+                f"Composite review required for session {session_id}: this "
+                "session spans infrastructure AND configuration management. "
+                f"Review GET /api/tofu/{session_id}/plan then approve "
+                "POST /api/tofu/{session_id}/plan/approve to sign BOTH halves."
+            ),
+            "plan_sha_mismatch": (
+                "Composite approval is stale: the approved plan sha differs "
+                "from the current plan; re-review and re-approve."
+            ),
+            "preview_missing": (
+                f"Composite approval requires a valid CM dry-run preview for "
+                f"session {session_id}; none is cached (see "
+                f"GET /api/tofu/{session_id}/plan)."
+            ),
+            "preview_sha_mismatch": (
+                "Config preview changed since the composite approval; "
+                "re-review and re-approve."
+            ),
+            "inputs_changed": (
                 "Generated configuration inputs changed since the composite "
-                "approval; re-review and re-approve.",
-            )
-        return (True, "")
+                "approval; re-review and re-approve."
+            ),
+            "preview_stale": (
+                "Config preview changed since the composite approval; "
+                "re-review and re-approve."
+            ),
+        }
+        return (
+            False,
+            messages.get(
+                reason_code,
+                "Composite approval could not be validated; re-review and re-approve.",
+            ),
+        )
 
     async def check_apply_gate(
         self, session_id: str, latest_plan_sha256: Optional[str]

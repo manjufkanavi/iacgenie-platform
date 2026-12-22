@@ -169,7 +169,7 @@ export function computeStageGates(
       };
       continue;
     }
-    // VFY-2.3 human gate (tofu track): Apply stays locked until the plan is approved.
+    // VFY-2.3 human gate (tofu track): Apply is gated until the plan is approved.
     if (stage.requiresApproval && planApproval) {
       if (!planApproval.hasPlan) {
         gates[stage.id] = { enabled: false, reason: 'Run Plan to produce a reviewable plan' };

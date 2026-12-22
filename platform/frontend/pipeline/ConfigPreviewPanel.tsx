@@ -5,8 +5,8 @@
  * Honesty doctrine: the success doc renders as pass/fail exactly as the server
  * reported (`ok`, `exit_code`, `output_tail` verbatim); honest statuses render
  * as informational blocks quoting the server sentence — never a crash, never a
- * dressed-up success. Every non-success state says approval stays locked until
- * the dry-run preview succeeds (the backend 409 remains the ultimate arbiter).
+ * dressed-up success. Every non-success state explains that approving signs
+ * the infrastructure plan and records this status for audit.
  */
 import React from 'react';
 import { AlertTriangle, CheckCircle2, FileWarning, RefreshCw, XCircle } from 'lucide-react';
@@ -17,7 +17,8 @@ const CM_WATERMARK_LABEL = 'SIMULATED \u00b7 container dry-run';
 const CM_WATERMARK_TITLE =
   'The dry-run executes in a container-native sandbox profile. Nothing touches a real cloud.';
 
-const LOCKED_COPY = 'Approval stays locked until the dry-run preview succeeds.';
+const LOCKED_COPY =
+  'The dry-run preview could not run. Approving signs the infrastructure plan and records this status for audit.';
 
 // Chef copy map (F4): chef has NO native noop \u2014 the sandbox verify re-runs the
 // converge command as an idempotency proof, so nothing here may say "dry-run"
@@ -26,7 +27,8 @@ const CHEF_HEADING = 'Configuration management sandbox preview';
 const CHEF_WATERMARK_LABEL = 'SANDBOXED \u00b7 container-native';
 const CHEF_WATERMARK_TITLE =
   'Chef has no native noop: the recipe is re-run inside a throwaway sandbox container as an idempotency proof. Nothing touches a real cloud \u2014 this is not a simulated apply.';
-const CHEF_LOCKED_COPY = 'Approval stays locked until the sandbox preview succeeds.';
+const CHEF_LOCKED_COPY =
+  'The sandbox preview could not run. Approving signs the infrastructure plan and records this status for audit.';
 
 const shortHash = (hash?: string | null): string =>
   hash && hash.length >= 12 ? `${hash.slice(0, 12)}\u2026` : hash || '';

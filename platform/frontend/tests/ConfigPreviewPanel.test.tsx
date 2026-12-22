@@ -74,7 +74,9 @@ describe('ConfigPreviewPanel (P2.2)', () => {
     expect(block.textContent).toContain('No generated playbook found');
     expect(screen.getByTestId('config-preview-detail').textContent).toContain("no generated ansible playbook");
     expect(screen.queryByTestId('config-preview-pass')).not.toBeInTheDocument();
-    expect(block.textContent).toContain('Approval stays locked until the dry-run preview succeeds.');
+    expect(block.textContent).toContain(
+      'The dry-run preview could not run. Approving signs the infrastructure plan and records this status for audit.'
+    );
   });
 
   it('renders sim_disabled honestly with the server sentence', () => {

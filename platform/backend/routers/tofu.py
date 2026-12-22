@@ -993,19 +993,12 @@ def _composite_stamp_matches(
     if not isinstance(metadata, dict):
         return False
     stamp = metadata.get("composite_approval")
-    if not isinstance(stamp, dict) or not stamp:
-        return False
-    if str(stamp.get("plan_sha256") or "") != str(plan_sha or ""):
-        return False
-    if not isinstance(preview, dict) or preview.get("status"):
-        return False
-    if str(stamp.get("config_preview_sha256") or "") != str(preview.get("sha256") or ""):
-        return False
-    if str(stamp.get("config_preview_inputs_digest") or "") != str(
-        inputs_digest_value or ""
-    ):
-        return False
-    return bool(plan_sha)
+    from services import config_preview  # local import, file's established pattern
+
+    ok, _code = config_preview.composite_stamp_validity(
+        stamp, preview, plan_sha, inputs_digest_value
+    )
+    return ok
 
 
 @router.get("/{session_id}/plan")
@@ -1139,27 +1132,38 @@ async def approve_plan(
 
     preview: Optional[Dict[str, Any]] = None
     current_digest: Optional[str] = None
+    honest_status: Optional[str] = None
     if is_composite_spec(spec):
         from services import config_preview
 
         ws_dir = _session_workspace_dir_for_review(session_id)
         current_digest = config_preview.inputs_digest(ws_dir, spec)
         preview = await config_preview.cached_preview(session_id, job)
-        usable = (
-            isinstance(preview, dict)
-            and not preview.get("status")
-            and str(preview.get("inputs_digest") or "") == current_digest
-        )
-        if not usable:
-            # Honest reason, never fabrication: missing / stale / no_playbook /
-            # sim_disabled / error. NO partial approval is possible — the
-            # infra half is never stamped while the config half is unreviewed.
-            if not isinstance(preview, dict):
-                reason = "missing"
-            elif preview.get("status"):
-                reason = f"preview status '{preview.get('status')}'"
-            else:
-                reason = "stale (generated configuration inputs changed)"
+        # Parity with GET /plan: missing / honest / digest-stale -> generate ONCE.
+        if (
+            not isinstance(preview, dict)
+            or bool(preview.get("status"))
+            or str(preview.get("inputs_digest") or "") != current_digest
+        ):
+            preview = await config_preview.generate_preview(
+                session_id, ws_dir, spec, project_id
+            )
+
+        honest_status = preview.get("status") if isinstance(preview, dict) else None
+        if honest_status:
+            # The honest doc IS the review content ("CM sandbox disabled for
+            # project", rendered in the UI panel); the human signs once and owns
+            # the decision. Recorded in the stamp for audit.
+            logger.warning(
+                "composite approval for %s signing HONEST CM preview status %r "
+                "(detail=%r) - human owns this decision",
+                session_id,
+                honest_status,
+                preview.get("detail"),
+            )
+        elif not isinstance(preview, dict):
+            # Unreachable in practice (generate_preview never returns None);
+            # defensive fail-closed.
             raise HTTPException(
                 status_code=409,
                 detail={
@@ -1169,7 +1173,23 @@ async def approve_plan(
                         "reviewed before the combined approval (GET "
                         f"/api/tofu/{session_id}/plan)."
                     ),
-                    "reason": reason,
+                    "reason": "missing",
+                    "config_preview": preview,
+                },
+            )
+        elif str(preview.get("inputs_digest") or "") != current_digest:
+            # Only reachable when a FRESHLY REGENERATED success doc still
+            # mismatches the workspace digest.
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "error_code": "CONFIG_PREVIEW_REQUIRED",
+                    "message": (
+                        "Composite session: a fresh CM dry-run preview must be "
+                        "reviewed before the combined approval (GET "
+                        f"/api/tofu/{session_id}/plan)."
+                    ),
+                    "reason": "stale (generated configuration inputs changed)",
                     "config_preview": preview,
                 },
             )
@@ -1187,6 +1207,23 @@ async def approve_plan(
             "approved_at": datetime.now(timezone.utc).isoformat(),
             "comment": (payload.comment if payload else None),
         }
+        if honest_status:
+            # Audit-only key: records WHICH honest status the human signed;
+            # absent for success-doc stamps.
+            stamp["config_preview_status"] = honest_status
+        # Fail-closed self-check: the stamp about to be written MUST be one
+        # the apply gate will accept (consumer #3 of the shared predicate).
+        _ok, _code = config_preview.composite_stamp_validity(
+            stamp, preview, entry["sha256"], current_digest
+        )
+        if not _ok:
+            raise HTTPException(
+                status_code=500,
+                detail=(
+                    f"Composite approval stamp would not validate ({_code}); "
+                    "nothing was approved."
+                ),
+            )
         try:
             merger = getattr(db_provider, "merge_generation_job_metadata", None)
             if merger is None:

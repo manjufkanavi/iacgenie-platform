@@ -106,13 +106,16 @@ class PreviewStore:
     def __init__(self):
         self.docs = {}
         self.generate_calls = 0
+        #: When set, generate_preview returns THIS doc instead of a fresh
+        #: success doc (models "regeneration still mismatches" / honest docs).
+        self.regen_doc = None
 
     async def cached_preview(self, session_id, job=None):
         return self.docs.get(session_id)
 
     async def generate_preview(self, session_id, ws_dir, spec, project_id):
         self.generate_calls += 1
-        doc = make_preview_doc()
+        doc = dict(self.regen_doc) if self.regen_doc is not None else make_preview_doc()
         self.docs[session_id] = doc
         return dict(doc)
 
@@ -319,33 +322,79 @@ def test_composite_envelope_and_lazy_preview_cache(make_client):
 # ---------------------------------------------------------------------------
 
 
-def test_approve_without_preview_is_409(make_client):
+def test_approve_lazily_generates_and_stamps_both_halves(make_client):
+    """GET-parity lazy generation at approve time: ONE click stamps BOTH halves."""
     env = make_client(spec=COMPOSITE_SPEC)
     _plan(env)
+    # No cached preview at all -> approve regenerates ONCE and stamps.
+
+    resp = env.client.post("/api/tofu/sess1/plan/approve", json={})
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["approved"] is True
+    assert body["composite"] is True
+    assert body["config_preview_sha256"] == ("p" * 64)
+    assert env.store.generate_calls == 1
+    assert [kind for kind, _ in env.events] == ["merge", "upsert"]
+    stamp = env.job["metadata"]["composite_approval"]
+    assert stamp["plan_sha256"] == body["plan_sha256"]
+    assert stamp["config_preview_sha256"] == ("p" * 64)
+    assert stamp["config_preview_inputs_digest"] == DIGEST
+    assert "config_preview_status" not in stamp
+    assert env.approvals.rows["sess1"]["plan_sha256"] == body["plan_sha256"]
+    # Follow-up GET reports BOTH halves approved.
+    payload = env.client.get("/api/tofu/sess1/plan").json()
+    assert payload["approved"] is True
+
+
+def test_approve_with_stale_digest_is_409(make_client):
+    """Regeneration still mismatching the workspace digest -> honest 409."""
+    env = make_client(spec=COMPOSITE_SPEC)
+    _plan(env)
+    stale = make_preview_doc(inputs_digest="s" * 64, sha256="z" * 64)
+    env.store.docs["sess1"] = dict(stale)
+    env.store.regen_doc = dict(stale)  # parity regeneration WAS attempted...
 
     resp = env.client.post("/api/tofu/sess1/plan/approve", json={})
     assert resp.status_code == 409
     detail = resp.json()["detail"]
     assert detail["error_code"] == "CONFIG_PREVIEW_REQUIRED"
-    assert detail["reason"] == "missing"
-    # NO partial approval: neither half stamped.
+    assert detail["reason"].startswith("stale")
+    # ...but the freshly regenerated doc still mismatches -> NO partial approval.
+    assert env.store.generate_calls == 1
     assert env.approvals.rows == {}
     assert env.job["metadata"] == {}
-    assert [kind for kind, _ in env.events] == []
 
 
-def test_approve_with_stale_digest_is_409(make_client):
+def test_approve_with_honest_sim_disabled_stamps_composite_approval(make_client):
+    """The honest doc IS the review content: approving signs it (audit key set)."""
     env = make_client(spec=COMPOSITE_SPEC)
     _plan(env)
-    env.store.docs["sess1"] = make_preview_doc(inputs_digest="s" * 64, sha256="z" * 64)
+    honest = {
+        "status": "sim_disabled",
+        "detail": "cm sandbox disabled",
+        "sha256": "q" * 64,
+    }
+    env.store.docs["sess1"] = dict(honest)
+    env.store.regen_doc = dict(honest)
 
     resp = env.client.post("/api/tofu/sess1/plan/approve", json={})
-    assert resp.status_code == 409
-    assert resp.json()["detail"]["reason"].startswith("stale")
-    assert env.approvals.rows == {}
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["approved"] is True
+    assert body["composite"] is True
+    assert body["config_preview_sha256"] == ("q" * 64)
+    assert [kind for kind, _ in env.events] == ["merge", "upsert"]
+    stamp = env.job["metadata"]["composite_approval"]
+    assert stamp["config_preview_status"] == "sim_disabled"
+    assert stamp["config_preview_sha256"] == ("q" * 64)
+    assert env.approvals.rows["sess1"]["plan_sha256"] == body["plan_sha256"]
+    payload = env.client.get("/api/tofu/sess1/plan").json()
+    assert payload["approved"] is True
 
 
-def test_approve_with_honest_sim_disabled_is_409(make_client):
+def test_approve_upgrades_honest_cache_to_success(make_client):
+    """Honest doc cached but regeneration now succeeds -> success stamp, no audit key."""
     env = make_client(spec=COMPOSITE_SPEC)
     _plan(env)
     env.store.docs["sess1"] = {
@@ -353,11 +402,16 @@ def test_approve_with_honest_sim_disabled_is_409(make_client):
         "detail": "cm sandbox disabled",
         "sha256": "q" * 64,
     }
+    # Default regen returns the fresh SUCCESS doc.
 
     resp = env.client.post("/api/tofu/sess1/plan/approve", json={})
-    assert resp.status_code == 409
-    assert "sim_disabled" in resp.json()["detail"]["reason"]
-    assert env.approvals.rows == {}
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["config_preview_sha256"] == ("p" * 64)
+    assert env.store.generate_calls == 1
+    stamp = env.job["metadata"]["composite_approval"]
+    assert "config_preview_status" not in stamp
+    assert stamp["config_preview_sha256"] == ("p" * 64)
 
 
 def test_approve_success_writes_both_stamps_metadata_first(make_client):
@@ -372,6 +426,8 @@ def test_approve_success_writes_both_stamps_metadata_first(make_client):
     assert body["approved"] is True
     assert body["composite"] is True
     assert body["config_preview_sha256"] == doc["sha256"]
+    # Fresh cached success doc -> NO regeneration needed at approve time.
+    assert env.store.generate_calls == 0
 
     # Dual stamp present: metadata FIRST, then the plan row.
     assert [kind for kind, _ in env.events] == ["merge", "upsert"]
@@ -423,6 +479,22 @@ async def test_gate_passes_when_both_stamps_match(make_client):
     _plan(env)
     doc = make_preview_doc()
     env.store.docs["sess1"] = doc
+    assert env.client.post("/api/tofu/sess1/plan/approve", json={}).status_code == 200
+    ok, reason = await env.service.check_apply_gate("sess1", _latest_sha())
+    assert (ok, reason) == (True, "")
+
+
+async def test_gate_passes_when_honest_doc_stamped(make_client):
+    """End-to-end: honest sim_disabled stamped via approve -> gate accepts it."""
+    env = make_client(spec=COMPOSITE_SPEC)
+    _plan(env)
+    honest = {
+        "status": "sim_disabled",
+        "detail": "cm sandbox disabled",
+        "sha256": "q" * 64,
+    }
+    env.store.docs["sess1"] = dict(honest)
+    env.store.regen_doc = dict(honest)
     assert env.client.post("/api/tofu/sess1/plan/approve", json={}).status_code == 200
     ok, reason = await env.service.check_apply_gate("sess1", _latest_sha())
     assert (ok, reason) == (True, "")

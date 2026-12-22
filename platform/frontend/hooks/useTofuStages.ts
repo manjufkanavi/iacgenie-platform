@@ -295,7 +295,7 @@ export function computeEligibility(
       gates[stage] = { enabled: false, reason: `Requires ${LABELS[prerequisite]} to succeed first` };
       continue;
     }
-    // VFY-2.3 human gate: Apply stays locked until the plan is approved.
+    // VFY-2.3 human gate: Apply is gated until the plan is approved.
     if (stage === 'apply' && planApproval) {
       if (!planApproval.hasPlan) {
         gates[stage] = { enabled: false, reason: 'Run Plan to produce a reviewable plan' };
