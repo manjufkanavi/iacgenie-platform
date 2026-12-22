@@ -412,6 +412,39 @@ ssh newvm 'for i in 1 2; do
 done'
 ```
 
+### Incident 2026-12-22: VM offline + post-reboot recovery checklist
+
+**What happened:** newvm became unreachable at L2 (no ping/SSH/ARP from two LAN
+hosts) while GitHub pushes still succeeded — the tunnel edge returns 530/1033
+when no connector is registered. The latest commit reached GitHub but never
+mirrored to Gitea, so no Gitea Actions deploy ran. Root cause was VM-side
+network/power loss (Realtek USB Wi-Fi dongle is the known suspect — see
+WIFI-5G-MIGRATION-GUIDE.md).
+
+**After any newvm reboot/outage, verify in this order:**
+
+1. **OpenBao unsealed AND raft ownership correct.** A reboot leaves it sealed,
+   and the raft dir may carry wrong ownership (`permission denied` on
+   `/openbao/raft/vault.db` → crash loop). Fix:
+   `sudo chown -R 1000:1000 ~/docker/iacgenie/openbao_raft`, restart the
+   container, unseal with 2 of 3 keys. Confirm `bao kv get` reads work — the
+   deploy CI vars script (`scripts/gitea-ci-vars.sh`) depends on them.
+2. **Single cloudflared connector.** The legacy compose ships an
+   `iacgenie_cloudflared` container duplicating the canonical systemd
+   connector on the same tunnel (`iacgenie-pi`). Two connectors cause
+   intermittent 502/flapping. Keep systemd; stop the container with
+   `docker update --restart=no iacgenie_cloudflared && docker stop iacgenie_cloudflared`.
+3. **Crash-looping foreign services.** E.g. n8n (Redis WRONGPASS) is not part
+   of the platform stack (T6 cleanup); stop it with restart disabled instead
+   of letting it burn restart cycles.
+4. **Gitea mirror lag.** `git ls-remote gitea main` must equal `origin/main`
+   before trusting CI — a failed mirror push means no Gitea Actions deploy ran.
+5. **Keycloak "unhealthy" label can be cosmetic on the legacy stack** — its
+   healthcheck uses `wget`, absent from the KC 26 image. Verify the service
+   itself via `auth.iacgenie.com/realms/iacgenie/.well-known/openid-configuration`
+   (expect 200). The canonical base compose already uses a bash `/dev/tcp`
+   healthcheck.
+
 ---
 
 ## Secret Management Procedure (OpenBao-first — MANDATORY)
