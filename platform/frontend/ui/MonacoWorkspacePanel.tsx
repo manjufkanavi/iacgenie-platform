@@ -66,7 +66,7 @@ import type { RepairFileDiff } from '../pipeline/repairDiffUtils';
 import { getTofuStatus, getSnapshotFiles, readTofuFile, revertSnapshot } from '../services/tofuSessionService';
 import { classifyTofuHttpFailure } from '../hooks/useTofuStages';
 import type { TofuUiStageId, PlanApprovalState } from '../hooks/useTofuStages';
-import { getTofuPlan, TofuPlanError } from '../services/tofuPlanService';
+import { approveTofuPlan, getTofuPlan, TofuPlanError } from '../services/tofuPlanService';
 import type { TofuPlanResponse } from '../services/tofuPlanService';
 // VFY-3.4: the simulated-apply experience (Floci local AWS emulator) plus the single
 // shared SIMULATED watermark token consumed by BOTH reserved badge slots.
@@ -2266,13 +2266,30 @@ const MonacoWorkspacePanel: React.FC<MonacoWorkspacePanelProps> = ({
         sessionId={workspaceId}
         planDoc={planResp?.plan ?? null}
         busy={tofu.stages.find((s) => s.id === 'apply')?.status === 'running'}
-        onConfirmed={() => {
+        onConfirmed={async () => {
           setConfirmApplyOpen(false);
           const pending = pendingApprovalNodeRef.current;
           pendingApprovalNodeRef.current = null;
           if (pending && pending.tool !== 'opentofu') {
             void stageRuns.runStage(pending.tool, pending.stageId);
           } else {
+            // Confirming this modal IS the human approval moment for the
+            // CURRENT plan sha: the workspace Plan stage can regenerate the
+            // plan after an earlier generation-time approval, which leaves
+            // the server holding a newer unapproved sha (apply would 409).
+            // Bind approval to the latest plan before applying.
+            if (workspaceId) {
+              try {
+                await approveTofuPlan(workspaceId);
+              } catch (err) {
+                onAddLog?.({
+                  stage: 'tofu_apply',
+                  status: 'error',
+                  message: `Plan approval failed: ${err instanceof Error ? err.message : String(err)}`,
+                });
+                return;
+              }
+            }
             void tofu.runStage('apply');
           }
         }}
