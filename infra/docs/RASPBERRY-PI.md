@@ -252,13 +252,19 @@ labels:
 
 E2E proven 2026-12-26: `migration-test` repo workflow ran green through rootless Podman (job 57, 366 s incl. one-time 2.05 GB image pull).
 
-## Pending Cutover Steps (blocked on tunnel credential decision)
+## Cutover Status: COMPLETE (2026-12-26)
 
-1. Tunnel: create `raspberry-pi` tunnel (needs fresh cert.pem via `cloudflared tunnel login`, OR API token with Account>Tunnels:Edit, OR interim: repoint newvm tunnel ingress to `http://192.168.0.103:3000`)
-2. DNS: CNAME `gitea.iacgenie.com` → tunnel (user approval required)
-3. Mac `~/.ssh/config`: `Host gitea` → direct `raspberry:2222` (drop newvm ProxyCommand)
-4. Backend env: set `GITEA_URL` + `GITEA_TOKEN` (no code change — env-based config confirmed)
-5. Soak 48 h, then cleanup newvm: stop old runner, remove `iacgenie_gitea` container + gitea DB + old ingress rule
+1. ✅ Tunnel `raspberry-pi` (id `4b14c4ed-b674-49b2-bef2-5a2a4a3c748c`) created via fresh cert.pem (`cloudflared tunnel login`); creds + config + systemd deployed on Pi; 4 QUIC connections registered
+2. ✅ DNS: explicit CNAME `gitea.iacgenie.com` → `4b14c4ed-….cfargotunnel.com` (record id `4d62712061b1661ec69834d10fa17ee3`); overrides wildcard `*.iacgenie.com`. **Rollback: delete that record** (falls back to wildcard → old tunnel)
+3. ✅ Mac `~/.ssh/config`: `Host gitea gitea.iacgenie.com` → direct `192.168.0.103:2222`, **`User gitea`** (built-in server rejects `git`), `IdentityFile ~/.ssh/id_ed25519_iacgenie` (the `mac-dev` key in Gitea DB)
+4. ✅ Backend: no GITEA_URL/GITEA_TOKEN was ever configured — nothing to change (client degrades gracefully)
+5. ✅ Old runner on newvm: stopped + disabled. Old `iacgenie_gitea` container left running for 48 h soak rollback, then CLEANUP.C1 removes it + gitea DB + old ingress rule
+
+### Post-cutover verification (2026-12-26 17:30 IST)
+- All 5 services active + boot-enabled: gitea, postgresql, nginx, gitea-runner, cloudflared
+- `https://gitea.iacgenie.com/` → 200 (served by Pi: tunnel connector linux_arm64 from Pi origin IP; old container logged 0 requests)
+- Pi RAM: 731 MiB used of 7.7 GiB with full stack live
+- git-over-SSH verified: `git ls-remote gitea:manjufkanavi/hisaab` → refs OK
 
 ## Verification Commands
 
