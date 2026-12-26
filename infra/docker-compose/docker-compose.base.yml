@@ -233,61 +233,11 @@ services:
   # =====================
   # Secrets management
   # =====================
-  openbao:
-    image: ${OPENBAO_IMAGE:-openbao/openbao:2.6.0}
-    container_name: iacgenie_openbao
-    restart: unless-stopped
-    # Dev uses openbao-dev.hcl (binds 0.0.0.0 so peer containers can reach
-    # it); seeded by run_local.sh. Prod uses openbao-prod.hcl (127.0.0.1 only,
-    # TLS terminated at nginx). Override OPENBAO_CONFIG_FILE per environment.
-    command: server -config=/openbao/config/${OPENBAO_CONFIG_FILE:-openbao-dev.hcl}
-    user: 100:1000
-    environment:
-      OPENBAO_ADDR: http://127.0.0.1:8200
-      OPENBAO_CLUSTER_ADDR: http://127.0.0.1:8201
-      OPENBAO_UI: 'true'
-      OPENBAO_LOG_LEVEL: info
-      BAO_SKIP_DROP_ROOT: 'true'
-      # Force the CLI (incl. healthcheck) to speak HTTP, not HTTPS
-      BAO_ADDR: http://127.0.0.1:8200
-    volumes:
-      - ${IACGENIE_DATA_DIR:-/home/mkanavi/docker/iacgenie/data}/openbao:/openbao/storage
-      - ${IACGENIE_CONFIG_DIR:-/home/mkanavi/docker/iacgenie/config}/openbao:/openbao/config
-    ports:
-      - "127.0.0.1:${OPENBAO_PORT:-8200}:8200"
-    networks:
-      - iacgenie-backend
-      # F2.2: KMS-only segment shared with iacgenie-tofu-runner, whose tofu
-      # children wrap/unwrap state keys through it. Joining openbao to a narrow
-      # segment is CHEAPER (and safer) than pulling the sidecar onto the flat
-      # backend bridge: the runner still cannot see postgres, redis, keycloak
-      # or gitea.
-      - iacgenie-kms-net
-    healthcheck:
-      test:
-        - CMD
-        - /usr/bin/bao
-        - status
-        - --address
-        - http://127.0.0.1:8200
-      interval: 30s
-      timeout: 10s
-      retries: 3
-    <<: *service-defaults
-    cap_add:
-      - SETGID
-      - SETUID
-      - DAC_OVERRIDE
-      - IPC_LOCK
-    deploy:
-      resources:
-        limits:
-          cpus: '0.5'
-          memory: 1g
-
   # =====================
   # Identity / access control
   # =====================
+  # NOTE (2026-12-26): openbao service REMOVED — migrated to Raspberry Pi (192.168.0.103:8200,
+  # native binary + systemd + auto-unseal). Consumers now use OPENBAO_ADDR=http://192.168.0.103:8200.
   keycloak:
     image: ${KEYCLOAK_IMAGE:-quay.io/keycloak/keycloak:26.0}
     container_name: iacgenie_keycloak
@@ -449,7 +399,7 @@ services:
       MINIO_ENDPOINT: minio:9000
       MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:?set MINIO_ROOT_USER in environments/<env>/.env}
       MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:?set MINIO_ROOT_PASSWORD in environments/<env>/.env}
-      OPENBAO_ADDR: http://openbao:8200
+      OPENBAO_ADDR: http://192.168.0.103:8200
       KEYCLOAK_URL: http://keycloak:8080
       KEYCLOAK_REALM: ${KEYCLOAK_REALM:-iacgenie}
       KEYCLOAK_CLIENT_ID: ${KEYCLOAK_CLIENT_ID:-iacgenie-platform}
@@ -531,7 +481,7 @@ services:
       # POST /api/state/backends/encryption/provision BEFORE flipping
       # STATE_ENCRYPTION_ENABLED on (a missing key fails `tofu init` loudly).
       STATE_ENCRYPTION_ENABLED: ${STATE_ENCRYPTION_ENABLED:-false}
-      STATE_ENCRYPTION_OPENBAO_ADDR: ${STATE_ENCRYPTION_OPENBAO_ADDR:-http://openbao:8200}
+      STATE_ENCRYPTION_OPENBAO_ADDR: ${STATE_ENCRYPTION_OPENBAO_ADDR:-http://192.168.0.103:8200}
       STATE_ENCRYPTION_OPENBAO_TOKEN: ${IACGENIE_STATE_ENCRYPTION_TOKEN:-}
       # P5.8: hybrid tenancy - shared RLS for the mass market, DEDICATED
       # PostgreSQL for enterprise orgs. Which engine an org rides is DATA
@@ -543,7 +493,7 @@ services:
       # instead of failing the request. See platform/docs/HYBRID-TENANCY.md.
       ENGINE_ROUTER_ENABLED: ${ENGINE_ROUTER_ENABLED:-true}
       ENGINE_ROUTE_CACHE_TTL_SECONDS: ${ENGINE_ROUTE_CACHE_TTL_SECONDS:-300}
-      ENGINE_ROUTER_OPENBAO_ADDR: ${ENGINE_ROUTER_OPENBAO_ADDR:-http://openbao:8200}
+      ENGINE_ROUTER_OPENBAO_ADDR: ${ENGINE_ROUTER_OPENBAO_ADDR:-http://192.168.0.103:8200}
       ENGINE_ROUTER_OPENBAO_TOKEN: ${IACGENIE_ENGINE_ROUTER_TOKEN:-}
       ENGINE_KV_MOUNT: ${ENGINE_KV_MOUNT:-secret}
       ENGINE_DEDICATED_LICENSE_FEATURE: ${ENGINE_DEDICATED_LICENSE_FEATURE:-dedicated-db}
@@ -717,7 +667,7 @@ services:
       MINIO_ENDPOINT: minio:9000
       MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:?set MINIO_ROOT_USER in environments/<env>/.env}
       MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:?set MINIO_ROOT_PASSWORD in environments/<env>/.env}
-      OPENBAO_ADDR: http://openbao:8200
+      OPENBAO_ADDR: http://192.168.0.103:8200
       KEYCLOAK_URL: http://keycloak:8080
       KEYCLOAK_REALM: ${KEYCLOAK_REALM:-iacgenie}
       KEYCLOAK_CLIENT_ID: ${KEYCLOAK_CLIENT_ID:-iacgenie-platform}
@@ -774,7 +724,7 @@ services:
       # POST /api/state/backends/encryption/provision BEFORE flipping
       # STATE_ENCRYPTION_ENABLED on (a missing key fails `tofu init` loudly).
       STATE_ENCRYPTION_ENABLED: ${STATE_ENCRYPTION_ENABLED:-false}
-      STATE_ENCRYPTION_OPENBAO_ADDR: ${STATE_ENCRYPTION_OPENBAO_ADDR:-http://openbao:8200}
+      STATE_ENCRYPTION_OPENBAO_ADDR: ${STATE_ENCRYPTION_OPENBAO_ADDR:-http://192.168.0.103:8200}
       STATE_ENCRYPTION_OPENBAO_TOKEN: ${IACGENIE_STATE_ENCRYPTION_TOKEN:-}
       # P5.8: hybrid tenancy - shared RLS for the mass market, DEDICATED
       # PostgreSQL for enterprise orgs. Which engine an org rides is DATA
@@ -786,7 +736,7 @@ services:
       # instead of failing the request. See platform/docs/HYBRID-TENANCY.md.
       ENGINE_ROUTER_ENABLED: ${ENGINE_ROUTER_ENABLED:-true}
       ENGINE_ROUTE_CACHE_TTL_SECONDS: ${ENGINE_ROUTE_CACHE_TTL_SECONDS:-300}
-      ENGINE_ROUTER_OPENBAO_ADDR: ${ENGINE_ROUTER_OPENBAO_ADDR:-http://openbao:8200}
+      ENGINE_ROUTER_OPENBAO_ADDR: ${ENGINE_ROUTER_OPENBAO_ADDR:-http://192.168.0.103:8200}
       ENGINE_ROUTER_OPENBAO_TOKEN: ${IACGENIE_ENGINE_ROUTER_TOKEN:-}
       ENGINE_KV_MOUNT: ${ENGINE_KV_MOUNT:-secret}
       ENGINE_DEDICATED_LICENSE_FEATURE: ${ENGINE_DEDICATED_LICENSE_FEATURE:-dedicated-db}
@@ -925,7 +875,7 @@ services:
       MINIO_ENDPOINT: minio:9000
       MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:?set MINIO_ROOT_USER in environments/<env>/.env}
       MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:?set MINIO_ROOT_PASSWORD in environments/<env>/.env}
-      OPENBAO_ADDR: http://openbao:8200
+      OPENBAO_ADDR: http://192.168.0.103:8200
       KEYCLOAK_URL: http://keycloak:8080
       KEYCLOAK_REALM: ${KEYCLOAK_REALM:-iacgenie}
       KEYCLOAK_CLIENT_ID: ${KEYCLOAK_CLIENT_ID:-iacgenie-platform}
@@ -974,7 +924,7 @@ services:
       # POST /api/state/backends/encryption/provision BEFORE flipping
       # STATE_ENCRYPTION_ENABLED on (a missing key fails `tofu init` loudly).
       STATE_ENCRYPTION_ENABLED: ${STATE_ENCRYPTION_ENABLED:-false}
-      STATE_ENCRYPTION_OPENBAO_ADDR: ${STATE_ENCRYPTION_OPENBAO_ADDR:-http://openbao:8200}
+      STATE_ENCRYPTION_OPENBAO_ADDR: ${STATE_ENCRYPTION_OPENBAO_ADDR:-http://192.168.0.103:8200}
       STATE_ENCRYPTION_OPENBAO_TOKEN: ${IACGENIE_STATE_ENCRYPTION_TOKEN:-}
       # P5.8: hybrid tenancy - shared RLS for the mass market, DEDICATED
       # PostgreSQL for enterprise orgs. Which engine an org rides is DATA
@@ -986,7 +936,7 @@ services:
       # instead of failing the request. See platform/docs/HYBRID-TENANCY.md.
       ENGINE_ROUTER_ENABLED: ${ENGINE_ROUTER_ENABLED:-true}
       ENGINE_ROUTE_CACHE_TTL_SECONDS: ${ENGINE_ROUTE_CACHE_TTL_SECONDS:-300}
-      ENGINE_ROUTER_OPENBAO_ADDR: ${ENGINE_ROUTER_OPENBAO_ADDR:-http://openbao:8200}
+      ENGINE_ROUTER_OPENBAO_ADDR: ${ENGINE_ROUTER_OPENBAO_ADDR:-http://192.168.0.103:8200}
       ENGINE_ROUTER_OPENBAO_TOKEN: ${IACGENIE_ENGINE_ROUTER_TOKEN:-}
       ENGINE_KV_MOUNT: ${ENGINE_KV_MOUNT:-secret}
       ENGINE_DEDICATED_LICENSE_FEATURE: ${ENGINE_DEDICATED_LICENSE_FEATURE:-dedicated-db}
@@ -1089,7 +1039,7 @@ services:
       # diverge from the inline one. Reachability comes from iacgenie-kms-net
       # below (the sidecar still never joins the flat backend bridge).
       STATE_ENCRYPTION_ENABLED: ${STATE_ENCRYPTION_ENABLED:-false}
-      STATE_ENCRYPTION_OPENBAO_ADDR: ${STATE_ENCRYPTION_OPENBAO_ADDR:-http://openbao:8200}
+      STATE_ENCRYPTION_OPENBAO_ADDR: ${STATE_ENCRYPTION_OPENBAO_ADDR:-http://192.168.0.103:8200}
       STATE_ENCRYPTION_OPENBAO_TOKEN: ${IACGENIE_STATE_ENCRYPTION_TOKEN:-}
       STORAGE_MINIO_ENDPOINT: ${STORAGE_MINIO_ENDPOINT:-http://minio:9000}
       STORAGE_MINIO_ACCESS_KEY: ${STORAGE_MINIO_ACCESS_KEY:-minioadmin}

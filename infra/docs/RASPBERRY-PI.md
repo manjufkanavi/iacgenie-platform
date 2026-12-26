@@ -276,3 +276,55 @@ curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8081/   # 200 via nginx
 sudo -u postgres psql -d gitea -tAc 'select count(*) from repository;'  # 2
 journalctl -u gitea-runner -n 20                       # runner polling
 ```
+
+
+---
+
+# OpenBao Native Migration (2026-12-26)
+
+OpenBao (secrets manager) migrated from newvm Docker container to this Pi as a **native binary**.
+
+## Architecture
+
+| Component | Detail |
+|---|---|
+| Binary | `/usr/local/bin/openbao` (+ `bao` symlink) — built from source v2.6.0 tag, arm64, CGO |
+| Service | `openbao.service` (User=openbao, Restart=always, boot-enabled) |
+| Auto-unseal | `openbao-unseal.service` (oneshot, reads 2 of 3 shamir keys from init_keys.json) |
+| Storage | Raft at `/var/lib/openbao/raft` |
+| Config | `/var/lib/openbao/config/openbao.hcl` (listener 0.0.0.0:8200 — LAN-reachable for newvm consumers) |
+| Init keys | `/var/lib/openbao/init_keys.json` (600, owner openbao) — root token + 3 unseal keys |
+| KV | `secret/` mounted as KV v2; seeded: `secret/gitea` (db_password, username, dbname), `secret/gitea/smtp` |
+
+## Why re-init instead of snapshot restore
+
+Newvm's OpenBao was crash-looping (container ran as UID 100, data owned by UID 1000 → permission denied).
+After reviving it, ALL stored auth tokens were stale (cascade failure) and manual rekey is disabled in
+raft integrated-snapshot mode; recovery mode didn't serve the rekey API. With user approval, the store
+was re-initialized fresh on the Pi and secrets re-seeded manually. The old raft data remains on newvm at
+`~/docker/iacgenie/openbao_raft/` (unreadable without the old master key — kept as inert backup).
+
+## Consumer integration (newvm)
+
+- `docker-compose.base.yml` + `docker-compose.yml`: openbao service removed, `OPENBAO_ADDR` → `http://192.168.0.103:8200`
+- `~/.bash_profile`: BAO_ADDR/VAULT_ADDR/OPENBAO_ADDR → Pi, fresh root token + unseal keys, BAO_TOKEN/VAULT_TOKEN exported
+- `bao status` / `bao kv list secret/` verified working from newvm against the Pi
+- Note: `STATE_ENCRYPTION_ENABLED=false` — state-encryption consumers dormant; AppRole injector configs never existed on newvm, so no consumer breakage
+
+## Pitfalls learned
+
+1. **No prebuilt arm64 binary exists** for OpenBao releases — must build from source (`go build ./`, Go 1.24+ on Pi, ~4-5 min cold / ~20s cached)
+2. **Version string matters**: `fullVersion` in `version/version_base.go` feeds KV mount version parsing; a malformed string (e.g. `vv2.6.0` from double-v ldflags) breaks `sys/mounts` with HTTP 500. Patch the source constant, don't fight ldflags (`Version` var is function-initialized → `-X` can't override it)
+3. **Raw bolt-file copy of a running raft node does not transplant** — fresh instance reports "not initialized" (raft log/index won't reconcile). Only integrated snapshots move data between instances
+4. Init response keys are `keys_base64` (not `keys_b64`)
+5. Auto-unseal script must be owned by the service user (root:700 → EXEC permission denied under User=openbao)
+
+## Verification
+
+```bash
+ssh raspberry
+systemctl status openbao openbao-unseal     # both active
+curl -s http://127.0.0.1:8200/v1/sys/seal-status | grep sealed   # false
+sudo -u openbao bao kv list secret/          # gitea, gitea/
+# reboot test passed: all services auto-start, openbao auto-unseals
+```
