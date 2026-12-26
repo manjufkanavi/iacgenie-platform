@@ -200,3 +200,73 @@ nmap -sn 192.168.0.0/24
 
 **Last Updated**: 2026-12-26  
 **Maintained by**: Infrastructure Team
+
+
+---
+
+# Gitea Native Migration (2026-12-26)
+
+Migrated Gitea + Actions runner from newvm (Docker) to this Pi as **native binaries** — no Docker daemon for the core stack. CI job execution uses **rootless Podman** (Docker-compatible socket).
+
+## Architecture
+
+| Component | Implementation | Port | systemd unit |
+|---|---|---|---|
+| Gitea 1.24.7 | native arm64 binary `/usr/local/bin/gitea` | 3000 (HTTP), 2222 (built-in SSH) | `gitea.service` (User=gitea) |
+| PostgreSQL 17 | native (Ubuntu package) | 5432 (127.0.0.1 only) | `postgresql.service` |
+| nginx | native (Ubuntu package) | 8081 → proxy 127.0.0.1:3000 | `nginx.service` |
+| act_runner v0.6.1 | native arm64 binary | — (polls Gitea) | `gitea-runner.service` (User=git_runner) |
+| Podman 5.4.2 rootless | CI job containers via unix socket | socket `/run/user/995/podman/podman.sock` | user unit `podman.socket` (git_runner, lingered) |
+| cloudflared 2026.12.2 | binary installed; **tunnel NOT yet created** (creds blocker) | — | not enabled |
+
+## Data Layout
+
+- Gitea data dir: `/var/lib/gitea/` (owner `gitea:gitea`, 750) — repos under `git/repositories`, config `app.ini` (600)
+- DB credentials env: `/etc/gitea-db.env` (root:root 600) → `EnvironmentFile=` in unit (mirrors prod container's env-override mechanism)
+- Runner identity + config: `/home/git_runner/runner-conf/` (`.runner` JSON + `config.yaml`)
+- Runner cache/workdirs: `/home/git_runner/.cache/actcache`
+
+## Database Migration (newvm → Pi)
+
+- Source: `iacgenie_postgres` container on newvm, `pg_dump -U gitea -d gitea` (plain SQL, 1.6 MB)
+- Restored into native PG17 with 0 errors; parity verified: 2 repositories, 1 user
+- Role `gitea` password = production value extracted from container env (OpenBao tokens were stale — see security note below)
+
+## Critical Pitfalls Encountered
+
+1. **`PASSWD` not `PASSWORD`**: Gitea 1.24 ini struct expects `PASSWD` in `[database]`. The legacy app.ini used `PASSWORD` (masked in prod by the container's `GITEA__database__PASSWORD` env override). Native install hit auth failures until the section was rewritten with `PASSWD`. Keep BOTH: app.ini `PASSWD` + `/etc/gitea-db.env` override.
+2. **act_runner `-c` flag = config FILE path**, not directory: `daemon -c /home/git_runner/runner-conf/config.yaml` with `WorkingDirectory=/home/git_runner/runner-conf` (so `.runner` is found).
+3. **Rootless podman cwd trap**: running podman as git_runner from a dir it can't read (e.g. /home/mkanavi) → "cannot chdir" errors. Always `cd /home/git_runner` or set WorkingDirectory in the unit.
+4. **sudo `~` expansion**: `sudo -u user mkdir ~/.config/...` expands `~` as the INVOKING user's home before sudo runs. Use absolute paths.
+5. **OpenBao token cascade failure**: all tokens (bash_profile + init_keys.json) rejected post-unseal — live extraction from running container env used instead. **User action needed: rotate/regenerate OpenBao tokens.**
+
+## Runner Labels
+
+```yaml
+labels:
+  - "prod-vm:host"
+  - "ubuntu-latest:docker://docker.gitea.com/runner-images:ubuntu-latest"
+  - "ubuntu-24.04:docker://docker.gitea.com/runner-images:ubuntu-24.04"
+  - "ubuntu-22.04:docker://docker.gitea.com/runner-images:ubuntu-22.04"
+```
+
+E2E proven 2026-12-26: `migration-test` repo workflow ran green through rootless Podman (job 57, 366 s incl. one-time 2.05 GB image pull).
+
+## Pending Cutover Steps (blocked on tunnel credential decision)
+
+1. Tunnel: create `raspberry-pi` tunnel (needs fresh cert.pem via `cloudflared tunnel login`, OR API token with Account>Tunnels:Edit, OR interim: repoint newvm tunnel ingress to `http://192.168.0.103:3000`)
+2. DNS: CNAME `gitea.iacgenie.com` → tunnel (user approval required)
+3. Mac `~/.ssh/config`: `Host gitea` → direct `raspberry:2222` (drop newvm ProxyCommand)
+4. Backend env: set `GITEA_URL` + `GITEA_TOKEN` (no code change — env-based config confirmed)
+5. Soak 48 h, then cleanup newvm: stop old runner, remove `iacgenie_gitea` container + gitea DB + old ingress rule
+
+## Verification Commands
+
+```bash
+ssh raspberry
+systemctl status gitea postgresql nginx gitea-runner   # all active
+curl -s http://127.0.0.1:3000/api/healthz              # {"status":"pass"}
+curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8081/   # 200 via nginx
+sudo -u postgres psql -d gitea -tAc 'select count(*) from repository;'  # 2
+journalctl -u gitea-runner -n 20                       # runner polling
+```
